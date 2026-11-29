@@ -127,16 +127,20 @@ Separate shutdown cases poll owners while unrelated work is queued on an idle ex
 drive the tasks and destroy the executor to verify `RuntimeFailure`. The nextest timeout guards
 against a lost wake. [Shared scenarios](crates/tests/cgp-concurrency-tests/tests/task_ownership/scenarios.rs) · [Timeout configuration](.config/nextest.toml)
 
-## How we will test parallel handlers
+## Bounded map
 
-These cases are planned for the corresponding handler releases. Each test controls the order
-of events explicitly so it also works when nextest runs a single test at a time. [Release tasks](TASKS.md)
+With a limit of two, the map pulls two inputs and starts both handlers. Holding both
+inboxes empty keeps the map pending. The fixture counts inputs as the iterator yields them,
+so pulling the third input early fails the test even if its handler never starts.
 
-| Operation | How the test drives it | What must hold |
-| --- | --- | --- |
-| Bounded map (v0.4) | Set the limit to two and hold both active items at gates. Check the third has not started, then release the second and wait for the third to start while the first is still pending. Count active handlers and record the peak. | The peak is exactly two. Results, including item errors, follow input order. Empty input starts no handlers and a zero limit is rejected before any handler starts. |
+Empty input returns an empty vector with zero handler starts. A pending singleton wakes
+when its inbox receives a value and returns exactly one result. The `BoundedParallel`
+doctest checks that a zero limit fails at compile time.
 
-For cross-thread cases, use atomics for counts and channels or barriers for handoffs.
+```sh
+cargo nextest run --locked -p cgp-concurrency-tests --no-default-features --test map_collections
+cargo test --locked -p cgp-concurrency --no-default-features --doc 'map::BoundedParallel'
+```
 
 ## Benchmark spawn and join
 
@@ -238,5 +242,5 @@ workers used more CPU on abort. The table records those tradeoffs for future com
 ## CI checks
 
 CI runs the workspace suite with both providers, tests each provider separately, and runs
-the typed join with both runtime features disabled. The documentation job runs the doctests.
+the typed join and bounded map with both runtime features disabled. The documentation job runs the doctests.
 [Full verification commands](CONTRIBUTING.md#verification) · [CI workflow](.github/workflows/tests.yml)

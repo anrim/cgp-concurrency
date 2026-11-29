@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Map a handler over a finite collection with `BoundedParallel<Branch, LIMIT>`. It runs in the
+  caller's task and returns every item result in input order. [Map collections](crates/main/cgp-concurrency/README.md#map-collections)
+
 ## v0.3.0 — 2026-11-30
 
 This release targets CGP v0.8.0 and requires Rust 1.89 or later.
