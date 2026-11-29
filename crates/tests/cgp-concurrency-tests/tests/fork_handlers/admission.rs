@@ -7,12 +7,11 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use async_channel::{Receiver, Sender, bounded};
 use cgp::prelude::*;
 use cgp_concurrency::prelude::*;
+use cgp_concurrency_tests::executors;
 use cgp_handler::{Handler, HandlerComponent};
 use futures_lite::{Stream, future};
 
-use super::{
-    Child, Gate, Inputs, Local, Outcomes, PairGates, Parent, ReadPair, Rejected, Workers, executors,
-};
+use super::{Child, Gate, Inputs, Local, Outcomes, PairGates, Parent, ReadPair, Rejected, Workers};
 
 async fn accepted<T: Clone, P>(parent: P, value: T, local: bool) -> T
 where

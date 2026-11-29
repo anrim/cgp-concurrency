@@ -72,7 +72,7 @@ Run doctests with `cargo test --doc` and benchmarks locally with `cargo bench`. 
 
 Before review, run the full local gate. Linux CI checks portable, Tokio-only, Smol-only, and
 combined configurations on pull requests and pushes to `main`. The gate also covers minimum
-Rust version, formatting, Clippy, doctests, and generated docs. Use
+Rust version, formatting, Clippy, doctests, generated docs, and benchmark builds. Use
 `cargo cgp check` locally for wiring diagnostics. [Gate and exact commands](CONTRIBUTING.md#verification) · [CI workflow](.github/workflows/tests.yml)
 
 ## Tracing results to requirements

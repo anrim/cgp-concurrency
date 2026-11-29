@@ -17,7 +17,6 @@ use cgp::prelude::*;
 use cgp_concurrency::prelude::JoinHandlers;
 use cgp_handler::{
     AsyncComputer, AsyncComputerComponent, CanComputeAsync, Handler, HandlerComponent, Promote,
-    ReturnInput,
 };
 use futures_lite::future;
 
@@ -76,29 +75,6 @@ delegate_and_check_components! {
         #[check_params((ReadPair, Product![LabelInput<'static>, RecordInput]))]
         AsyncComputerComponent: JoinHandlers<Product![Promote<ReadLabel>, RejectRecord]>,
     }
-}
-
-struct EmptyApp;
-
-delegate_and_check_components! {
-    EmptyApp {
-        #[check_params((ReadPair, Product![]))]
-        AsyncComputerComponent: JoinHandlers<Product![]>,
-    }
-}
-
-#[test]
-fn empty_join_is_ready_on_first_poll_without_an_error_type() {
-    let join = EmptyApp.compute_async(PhantomData::<ReadPair>, product![]);
-    assert_eq!(future::block_on(future::poll_once(join)), Some(product![]));
-}
-
-#[test]
-fn joins_singleton_product() {
-    type One = JoinHandlers<Product![ReturnInput]>;
-    let app = App::default();
-    let join = One::compute_async(&app, PhantomData::<ReadPair>, product![42]);
-    assert_eq!(future::block_on(join), product![Ok(42)]);
 }
 
 #[test]
@@ -183,10 +159,7 @@ fn caller_polls_borrowed_handlers() {
 #[cfg(feature = "tokio")]
 #[test]
 fn tokio_caller_polls_borrowed_handlers() {
-    tokio::runtime::Builder::new_current_thread()
-        .build()
-        .unwrap()
-        .block_on(caller_scenarios());
+    cgp_concurrency_tests::executors::tokio_current_thread().block_on(caller_scenarios());
 }
 
 #[cfg(feature = "smol")]

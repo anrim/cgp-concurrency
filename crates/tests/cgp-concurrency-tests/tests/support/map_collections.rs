@@ -1,6 +1,3 @@
-#[path = "wake_channel.rs"]
-mod wake_channel;
-
 use core::cell::Cell;
 use core::future::Future;
 use core::pin::Pin;
@@ -10,8 +7,8 @@ use async_channel::{Receiver, RecvError, Sender, TryRecvError, bounded};
 use cgp::error::ErrorTypeProviderComponent;
 use cgp::prelude::*;
 use cgp_concurrency::prelude::BoundedParallel;
+use cgp_concurrency_tests::wake_channel;
 use cgp_handler::{AsyncComputerComponent, CanComputeAsync, Handler, HandlerComponent};
-use wake_channel::wake_channel;
 
 #[derive(Default)]
 pub(super) struct App<const LIMIT: usize> {

@@ -78,6 +78,8 @@ jobs:
       - run: cargo nextest run --locked -p cgp-concurrency-tests --no-default-features
       - run: cargo nextest run --locked --workspace --exclude cgp-concurrency-smol --no-default-features --features cgp-concurrency-tests/tokio
       - run: cargo nextest run --locked --workspace --exclude cgp-concurrency-tokio --no-default-features --features cgp-concurrency-tests/smol
+      - run: cargo test --locked -p cgp-concurrency-tests --no-default-features --features tokio,smol --benches --no-run
+      - run: cargo test --locked -p cgp-concurrency-tests --all-features --benches --no-run
 
   docs:
     name: Documentation

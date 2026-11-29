@@ -4,8 +4,8 @@ use core::task::{Context, Poll};
 use async_channel::bounded;
 use cgp::prelude::*;
 use cgp_concurrency::prelude::*;
+use cgp_concurrency_tests::executors;
 use futures_lite::future;
-use tokio::runtime::Builder;
 use tokio::task::{AbortHandle, JoinHandle};
 
 struct NativeOwner {
@@ -69,60 +69,54 @@ impl Drop for NativeOwner {
 
 #[test]
 fn cooperative_request_allows_work_to_finish() {
-    Builder::new_current_thread()
-        .build()
-        .unwrap()
-        .block_on(async {
-            let token = CancellationToken::new();
-            let work_token = token.clone();
-            let (start, started) = bounded(1);
-            let mut owner = NativeOwner::spawn(&token, async move {
-                start.try_send(()).unwrap();
-                work_token.cancelled().await;
-                42
-            });
-            started.recv().await.unwrap();
-            assert!(future::poll_once(owner.drain()).await.is_none());
-            owner.request_cancel();
-            assert!(token.is_cancelled());
-            assert_eq!(owner.drain().await, TaskOutcome::Completed(42));
+    executors::tokio_current_thread().block_on(async {
+        let token = CancellationToken::new();
+        let work_token = token.clone();
+        let (start, started) = bounded(1);
+        let mut owner = NativeOwner::spawn(&token, async move {
+            start.try_send(()).unwrap();
+            work_token.cancelled().await;
+            42
         });
+        started.recv().await.unwrap();
+        assert!(future::poll_once(owner.drain()).await.is_none());
+        owner.request_cancel();
+        assert!(token.is_cancelled());
+        assert_eq!(owner.drain().await, TaskOutcome::Completed(42));
+    });
 }
 
 #[test]
 fn native_abort_drains_pending_work_with_or_without_a_prior_request() {
-    Builder::new_current_thread()
-        .build()
-        .unwrap()
-        .block_on(async {
-            for request_first in [false, true] {
-                let token = CancellationToken::new();
-                let work_token = token.clone();
-                let (waiting, parked) = bounded(1);
-                let (release, gate) = bounded(1);
-                let mut owner = NativeOwner::spawn(&token, async move {
-                    if request_first {
-                        work_token.cancelled().await;
-                    }
-                    waiting.try_send(()).unwrap();
-                    gate.recv().await.unwrap();
-                    42
-                });
+    executors::tokio_current_thread().block_on(async {
+        for request_first in [false, true] {
+            let token = CancellationToken::new();
+            let work_token = token.clone();
+            let (waiting, parked) = bounded(1);
+            let (release, gate) = bounded(1);
+            let mut owner = NativeOwner::spawn(&token, async move {
                 if request_first {
-                    owner.request_cancel();
+                    work_token.cancelled().await;
                 }
-                parked.recv().await.unwrap();
-                // On the current-thread runtime, work is now pending on the unopened gate.
-                assert!(future::poll_once(owner.drain()).await.is_none());
-                owner.abort();
-                // If abort was ignored, the task can finish and expose the wrong outcome.
-                let _ = release.try_send(());
-                assert_eq!(owner.drain().await, TaskOutcome::Cancelled);
-                assert_eq!(token.is_cancelled(), request_first);
-                assert!(
-                    release.is_closed(),
-                    "drain returned before task destruction"
-                );
+                waiting.try_send(()).unwrap();
+                gate.recv().await.unwrap();
+                42
+            });
+            if request_first {
+                owner.request_cancel();
             }
-        });
+            parked.recv().await.unwrap();
+            // On the current-thread runtime, work is now pending on the unopened gate.
+            assert!(future::poll_once(owner.drain()).await.is_none());
+            owner.abort();
+            // If abort was ignored, the task can finish and expose the wrong outcome.
+            let _ = release.try_send(());
+            assert_eq!(owner.drain().await, TaskOutcome::Cancelled);
+            assert_eq!(token.is_cancelled(), request_first);
+            assert!(
+                release.is_closed(),
+                "drain returned before task destruction"
+            );
+        }
+    });
 }
