@@ -34,6 +34,7 @@ A caller can own, cancel, and await one task through the same facade on Tokio an
 ## v0.2.0 — Join handlers
 
 A caller can drive several handlers that borrow local data and collect their typed results in declaration order.
+[Runnable typed-join example](crates/main/cgp-concurrency/examples/join_handlers.rs)
 
 - [x] [Join handlers in the caller’s task](crates/main/cgp-concurrency/src/join.rs) with borrowed inputs and non-`Send` futures.
 - [x] [Test branch wakeups and typed result order](crates/tests/cgp-concurrency-tests/tests/typed_join.rs), including application errors.
@@ -55,7 +56,7 @@ A caller can submit handlers as owned child tasks and account for every child, i
 - [x] Document the public API in the [crate guides](README.md#workspace) and provide a [runnable fork/join example](crates/main/cgp-concurrency/examples/fork_handlers.rs).
 - [x] [Submit handlers with `parent.try_spawn(...)`](crates/main/cgp-concurrency/README.md#fallible-submission) and abort and drain accepted children on refusal.
 - [x] [Declare `SendHandler` forwarding](crates/main/cgp-concurrency/src/fork.rs) in one line for custom handlers and [use `ReturnInput` directly on workers](crates/main/cgp-concurrency/examples/fork_handlers.rs).
-- [x] [Measure and reduce CPU and memory per task](TESTING.md#fork-handlers-baseline) for 1,000 and 10,000 children across spawn, join, cancel-and-drain, and abort-on-drop.
+- [x] [Measure and reduce CPU and memory per task](crates/tests/cgp-concurrency-tests/benches/README.md#fork-handlers-baseline) for 1,000 and 10,000 children across spawn, join, cancel-and-drain, and abort-on-drop.
 
 ## v0.4.0 — Map collections
 
@@ -72,9 +73,15 @@ The runner sets its two-job limit at build time. [Design decision](DESIGN.md#map
   map releases its input with zero reads. Dropping a running map releases retained results,
   pending handlers, and unread inputs, even after the caller catches the original handler panic.
 
-- [ ] **Identify failed jobs and keep successful reports.** With job one pending, job two’s
+- [x] **Identify failed jobs and keep successful reports.** With job one pending, job two’s
   error admits job three and job three’s success admits job four. Return each result in its
   input slot and let a caller recover a borrowed output after an error at limit one.
+  The `acceptance` target runs
+  [map_collections::refills_after_error_and_success_while_first_item_is_pending](crates/tests/cgp-concurrency-tests/tests/acceptance/map_collections.rs). The
+  [`map_collections` target](crates/tests/cgp-concurrency-tests/tests/map_collections.rs) checks all six completion orders against eight success/error
+  combinations and edits a returned mutable borrow.
+  The [three-log runner](crates/main/cgp-concurrency/examples/map_collections.rs) returned `[Ok(2), Err(InvalidData), Ok(1)]` locally, identifying the
+  log to retry while preserving both good counts.
 
 - [ ] **Spawn through the application’s selected runtime.** Wire local and worker submission
   independently with `SpawnOnRuntime`. Local callers can hold an `Rc` across suspension, and

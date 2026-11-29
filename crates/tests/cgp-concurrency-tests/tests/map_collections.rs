@@ -6,7 +6,7 @@ mod fixture;
 use core::pin::pin;
 use std::rc::Rc;
 
-use async_channel::bounded;
+use async_channel::{RecvError, bounded};
 use fixture::{App, assert_inbox_released, prefilled_inbox};
 
 #[test]
@@ -20,13 +20,62 @@ fn pending_singleton_wakes_and_returns_one_result_with_capacity_to_spare() {
 }
 
 #[test]
-fn two_pending_handlers_leave_the_third_input_unread() {
-    let app = App::<2>::default();
-    let (_first, first_inbox) = bounded::<()>(1);
-    let (_second, second_inbox) = bounded(1);
-    let (_third, third_inbox) = bounded(1);
-    let map = pin!(app.map_inboxes([first_inbox, second_inbox, third_inbox]));
-    app.expect_pending(map, 2, 0);
+fn three_pending_items_preserve_their_results_in_every_completion_order() {
+    let orders = [
+        [0, 1, 2],
+        [0, 2, 1],
+        [1, 0, 2],
+        [1, 2, 0],
+        [2, 0, 1],
+        [2, 1, 0],
+    ];
+    for order in orders {
+        for failures in 0..8 {
+            let expected = [0, 1, 2].map(|i| {
+                if failures & (1 << i) == 0 {
+                    Ok(i)
+                } else {
+                    Err(RecvError)
+                }
+            });
+            let app = App::<3>::default();
+            let (senders, inputs): (Vec<_>, Vec<_>) = (0..3).map(|_| bounded(1)).unzip();
+            let mut map = pin!(app.map_inboxes(inputs));
+
+            for (completed, i) in order.into_iter().enumerate() {
+                let wake = app.expect_pending(map.as_mut(), 3, completed);
+                wake.assert_triggered_by(|| match expected[i] {
+                    Ok(value) => senders[i].try_send(value).unwrap(),
+                    Err(_) => assert!(senders[i].close()),
+                });
+            }
+            assert_eq!(
+                app.expect_ready(map, 3),
+                expected,
+                "completion order {order:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn serial_map_returns_a_mutable_borrow_after_an_error() {
+    let app = App::<1>::default();
+    let mut local = String::from("borrowed");
+    let (first, first_inbox) = bounded(1);
+    let (_, borrowed_inbox) = prefilled_inbox(local.as_mut_str());
+    let mut results: Vec<Result<&mut str, RecvError>> = {
+        let mut map = pin!(app.map_inboxes([first_inbox, borrowed_inbox]));
+        let wake = app.expect_pending(map.as_mut(), 1, 0);
+        wake.assert_triggered_by(|| drop(first));
+        app.expect_ready(map, 2)
+    };
+
+    let [Err(RecvError), Ok(label)] = results.as_mut_slice() else {
+        panic!("unexpected map results {results:?}");
+    };
+    label.make_ascii_uppercase();
+    assert_eq!(local, "BORROWED");
 }
 
 #[test]

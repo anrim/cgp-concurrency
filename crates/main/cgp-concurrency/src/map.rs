@@ -18,6 +18,15 @@ use futures_util::stream::{FuturesUnordered, StreamExt};
 /// Dropping the map drops the iterator, pending futures, and retained results. A handler
 /// panic unwinds through the caller when unwinding is enabled.
 ///
+/// ## Read a batch of job logs
+///
+/// Read up to two logs at once. Invalid UTF-8 in the second log produces an error in
+/// the second slot, and the third log still contributes its line count.
+///
+/// ```rust
+#[doc = include_str!("../examples/map_collections.rs")]
+/// ```
+///
 /// ## Zero limit
 ///
 /// Building a map with a zero limit fails at compile time.
