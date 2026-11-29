@@ -9,7 +9,8 @@
 
 ### Provider changes and migration
 
-- Forward local or worker spawn operations to the selected adapter with `SpawnOnRuntime`. [Runtime wiring](crates/rtes/cgp-concurrency-runtime/README.md#forward-spawn-to-the-selected-runtime)
+- Wire native submission with `SpawnOnTokio` or `SpawnOnSmol`. An application holding an
+  adapter can forward spawn operations with `SpawnOnRuntime`. [Runtime wiring](crates/rtes/cgp-concurrency-runtime/README.md#forward-spawn-to-the-selected-runtime)
 
 ## v0.3.0 — 2026-11-30
 
