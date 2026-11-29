@@ -2,8 +2,10 @@
 
 ## Unreleased
 
-- Map a handler over a finite collection with `BoundedParallel<Branch, LIMIT>`. It runs in the
-  caller's task and returns every item result in input order. [Map collections](crates/main/cgp-concurrency/README.md#map-collections)
+### Handler operations
+
+- `BoundedParallel<Branch, LIMIT>` runs one handler per collection item in the caller’s task
+  and returns typed results in input order. [Map collections](crates/main/cgp-concurrency/README.md#map-collections)
 
 ## v0.3.0 — 2026-11-30
 
@@ -18,7 +20,7 @@ group to collect one outcome per handler in the original order, even if a handle
 - If a handler cannot start, `try_spawn` aborts the tasks it already started and waits for
   them to finish before returning the error. [Fallible submission](crates/main/cgp-concurrency/README.md#fallible-submission)
 - The 1,000- and 10,000-task benchmarks measured about five fewer allocations per task.
-  [Benchmark results](TESTING.md#large-batches)
+  [Benchmark results](crates/tests/cgp-concurrency-tests/benches/README.md#fork-handlers-baseline)
 
 **For custom providers.** `HandlerTaskSpawner` implementations now declare `type Join`.
 Use `impl_send_handler!` to enable a compatible handler on worker threads. Remove any custom

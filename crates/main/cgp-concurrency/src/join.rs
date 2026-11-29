@@ -24,6 +24,15 @@ use pin_project_lite::pin_project;
 /// Dropping the join drops pending branches and any retained results. A branch panic unwinds
 /// through the caller when unwinding is enabled.
 ///
+/// ## Summarize a borrowed document
+///
+/// One handler returns the title and the other counts words in the body. Both inputs
+/// borrow from the same draft, and the caller receives a string slice and a word count.
+///
+/// ```rust
+#[doc = include_str!("../examples/join_handlers.rs")]
+/// ```
+///
 /// ## Compose a join with a reporting handler
 ///
 /// The reporting handler keeps the borrowed label even when parsing the port fails.

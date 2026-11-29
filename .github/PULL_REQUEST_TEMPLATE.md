@@ -10,8 +10,8 @@ Describe the user-visible result and the target release in `TASKS.md`.
 
 ## Verification
 
-- [ ] Formatting and both Clippy configurations pass.
+- [ ] Formatting and Clippy pass for the configurations in `CONTRIBUTING.md`.
 - [ ] Facade builds with neither, Tokio, Smol, and both runtime features.
 - [ ] Relevant shared conformance and documentation tests pass.
-- [ ] Tests are deterministic; timeouts are watchdogs only.
+- [ ] Tests control task progress explicitly. Timeouts only detect stalls.
 - [ ] Public docs and `CHANGELOG.md` are updated or not applicable.
