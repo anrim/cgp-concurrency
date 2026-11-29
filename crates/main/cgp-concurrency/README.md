@@ -192,6 +192,10 @@ The prelude re-exports `CanSpawnLocalTask` and `CanSpawnTask` for individual fut
 Both operations submit immediately and return a handle implementing `TaskHandle<T>`.
 Await it for its `TaskOutcome<T>`, or call `drain().await` to wait through a mutable borrow.
 
+If your application stores a spawn adapter as its runtime, wire `LocalTaskSpawnerComponent`
+or `TaskSpawnerComponent` to `SpawnOnRuntime` to call the corresponding methods on the
+application itself. [Checked wiring example](../../rtes/cgp-concurrency-runtime/README.md#forward-spawn-to-the-selected-runtime)
+
 ```rust
 use cgp_concurrency::prelude::*;
 use std::{future::Future, rc::Rc};

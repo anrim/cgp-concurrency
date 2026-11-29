@@ -59,6 +59,7 @@ cargo +nightly-2026-10-17 fmt --all -- --check
 cargo +1.89.0 check --locked --workspace --all-features --all-targets
 cargo clippy --locked --all-features --all-targets -- -D warnings
 cargo clippy --locked --no-default-features --all-targets -- -D warnings
+cargo clippy --locked -p cgp-concurrency-runtime --no-default-features --lib -- -D warnings
 
 bash scripts/check-facade-features.sh
 

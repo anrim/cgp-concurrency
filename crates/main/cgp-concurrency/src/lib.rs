@@ -9,7 +9,7 @@ mod fork;
 mod join;
 mod map;
 
-pub use cgp_concurrency_runtime as runtime;
+pub use cgp_concurrency_runtime::{self as runtime, SpawnOnRuntime};
 #[cfg(feature = "smol")]
 pub use cgp_concurrency_smol as smol;
 #[cfg(feature = "tokio")]
@@ -38,7 +38,7 @@ pub mod prelude {
     pub use crate::{
         BoundedParallel, CanSpawnCancellableHandlerTasks, CanSpawnHandlerTasks,
         CanTrySpawnHandlerTasks, HandlerTaskSpawner, HandlerTaskSpawnerComponent, HandlerTasks,
-        JoinHandlers, SendHandler, SpawnLocalTasks, SpawnWorkerTasks, TryHandlerTaskSpawner,
-        TryHandlerTaskSpawnerComponent, impl_send_handler,
+        JoinHandlers, SendHandler, SpawnLocalTasks, SpawnOnRuntime, SpawnWorkerTasks,
+        TryHandlerTaskSpawner, TryHandlerTaskSpawnerComponent, impl_send_handler,
     };
 }

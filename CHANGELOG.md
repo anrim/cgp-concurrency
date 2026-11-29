@@ -7,6 +7,10 @@
 - `BoundedParallel<Branch, LIMIT>` runs one handler per collection item in the caller’s task
   and returns typed results in input order. [Map collections](crates/main/cgp-concurrency/README.md#map-collections)
 
+### Provider changes and migration
+
+- Forward local or worker spawn operations to the selected adapter with `SpawnOnRuntime`. [Runtime wiring](crates/rtes/cgp-concurrency-runtime/README.md#forward-spawn-to-the-selected-runtime)
+
 ## v0.3.0 — 2026-11-30
 
 This release targets CGP v0.8.0 and requires Rust 1.89 or later.

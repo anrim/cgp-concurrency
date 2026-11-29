@@ -83,9 +83,12 @@ The runner sets its two-job limit at build time. [Design decision](DESIGN.md#map
   The [three-log runner](crates/main/cgp-concurrency/examples/map_collections.rs) returned `[Ok(2), Err(InvalidData), Ok(1)]` locally, identifying the
   log to retry while preserving both good counts.
 
-- [ ] **Spawn through the application’s selected runtime.** Wire local and worker submission
+- [x] **Spawn through the application’s selected runtime.** Wire local and worker submission
   independently with `SpawnOnRuntime`. Local callers can hold an `Rc` across suspension, and
   callers can transfer a worker handle to another thread to drain it.
+  `cargo cgp check` verified the [portable components](crates/rtes/cgp-concurrency-runtime/src/spawn.rs) and their
+  [independent facade delegations](crates/tests/cgp-concurrency-tests/tests/task_ownership/app.rs). Both adapters passed the [local suspension](crates/tests/cgp-concurrency-tests/tests/task_ownership/local_spawn.rs) and
+  [worker transfer](crates/tests/cgp-concurrency-tests/tests/task_ownership/scenarios.rs) cases.
 
 - [ ] **Replace admission policy without losing accepted work.** Wire native local and worker
   submission through CGP on Tokio and Smol. A replacement provider can refuse a fork through the
