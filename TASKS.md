@@ -107,10 +107,17 @@ The runner sets its two-job limit at build time. [Design decision](DESIGN.md#map
   Portable unit tests check [wakeup of both token waiters](crates/rtes/cgp-concurrency-runtime/src/cancellation.rs) and [cleanup order](crates/rtes/cgp-concurrency-runtime/src/outcome.rs). Adapter tests
   cover [Tokio abort](crates/rtes/cgp-concurrency-tokio/src/task.rs) and [Smol shutdown](crates/rtes/cgp-concurrency-smol/src/task.rs) before first poll. [Runnable owner example](crates/main/cgp-concurrency/examples/spawn_owned_task.rs)
 
-- [ ] **Compare lifecycle behavior across supported configurations.** Run portable regressions
+- [x] **Compare lifecycle behavior across supported configurations.** Run portable regressions
   without either runtime and run the same ownership and executor-loss cases on Tokio and Smol.
   Reuse the executor fixtures for both benchmarks so conformance and measurement use the same
   setup.
+  The [portable join layout check](crates/main/cgp-concurrency/src/join.rs) stayed within 2.5× the prior future size from four to eight
+  and eight to sixteen 1 KiB outputs. The provider suites run the same [owner](crates/tests/cgp-concurrency-tests/tests/task_ownership/scenarios.rs) assertions. On
+  [executor shutdown](crates/tests/cgp-concurrency-tests/tests/task_ownership/executor_loss.rs), a pending task reports `RuntimeFailure` and a panicking destructor
+  reports its panic.
+  With the [shared executor fixtures](crates/tests/cgp-concurrency-tests/src/executors.rs), `spawn_join` and `task_batches` both linked with Tokio
+  and Smol, with and without `heap-profile`. The [local gate](CONTRIBUTING.md#verification) passed the Rust 1.89 workspace
+  check and facade feature checks with neither, either, and both runtimes.
 
 ## v0.5.0 — Run blocking work
 

@@ -68,6 +68,8 @@ cargo nextest run --locked -p cgp-concurrency-runtime -p cgp-concurrency --no-de
 cargo nextest run --locked -p cgp-concurrency-tests --no-default-features
 cargo nextest run --locked --workspace --exclude cgp-concurrency-smol --no-default-features --features cgp-concurrency-tests/tokio
 cargo nextest run --locked --workspace --exclude cgp-concurrency-tokio --no-default-features --features cgp-concurrency-tests/smol
+cargo test --locked -p cgp-concurrency-tests --no-default-features --features tokio,smol --benches --no-run
+cargo test --locked -p cgp-concurrency-tests --all-features --benches --no-run
 
 cargo test --locked --workspace --all-features --doc
 cargo test --locked -p cgp-concurrency --no-default-features --doc

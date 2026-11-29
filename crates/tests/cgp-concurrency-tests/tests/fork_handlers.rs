@@ -9,10 +9,6 @@ extern crate cgp_core as cgp;
 mod admission;
 #[path = "fork_handlers/cancellation.rs"]
 mod cancellation;
-#[path = "support/executors.rs"]
-mod executors;
-#[path = "support/join_notification.rs"]
-mod join_notification;
 #[path = "fork_handlers/panic.rs"]
 mod panic;
 
@@ -27,6 +23,7 @@ use cgp::component::UseFields;
 use cgp::error::ErrorTypeProviderComponent;
 use cgp::prelude::*;
 use cgp_concurrency::prelude::*;
+use cgp_concurrency_tests::executors;
 use cgp_handler::{Handler, HandlerComponent, ReturnInput};
 use futures_lite::future;
 

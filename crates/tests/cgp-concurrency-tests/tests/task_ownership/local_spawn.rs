@@ -2,6 +2,7 @@ use std::rc::Rc;
 
 use async_channel::{TryRecvError, bounded};
 use cgp_concurrency::prelude::{CanSpawnLocalTask, TaskHandle, TaskOutcome};
+use cgp_concurrency_tests::executors;
 use futures_lite::future;
 
 use crate::app::App;
@@ -46,33 +47,21 @@ async fn abort_before_first_poll(runtime: &impl CanSpawnLocalTask) {
     assert_eq!(observed.try_recv(), Err(TryRecvError::Closed));
 }
 
+async fn local_spawn(runtime: impl CanSpawnLocalTask) {
+    let app = App { runtime };
+    recovers_rc_after_suspension(&app).await;
+    reclaims_pending_task(&app).await;
+    abort_before_first_poll(&app).await;
+}
+
 #[cfg(feature = "tokio")]
 #[test]
 fn tokio_local_spawn() {
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .build()
-        .unwrap();
-    let local = tokio::task::LocalSet::new();
-    let app = App {
-        runtime: cgp_concurrency::tokio::TokioLocalSpawner(&local),
-    };
-    local.block_on(&runtime, async {
-        recovers_rc_after_suspension(&app).await;
-        reclaims_pending_task(&app).await;
-        abort_before_first_poll(&app).await;
-    });
+    executors::tokio_local(async |runtime| local_spawn(runtime).await);
 }
 
 #[cfg(feature = "smol")]
 #[test]
 fn smol_local_spawn() {
-    let local = smol::LocalExecutor::new();
-    let app = App {
-        runtime: cgp_concurrency::smol::SmolLocalSpawner(&local),
-    };
-    smol::block_on(local.run(async {
-        recovers_rc_after_suspension(&app).await;
-        reclaims_pending_task(&app).await;
-        abort_before_first_poll(&app).await;
-    }));
+    executors::smol_local(async |runtime| local_spawn(runtime).await);
 }

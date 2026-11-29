@@ -8,12 +8,12 @@ use std::thread::{self, ThreadId};
 
 use async_channel::{Receiver, Sender, bounded};
 use cgp_concurrency::prelude::*;
+use cgp_concurrency_tests::join_notification;
 use futures_lite::future;
 
 use crate::app::{App, check_errors};
-use crate::join_notification::join_notification;
 
-struct PanicOnDrop;
+pub(super) struct PanicOnDrop;
 
 impl Drop for PanicOnDrop {
     fn drop(&mut self) {
@@ -57,17 +57,6 @@ impl Drop for PanickingOutput {
     }
 }
 
-pub async fn signal_then_wait(start: Sender<()>) {
-    start.try_send(()).unwrap();
-    future::pending::<()>().await;
-}
-
-// The caller deliberately leaves the native executor idle while polling this handle.
-pub fn assert_passive_drain(owner: &mut impl TaskHandle<()>, started: &Receiver<()>) {
-    assert!(future::block_on(future::poll_once(owner.drain())).is_none());
-    assert!(started.is_empty(), "polling a join ran queued work");
-}
-
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Case {
     Refused,
@@ -84,6 +73,8 @@ enum Case {
     DropPending,
 }
 
+// `started` identifies the executor thread. `registered` follows the first poll of the
+// work, so cooperative cases can place a request on either side of waiter registration.
 struct Gates {
     started: Receiver<ThreadId>,
     register: Sender<()>,
@@ -349,6 +340,10 @@ async fn run<T, H>(
             Case::DropPending => {
                 drop(owner);
                 gates.destroyed.recv().await.unwrap();
+                assert!(
+                    !token.is_cancelled(),
+                    "dropping one owner signalled the shared token"
+                );
                 continue;
             }
             Case::Refused => unreachable!(),
