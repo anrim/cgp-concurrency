@@ -90,10 +90,13 @@ The runner sets its two-job limit at build time. [Design decision](DESIGN.md#map
   [independent facade delegations](crates/tests/cgp-concurrency-tests/tests/task_ownership/app.rs). Both adapters passed the [local suspension](crates/tests/cgp-concurrency-tests/tests/task_ownership/local_spawn.rs) and
   [worker transfer](crates/tests/cgp-concurrency-tests/tests/task_ownership/scenarios.rs) cases.
 
-- [ ] **Replace admission policy without losing accepted work.** Wire native local and worker
+- [x] **Replace admission policy without losing accepted work.** Wire native local and worker
   submission through CGP on Tokio and Smol. A replacement provider can refuse a fork through the
   same facade call. Stop admitting children and report refusal only after all accepted children
   drain.
+  The [Tokio](crates/rtes/cgp-concurrency-tokio/src/spawn.rs) and [Smol](crates/rtes/cgp-concurrency-smol/src/spawn.rs) providers separate submission from native ownership. The
+  [fork admission suite](crates/tests/cgp-concurrency-tests/tests/fork_handlers/admission.rs) exercises refusal and interrupted rollback on both execution modes of
+  both runtimes. [Runnable fork example](crates/main/cgp-concurrency/examples/fork_handlers.rs)
 
 - [ ] **Stop and drain tasks through native owner handles.** Wire cooperative cancellation and
   forced abort independently. A native owner without a `TaskControl` field can finish after a

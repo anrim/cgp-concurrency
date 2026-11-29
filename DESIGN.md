@@ -27,7 +27,7 @@ futures. An executor drives forked children, which can run before the caller pol
 For example, an application wires `HandlerTaskSpawnerComponent` to `SpawnWorkerTasks<Jobs>`.
 When it calls `parent.spawn(…)`, that provider borrows the parent’s runtime through
 `HasRuntime` and submits each child through `CanSpawnTask`. The selected adapter schedules
-the child.
+the child. To change how the runtime accepts work, replace its spawn provider.
 [Runnable fork example](crates/main/cgp-concurrency/examples/fork_handlers.rs)
 
 ## How handlers run

@@ -31,6 +31,7 @@ futures-util = { version = "0.3", default-features = false, features = ["alloc"]
 pin-project-lite = "0.2"
 
 [dev-dependencies]
+async-channel = "2.5"
 futures-lite = "2.6"
 
 [lints]

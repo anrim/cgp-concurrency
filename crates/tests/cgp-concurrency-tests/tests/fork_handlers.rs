@@ -302,13 +302,6 @@ async fn local(runtime: impl CanSpawnLocalTask) {
     type Pending = SpawnLocalTasks<Product![RejectRecord, RejectRecord]>;
     drop_pending::<_, Pending>(&parent).await;
 
-    type Empty = SpawnLocalTasks<Product![]>;
-    assert_eq!(
-        Empty::spawn(&parent, PhantomData::<ReadPair>, (), product![])
-            .join()
-            .await,
-        product![]
-    );
     type One = SpawnLocalTasks<Product![ReturnInput]>;
     let one = One::spawn(
         &parent,

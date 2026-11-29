@@ -535,3 +535,85 @@ where
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use core::cell::RefCell;
+
+    use cgp::base::types::Nil;
+    use cgp::component::UseFields;
+    use cgp::prelude::*;
+    use futures_lite::future::block_on;
+
+    use super::{HandlerTaskSpawner, SpawnLocalTasks, TryHandlerTaskSpawner};
+    use crate::runtime::{CancellationToken, RuntimeGetterComponent, RuntimeTypeProviderComponent};
+
+    #[derive(HasField)]
+    struct Parent {
+        runtime: (),
+    }
+
+    delegate_and_check_components! {
+        Parent {
+            RuntimeTypeProviderComponent: UseType<()>,
+            RuntimeGetterComponent: UseFields,
+        }
+    }
+
+    #[test]
+    fn empty_fork_releases_the_child_at_submission_without_a_spawner() {
+        type Empty = SpawnLocalTasks<Nil>;
+        let parent = Parent { runtime: () };
+        let child = RefCell::new(());
+        let code = PhantomData::<()>;
+
+        let group = Empty::spawn(&parent, code, child.borrow_mut(), Nil);
+        assert!(child.try_borrow_mut().is_ok());
+        assert_eq!(block_on(group.join()), Nil);
+
+        let token = CancellationToken::new();
+        token.request_cancel();
+        let submission = Empty::try_spawn(&parent, &token, code, child.borrow_mut(), Nil);
+        assert!(child.try_borrow_mut().is_err());
+        let group = block_on(submission).unwrap();
+        assert!(child.try_borrow_mut().is_ok());
+        assert_eq!(block_on(group), Nil);
+    }
+
+    // Each native adapter enables unwind containment in the portable runtime.
+    #[cfg(all(panic = "unwind", any(feature = "tokio", feature = "smol")))]
+    #[test]
+    fn empty_fork_remains_joinable_when_child_cleanup_panics() {
+        use core::cell::Cell;
+
+        struct PanicOnDrop<'a>(&'a Cell<bool>);
+
+        impl Drop for PanicOnDrop<'_> {
+            fn drop(&mut self) {
+                self.0.set(true);
+                panic!("unused child context");
+            }
+        }
+
+        type Empty = SpawnLocalTasks<Nil>;
+        let parent = Parent { runtime: () };
+        let dropped = Cell::new(false);
+        let code = PhantomData::<()>;
+        let group = Empty::spawn(&parent, code, PanicOnDrop(&dropped), Nil);
+        assert!(dropped.replace(false));
+        assert_eq!(block_on(group), Nil);
+
+        let token = CancellationToken::new();
+        token.request_cancel();
+        let group = block_on(Empty::try_spawn(
+            &parent,
+            &token,
+            code,
+            PanicOnDrop(&dropped),
+            Nil,
+        ))
+        .unwrap();
+        assert!(dropped.get());
+        assert_eq!(block_on(group), Nil);
+    }
+}

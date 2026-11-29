@@ -144,7 +144,22 @@ impl<H: Future + Unpin> Future for Tracked<H> {
     }
 }
 
-impl<R: CanSpawnLocalTask> CanSpawnLocalTask for RefuseAt<'_, R> {
+delegate_and_check_components! {
+    #[check_trait(CheckLocalRefusal)]
+    <'a, R: CanSpawnLocalTask> RefuseAt<'a, R> {
+        LocalTaskSpawnerComponent: RefuseSubmission,
+    }
+}
+
+delegate_and_check_components! {
+    #[check_trait(CheckWorkerRefusal)]
+    <'a, R: CanSpawnTask> RefuseAt<'a, R> {
+        TaskSpawnerComponent: RefuseSubmission,
+    }
+}
+
+#[cgp_impl(new RefuseSubmission)]
+impl<'a, R: CanSpawnLocalTask> LocalTaskSpawner for RefuseAt<'a, R> {
     type LocalJoinHandle<T: 'static> = Tracked<R::LocalJoinHandle<T>>;
 
     fn spawn_local_task<F: Future<Output = T> + 'static, T: 'static>(
@@ -171,7 +186,8 @@ impl<R: CanSpawnLocalTask> CanSpawnLocalTask for RefuseAt<'_, R> {
     }
 }
 
-impl<R: CanSpawnTask> CanSpawnTask for RefuseAt<'_, R> {
+#[cgp_impl(RefuseSubmission)]
+impl<'a, R: CanSpawnTask> TaskSpawner for RefuseAt<'a, R> {
     type JoinHandle<T: Send + 'static> = Tracked<R::JoinHandle<T>>;
 
     fn spawn_task<F: Future<Output = T> + Send + 'static, T: Send + 'static>(
@@ -253,14 +269,26 @@ type GatedInputs = Product![
     (Gate, PanicOnDrop)
 ];
 
-async fn partial<R, Spawner>(runtime: &R, local: bool, interrupt: bool)
+delegate_and_check_components! {
+    #[check_trait(CheckLocalRollback)]
+    <R: CanSpawnLocalTask> Parent<R, SpawnLocalTasks<Jobs>> {
+        #[check_params((ReadPair, Child<PanicOnDrop>, GatedInputs))]
+        TryHandlerTaskSpawnerComponent: SpawnLocalTasks<Jobs>,
+    }
+}
+
+delegate_and_check_components! {
+    #[check_trait(CheckWorkerRollback)]
+    <R: CanSpawnTask> Parent<R, SpawnWorkerTasks<Jobs>> {
+        #[check_params((ReadPair, Child<PanicOnDrop>, GatedInputs))]
+        TryHandlerTaskSpawnerComponent: SpawnWorkerTasks<Jobs>,
+    }
+}
+
+async fn partial<'a, R, Spawner>(runtime: &'a R, local: bool, interrupt: bool)
 where
-    for<'a> Spawner: TryHandlerTaskSpawner<
-            Parent<RefuseAt<'a, R>, Spawner>,
-            ReadPair,
-            Child<PanicOnDrop>,
-            GatedInputs,
-        >,
+    Parent<RefuseAt<'a, R>, Spawner>:
+        CanTrySpawnHandlerTasks<ReadPair, Child<PanicOnDrop>, GatedInputs>,
 {
     let (first, first_gate) = bounded(1);
     first.try_send(()).unwrap();
@@ -299,13 +327,8 @@ where
         branches: PhantomData::<Spawner>,
     };
     let token = CancellationToken::new();
-    let mut submission = Box::pin(Spawner::try_spawn(
-        &parent,
-        &token,
-        PhantomData,
-        Child { value: child },
-        inputs,
-    ));
+    let mut submission =
+        Box::pin(parent.try_spawn(&token, PhantomData, Child { value: child }, inputs));
     assert_eq!(parent.runtime.attempts.get(), 0);
     assert!(future::poll_once(&mut submission).await.is_none());
     assert_eq!(parent.runtime.attempts.get(), 3);
@@ -320,32 +343,41 @@ where
         );
     }
 
-    // Drive the submission until A actually drains. B's drain gate stays closed.
-    drop(allow_first);
+    // Full rollback opens B first to catch a drain that waits on A before polling B.
+    // Interrupted rollback opens A first so its output must be released before we drop B's wait.
+    let (release, held) = if interrupt {
+        (allow_first, allow_second)
+    } else {
+        (allow_second, allow_first)
+    };
+    drop(release);
     let first_drained = future::or(
         async {
             let _ = submission.as_mut().await;
-            panic!("returned before B drained")
+            panic!("returned with a drain gate closed")
         },
         drained.recv(),
     )
     .await
     .unwrap();
-    assert_eq!(first_drained, 0b01);
-    assert!(output_released.is_closed(), "A's output survived its drain");
     if interrupt {
+        assert_eq!(first_drained, 0b01);
+        assert!(output_released.is_closed(), "A's output survived its drain");
         drop(submission);
         drop(parent); // Release the fixture's copy of the drain gate.
-        assert!(
-            allow_second.is_closed(),
-            "B's handle survived the dropped wait"
-        );
+        assert!(held.is_closed(), "B's handle survived the dropped wait");
         second.closed().await;
     } else {
-        drop(allow_second);
+        assert_eq!(first_drained, 0b10);
+        assert!(second.is_closed(), "B survived its drain");
+        assert!(future::poll_once(&mut submission).await.is_none());
+        drop(held);
         assert!(matches!(submission.await, Err(SpawnError::Cancelled)));
-        assert_eq!(drained.try_recv().unwrap(), 0b10);
-        assert!(second.is_closed(), "B survived the admission error");
+        assert_eq!(drained.try_recv().unwrap(), 0b01);
+        assert!(
+            output_released.is_closed(),
+            "A's output survived the admission error"
+        );
     }
 }
 
@@ -376,25 +408,29 @@ where
 {
     enum Submission {
         Unpolled,
-        Cancelled,
+        AlreadyCancelled,
+        CancelBeforePoll,
         Refused,
     }
     for mode in [
         Submission::Unpolled,
-        Submission::Cancelled,
+        Submission::AlreadyCancelled,
+        Submission::CancelBeforePoll,
         Submission::Refused,
     ] {
-        let prior = matches!(mode, Submission::Cancelled);
         let (signal, observed) = bounded(4);
         let token = CancellationToken::new();
-        if prior {
+        if matches!(mode, Submission::AlreadyCancelled) {
             token.request_cancel();
         }
         let parent = Parent {
             runtime: RefuseAt {
                 runtime,
-                // Prior requests reach the native adapter. Otherwise the fixture refuses the first child.
-                refuse_at: if prior { 2 } else { 0 },
+                // Let the native adapter observe cancellation. Otherwise refuse the first child here.
+                refuse_at: match mode {
+                    Submission::AlreadyCancelled | Submission::CancelBeforePoll => 2,
+                    Submission::Unpolled | Submission::Refused => 0,
+                },
                 attempts: Cell::new(0),
                 first_finished: None,
                 gates: std::array::from_fn(|_| bounded(1).1),
@@ -415,6 +451,10 @@ where
             child,
             product![Capture(signal.clone()), Capture(signal)],
         );
+        assert_eq!(parent.runtime.attempts.get(), 0);
+        if matches!(mode, Submission::CancelBeforePoll) {
+            token.request_cancel();
+        }
         let expected_drops = if matches!(mode, Submission::Unpolled) {
             drop(submission);
             assert_eq!(parent.runtime.attempts.get(), 0);
@@ -444,25 +484,6 @@ async fn local(runtime: impl CanSpawnLocalTask) {
         runtime,
         branches: PhantomData::<Local>,
     };
-    let token = CancellationToken::new();
-    token.request_cancel();
-    let (unused, released) = PanicOnDrop::observed();
-    let empty =
-        SpawnLocalTasks::<Product![]>::spawn(&parent, PhantomData::<ReadPair>, unused, product![]);
-    assert!(released.is_closed());
-    assert_eq!(empty.await, product![]);
-    let (unused, released) = PanicOnDrop::observed();
-    let empty = SpawnLocalTasks::<Product![]>::try_spawn(
-        &parent,
-        &token,
-        PhantomData::<ReadPair>,
-        unused,
-        product![],
-    )
-    .await
-    .unwrap();
-    assert!(released.is_closed());
-    assert_eq!(empty.await, product![]);
     let result = accepted(parent, value.clone(), true).await;
     assert!(std::rc::Rc::ptr_eq(&value, &result));
 }
