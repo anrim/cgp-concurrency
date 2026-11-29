@@ -59,10 +59,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install pinned toolchain
         run: rustup toolchain install
-      - run: cargo check --locked -p cgp-concurrency --no-default-features
-      - run: cargo check --locked -p cgp-concurrency --no-default-features --features tokio
-      - run: cargo check --locked -p cgp-concurrency --no-default-features --features smol
-      - run: cargo check --locked -p cgp-concurrency --all-features
+      - run: bash scripts/check-facade-features.sh
 
   test:
     name: Test (nextest)
@@ -75,9 +72,10 @@ jobs:
       - name: Install cargo-nextest
         run: cargo install cargo-nextest --version "$NEXTEST_VERSION" --locked
       - run: cargo nextest run --locked --workspace --all-features --no-fail-fast
-      - run: cargo nextest run --locked -p cgp-concurrency-tests --no-default-features --test typed_join
-      - run: cargo nextest run --locked -p cgp-concurrency-tests --no-default-features --features tokio
-      - run: cargo nextest run --locked -p cgp-concurrency-tests --no-default-features --features smol
+      - run: cargo nextest run --locked -p cgp-concurrency --no-default-features --lib
+      - run: cargo nextest run --locked -p cgp-concurrency-tests --no-default-features
+      - run: cargo nextest run --locked --workspace --exclude cgp-concurrency-smol --no-default-features --features cgp-concurrency-tests/tokio
+      - run: cargo nextest run --locked --workspace --exclude cgp-concurrency-tokio --no-default-features --features cgp-concurrency-tests/smol
 
   docs:
     name: Documentation
@@ -87,6 +85,7 @@ jobs:
       - name: Install pinned toolchain
         run: rustup toolchain install
       - run: cargo test --locked --workspace --all-features --doc
+      - run: cargo test --locked -p cgp-concurrency --no-default-features --doc
       - run: cargo doc --locked --workspace --all-features --no-deps
         env:
           RUSTDOCFLAGS: -D warnings
