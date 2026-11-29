@@ -1,7 +1,5 @@
 extern crate cgp_core as cgp;
 
-#[path = "../tests/support/executors.rs"]
-mod executors;
 #[path = "support/parent.rs"]
 mod parent;
 
@@ -12,6 +10,7 @@ use std::time::Duration;
 use async_channel::{Sender, bounded};
 use cgp::prelude::*;
 use cgp_concurrency::prelude::*;
+use cgp_concurrency_tests::executors;
 use cgp_handler::{Handler, HandlerComponent};
 use cpu_time::ProcessTime;
 use futures_lite::future;

@@ -22,5 +22,8 @@ pin-project-lite = "0.2"
 cgp-core = { workspace = true }
 cgp-runtime = { workspace = true }
 
+[dev-dependencies]
+futures-lite = "2.6"
+
 [lints]
 workspace = true

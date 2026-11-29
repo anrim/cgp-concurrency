@@ -13,6 +13,10 @@ description = "Runtime-neutral concurrency components for Context-Generic Progra
 readme = "README.md"
 
 [[example]]
+name = "spawn_owned_task"
+required-features = ["smol"]
+
+[[example]]
 name = "fork_handlers"
 required-features = ["smol"]
 
@@ -27,10 +31,11 @@ cgp-handler = { workspace = true }
 cgp-concurrency-runtime = { workspace = true }
 cgp-concurrency-smol = { workspace = true, optional = true }
 cgp-concurrency-tokio = { workspace = true, optional = true }
-futures-util = { version = "0.3", default-features = false }
+futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
 pin-project-lite = "0.2"
 
 [dev-dependencies]
+async-channel = "2.5"
 futures-lite = "2.6"
 
 [lints]

@@ -4,9 +4,8 @@ Run local and worker tasks on a Tokio runtime through the portable task traits.
 
 ## Quick start
 
-The example uses `cgp-concurrency-tokio` and Tokio 1 with the `rt` feature. If your application uses
-the facade with its `tokio` feature, import the adapters and traits from
-`cgp_concurrency::tokio` in place of `cgp_concurrency_tokio`.
+This example uses Tokio 1 with `rt` and the adapter crate directly. With the facade’s
+`tokio` feature, import the same API from `cgp_concurrency::tokio`.
 
 ```rust
 use cgp_concurrency_tokio::{runtime::{CanSpawnTask, TaskOutcome}, TokioSpawner};
@@ -19,9 +18,9 @@ fn main() {
 }
 ```
 
-## API reference
+## Local and worker adapters
 
-The adapters implement the consumer traits directly. Import the traits from this crate’s `runtime` module.
+`SpawnOnTokio` implements both spawn operations. The consumer traits are in `runtime`.
 
 | Consumer trait | Provider trait | Adapter | Returned handle |
 | --- | --- | --- | --- |
@@ -36,44 +35,30 @@ the runtime.
 Await the handle for a `TaskOutcome<T>`, or use `request_cancel()`, `abort()`, and
 `drain().await` to manage its lifetime. Dropping a pending handle requests abort.
 
-## Implement a worker provider
+## Wire a worker provider
 
-Forward both `TaskSpawner` methods to the Tokio `Handle` stored by the application.
+An application that stores a Tokio runtime handle can select `SpawnOnTokio` directly.
 
 ```rust
 extern crate cgp_core as cgp;
+use cgp::component::UseFields;
 use cgp::prelude::*;
-use cgp_concurrency_tokio::{runtime::*, TokioSpawner, TokioTask};
+use cgp_concurrency_tokio::{runtime::*, SpawnOnTokio};
 use tokio::runtime::{Builder, Handle};
 
-struct App(Handle);
+#[derive(HasField)]
+struct App { runtime: Handle }
 
-#[cgp_impl(new SpawnOnTokio)]
-impl TaskSpawner for App {
-    type JoinHandle<T: Send + 'static> = TokioTask<T>;
-
-    fn spawn_task<F, T>(&self, work: F) -> TokioTask<T>
-    where
-        F: Future<Output = T> + Send + 'static,
-        T: Send + 'static,
-    {
-        TokioSpawner(&self.0).spawn_task(work)
-    }
-
-    fn try_spawn_task<F, T>(&self, token: &CancellationToken, work: F)
-        -> Result<TokioTask<T>, SpawnError>
-    where
-        F: Future<Output = Result<T, Cancelled>> + Send + 'static,
-        T: Send + 'static,
-    {
-        TokioSpawner(&self.0).try_spawn_task(token, work)
+delegate_and_check_components! {
+    App {
+        RuntimeTypeProviderComponent: UseType<Handle>,
+        RuntimeGetterComponent: UseFields,
+        TaskSpawnerComponent: SpawnOnTokio,
     }
 }
 
-delegate_and_check_components! { App { TaskSpawnerComponent: SpawnOnTokio } }
-
 let runtime = Builder::new_current_thread().build().unwrap();
-let app = App(runtime.handle().clone());
+let app = App { runtime: runtime.handle().clone() };
 let task = app.spawn_task(async { 42 });
 assert_eq!(runtime.block_on(task), TaskOutcome::Completed(42));
 ```

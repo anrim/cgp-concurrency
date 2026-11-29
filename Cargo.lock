@@ -233,6 +233,7 @@ checksum = "a66541013e9a41b0ea2557f4c942a8dc9113323008276e7f880626d19de01e1b"
 name = "cgp-concurrency"
 version = "0.2.0"
 dependencies = [
+ "async-channel",
  "cgp-concurrency-runtime",
  "cgp-concurrency-smol",
  "cgp-concurrency-tokio",
@@ -250,6 +251,7 @@ dependencies = [
  "cgp-core",
  "cgp-runtime",
  "event-listener",
+ "futures-lite",
  "futures-util",
  "pin-project-lite",
 ]

@@ -1,27 +1,37 @@
 # Changelog
 
-All notable changes to this project are documented here.
-
 ## Unreleased
 
-- `impl_send_handler!` forwards a CGP handler to `SendHandler` in one declaration. Rust
-  checks that the handler future can move between worker threads. The facade implements
-  `SendHandler` for CGP's `ReturnInput`. Remove any overlapping forwarding declaration
-  for that provider when upgrading.
-- **Fork handlers.** `spawn` submits one owned task per handler before returning. The provider
-  selects local or worker execution. Both `tasks.join().await` and `tasks.await` yield one
-  typed outcome per handler in declaration order. If a child panics with unwinding enabled,
-  the group waits for its siblings and reports `TaskOutcome::Panicked` in that child's slot.
-  Dropping the group or a pending join requests abort for its pending children. [Fork handlers example](crates/main/cgp-concurrency/README.md#fork-handlers)
-- Custom `HandlerTaskSpawner` providers name their owned join future with `type Join`.
-  Generic callers can return it from `tasks.join()` or `tasks.cancel()` after dropping the parent.
-- `spawn_cancellable` supplies a fresh cancellation token to the child context.
-  `tasks.cancel().await` signals the group and collects every child's outcome after cleanup. [Cancel and drain a group](crates/main/cgp-concurrency/README.md#cancel-and-drain-a-group)
-- `parent.try_spawn(&token, code, child, inputs).await` returns an owned handler group on success.
-  A refusal stops submission and aborts and drains every accepted child before returning the error. [Fallible submission](crates/main/cgp-concurrency/README.md#fallible-submission)
-- Pending tasks use a single-waiter abort signal and store the task future and cancellation
-  listener inline. The 1,000- and 10,000-child benchmarks measured about five fewer
-  allocations per child. [CPU and heap measurements](TESTING.md#large-batches)
+### Handler operations
+
+- `BoundedParallel<Branch, LIMIT>` maps one handler over a finite collection in the caller’s
+  task, with at most `LIMIT` items in flight. Each completion frees a slot. Successes and
+  errors retain their input order. [Map collections](crates/main/cgp-concurrency/README.md#map-collections)
+- `spawn` submits owned local or worker handlers. Joining returns outcomes in declaration
+  order, including a child’s panic. Dropping a pending group requests abort for unfinished
+  children. [Fork handlers](crates/main/cgp-concurrency/README.md#fork-handlers)
+- `spawn_cancellable` gives the group a fresh token. `tasks.cancel().await` signals it
+  and drains every child. [Group cancellation](crates/main/cgp-concurrency/README.md#cancel-and-drain-a-group)
+- `try_spawn` stops at the first refusal and aborts and drains accepted children before
+  returning the error. [Fallible submission](crates/main/cgp-concurrency/README.md#fallible-submission)
+
+### Provider changes and migration
+
+- Custom task owners now implement cancellation and abort independently. Migrate a manual
+  `TaskHandle<T>` implementation by wiring both components. Owners backed by `TaskControl`
+  can implement `AsRef<TaskControl>` and select `UseTaskControl` for both. [Owner wiring](crates/rtes/cgp-concurrency-runtime/README.md#implement-a-native-handle)
+- Wire native submission with `SpawnOnTokio` or `SpawnOnSmol`. An application holding an
+  adapter can forward spawn operations with `SpawnOnRuntime`. [Runtime wiring](crates/rtes/cgp-concurrency-runtime/README.md#forward-spawn-to-the-selected-runtime)
+- Custom `HandlerTaskSpawner` providers specify `type Join`. Callers can keep the join
+  returned by `tasks.join()` or `tasks.cancel()` after dropping the parent.
+- Use `impl_send_handler!` to forward a handler whose future is `Send`. Remove any custom
+  forwarding declaration for `ReturnInput`, which now implements `SendHandler`.
+
+### Performance
+
+Pending tasks use a single-waiter abort signal and store the future and cancellation listener
+inline. The 1,000- and 10,000-child benchmarks measured about five fewer allocations per child.
+[CPU and heap measurements](crates/tests/cgp-concurrency-tests/benches/README.md#fork-handlers-baseline)
 
 ## v0.2.0
 
