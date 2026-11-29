@@ -2,9 +2,13 @@ use core::future::Future;
 use core::pin::Pin;
 use core::task::{Context, Poll};
 
+use cgp::prelude::*;
 use tokio::task::JoinHandle;
 
-use crate::runtime::{TaskCompletion, TaskControl, TaskHandle, TaskOutcome, UnclaimedOutput};
+use crate::runtime::{
+    TaskAborterComponent, TaskCancellationRequesterComponent, TaskCompletion, TaskControl,
+    TaskOutcome, UnclaimedOutput, UseTaskControl,
+};
 
 /// Owns a Tokio task and requests abortion on drop.
 pub struct TokioTask<T> {
@@ -23,8 +27,14 @@ impl<T> Drop for TokioTask<T> {
     }
 }
 
-impl<T> TaskHandle<T> for TokioTask<T> {
-    fn control(&self) -> &TaskControl {
+delegate_and_check_components! {
+    <T> TokioTask<T> {
+        [TaskCancellationRequesterComponent, TaskAborterComponent]: UseTaskControl,
+    }
+}
+
+impl<T> AsRef<TaskControl> for TokioTask<T> {
+    fn as_ref(&self) -> &TaskControl {
         &self.control
     }
 }
@@ -40,5 +50,36 @@ impl<T> Future for TokioTask<T> {
                 Err(error) if error.is_panic() => TaskOutcome::from_panic(error.into_panic()),
                 Err(_) => self.completion.finish(None),
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use core::cell::Cell;
+    use std::rc::Rc;
+
+    use tokio::runtime::Builder;
+    use tokio::task::LocalSet;
+
+    use crate::TokioLocalSpawner;
+    use crate::runtime::CanSpawnLocalTask;
+
+    #[test]
+    fn dropping_owner_before_first_poll_aborts_the_queued_task() {
+        let local = LocalSet::new();
+        let entered = Rc::new(Cell::new(false));
+        let flag = entered.clone();
+        let owner = TokioLocalSpawner(&local).spawn_local_task(async move { flag.set(true) });
+        drop(owner);
+
+        Builder::new_current_thread()
+            .build()
+            .unwrap()
+            .block_on(local);
+        assert!(
+            !entered.get(),
+            "dropping the owner detached the queued task"
+        );
+        assert_eq!(Rc::strong_count(&entered), 1);
     }
 }

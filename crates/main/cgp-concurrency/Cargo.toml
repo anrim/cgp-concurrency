@@ -13,6 +13,10 @@ description = "Runtime-neutral concurrency components for Context-Generic Progra
 readme = "README.md"
 
 [[example]]
+name = "spawn_owned_task"
+required-features = ["smol"]
+
+[[example]]
 name = "fork_handlers"
 required-features = ["smol"]
 

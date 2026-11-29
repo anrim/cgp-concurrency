@@ -2,6 +2,7 @@ use core::future::Future;
 use core::pin::Pin;
 use core::task::{Context, Poll};
 
+use cgp::prelude::*;
 use futures_util::future::{AbortHandle, Abortable};
 use pin_project_lite::pin_project;
 
@@ -75,21 +76,58 @@ impl TaskControl {
     }
 }
 
+/// Signals the cooperative cancellation token associated with an owned task.
+#[cgp_component(TaskCancellationRequester)]
+pub trait CanRequestTaskCancellation {
+    /// Requests cancellation. Work may acknowledge the request or finish normally.
+    fn request_task_cancellation(&self);
+}
+
+/// Forces pending work to stop independently of cooperative cancellation.
+#[cgp_component(TaskAborter)]
+pub trait CanAbortTask {
+    /// Wakes pending work for abortion at a poll boundary. A completed result wins.
+    fn abort_task(&self);
+}
+
+/// Uses the signals created by [`TaskControl::prepare`] for either owner operation.
+pub struct UseTaskControl;
+
+#[cgp_impl(UseTaskControl)]
+impl TaskCancellationRequester
+where
+    Self: AsRef<TaskControl>,
+{
+    fn request_task_cancellation(&self) {
+        self.as_ref().cooperative.request_cancel();
+    }
+}
+
+#[cgp_impl(UseTaskControl)]
+impl TaskAborter
+where
+    Self: AsRef<TaskControl>,
+{
+    fn abort_task(&self) {
+        self.as_ref().abort.abort();
+    }
+}
+
 /// An owned task. A pending drain borrows the owner and may be interrupted and retried.
 /// After one terminal outcome has been consumed, the owner must not be polled again.
-pub trait TaskHandle<T>: Future<Output = TaskOutcome<T>> + Unpin {
-    /// Provides the signals associated with this task.
-    fn control(&self) -> &TaskControl;
-
+#[cgp::macros::blanket_trait]
+pub trait TaskHandle<T>:
+    Future<Output = TaskOutcome<T>> + Unpin + CanRequestTaskCancellation + CanAbortTask
+{
     /// Requests cooperative cancellation. Work may acknowledge it or finish normally.
     fn request_cancel(&self) {
-        self.control().cooperative.request_cancel();
+        self.request_task_cancellation();
     }
 
     /// Wakes the task and forces pending work to stop at a poll boundary.
     /// A result already produced by the executor wins over a later abort.
     fn abort(&self) {
-        self.control().abort.abort();
+        self.abort_task();
     }
 
     /// Waits for the terminal outcome and the destruction of the task future.

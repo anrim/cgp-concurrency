@@ -64,7 +64,7 @@ cargo clippy --locked -p cgp-concurrency-runtime --no-default-features --lib -- 
 bash scripts/check-facade-features.sh
 
 cargo nextest run --locked --workspace --all-features --no-fail-fast
-cargo nextest run --locked -p cgp-concurrency --no-default-features --lib
+cargo nextest run --locked -p cgp-concurrency-runtime -p cgp-concurrency --no-default-features --lib
 cargo nextest run --locked -p cgp-concurrency-tests --no-default-features
 cargo nextest run --locked --workspace --exclude cgp-concurrency-smol --no-default-features --features cgp-concurrency-tests/tokio
 cargo nextest run --locked --workspace --exclude cgp-concurrency-tokio --no-default-features --features cgp-concurrency-tests/smol

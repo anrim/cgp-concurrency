@@ -74,7 +74,7 @@ jobs:
       - name: Install cargo-nextest
         run: cargo install cargo-nextest --version "$NEXTEST_VERSION" --locked
       - run: cargo nextest run --locked --workspace --all-features --no-fail-fast
-      - run: cargo nextest run --locked -p cgp-concurrency --no-default-features --lib
+      - run: cargo nextest run --locked -p cgp-concurrency-runtime -p cgp-concurrency --no-default-features --lib
       - run: cargo nextest run --locked -p cgp-concurrency-tests --no-default-features
       - run: cargo nextest run --locked --workspace --exclude cgp-concurrency-smol --no-default-features --features cgp-concurrency-tests/tokio
       - run: cargo nextest run --locked --workspace --exclude cgp-concurrency-tokio --no-default-features --features cgp-concurrency-tests/smol

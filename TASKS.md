@@ -21,6 +21,7 @@ the feature and record settled API choices in [DESIGN.md](DESIGN.md).
 ## v0.1.0 — Spawn owned tasks
 
 A caller can own, cancel, and await one task through the same facade on Tokio and Smol.
+[Runnable single-task example](crates/main/cgp-concurrency/examples/spawn_owned_task.rs)
 
 - [x] [Spawn and await local tasks](crates/tests/cgp-concurrency-tests/tests/task_ownership/local_spawn.rs) that hold non-`Send` values across suspension.
 - [x] Build [deterministic task ownership fixtures](crates/tests/cgp-concurrency-tests/tests/task_ownership) for Tokio and Smol.
@@ -98,10 +99,13 @@ The runner sets its two-job limit at build time. [Design decision](DESIGN.md#map
   [fork admission suite](crates/tests/cgp-concurrency-tests/tests/fork_handlers/admission.rs) exercises refusal and interrupted rollback on both execution modes of
   both runtimes. [Runnable fork example](crates/main/cgp-concurrency/examples/fork_handlers.rs)
 
-- [ ] **Stop and drain tasks through native owner handles.** Wire cooperative cancellation and
+- [x] **Stop and drain tasks through native owner handles.** Wire cooperative cancellation and
   forced abort independently. A native owner without a `TaskControl` field can finish after a
   request or abort pending work without signalling its token. Drain observes destruction of the
   task.
+  The [native owner contract in `task_ownership`](crates/tests/cgp-concurrency-tests/tests/task_ownership/native_control.rs) covers abort with and without a prior request.
+  Portable unit tests check [wakeup of both token waiters](crates/rtes/cgp-concurrency-runtime/src/cancellation.rs) and [cleanup order](crates/rtes/cgp-concurrency-runtime/src/outcome.rs). Adapter tests
+  cover [Tokio abort](crates/rtes/cgp-concurrency-tokio/src/task.rs) and [Smol shutdown](crates/rtes/cgp-concurrency-smol/src/task.rs) before first poll. [Runnable owner example](crates/main/cgp-concurrency/examples/spawn_owned_task.rs)
 
 - [ ] **Compare lifecycle behavior across supported configurations.** Run portable regressions
   without either runtime and run the same ownership and executor-loss cases on Tokio and Smol.
