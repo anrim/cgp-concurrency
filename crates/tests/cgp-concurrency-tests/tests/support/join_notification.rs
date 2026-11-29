@@ -6,7 +6,7 @@ use std::pin::Pin;
 use std::task::Context;
 
 use async_channel::Receiver;
-pub(crate) use wake_channel::wake_channel;
+use wake_channel::wake_channel;
 
 pub(crate) fn join_notification(join: &mut (impl Future + Unpin)) -> Receiver<()> {
     let (waker, published) = wake_channel();

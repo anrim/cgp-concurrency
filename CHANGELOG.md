@@ -9,6 +9,10 @@
 
 ### Provider changes and migration
 
+- Custom owners now wire cancellation and abort independently. Replace a manual `TaskHandle<T>`
+  implementation with providers for both components. To reuse `TaskControl`, implement
+  `AsRef<TaskControl>` and select `UseTaskControl` for both. Callers keep the same
+  `request_cancel()`, `abort()`, and `drain().await` API. [Owner wiring](crates/rtes/cgp-concurrency-runtime/README.md#implement-a-native-handle)
 - Wire native submission with `SpawnOnTokio` or `SpawnOnSmol`. An application holding an
   adapter can forward spawn operations with `SpawnOnRuntime`. [Runtime wiring](crates/rtes/cgp-concurrency-runtime/README.md#forward-spawn-to-the-selected-runtime)
 

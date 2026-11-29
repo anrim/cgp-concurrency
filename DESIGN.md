@@ -84,7 +84,8 @@ observe termination after the task future is destroyed.
 
 A handler error is a completed result, `TaskOutcome::Completed(Err(error))`. The other task
 outcomes are `Cancelled`, `Panicked` with an optional message, and `RuntimeFailure` if the
-executor discards accepted work.
+executor discards accepted work. Cancellation and abort have separate CGP components, so an
+owner can combine a cooperative token with a native abort handle.
 [Runtime contract and panic handling](crates/rtes/cgp-concurrency-runtime/README.md#cancellation-and-outcomes)
 
 ## Extending the design

@@ -55,6 +55,7 @@ Run these from the workspace root.
 
 | Milestone | What the caller can do | Command |
 | --- | --- | --- |
+| [v0.1 · Spawn](crates/main/cgp-concurrency/examples/spawn_owned_task.rs) | Start one worker, request cancellation, and drain its owner to confirm shutdown. | `cargo run --locked -p cgp-concurrency --features smol --example spawn_owned_task` |
 | [v0.2 · Join](crates/main/cgp-concurrency/examples/join_handlers.rs) | Borrow a draft and collect its title and word count as different types. | `cargo run --locked -p cgp-concurrency --example join_handlers` |
 | [v0.3 · Fork](crates/main/cgp-concurrency/examples/fork_handlers.rs) | Submit workers, feed them a build log, then join to collect the build name and warning count. | `cargo run --locked -p cgp-concurrency --features smol --example fork_handlers` |
 | [v0.4 · Map](crates/main/cgp-concurrency/examples/map_collections.rs) | Read a batch of logs with a cap of two and keep the good counts when one log fails. [Admission test](crates/tests/cgp-concurrency-tests/tests/acceptance/map_collections.rs) | `cargo run --locked -p cgp-concurrency --example map_collections` |

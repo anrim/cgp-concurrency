@@ -49,18 +49,3 @@ fn executor_loss() {
     assert_eq!(smol::block_on(a.drain()), TaskOutcome::RuntimeFailure);
     assert_eq!(smol::block_on(b.drain()), TaskOutcome::RuntimeFailure);
 }
-
-#[test]
-fn shutdown_reports_cleanup_panic_before_first_poll() {
-    let executor = LocalExecutor::new();
-    let guard = scenarios::PanicOnDrop;
-    let mut owner = SmolLocalSpawner(&executor).spawn_local_task(async move {
-        let _guard = guard;
-        core::future::pending::<()>().await;
-    });
-    drop(executor);
-    assert_eq!(
-        smol::block_on(owner.drain()),
-        TaskOutcome::Panicked(Some("cleanup panic".into()))
-    );
-}

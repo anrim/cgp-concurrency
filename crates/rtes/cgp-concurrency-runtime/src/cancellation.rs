@@ -47,3 +47,44 @@ impl CancellationToken {
 /// A task returned from its cancellation path after performing any cleanup.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Cancelled;
+
+#[cfg(test)]
+mod tests {
+    use alloc::sync::Arc;
+    use alloc::task::Wake;
+    use core::pin::pin;
+    use core::sync::atomic::{AtomicBool, Ordering};
+    use core::task::{Context, Waker};
+
+    use super::CancellationToken;
+
+    #[derive(Default)]
+    struct WakeFlag(AtomicBool);
+
+    impl Wake for WakeFlag {
+        fn wake(self: Arc<Self>) {
+            self.0.store(true, Ordering::Relaxed);
+        }
+    }
+
+    #[test]
+    fn one_request_wakes_two_registered_waiters() {
+        let token = CancellationToken::new();
+        let mut first = pin!(token.cancelled());
+        let mut second = pin!(token.cancelled());
+        let first_wake = Arc::<WakeFlag>::default();
+        let second_wake = Arc::<WakeFlag>::default();
+        let first_waker = Waker::from(first_wake.clone());
+        let second_waker = Waker::from(second_wake.clone());
+        let mut first_cx = Context::from_waker(&first_waker);
+        let mut second_cx = Context::from_waker(&second_waker);
+        assert!(first.as_mut().poll(&mut first_cx).is_pending());
+        assert!(second.as_mut().poll(&mut second_cx).is_pending());
+
+        token.request_cancel();
+        assert!(first_wake.0.load(Ordering::Relaxed));
+        assert!(second_wake.0.load(Ordering::Relaxed));
+        assert!(first.poll(&mut first_cx).is_ready());
+        assert!(second.poll(&mut second_cx).is_ready());
+    }
+}

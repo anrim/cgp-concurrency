@@ -7,6 +7,8 @@ mod app;
 #[path = "../support/join_notification.rs"]
 mod join_notification;
 mod local_spawn;
+#[cfg(feature = "tokio")]
+mod native_control;
 mod scenarios;
 
 // Each provider runs the same ownership scenarios against its native executor.

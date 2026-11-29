@@ -7,7 +7,6 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use async_channel::{Receiver, Sender, bounded};
 use cgp::prelude::*;
 use cgp_concurrency::prelude::*;
-use cgp_concurrency::runtime::TaskControl;
 use cgp_handler::{Handler, HandlerComponent};
 use futures_lite::{Stream, future};
 
@@ -114,14 +113,16 @@ struct Tracked<H> {
     observed: Arc<Observed>,
 }
 
-impl<T, H: TaskHandle<T>> TaskHandle<T> for Tracked<H> {
-    fn control(&self) -> &TaskControl {
-        self.inner.control()
+impl<H: CanRequestTaskCancellation> CanRequestTaskCancellation for Tracked<H> {
+    fn request_task_cancellation(&self) {
+        self.inner.request_task_cancellation();
     }
+}
 
-    fn abort(&self) {
+impl<H: CanAbortTask> CanAbortTask for Tracked<H> {
+    fn abort_task(&self) {
         self.observed.aborts.fetch_or(self.bit, Ordering::SeqCst);
-        self.inner.abort();
+        self.inner.abort_task();
     }
 }
 

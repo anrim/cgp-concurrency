@@ -21,7 +21,11 @@ pub use cgp_runtime::{
 };
 #[cfg(feature = "std")]
 pub use completion::{TaskCompletion, UnclaimedOutput};
-pub use control::{TaskControl, TaskHandle};
+pub use control::{
+    CanAbortTask, CanRequestTaskCancellation, TaskAborter, TaskAborterComponent,
+    TaskCancellationRequester, TaskCancellationRequesterComponent, TaskControl, TaskHandle,
+    UseTaskControl,
+};
 #[cfg(feature = "std")]
 pub use outcome::panic_message;
 pub use outcome::{TaskOutcome, TaskResult, await_with_cleanup, discard};
