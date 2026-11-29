@@ -4,8 +4,9 @@
 
 ### Handler operations
 
-- `BoundedParallel<Branch, LIMIT>` runs one handler per collection item in the caller’s task
-  and returns typed results in input order. [Map collections](crates/main/cgp-concurrency/README.md#map-collections)
+- `BoundedParallel<Branch, LIMIT>` maps one handler over a finite collection in the caller’s
+  task, with at most `LIMIT` items in flight. Each completion frees a slot. Successes and
+  errors retain their input order. [Map collections](crates/main/cgp-concurrency/README.md#map-collections)
 - `spawn` submits owned local or worker handlers. Joining returns outcomes in declaration
   order, including a child’s panic. Dropping a pending group requests abort for unfinished
   children. [Fork handlers](crates/main/cgp-concurrency/README.md#fork-handlers)
@@ -16,10 +17,9 @@
 
 ### Provider changes and migration
 
-- Custom owners now wire cancellation and abort independently. Replace a manual `TaskHandle<T>`
-  implementation with providers for both components. To reuse `TaskControl`, implement
-  `AsRef<TaskControl>` and select `UseTaskControl` for both. Callers keep the same
-  `request_cancel()`, `abort()`, and `drain().await` API. [Owner wiring](crates/rtes/cgp-concurrency-runtime/README.md#implement-a-native-handle)
+- Custom task owners now implement cancellation and abort independently. Migrate a manual
+  `TaskHandle<T>` implementation by wiring both components. Owners backed by `TaskControl`
+  can implement `AsRef<TaskControl>` and select `UseTaskControl` for both. [Owner wiring](crates/rtes/cgp-concurrency-runtime/README.md#implement-a-native-handle)
 - Wire native submission with `SpawnOnTokio` or `SpawnOnSmol`. An application holding an
   adapter can forward spawn operations with `SpawnOnRuntime`. [Runtime wiring](crates/rtes/cgp-concurrency-runtime/README.md#forward-spawn-to-the-selected-runtime)
 - Custom `HandlerTaskSpawner` providers specify `type Join`. Callers can keep the join
