@@ -42,6 +42,8 @@ jobs:
         run: cargo clippy --locked --all-features --all-targets -- -D warnings
       - name: Clippy (no default features)
         run: cargo clippy --locked --no-default-features --all-targets -- -D warnings
+      - name: Clippy (portable runtime without std)
+        run: cargo clippy --locked -p cgp-concurrency-runtime --no-default-features --lib -- -D warnings
 
   msrv:
     name: MSRV (Rust 1.89)

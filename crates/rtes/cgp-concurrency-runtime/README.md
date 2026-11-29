@@ -55,10 +55,11 @@ cleanup can continue.
 
 ## Implementing a provider
 
-### Implement a local spawn provider
+### Forward spawn to the selected runtime
 
-Forward both methods to the runtime selected by `HasRuntime`. For a worker provider,
-implement `TaskSpawner` and wire `TaskSpawnerComponent`.
+Wire `LocalTaskSpawnerComponent` to `SpawnOnRuntime` to forward both local spawn methods to
+`app.runtime()`. For a worker adapter, wire `TaskSpawnerComponent` to the same provider and
+bound the runtime by `CanSpawnTask`. The caller receives the underlying adapter's handle.
 
 ```rust
 extern crate cgp_core as cgp;
@@ -68,33 +69,6 @@ use cgp_concurrency_runtime::*;
 
 #[derive(HasField)]
 struct App<R> { runtime: R }
-
-#[cgp_impl(new SpawnOnRuntime)]
-#[use_type(HasRuntimeType.Runtime)]
-impl LocalTaskSpawner
-where
-    Self: HasRuntime,
-    Runtime: CanSpawnLocalTask,
-{
-    type LocalJoinHandle<T: 'static> = <Runtime as CanSpawnLocalTask>::LocalJoinHandle<T>;
-
-    fn spawn_local_task<F, T>(&self, work: F) -> Self::LocalJoinHandle<T>
-    where
-        F: Future<Output = T> + 'static,
-        T: 'static,
-    {
-        self.runtime().spawn_local_task(work)
-    }
-
-    fn try_spawn_local_task<F, T>(&self, token: &CancellationToken, work: F)
-        -> Result<Self::LocalJoinHandle<T>, SpawnError>
-    where
-        F: Future<Output = Result<T, Cancelled>> + 'static,
-        T: 'static,
-    {
-        self.runtime().try_spawn_local_task(token, work)
-    }
-}
 
 delegate_and_check_components! {
     <R: CanSpawnLocalTask> App<R> {

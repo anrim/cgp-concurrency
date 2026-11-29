@@ -16,6 +16,7 @@
 
 ### Provider changes and migration
 
+- Forward local or worker spawn operations to the selected adapter with `SpawnOnRuntime`. [Runtime wiring](crates/rtes/cgp-concurrency-runtime/README.md#forward-spawn-to-the-selected-runtime)
 - Custom `HandlerTaskSpawner` providers specify `type Join`. Callers can keep the join
   returned by `tasks.join()` or `tasks.cancel()` after dropping the parent.
 - Use `impl_send_handler!` to forward a handler whose future is `Send`. Remove any custom
