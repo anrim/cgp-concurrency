@@ -20,6 +20,9 @@ those tests, check off the task, and link its evidence in the checklist. Use an 
 commit summary. A separately listed acceptance task gets its own commit.
 [Testing strategy](TESTING.md)
 
+For a user-visible change, add a short entry under `Unreleased` in [CHANGELOG.md](CHANGELOG.md).
+Describe what callers can do and any migration they need to make.
+
 ## Verification
 
 Rustup selects the development compiler from [rust-toolchain.toml](rust-toolchain.toml). CI
@@ -97,12 +100,13 @@ are resolved. Preserve the separate task commits when merging the feature branch
 
 ## Release
 
-When a release is approved, follow these steps.
-
-1. Confirm the release’s exit criteria and run the full verification gate. [Release tasks](TASKS.md)
-2. Update crate versions, the lockfile, and the compatibility notes in `CHANGELOG.md`.
-3. Verify package contents and generated documentation.
-4. Merge the release change to `main`.
-5. Publish `cgp-concurrency-runtime`, then the providers, then the facade once its dependencies are available.
-6. Create the signed `vX.Y.Z` tag and release notes.
-7. Verify the published crates and documentation.
+1. Once the planned features have merged and the release is approved, open a release PR
+   against `main`. Set the workspace and internal dependency versions, update the lockfile,
+   and move the included `Unreleased` entries under `vX.Y.Z — YYYY-MM-DD`. Keep
+   `Unreleased` for subsequent changes.
+2. Check the [release criteria](TASKS.md), run the full verification gate, and verify the
+   package contents and generated documentation.
+3. Merge the release PR. After CI passes on its merge commit, create the signed
+   `vX.Y.Z` tag on that exact SHA.
+4. Publish the portable runtime from the tag, followed by the providers and then the facade.
+   Use the dated changelog entry for the release notes and verify the published crates and docs.

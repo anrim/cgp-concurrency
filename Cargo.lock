@@ -231,7 +231,7 @@ checksum = "a66541013e9a41b0ea2557f4c942a8dc9113323008276e7f880626d19de01e1b"
 
 [[package]]
 name = "cgp-concurrency"
-version = "0.2.0"
+version = "0.4.0"
 dependencies = [
  "async-channel",
  "cgp-concurrency-runtime",
@@ -246,7 +246,7 @@ dependencies = [
 
 [[package]]
 name = "cgp-concurrency-runtime"
-version = "0.2.0"
+version = "0.4.0"
 dependencies = [
  "cgp-core",
  "cgp-runtime",
@@ -258,7 +258,7 @@ dependencies = [
 
 [[package]]
 name = "cgp-concurrency-smol"
-version = "0.2.0"
+version = "0.4.0"
 dependencies = [
  "async-executor",
  "cgp-concurrency-runtime",
@@ -268,7 +268,7 @@ dependencies = [
 
 [[package]]
 name = "cgp-concurrency-tests"
-version = "0.2.0"
+version = "0.4.0"
 dependencies = [
  "async-channel",
  "cgp-concurrency",
@@ -284,7 +284,7 @@ dependencies = [
 
 [[package]]
 name = "cgp-concurrency-tokio"
-version = "0.2.0"
+version = "0.4.0"
 dependencies = [
  "cgp-concurrency-runtime",
  "cgp-core",
