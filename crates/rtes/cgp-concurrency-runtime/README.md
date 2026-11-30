@@ -16,9 +16,7 @@ async fn answer(runtime: &impl CanSpawnTask) -> TaskOutcome<u32> {
 }
 ```
 
-## API reference
-
-### Runtime consumer traits
+## Runtime consumer traits
 
 | Consumer trait | Provider trait | Caller API |
 | --- | --- | --- |
@@ -26,18 +24,22 @@ async fn answer(runtime: &impl CanSpawnTask) -> TaskOutcome<u32> {
 | `HasRuntime` | `RuntimeGetter` | `app.runtime()` borrows that runtime. |
 | `CanSpawnLocalTask` | `LocalTaskSpawner` | `spawn_local_task` and `try_spawn_local_task` submit work with a `LocalJoinHandle<T>`. |
 | `CanSpawnTask` | `TaskSpawner` | `spawn_task` and `try_spawn_task` submit work with a `JoinHandle<T>`. |
-| `TaskHandle<T>` | Implement on the returned handle. | Await the owner or call `drain().await` through a mutable borrow. |
+| `CanRequestTaskCancellation` | `TaskCancellationRequester` | `request_task_cancellation()` signals cooperative cancellation. |
+| `CanAbortTask` | `TaskAborter` | `abort_task()` forces pending work to stop. |
+| `TaskHandle<T>` | Available on an `Unpin` outcome future with both controls. | Call `request_cancel()` or `abort()`. Await the owner or borrow it with `drain().await`. |
 
 Both spawn traits accept `'static` futures and outputs. Worker futures, outputs, and handles
 must also be `Send`. Accepted work can run before the handle is polled.
 
-### Cancellation and outcomes
+## Cancellation and outcomes
 
 Create a token with `CancellationToken::new()` and give a clone to the work submitted
 with `try_spawn_local_task` or `try_spawn_task`. A prior request rejects admission with
 `SpawnError::Cancelled`. After admission, `request_cancel()` on the token or owner signals every clone.
 `is_cancelled()` stays true and `cancelled().await` yields `Cancelled`, including for
 later waiters. The task can clean up and return `Err(Cancelled)` or finish with `Ok(value)`.
+With ordinary `spawn_task` or `spawn_local_task`, returning `Err(Cancelled)` yields
+`TaskOutcome::Completed(Err(Cancelled))`. Both methods preserve the entire return value.
 
 | `TaskOutcome<T>` | Meaning |
 | --- | --- |
@@ -55,10 +57,11 @@ cleanup can continue.
 
 ## Implementing a provider
 
-### Implement a local spawn provider
+### Forward spawn to the selected runtime
 
-Forward both methods to the runtime selected by `HasRuntime`. For a worker provider,
-implement `TaskSpawner` and wire `TaskSpawnerComponent`.
+Wire `LocalTaskSpawnerComponent` to `SpawnOnRuntime` to forward both local spawn methods to
+`app.runtime()`. For a worker adapter, wire `TaskSpawnerComponent` to the same provider and
+bound the runtime by `CanSpawnTask`. The caller receives the underlying adapter's handle.
 
 ```rust
 extern crate cgp_core as cgp;
@@ -68,33 +71,6 @@ use cgp_concurrency_runtime::*;
 
 #[derive(HasField)]
 struct App<R> { runtime: R }
-
-#[cgp_impl(new SpawnOnRuntime)]
-#[use_type(HasRuntimeType.Runtime)]
-impl LocalTaskSpawner
-where
-    Self: HasRuntime,
-    Runtime: CanSpawnLocalTask,
-{
-    type LocalJoinHandle<T: 'static> = <Runtime as CanSpawnLocalTask>::LocalJoinHandle<T>;
-
-    fn spawn_local_task<F, T>(&self, work: F) -> Self::LocalJoinHandle<T>
-    where
-        F: Future<Output = T> + 'static,
-        T: 'static,
-    {
-        self.runtime().spawn_local_task(work)
-    }
-
-    fn try_spawn_local_task<F, T>(&self, token: &CancellationToken, work: F)
-        -> Result<Self::LocalJoinHandle<T>, SpawnError>
-    where
-        F: Future<Output = Result<T, Cancelled>> + 'static,
-        T: 'static,
-    {
-        self.runtime().try_spawn_local_task(token, work)
-    }
-}
 
 delegate_and_check_components! {
     <R: CanSpawnLocalTask> App<R> {
@@ -107,23 +83,21 @@ delegate_and_check_components! {
 
 ### Implement a native handle
 
-When the task also owns context borrowed by the handler, construct the handler future with
-`TaskResult::capture`, await `run()`, and call `finish(|| drop(context))`. The first panic
-from construction, polling, or destruction is reported after the context has been released.
-Use `await_with_cleanup` inside a task that drives a nested handler future. With `std`
-it completes or catches a poll panic, destroys the future, and then delivers the output
-or resumes the original panic for the adapter to report.
+1. **Wire the owner.** Select providers for `TaskCancellationRequesterComponent` and
+   `TaskAborterComponent`. They can signal a token and a native abort handle independently.
+   An `Unpin` owner implementing both operations and `Future<Output = TaskOutcome<T>>`
+   gets `TaskHandle<T>` automatically. Arrange for owner drop to abort pending work.
+2. **Prepare the work.** To reuse the stock signals, call `TaskControl::prepare` at admission,
+   implement `AsRef<TaskControl>` on the owner, and wire `UseTaskControl` for either operation.
+   `TaskControl::returning_value` adapts an ordinary future to cancellation-aware submission.
+3. **Release borrowed context.** When a handler borrows task-owned context, construct it with
+   `TaskResult::capture`, await `run()`, and call `finish(|| drop(context))`. For a nested
+   future, `await_with_cleanup` destroys the future before returning its output or resuming a
+   captured panic.
+4. **Publish the outcome.** Both native adapters enable `std`. They wrap the work with
+   `TaskCompletion::track`, which guards its `UnclaimedOutput<T>`, and call
+   `TaskCompletion::finish` after destruction. `TaskOutcome::from_panic` converts a native
+   unwind and `panic_message` extracts its optional message.
 
-Use `TaskControl::returning_value` for ordinary work and `TaskControl::prepare` to check
-admission and wrap the future. Expose the control via `TaskHandle::control` and arrange
-for dropping the owner to abort pending work.
-
-The following helpers require the `std` feature, which both native adapters enable.
-`TaskCompletion::track` wraps the future and guards its output as `UnclaimedOutput<T>`
-until the native join completes. Call
-`TaskCompletion::finish` after task destruction to get the terminal outcome.
-`TaskOutcome::from_panic` converts a native unwind and `panic_message` extracts an
-optional string from its payload.
-
-If polling and cleanup both panic, the polling panic wins. If only cleanup panics,
-the handle reports that panic even when the task had returned a value.
+With unwinding enabled, a polling panic takes precedence over a cleanup panic. If only cleanup
+panics, drain reports that panic and the adapter discards the value.

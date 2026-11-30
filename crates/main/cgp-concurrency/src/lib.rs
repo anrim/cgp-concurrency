@@ -2,13 +2,20 @@
 #![forbid(unsafe_code)]
 #![doc = include_str!("../README.md")]
 
+extern crate alloc;
 extern crate cgp_core as cgp;
 
 mod fork;
 mod join;
+mod map;
 
-pub use cgp_concurrency_runtime as runtime;
+pub use cgp_concurrency_runtime::{self as runtime, SpawnOnRuntime};
 #[cfg(feature = "smol")]
+#[doc = concat!(
+    "## Start, cancel, and drain one worker\n\n```rust\n",
+    include_str!("../examples/spawn_owned_task.rs"),
+    "```",
+)]
 pub use cgp_concurrency_smol as smol;
 #[cfg(feature = "tokio")]
 pub use cgp_concurrency_tokio as tokio;
@@ -18,6 +25,7 @@ pub use fork::{
     SpawnWorkerTasks, TryHandlerTaskSpawner, TryHandlerTaskSpawnerComponent,
 };
 pub use join::JoinHandlers;
+pub use map::BoundedParallel;
 
 #[doc(hidden)]
 pub mod __private {
@@ -27,15 +35,17 @@ pub mod __private {
 
 pub mod prelude {
     pub use crate::runtime::{
-        CanSpawnLocalTask, CanSpawnTask, CancellationToken, Cancelled, HasRuntime, HasRuntimeType,
-        LocalTaskSpawner, LocalTaskSpawnerComponent, RuntimeGetter, RuntimeGetterComponent,
-        RuntimeOf, RuntimeTypeProvider, RuntimeTypeProviderComponent, SpawnError, TaskHandle,
-        TaskOutcome, TaskSpawner, TaskSpawnerComponent,
+        CanAbortTask, CanRequestTaskCancellation, CanSpawnLocalTask, CanSpawnTask,
+        CancellationToken, Cancelled, HasRuntime, HasRuntimeType, LocalTaskSpawner,
+        LocalTaskSpawnerComponent, RuntimeGetter, RuntimeGetterComponent, RuntimeOf,
+        RuntimeTypeProvider, RuntimeTypeProviderComponent, SpawnError, TaskAborter,
+        TaskAborterComponent, TaskCancellationRequester, TaskCancellationRequesterComponent,
+        TaskHandle, TaskOutcome, TaskSpawner, TaskSpawnerComponent, UseTaskControl,
     };
     pub use crate::{
-        CanSpawnCancellableHandlerTasks, CanSpawnHandlerTasks, CanTrySpawnHandlerTasks,
-        HandlerTaskSpawner, HandlerTaskSpawnerComponent, HandlerTasks, JoinHandlers, SendHandler,
-        SpawnLocalTasks, SpawnWorkerTasks, TryHandlerTaskSpawner, TryHandlerTaskSpawnerComponent,
-        impl_send_handler,
+        BoundedParallel, CanSpawnCancellableHandlerTasks, CanSpawnHandlerTasks,
+        CanTrySpawnHandlerTasks, HandlerTaskSpawner, HandlerTaskSpawnerComponent, HandlerTasks,
+        JoinHandlers, SendHandler, SpawnLocalTasks, SpawnOnRuntime, SpawnWorkerTasks,
+        TryHandlerTaskSpawner, TryHandlerTaskSpawnerComponent, impl_send_handler,
     };
 }

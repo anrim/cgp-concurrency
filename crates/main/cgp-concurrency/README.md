@@ -1,6 +1,6 @@
 # cgp-concurrency
 
-Fork owned handler tasks on Tokio or Smol, or join handlers that borrow data in the caller’s task.
+Fork owned handler tasks on Tokio or Smol. Join handlers or map one handler over a collection in the caller’s task.
 
 ## Installation
 
@@ -11,117 +11,14 @@ cargo add --path ../cgp-concurrency/crates/main/cgp-concurrency --features smol
 ```
 
 The optional `smol` and `tokio` features expose the corresponding adapter modules.
-The default feature set supports caller-driven joins. To run the handler examples in
-your own application, add their CGP and executor dependencies as well.
+The default feature set supports caller-driven joins and collection maps. To run these examples
+in your own application, add their CGP and executor dependencies as well.
 
 ```sh
 cargo add cgp-core@0.8 cgp-handler@0.8 futures-lite@2
 ```
 
 ## Usage
-
-### Fork handlers
-
-```rust
-extern crate cgp_core as cgp;
-use cgp::prelude::*;
-use cgp_concurrency::CanSpawnHandlerTasks;
-
-async fn run_pair<Code, Child, Inputs, A, B>(
-    parent: &impl CanSpawnHandlerTasks<Code, Child, Inputs, Outcomes = Product![A, B]>,
-    code: PhantomData<Code>, child: Child, inputs: Inputs,
-) -> (A, B) {
-    let tasks = parent.spawn(code, child, inputs);
-    let product![first, second] = tasks.join().await;
-    (first, second)
-}
-```
-
-`spawn` submits the handlers in declaration order before returning. Each child owns its
-input and a clone of the child context. Both `tasks.join().await` and `tasks.await` yield
-one `TaskOutcome<Result<Output, Error>>` per handler in that order. Dropping the group or
-a pending join requests abort for unfinished children.
-
-#### Worker handlers
-
-`SpawnLocalTasks` accepts a plain `Handler`. `SpawnWorkerTasks` requires `SendHandler`
-because its executor can move a suspended future to another thread. If your custom
-handler only implements `Handler`, use `impl_send_handler!` to forward its existing
-method. Rust checks that the returned future is `Send`. For example, holding an `Rc`
-across an `.await` would fail that check.
-
-The facade already implements `SendHandler` for `ReturnInput`. Its worker future owns
-only the input and returns it unchanged. Of the two handlers below, only `Double`
-needs a forwarding declaration.
-
-```rust
-extern crate cgp_core as cgp;
-use cgp::prelude::*;
-use cgp_concurrency::{SendHandler, impl_send_handler};
-use cgp_handler::{Handler, HandlerComponent, ReturnInput};
-use futures_lite::future::block_on;
-
-struct Child;
-impl HasErrorType for Child { type Error = (); }
-
-#[cgp_impl(new Double)]
-impl Handler<(), u32> for Child {
-    type Output = u32;
-    async fn handle(&self, _: PhantomData<()>, value: u32) -> Result<u32, ()> {
-        Ok(value * 2)
-    }
-}
-
-impl_send_handler!((Child, (), u32) for Double);
-
-let code = PhantomData::<()>;
-assert_eq!(block_on(ReturnInput::handle_send(&Child, code, 3_u32)), Ok(3));
-assert_eq!(block_on(Double::handle_send(&Child, code, 3)), Ok(6));
-```
-
-### Fallible submission
-
-```rust
-use cgp_concurrency::prelude::*;
-use core::marker::PhantomData;
-
-async fn run<Code, Child, Inputs, P: CanTrySpawnHandlerTasks<Code, Child, Inputs>>(
-    parent: &P, token: &CancellationToken, code: PhantomData<Code>, child: Child, inputs: Inputs,
-) -> Result<P::Outcomes, SpawnError> {
-    let tasks = parent.try_spawn(token, code, child, inputs).await?;
-    Ok(tasks.join().await)
-}
-```
-
-The first await attempts admission in declaration order. On refusal, submission stops and
-every accepted child receives an abort request before the parent waits for their termination.
-Cleanup releases each outcome as it becomes ready, even while a sibling is still draining.
-Dropping this wait releases the handles so the executor can finish cleanup. On success the
-group can outlive the parent. Handler errors appear in its ordered outcomes.
-
-### Cancel and drain a group
-
-```rust
-use cgp_concurrency::prelude::*;
-use std::marker::PhantomData;
-
-#[derive(Clone)]
-struct Child { cancel: CancellationToken }
-
-async fn stop<Code, Inputs, P: CanSpawnHandlerTasks<Code, Child, Inputs>>(
-    parent: &P, code: PhantomData<Code>, inputs: Inputs,
-) -> P::Outcomes {
-    let tasks = parent.spawn_cancellable(code, |cancel| Child { cancel }, inputs);
-    tasks.cancel().await
-}
-```
-
-`cancel()` signals the token immediately and returns `P::Join`. Children can await
-`cancel.cancelled()`, finish cleanup, and return their application results. A child that
-returns an error after cleanup still yields `TaskOutcome::Completed(Err(error))`. The wait
-includes children that ignore the request. Dropping it releases retained outcomes and
-requests abort for unfinished children. To signal several groups together, give their
-child contexts clones of one token through `spawn`, request cancellation, then join each group.
 
 ### Join typed handlers
 
@@ -154,11 +51,150 @@ branch futures and retained results. To feed the results into another handler, u
 `Promote<JoinHandlers<Jobs>>` in a `PipeHandlers` pipeline. The `JoinHandlers` type documentation
 includes a complete example with a fallible branch.
 
+### Map collections
+
+Wire `AsyncComputerComponent` to `BoundedParallel<Branch, LIMIT>` and pass a finite iterable
+to `compute_async`. Here `ParsePort` handles one string. The map drives up to two handlers
+at once and returns every result in input order, including parse errors.
+
+```rust
+extern crate cgp_core as cgp;
+use core::num::ParseIntError;
+use cgp::prelude::*;
+use cgp_concurrency::BoundedParallel;
+use cgp_handler::{AsyncComputerComponent, CanComputeAsync, Handler, HandlerComponent};
+
+struct App;
+impl HasErrorType for App { type Error = ParseIntError; }
+
+#[cgp_impl(new ParsePort)]
+#[use_type(HasErrorType.Error = ParseIntError)]
+impl<'a> Handler<(), &'a str> {
+    type Output = u16;
+
+    async fn handle(&self, _: PhantomData<()>, port: &'a str) -> Result<u16, Error> {
+        port.parse()
+    }
+}
+
+delegate_and_check_components! {
+    App {
+        #[check_params(((), [&'static str; 3]))]
+        AsyncComputerComponent: BoundedParallel<ParsePort, 2>,
+    }
+}
+
+futures_lite::future::block_on(async {
+    let ports = App.compute_async(PhantomData::<()>, ["80", "invalid", "443"]).await;
+    assert!(matches!(ports.as_slice(), [Ok(80), Err(_), Ok(443)]));
+});
+```
+
+Dropping a pending map releases its in-flight handler futures and completed results. If a
+handler launches a subprocess, the task runner owns the policy for terminating and reaping it.
+
+### Fork handlers
+
+```rust
+extern crate cgp_core as cgp;
+use cgp::prelude::*;
+use cgp_concurrency::CanSpawnHandlerTasks;
+
+async fn run_pair<Code, Child, Inputs, A, B>(
+    parent: &impl CanSpawnHandlerTasks<Code, Child, Inputs, Outcomes = Product![A, B]>,
+    code: PhantomData<Code>, child: Child, inputs: Inputs,
+) -> (A, B) {
+    let tasks = parent.spawn(code, child, inputs);
+    let product![first, second] = tasks.join().await;
+    (first, second)
+}
+```
+
+`spawn` submits the handlers in declaration order before returning. Each child owns its
+input and a clone of the child context. Both `tasks.join().await` and `tasks.await` yield
+one `TaskOutcome<Result<Output, Error>>` per handler in that order. Dropping the group or
+a pending join requests abort for unfinished children.
+
+#### Worker handlers
+
+`SpawnLocalTasks` accepts a `Handler`. Workers require a `SendHandler` because their
+futures may move between threads. `ReturnInput` already implements it. For a custom
+handler, `impl_send_handler!` forwards the existing method and checks its `Send` bound.
+
+```rust
+extern crate cgp_core as cgp;
+use cgp::prelude::*;
+use cgp_concurrency::{SendHandler, impl_send_handler};
+use cgp_handler::{Handler, HandlerComponent, ReturnInput};
+use futures_lite::future::block_on;
+
+struct Child;
+impl HasErrorType for Child { type Error = (); }
+
+#[cgp_impl(new Double)]
+impl Handler<(), u32> for Child {
+    type Output = u32;
+    async fn handle(&self, _: PhantomData<()>, value: u32) -> Result<u32, ()> {
+        Ok(value * 2)
+    }
+}
+
+impl_send_handler!((Child, (), u32) for Double);
+
+let code = PhantomData::<()>;
+assert_eq!(block_on(ReturnInput::handle_send(&Child, code, 3_u32)), Ok(3));
+assert_eq!(block_on(Double::handle_send(&Child, code, 3)), Ok(6));
+```
+
+#### Fallible submission
+
+```rust
+use cgp_concurrency::prelude::*;
+use core::marker::PhantomData;
+
+async fn run<Code, Child, Inputs, P: CanTrySpawnHandlerTasks<Code, Child, Inputs>>(
+    parent: &P, token: &CancellationToken, code: PhantomData<Code>, child: Child, inputs: Inputs,
+) -> Result<P::Outcomes, SpawnError> {
+    let tasks = parent.try_spawn(token, code, child, inputs).await?;
+    Ok(tasks.join().await)
+}
+```
+
+The first await admits children in declaration order. On refusal, it aborts all accepted
+children and drains them together, releasing each outcome as it arrives. Dropping this wait
+releases their handles. On success, the owned group can outlive the parent.
+
+#### Cancel and drain a group
+
+```rust
+use cgp_concurrency::prelude::*;
+use std::marker::PhantomData;
+
+#[derive(Clone)]
+struct Child { cancel: CancellationToken }
+
+async fn stop<Code, Inputs, P: CanSpawnHandlerTasks<Code, Child, Inputs>>(
+    parent: &P, code: PhantomData<Code>, inputs: Inputs,
+) -> P::Outcomes {
+    let tasks = parent.spawn_cancellable(code, |cancel| Child { cancel }, inputs);
+    tasks.cancel().await
+}
+```
+
+`cancel()` signals the group immediately. A child can await `cancel.cancelled()`, clean up,
+and return its result. The join waits for every child, including those that ignore the
+request. Dropping the wait releases retained outcomes and aborts unfinished children.
+To signal several groups together, pass clones of one token to their child contexts.
+
 ### Spawn owned tasks
 
 The prelude re-exports `CanSpawnLocalTask` and `CanSpawnTask` for individual futures.
 Both operations submit immediately and return a handle implementing `TaskHandle<T>`.
 Await it for its `TaskOutcome<T>`, or call `drain().await` to wait through a mutable borrow.
+
+If your application stores a spawn adapter as its runtime, wire `LocalTaskSpawnerComponent`
+or `TaskSpawnerComponent` to `SpawnOnRuntime` to call the corresponding methods on the
+application itself. [Checked wiring example](../../rtes/cgp-concurrency-runtime/README.md#forward-spawn-to-the-selected-runtime)
 
 ```rust
 use cgp_concurrency::prelude::*;
@@ -212,7 +248,7 @@ async fn read(runtime: &impl CanSpawnTask, gate: impl Future<Output = ()> + Send
 
 </details>
 
-### Cancellation and failure
+#### Cancellation and failure
 
 Use `try_spawn_task` or `try_spawn_local_task` when the task needs to observe a request.
 Pass a token to admission and a clone to the future. The owner can request cancellation,
@@ -247,26 +283,20 @@ The `runtime` module re-exports the full `cgp-concurrency-runtime` API.
 
 ### Handler traits
 
-| Consumer trait | Provider | Operation |
+| Operation | Component | Provider |
 | --- | --- | --- |
-| `CanSpawnHandlerTasks` | Wire `HandlerTaskSpawnerComponent` to a `HandlerTaskSpawner`. | `spawn(code, child, inputs)` returns `HandlerTasks<P::Join>` for parent type `P`. Its owned join future yields `P::Outcomes` and can outlive the parent. |
-| `CanTrySpawnHandlerTasks` | Wire `TryHandlerTaskSpawnerComponent` to a `TryHandlerTaskSpawner`. | `try_spawn(token, code, child, inputs).await` returns an owned group or the admission error after cleanup. |
-| `CanSpawnCancellableHandlerTasks` | Available on every `CanSpawnHandlerTasks` implementation. | `spawn_cancellable(code, make_child, inputs)` gives the child constructor a fresh token and returns a group with `cancel()`. |
-| `cgp_handler::CanComputeAsync` | Wire `AsyncComputerComponent` to `JoinHandlers<Jobs>`. | `compute_async(code, inputs).await` joins handlers inside the caller's task. |
+| `CanComputeAsync::compute_async` | `AsyncComputerComponent` | `JoinHandlers<Jobs>` or `BoundedParallel<Branch, LIMIT>` |
+| `CanSpawnHandlerTasks::spawn` | `HandlerTaskSpawnerComponent` | `SpawnLocalTasks<Jobs>` or `SpawnWorkerTasks<Jobs>` |
+| `CanTrySpawnHandlerTasks::try_spawn` | `TryHandlerTaskSpawnerComponent` | Same local or worker provider |
 
-With a `CanSpawnLocalTask` runtime, select `SpawnLocalTasks<Jobs>` for local handlers,
-including those holding an `Rc` across an await. With a `CanSpawnTask` runtime, select
-`SpawnWorkerTasks<Jobs>` for handlers implementing `SendHandler`. [Worker handlers](#worker-handlers)
-Both spawn providers require `'static` child contexts, inputs, outputs, and errors. Worker
-tasks also require these types and the handler future to be `Send`.
-To expose both submission methods, wire `[HandlerTaskSpawnerComponent, TryHandlerTaskSpawnerComponent]`
-to the same local or worker provider.
+Wiring `spawn` also supplies `CanSpawnCancellableHandlerTasks::spawn_cancellable`. To expose
+both submission paths, wire both spawner components. Forked child contexts, inputs, outputs,
+and errors must be `'static`. Worker tasks also require them and the handler future to be `Send`.
 
-## Provider example
+### Forward a handler group
 
-An application wrapper can reuse its inner context’s handler-task provider. Forward
-`spawn` and reuse its `Join` and `Outcomes` types so the returned group keeps ownership
-of the children.
+A wrapper can forward `spawn` to its inner provider. Reuse its `Join` and `Outcomes` types
+so the caller can await the group after the wrapper goes out of scope.
 
 ```rust
 extern crate cgp_core as cgp;
@@ -293,11 +323,17 @@ where
 delegate_components! {
     <P> App<P> { HandlerTaskSpawnerComponent: ForwardTasks }
 }
+
+fn submit_port<P, Child>(inner: P, child: Child, port: u16) -> HandlerTasks<P::Join>
+where
+    P: CanSpawnHandlerTasks<(), Child, Product![u16]>,
+{
+    App(inner).spawn(PhantomData::<()>, child, product![port])
+}
 ```
 
 A provider that submits its own tasks can wrap their join future with `HandlerTasks::new(join)`.
-For a complete worker example, run the following command from the workspace root.
-It wires the worker provider directly, submits a server label and port, and joins both outcomes.
+Run the complete worker example from the workspace root.
 
 ```sh
 cargo run --locked -p cgp-concurrency --features smol --example fork_handlers

@@ -1,14 +1,7 @@
 use alloc::sync::Arc;
-use core::future::Future;
-use core::pin::Pin;
 use core::sync::atomic::{AtomicBool, Ordering};
-use core::task::{Context, Poll};
 
 use event_listener::Event;
-use futures_util::future::{AbortHandle, Abortable};
-use pin_project_lite::pin_project;
-
-use crate::TaskOutcome;
 
 /// A sticky cancellation request. Clones observe the same request.
 #[derive(Clone, Debug, Default)]
@@ -55,111 +48,43 @@ impl CancellationToken {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Cancelled;
 
-/// Failure to admit work. No task owner was created.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[non_exhaustive]
-pub enum SpawnError {
-    /// Cancellation had already been requested at admission.
-    Cancelled,
-}
+#[cfg(test)]
+mod tests {
+    use alloc::sync::Arc;
+    use alloc::task::Wake;
+    use core::pin::pin;
+    use core::sync::atomic::{AtomicBool, Ordering};
+    use core::task::{Context, Waker};
 
-impl core::fmt::Display for SpawnError {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        match self {
-            Self::Cancelled => f.write_str("cancelled before task admission"),
+    use super::CancellationToken;
+
+    #[derive(Default)]
+    struct WakeFlag(AtomicBool);
+
+    impl Wake for WakeFlag {
+        fn wake(self: Arc<Self>) {
+            self.0.store(true, Ordering::Relaxed);
         }
     }
-}
 
-impl core::error::Error for SpawnError {}
+    #[test]
+    fn one_request_wakes_two_registered_waiters() {
+        let token = CancellationToken::new();
+        let mut first = pin!(token.cancelled());
+        let mut second = pin!(token.cancelled());
+        let first_wake = Arc::<WakeFlag>::default();
+        let second_wake = Arc::<WakeFlag>::default();
+        let first_waker = Waker::from(first_wake.clone());
+        let second_waker = Waker::from(second_wake.clone());
+        let mut first_cx = Context::from_waker(&first_waker);
+        let mut second_cx = Context::from_waker(&second_waker);
+        assert!(first.as_mut().poll(&mut first_cx).is_pending());
+        assert!(second.as_mut().poll(&mut second_cx).is_pending());
 
-/// The signals shared by a provider's task owner and its scheduled future.
-pub struct TaskControl {
-    cooperative: CancellationToken,
-    abort: AbortHandle,
-}
-
-pin_project! {
-    struct MapOutput<F, M> {
-        #[pin]
-        work: F,
-        map: M,
-    }
-}
-
-impl<F, M, T> Future for MapOutput<F, M>
-where
-    F: Future,
-    M: Fn(F::Output) -> T,
-{
-    type Output = T;
-
-    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<T> {
-        let this = self.project();
-        this.work.poll(cx).map(this.map)
-    }
-}
-
-impl TaskControl {
-    /// Adapts ordinary work to the cancellation-aware spawn signature. Every output
-    /// becomes `Ok(value)`, including application errors.
-    pub fn returning_value<F: Future>(
-        work: F,
-    ) -> impl Future<Output = Result<F::Output, Cancelled>> {
-        MapOutput { work, map: Ok }
-    }
-
-    /// Checks admission and wraps work so an abort wakes it even when it ignores cancellation.
-    pub fn prepare<F, T>(
-        token: &CancellationToken,
-        work: F,
-    ) -> Result<(Self, impl Future<Output = TaskOutcome<T>> + use<F, T>), SpawnError>
-    where
-        F: Future<Output = Result<T, Cancelled>>,
-    {
-        if token.is_cancelled() {
-            // No owner will receive an outcome for rejected work. Preserve the refusal
-            // even if destroying the submitted future unwinds on a native adapter.
-            crate::discard(work);
-            return Err(SpawnError::Cancelled);
-        }
-        let (abort, registration) = AbortHandle::new_pair();
-        let control = Self {
-            cooperative: token.clone(),
-            abort,
-        };
-        // Retain the submitted future until the executor destroys its wrapper, even
-        // if polling unwinds. The adapter guards polling and destruction separately.
-        let run = MapOutput {
-            work: Abortable::new(work, registration),
-            map: |result| match result {
-                Ok(Ok(value)) => TaskOutcome::Completed(value),
-                Ok(Err(Cancelled)) | Err(_) => TaskOutcome::Cancelled,
-            },
-        };
-        Ok((control, run))
-    }
-}
-
-/// An owned task. A pending drain borrows the owner and may be interrupted and retried.
-/// After one terminal outcome has been consumed, the owner must not be polled again.
-pub trait TaskHandle<T>: Future<Output = TaskOutcome<T>> + Unpin {
-    /// Provides the signals associated with this task.
-    fn control(&self) -> &TaskControl;
-
-    /// Requests cooperative cancellation. Work may acknowledge it or finish normally.
-    fn request_cancel(&self) {
-        self.control().cooperative.request_cancel();
-    }
-
-    /// Wakes the task and forces pending work to stop at a poll boundary.
-    /// A result already produced by the executor wins over a later abort.
-    fn abort(&self) {
-        self.control().abort.abort();
-    }
-
-    /// Waits for the terminal outcome and the destruction of the task future.
-    fn drain(&mut self) -> &mut Self {
-        self
+        token.request_cancel();
+        assert!(first_wake.0.load(Ordering::Relaxed));
+        assert!(second_wake.0.load(Ordering::Relaxed));
+        assert!(first.poll(&mut first_cx).is_ready());
+        assert!(second.poll(&mut second_cx).is_ready());
     }
 }

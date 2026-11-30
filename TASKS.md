@@ -1,6 +1,27 @@
 # Release tasks
 
+Each checkbox is a reviewable change with an observable result. Include focused tests and
+usage documentation when adding public behavior. Give a separate acceptance task to a
+cross-component scenario or failure that warrants its own review. Keep open questions beside
+the feature and record settled API choices in [DESIGN.md](DESIGN.md).
+
+## Upcoming releases
+
+| Feature | Gap addressed in the plan |
+| --- | --- |
+| [v0.5 Blocking work](#v050--run-blocking-work) | Verify on Tokio and Smol that dropping the caller’s wait cannot free a slot while the native closure is still running. |
+| [v0.6 Dependency graphs](#v060--run-dependency-graphs) | Prove invalid graphs start zero nodes and that a failure stops even unrelated ready work from starting during drain. |
+| [v0.7 Handler stages](#v070--connect-handler-stages) | Test normal input closure separately from cancellation, downstream closure, and middle-stage failure during a blocked send. |
+| [v0.8 Stream mapping](#v080--map-streams) | With one handler pending and one result buffered under a limit of two, prove the third input stays unread. |
+| [v0.9 Stream merging](#v090--merge-streams) | Verify a continuously ready input cannot starve a newly ready peer, and buffered items arrive before end-of-stream. |
+| [v0.10 Stream routing](#v0100--route-stream-items) | Exercise both exits from a blocked send. Capacity returning delivers the item once. Destination closure wakes the sender with an error. |
+| [v0.11 Job balancing](#v0110--balance-jobs) | Use enqueue as the ownership boundary so cancellation and shutdown tests can account for every job. |
+| [v0.12 Keyed partitions](#v0120--partition-jobs-by-key) | Check same-key execution against observed acceptance order and verify that already-admitted work on another partition progresses. |
+
 ## v0.1.0 — Spawn owned tasks
+
+A caller can own, cancel, and await one task through the same facade on Tokio and Smol.
+[Runnable single-task example](crates/main/cgp-concurrency/examples/spawn_owned_task.rs)
 
 - [x] [Spawn and await local tasks](crates/tests/cgp-concurrency-tests/tests/task_ownership/local_spawn.rs) that hold non-`Send` values across suspension.
 - [x] Build [deterministic task ownership fixtures](crates/tests/cgp-concurrency-tests/tests/task_ownership) for Tokio and Smol.
@@ -13,14 +34,19 @@
 
 ## v0.2.0 — Join handlers
 
+A caller can drive several handlers that borrow local data and collect their typed results in declaration order.
+[Runnable typed-join example](crates/main/cgp-concurrency/examples/join_handlers.rs)
+
 - [x] [Join handlers in the caller’s task](crates/main/cgp-concurrency/src/join.rs) with borrowed inputs and non-`Send` futures.
 - [x] [Test branch wakeups and typed result order](crates/tests/cgp-concurrency-tests/tests/typed_join.rs), including application errors.
-- [x] [Bound join storage](crates/tests/cgp-concurrency-tests/tests/typed_join_layout.rs) to one pending future or completed result per branch.
+- [x] [Bound join storage](crates/main/cgp-concurrency/src/join.rs) to one pending future or completed result per branch.
 - [x] [Test three interleaved branches](crates/tests/cgp-concurrency-tests/tests/typed_join/interleaved.rs) with a borrowed result and distinct errors.
 - [x] [Compose a join with a reporting handler](crates/main/cgp-concurrency/src/join.rs) using `PipeHandlers`.
 - [x] [Check typed joins in CI](.github/workflows/tests.yml) with no runtime, each provider separately, and the full workspace.
 
 ## v0.3.0 — Fork handlers
+
+A caller can submit handlers as owned child tasks and account for every child, including after partial admission.
 
 - [x] [Fork handlers](crates/tests/cgp-concurrency-tests/tests/fork_handlers.rs) on local or worker executors and join their outcomes in declaration order.
 - [x] [Preserve sibling outcomes when a child panics](crates/tests/cgp-concurrency-tests/tests/fork_handlers.rs).
@@ -31,51 +57,163 @@
 - [x] Document the public API in the [crate guides](README.md#workspace) and provide a [runnable fork/join example](crates/main/cgp-concurrency/examples/fork_handlers.rs).
 - [x] [Submit handlers with `parent.try_spawn(...)`](crates/main/cgp-concurrency/README.md#fallible-submission) and abort and drain accepted children on refusal.
 - [x] [Declare `SendHandler` forwarding](crates/main/cgp-concurrency/src/fork.rs) in one line for custom handlers and [use `ReturnInput` directly on workers](crates/main/cgp-concurrency/examples/fork_handlers.rs).
-- [x] [Measure and reduce CPU and memory per task](TESTING.md#large-batches) for 1,000 and 10,000 children across spawn, join, cancel-and-drain, and abort-on-drop.
+- [x] [Measure and reduce CPU and memory per task](crates/tests/cgp-concurrency-tests/benches/README.md#fork-handlers-baseline) for 1,000 and 10,000 children across spawn, join, cancel-and-drain, and abort-on-drop.
 
 ## v0.4.0 — Map collections
 
-- [ ] Adapt CGP’s `BoundedParallel` from `feature/concurrent-handlers` at `afa7224a` (`crates/extra/cgp-handler-parallel/src/bounded.rs`). Reuse its `FuturesUnordered` refill loop and indexed result slots to map finite inputs with a positive concurrency limit and return results in input order.
-- [ ] [Test bounded admission](TESTING.md#how-we-will-test-parallel-handlers) with empty input, a zero limit, and two gated handlers completing out of order.
+The runner sets its two-job limit at build time. [Design decision](DESIGN.md#map-finite-collections-in-the-callers-task)
+
+- [x] **Own a bounded batch in the caller’s task.** Wire `BoundedParallel<RunJob, 2>` through
+  the facade to drive a finite iterator with borrowed inputs and non-`Send` handlers. With both
+  slots occupied, leave the third item unread. Empty input returns an empty vector without
+  starting a handler. A pending singleton wakes and returns one result. Reject zero capacity at
+  compile time and release batch resources on drop.
+  The [refill loop](crates/main/cgp-concurrency/src/map.rs) adapts CGP `afa7224a` and keeps one result slot per admitted input. The
+  zero-limit doctest produced `E0080`.
+  The [facade tests](crates/tests/cgp-concurrency-tests/tests/map_collections.rs) and [iterator counters](crates/tests/cgp-concurrency-tests/tests/support/map_collections.rs) cover the hard cap and wakeup. Dropping an unpolled
+  map releases its input with zero reads. Dropping a running map releases retained results,
+  pending handlers, and unread inputs, even after the caller catches the original handler panic.
+
+- [x] **Identify failed jobs and keep successful reports.** With job one pending, job two’s
+  error admits job three and job three’s success admits job four. Return each result in its
+  input slot and let a caller recover a borrowed output after an error at limit one.
+  The `acceptance` target runs
+  [map_collections::refills_after_error_and_success_while_first_item_is_pending](crates/tests/cgp-concurrency-tests/tests/acceptance/map_collections.rs). The
+  [`map_collections` target](crates/tests/cgp-concurrency-tests/tests/map_collections.rs) checks all six completion orders against eight success/error
+  combinations and edits a returned mutable borrow.
+  The [three-log runner](crates/main/cgp-concurrency/examples/map_collections.rs) returned `[Ok(2), Err(InvalidData), Ok(1)]` locally, identifying the
+  log to retry while preserving both good counts.
+
+- [x] **Spawn through the application’s selected runtime.** Wire local and worker submission
+  independently with `SpawnOnRuntime`. Local callers can hold an `Rc` across suspension, and
+  callers can transfer a worker handle to another thread to drain it.
+  `cargo cgp check` verified the [portable components](crates/rtes/cgp-concurrency-runtime/src/spawn.rs) and their
+  [independent facade delegations](crates/tests/cgp-concurrency-tests/tests/task_ownership/app.rs). Both adapters passed the [local suspension](crates/tests/cgp-concurrency-tests/tests/task_ownership/local_spawn.rs) and
+  [worker transfer](crates/tests/cgp-concurrency-tests/tests/task_ownership/scenarios.rs) cases.
+
+- [x] **Replace admission policy without losing accepted work.** Wire native local and worker
+  submission through CGP on Tokio and Smol. A replacement provider can refuse a fork through the
+  same facade call. Stop admitting children and report refusal only after all accepted children
+  drain.
+  The [Tokio](crates/rtes/cgp-concurrency-tokio/src/spawn.rs) and [Smol](crates/rtes/cgp-concurrency-smol/src/spawn.rs) providers separate submission from native ownership. The
+  [fork admission suite](crates/tests/cgp-concurrency-tests/tests/fork_handlers/admission.rs) exercises refusal and interrupted rollback on both execution modes of
+  both runtimes. [Runnable fork example](crates/main/cgp-concurrency/examples/fork_handlers.rs)
+
+- [x] **Stop and drain tasks through native owner handles.** Wire cooperative cancellation and
+  forced abort independently. A native owner without a `TaskControl` field can finish after a
+  request or abort pending work without signalling its token. Drain observes destruction of the
+  task.
+  The [native owner contract in `task_ownership`](crates/tests/cgp-concurrency-tests/tests/task_ownership/native_control.rs) covers abort with and without a prior request.
+  Portable unit tests check [wakeup of both token waiters](crates/rtes/cgp-concurrency-runtime/src/cancellation.rs) and [cleanup order](crates/rtes/cgp-concurrency-runtime/src/outcome.rs). Adapter tests
+  cover [Tokio abort](crates/rtes/cgp-concurrency-tokio/src/task.rs) and [Smol shutdown](crates/rtes/cgp-concurrency-smol/src/task.rs) before first poll. [Runnable owner example](crates/main/cgp-concurrency/examples/spawn_owned_task.rs)
+
+- [x] **Compare lifecycle behavior across supported configurations.** Run portable regressions
+  without either runtime and run the same ownership and executor-loss cases on Tokio and Smol.
+  Reuse the executor fixtures for both benchmarks so conformance and measurement use the same
+  setup.
+  The [portable join layout check](crates/main/cgp-concurrency/src/join.rs) stayed within 2.5× the prior future size from four to eight
+  and eight to sixteen 1 KiB outputs. The provider suites run the same [owner](crates/tests/cgp-concurrency-tests/tests/task_ownership/scenarios.rs) assertions. On
+  [executor shutdown](crates/tests/cgp-concurrency-tests/tests/task_ownership/executor_loss.rs), a pending task reports `RuntimeFailure` and a panicking destructor
+  reports its panic.
+  With the [shared executor fixtures](crates/tests/cgp-concurrency-tests/src/executors.rs), `spawn_join` and `task_batches` both linked with Tokio
+  and Smol, with and without `heap-profile`. The [local gate](CONTRIBUTING.md#verification) passed the Rust 1.89 workspace
+  check and facade feature checks with neither, either, and both runtimes.
 
 ## v0.5.0 — Run blocking work
 
-- [ ] Adapt `CanOffloadBlocking` from the CGP runtime experiment at `95fb7af1` (`crates/cgp-runtime/src/core/blocking.rs`). Submit `Send + 'static` closures through Tokio’s `Handle::spawn_blocking` and Smol’s `unblock`, holding a slot from admission until the native closure exits.
-- [ ] Test cancellation with one running closure and one waiting for admission. Verify the waiting closure never starts, drain waits for the running closure to exit, and async work can progress.
+- [ ] Define `CanOffloadBlocking` in `cgp-concurrency-runtime`, expose it through the facade,
+  and implement the Tokio provider with `Handle::spawn_blocking`. Adapt the closure and result
+  bounds (`Send + 'static`) from CGP's `95fb7af1` (`crates/cgp-runtime/src/core/blocking.rs`).
+  Reserve a slot before native submission and hold it until the closure exits. With one slot,
+  a second submission waits while an async task can still advance. Release the first closure
+  and retrieve its typed result.
+- [ ] Implement the Smol provider with `unblock`. Run the same result, progress, and capacity
+  checks on both providers. With unwinding enabled, a closure panic also frees the slot for
+  the next submission.
+- [ ] Verify cancellation and slot lifetime on both providers. Cancel a waiting submission and
+  show its closure never starts. Request cancellation of a running closure and verify drain
+  waits for its exit. In a separate case, drop the caller's wait while that closure is running
+  and verify a second closure starts only after the first exits.
 
 ## v0.6.0 — Run dependency graphs
 
-- [ ] Validate a fixed graph of heterogeneous nodes with dependency-only edges. Reject cycles and unknown dependencies before starting work.
-- [ ] Run ready nodes within a concurrency limit and test that a diamond dependency waits for both predecessors.
-- [ ] Stop admission on node failure, drain running siblings, and report the failure without starting dependent nodes.
+- [ ] Validate a fixed graph of heterogeneous nodes with dependency-only edges. Reject an
+  unknown dependency or a cycle before starting any node, even an independent ready root.
+- [ ] Execute each ready node once within the concurrency limit. In a diamond graph, hold one
+  predecessor pending after the other completes. Their dependent starts only after both succeed.
+- [ ] Stop admission on an observed node failure and drain running siblings before reporting it.
+  Keep a sibling gated and verify that neither the failed node's dependent nor another ready,
+  unstarted node begins during the drain.
+
+**Open policy question.** If a draining sibling also fails, which error reaches the caller? One option is to preserve
+the failure that stopped admission.
 
 ## v0.7.0 — Connect handler stages
 
-- [ ] Connect stages with bounded channels, propagate backpressure upstream, and drain accepted items when input closes.
-- [ ] Test ordered delivery after a consumer resumes and verify the final item arrives before the pipeline returns.
-- [ ] Test cancellation, downstream closure, and middle-stage failure during a pending send. Wake blocked operations, drain stages, and propagate the stage error.
+- [ ] Connect handler stages through bounded channels. Keep stage coordination in the facade
+  and follow the [ownership rules](DESIGN.md#dependency-direction-and-ownership) for any new
+  portable channel operation. Pause the consumer, fill a channel, and verify the producer waits.
+  Free one slot and verify the pending item is delivered once, in order.
+- [ ] Drain accepted items on normal input closure. Close input with the last item still buffered
+  and verify the pipeline returns only after that item reaches the consumer.
+- [ ] Shut down a blocked pipeline on cancellation, downstream closure, or middle-stage failure.
+  Exercise each exit with a send pending. Blocked operations wake, every stage terminates,
+  and a middle-stage error reaches the caller after cleanup.
 
 ## v0.8.0 — Map streams
 
-- [ ] Map an open stream in completion order, counting active handlers and buffered results against one limit.
-- [ ] Test early delivery, backpressure from a paused consumer, and cancellation and drain of in-flight work.
+- [ ] Yield handler results in completion order while input is open. Hold the first handler
+  pending and observe a later result. On input exhaustion, deliver outstanding results before
+  ending the output stream.
+- [ ] Bound admission by active handlers plus buffered results. With two slots, hold one
+  handler pending and one result buffered. Verify the third input stays unread until the
+  consumer takes the buffered result.
+- [ ] Cancel and drain a map with both a pending handler and a buffered result. Verify intake
+  stops and the pending handler is reclaimed before drain returns. Track the buffered result
+  through delivery or drop according to the cancellation contract.
+
+**Open policy questions.** Does an item error end the stream? Yielding it as an item would match the finite map.
+Should explicit cancellation deliver buffered results or discard them?
 
 ## v0.9.0 — Merge streams
 
-- [ ] Merge a fixed set of inputs with round-robin selection among ready inputs. Skip closed inputs and finish when all are exhausted.
-- [ ] Test wakeups, service of a newly ready input within one rotation, and delivery of buffered items before end-of-stream.
+- [ ] Merge a fixed set of streams, selecting ready inputs round-robin and preserving order
+  within each input. Deliver buffered items from a closing input, retire it when exhausted,
+  and end the output when all inputs are exhausted. An empty set ends immediately.
+- [ ] Verify wakeups and fairness with controlled inputs. Start with all inputs pending and
+  wake one. Keep it continuously ready, wake another, and verify the newly ready input supplies
+  an item within one rotation.
 
 ## v0.10.0 — Route stream items
 
-- [ ] Route each item to a caller-selected bounded output in order. Pause intake while its destination is full.
-- [ ] Test that other outputs can drain while a send waits and that closing the selected destination wakes the sender with an error.
+- [ ] Route each item to its caller-selected bounded output using the v0.7 channel semantics.
+  Preserve order within each destination. Fill one destination and verify the router holds
+  the pending item and pauses upstream intake. Consumers of other outputs can still drain
+  their queues.
+- [ ] Exercise both exits from a blocked send. Free a slot and verify the router enqueues the
+  waiting item exactly once before reading more input. Close the selected destination in a
+  separate run and verify the sender wakes and reports the error without rerouting the item.
 
 ## v0.11.0 — Balance jobs
 
-- [ ] Dispatch to a worker with capacity and wait when all are full. Transfer ownership on enqueue so cancelling a waiting submission leaves the job unexecuted.
-- [ ] Test dispatch past a saturated worker and shutdown during admission. Verify rejection before enqueue or exactly one terminal outcome for each accepted job.
+- [ ] Dispatch to a worker with queue capacity. Saturate one worker and verify another accepts
+  a job. Fill every queue, observe a pending submission, then free one slot and verify the job
+  is enqueued once.
+- [ ] Transfer ownership on enqueue. Cancel a submission waiting for capacity and verify its
+  job never runs, even after capacity returns.
+- [ ] Close admission while a submission is waiting. Gate a slot opening on either side of
+  shutdown. Verify rejection before enqueue or exactly one terminal outcome after enqueue.
+  Drain previously accepted jobs and check their outcomes as well.
 
 ## v0.12.0 — Partition jobs by key
 
-- [ ] Keep each key on a fixed partition for the pool’s lifetime and process its jobs serially in acceptance order, including concurrent submissions.
-- [ ] Test independent progress across partitions and bounded queues under skewed input and routing backpressure.
+- [ ] Route a key to the same partition for the pool's lifetime. Reuse v0.11's enqueue and
+  shutdown contract. With concurrent submissions for one key, record acceptance order,
+  hold the first job pending, and verify execution is serial in that order.
+- [ ] Bound each partition's queue under skewed input. Fill one partition and leave a send
+  waiting. Verify an accepted job on another partition progresses, then free capacity and
+  check the waiting job is accepted once on its original partition.
+
+**Open policy question.** Can another caller submit to a partition with capacity while the hot partition is full?
+The progress test above covers jobs already accepted. Independent admission would also let a
+second caller enqueue a new job before the hot partition frees a slot.

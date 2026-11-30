@@ -24,6 +24,15 @@ use pin_project_lite::pin_project;
 /// Dropping the join drops pending branches and any retained results. A branch panic unwinds
 /// through the caller when unwinding is enabled.
 ///
+/// ## Summarize a borrowed document
+///
+/// One handler returns the title and the other counts words in the body. Both inputs
+/// borrow from the same draft, and the caller receives a string slice and a word count.
+///
+/// ```rust
+#[doc = include_str!("../examples/join_handlers.rs")]
+/// ```
+///
 /// ## Compose a join with a reporting handler
 ///
 /// The reporting handler keeps the borrowed label even when parsing the port fails.
@@ -263,5 +272,86 @@ impl<Head: Future, Tail: BranchList> BranchList for TaskBranches<Head, Tail> {
 
     fn take_outputs(self: Pin<&mut Self>) -> Self::Output {
         self.project().inner.take_outputs()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use core::mem::size_of_val;
+
+    use cgp::base::types::{Cons, Nil};
+    use cgp::prelude::*;
+    use cgp_handler::{
+        AsyncComputer, AsyncComputerComponent, CanComputeAsync, Handler, HandlerComponent,
+        ReturnInput,
+    };
+    use futures_lite::future::{block_on, poll_once};
+
+    use super::JoinHandlers;
+
+    struct App;
+
+    impl HasErrorType for App {
+        type Error = ();
+    }
+
+    struct EmptyApp;
+    struct Read;
+
+    delegate_and_check_components! {
+        EmptyApp {
+            #[check_params((Read, Nil))]
+            AsyncComputerComponent: JoinHandlers<Nil>,
+        }
+    }
+
+    #[test]
+    fn empty_join_is_ready_on_first_poll_without_an_error_type() {
+        let join = EmptyApp.compute_async(PhantomData::<Read>, Nil);
+        assert_eq!(block_on(poll_once(join)), Some(Nil));
+    }
+
+    #[test]
+    fn joins_singleton_product() {
+        type One = JoinHandlers<Product![ReturnInput]>;
+        let join = One::compute_async(&App, PhantomData::<Read>, product![42]);
+        assert_eq!(block_on(join), product![Ok(42)]);
+    }
+
+    #[cgp_impl(new Block)]
+    #[use_type(HasErrorType.Error)]
+    impl Handler<(), ()> {
+        type Output = [u8; 1024];
+
+        async fn handle(&self, _: PhantomData<()>, _: ()) -> Result<Self::Output, Error> {
+            Ok([0; 1024])
+        }
+    }
+
+    type Four<T, Rest = Nil> = Cons<T, Cons<T, Cons<T, Cons<T, Rest>>>>;
+    type Eight<T, Rest = Nil> = Four<T, Four<T, Rest>>;
+    type Sixteen<T> = Eight<T, Eight<T>>;
+
+    fn future_bytes<Handlers, Inputs: Default>() -> usize
+    where
+        JoinHandlers<Handlers>: AsyncComputer<App, (), Inputs>,
+    {
+        size_of_val(&JoinHandlers::<Handlers>::compute_async(
+            &App,
+            PhantomData,
+            Inputs::default(),
+        ))
+    }
+
+    #[test]
+    fn doubling_branches_keeps_storage_near_linear() {
+        let four = future_bytes::<Four<Block>, Four<()>>();
+        let eight = future_bytes::<Eight<Block>, Eight<()>>();
+        let sixteen = future_bytes::<Sixteen<Block>, Sixteen<()>>();
+        // Allow for alignment and compiler layout differences while catching repeated tail buffers.
+        assert!(
+            eight <= four * 5 / 2 && sixteen <= eight * 5 / 2,
+            "join future bytes for 4, 8, 16 branches: {four}, {eight}, {sixteen}"
+        );
     }
 }

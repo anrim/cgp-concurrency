@@ -1,28 +1,19 @@
 # cgp-concurrency-tests
 
-This unpublished crate tests and benchmarks the public facade with Tokio and Smol on
-local and worker executors.
+This unpublished crate exercises the public facade as a downstream application. Local and
+worker fixtures drive the same scenarios on Tokio and Smol. Keep reusable executor and wake
+fixtures in `src/` and scenario-specific gates and handlers beside their integration tests.
 
-## Quick start
-
-From the workspace root, run the conformance suite, time groups of one and eight, or
-measure CPU per child for batches of 1,000 and 10,000. [Benchmark guide](../../../TESTING.md#benchmark-spawn-and-join)
+## Run the integration tests
 
 ```sh
 cargo nextest run --locked -p cgp-concurrency-tests --all-features
-cargo bench --locked -p cgp-concurrency-tests --all-features --bench spawn_join
-cargo bench --locked -p cgp-concurrency-tests --features tokio,smol --bench task_batches
+cargo nextest run --locked -p cgp-concurrency-tests --all-features --test fork_handlers
 ```
 
-## Test coverage
-
-| Consumer traits exercised | Providers | What the tests verify |
-| --- | --- | --- |
-| `HasRuntimeType`, `HasRuntime` | `UseType<R>`, `UseFields` | The same app can select and borrow either runtime. |
-| `CanSpawnLocalTask`, `CanSpawnTask` | `SpawnOnRuntime` | Owned tasks can progress before join, acknowledge cancellation, abort, and drain. |
-| `CanSpawnHandlerTasks`, `CanSpawnCancellableHandlerTasks` | `SpawnLocalTasks`, `SpawnWorkerTasks` | Forked children return ordered outcomes, including after group cancellation. |
-| `CanTrySpawnHandlerTasks` | `SpawnLocalTasks`, `SpawnWorkerTasks` | A refused submission stops at the first error and reclaims accepted children, including when the cleanup wait is dropped. |
-| `CanComputeAsync` | `JoinHandlers` | The caller drives each branch and receives its typed result in declaration order. |
+The integration targets cover public imports, task ownership, typed joins, forked groups,
+and bounded maps. For performance comparisons, run the benchmarks separately.
+[Testing strategy](../../../TESTING.md) · [Benchmark commands and baselines](benches/README.md)
 
 ## Implement a test handler
 

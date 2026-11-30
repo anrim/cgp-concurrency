@@ -1,30 +1,17 @@
 use cgp_concurrency::runtime::{HasRuntimeType, RuntimeOf};
 
 struct TestContext;
+struct TestRuntime;
 
 impl HasRuntimeType for TestContext {
-    type Runtime = ();
+    type Runtime = TestRuntime;
 }
 
 #[test]
-fn facade_reexports_the_cgp_runtime_foundation() {
-    assert_eq!(core::any::type_name::<RuntimeOf<TestContext>>(), "()");
-}
-
-#[cfg(feature = "tokio")]
-#[test]
-fn tokio_feature_reexports_the_provider() {
-    assert_eq!(
-        core::any::type_name::<cgp_concurrency::tokio::runtime::RuntimeOf<TestContext>>(),
-        "()"
-    );
-}
-
-#[cfg(feature = "smol")]
-#[test]
-fn smol_feature_reexports_the_provider() {
-    assert_eq!(
-        core::any::type_name::<cgp_concurrency::smol::runtime::RuntimeOf<TestContext>>(),
-        "()"
-    );
+fn runtime_reexports_resolve_to_the_selected_type() {
+    let _: RuntimeOf<TestContext> = TestRuntime;
+    #[cfg(feature = "tokio")]
+    let _: cgp_concurrency::tokio::runtime::RuntimeOf<TestContext> = TestRuntime;
+    #[cfg(feature = "smol")]
+    let _: cgp_concurrency::smol::runtime::RuntimeOf<TestContext> = TestRuntime;
 }

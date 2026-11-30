@@ -3,11 +3,11 @@ use core::pin::pin;
 use async_channel::{Receiver, Sender, bounded};
 use cgp::prelude::*;
 use cgp_concurrency::prelude::*;
+use cgp_concurrency_tests::{executors, join_notification};
 use cgp_handler::{Handler, HandlerComponent};
 use futures_lite::future;
 
-use super::join_notification::join_notification;
-use super::{Parent, ReadPair, Rejected, executors, join_after_pending};
+use super::{Parent, ReadPair, Rejected, join_after_pending};
 
 #[derive(Clone, HasField)]
 struct Child {
@@ -103,6 +103,7 @@ async fn wait_for_cleanup_start<T>(
         request.try_recv().unwrap().request_cancel();
         tasks.join()
     };
+    // Both children must enter cleanup while the returned drain is still unpolled.
     for _ in 0..2 {
         cleaning_up.recv().await.unwrap();
     }

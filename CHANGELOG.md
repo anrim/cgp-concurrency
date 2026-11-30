@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased
+
+### Handler operations
+
+- `BoundedParallel<Branch, LIMIT>` maps one handler over a finite collection in the caller’s
+  task, with at most `LIMIT` items in flight. Each completion frees a slot. Successes and
+  errors retain their input order. [Map collections](crates/main/cgp-concurrency/README.md#map-collections)
+
+### Provider changes and migration
+
+- Custom task owners now implement cancellation and abort independently. Migrate a manual
+  `TaskHandle<T>` implementation by wiring both components. Owners backed by `TaskControl`
+  can implement `AsRef<TaskControl>` and select `UseTaskControl` for both. [Owner wiring](crates/rtes/cgp-concurrency-runtime/README.md#implement-a-native-handle)
+- Wire native submission with `SpawnOnTokio` or `SpawnOnSmol`. An application holding an
+  adapter can forward spawn operations with `SpawnOnRuntime`. [Runtime wiring](crates/rtes/cgp-concurrency-runtime/README.md#forward-spawn-to-the-selected-runtime)
+
 ## v0.3.0 — 2026-11-30
 
 This release targets CGP v0.8.0 and requires Rust 1.89 or later.
@@ -13,7 +29,7 @@ group to collect one outcome per handler in the original order, even if a handle
 - If a handler cannot start, `try_spawn` aborts the tasks it already started and waits for
   them to finish before returning the error. [Fallible submission](crates/main/cgp-concurrency/README.md#fallible-submission)
 - The 1,000- and 10,000-task benchmarks measured about five fewer allocations per task.
-  [Benchmark results](TESTING.md#large-batches)
+  [Benchmark results](crates/tests/cgp-concurrency-tests/benches/README.md#fork-handlers-baseline)
 
 **For custom providers.** `HandlerTaskSpawner` implementations now declare `type Join`.
 Use `impl_send_handler!` to enable a compatible handler on worker threads. Remove any custom

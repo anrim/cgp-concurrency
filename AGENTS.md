@@ -20,6 +20,15 @@ pre-release suffixes in prose.
 
 Document public concurrency components in this workspace and exercise them through the facade.
 
+## Cleanup reviews
+
+On a cleanup request, review the full task diff against its acceptance criteria. Before editing,
+identify a defect, a coverage gap, or a concrete maintenance cost. Fix related findings together.
+Revisit a prior decision only with new evidence.
+
+When the criteria are met, required checks pass, and no actionable findings remain, report the
+task ready and stop. A review can end with zero edits. Start the next task only when requested.
+
 ## Commands
 
 ```sh

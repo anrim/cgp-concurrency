@@ -4,9 +4,8 @@ Run local and worker tasks on a Smol executor through the portable task traits.
 
 ## Quick start
 
-The example uses `cgp-concurrency-smol` and Smol 2. If your application uses
-the facade with its `smol` feature, import the adapters and traits from
-`cgp_concurrency::smol` in place of `cgp_concurrency_smol`.
+This example uses Smol 2 and the adapter crate directly. With the facade’s
+`smol` feature, import the same API from `cgp_concurrency::smol`.
 
 ```rust
 use cgp_concurrency_smol::{runtime::{CanSpawnLocalTask, TaskOutcome}, SmolLocalSpawner};
@@ -19,9 +18,9 @@ fn main() {
 }
 ```
 
-## API reference
+## Local and worker adapters
 
-The adapters implement the consumer traits directly. Import the traits from this crate’s `runtime` module.
+`SpawnOnSmol` implements both spawn operations. The consumer traits are in `runtime`.
 
 | Consumer trait | Provider trait | Adapter | Returned handle |
 | --- | --- | --- | --- |
@@ -35,45 +34,31 @@ values. Drive the `Executor` on one or more threads for `Send` worker tasks.
 Await the handle for a `TaskOutcome<T>`, or use `request_cancel()`, `abort()`, and
 `drain().await` to manage its lifetime. Dropping a pending handle requests abort.
 
-## Implement a local provider
+## Wire a local provider
 
-Forward both `LocalTaskSpawner` methods to the app’s `LocalExecutor` to run a task that returns an `Rc`.
+An application that stores a Smol local executor can select `SpawnOnSmol` for non-`Send` work.
 
 ```rust
 extern crate cgp_core as cgp;
+use cgp::component::UseFields;
 use cgp::prelude::*;
-use cgp_concurrency_smol::{runtime::*, SmolLocalSpawner, SmolLocalTask};
+use cgp_concurrency_smol::{runtime::*, SpawnOnSmol};
 use smol::LocalExecutor;
 use std::rc::Rc;
 
-struct App(LocalExecutor<'static>);
+#[derive(HasField)]
+struct App<'tasks> { runtime: LocalExecutor<'tasks> }
 
-#[cgp_impl(new SpawnOnSmol)]
-impl LocalTaskSpawner for App {
-    type LocalJoinHandle<T: 'static> = SmolLocalTask<T>;
-
-    fn spawn_local_task<F, T>(&self, work: F) -> SmolLocalTask<T>
-    where
-        F: Future<Output = T> + 'static,
-        T: 'static,
-    {
-        SmolLocalSpawner(&self.0).spawn_local_task(work)
-    }
-
-    fn try_spawn_local_task<F, T>(&self, token: &CancellationToken, work: F)
-        -> Result<SmolLocalTask<T>, SpawnError>
-    where
-        F: Future<Output = Result<T, Cancelled>> + 'static,
-        T: 'static,
-    {
-        SmolLocalSpawner(&self.0).try_spawn_local_task(token, work)
+delegate_and_check_components! {
+    <'tasks> App<'tasks> {
+        RuntimeTypeProviderComponent: UseType<LocalExecutor<'tasks>>,
+        RuntimeGetterComponent: UseFields,
+        LocalTaskSpawnerComponent: SpawnOnSmol,
     }
 }
 
-delegate_and_check_components! { App { LocalTaskSpawnerComponent: SpawnOnSmol } }
-
-let app = App(LocalExecutor::new());
+let app = App { runtime: LocalExecutor::new() };
 let value = Rc::new(42);
 let task = app.spawn_local_task(async move { value });
-assert_eq!(smol::block_on(app.0.run(task)), TaskOutcome::Completed(Rc::new(42)));
+assert_eq!(smol::block_on(app.runtime.run(task)), TaskOutcome::Completed(Rc::new(42)));
 ```

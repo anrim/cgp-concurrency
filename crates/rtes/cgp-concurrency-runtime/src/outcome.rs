@@ -1,14 +1,9 @@
-// Local spawn signature adapted from contextgeneric/cgp (Apache-2.0).
 #[cfg(feature = "std")]
 use alloc::boxed::Box;
 use alloc::string::String;
 #[cfg(feature = "std")]
 use core::any::Any;
 use core::future::Future;
-
-use cgp::prelude::*;
-
-use crate::{CancellationToken, Cancelled, SpawnError, TaskHandle};
 
 /// The terminal outcome observed by the owner of a spawned task.
 #[derive(Debug, PartialEq, Eq)]
@@ -41,6 +36,7 @@ impl<T> TaskResult<T> {
         Self(Ok(run()))
     }
 
+    #[cfg(feature = "std")]
     fn after_cleanup(self, cleanup: impl FnOnce()) -> Self {
         match (self.0, TaskResult::capture(cleanup).0) {
             (Ok(value), Ok(())) => Self(Ok(value)),
@@ -57,18 +53,30 @@ impl<T> TaskResult<T> {
 
     /// Releases the remaining task state, then returns its value or resumes the first panic.
     pub fn finish(self, cleanup: impl FnOnce()) -> T {
+        #[cfg(feature = "std")]
         match self.after_cleanup(cleanup).0 {
             Ok(value) => value,
-            #[cfg(feature = "std")]
             Err(panic) => std::panic::resume_unwind(panic),
-            #[cfg(not(feature = "std"))]
-            Err(never) => match never {},
+        }
+        #[cfg(not(feature = "std"))]
+        {
+            cleanup();
+            let Ok(value) = self.0;
+            value
         }
     }
 }
 
 impl<F: Future> TaskResult<F> {
+    /// Drives the future and retains its output until cleanup.
+    #[cfg(not(feature = "std"))]
+    pub async fn run(self) -> TaskResult<F::Output> {
+        let Ok(work) = self.0;
+        TaskResult(Ok(work.await))
+    }
+
     /// Drives a captured future. Construction, polling, and destruction unwind independently.
+    #[cfg(feature = "std")]
     pub async fn run(self) -> TaskResult<F::Output> {
         use core::future::poll_fn;
         use core::pin::pin;
@@ -153,56 +161,30 @@ pub fn panic_message(payload: Box<dyn Any + Send>) -> Option<String> {
     None
 }
 
-/// Submits owned futures to a local executor. The future, output, and handle may be non-`Send`.
-#[cgp_component(LocalTaskSpawner)]
-pub trait CanSpawnLocalTask {
-    /// Owns the submitted task and yields its terminal outcome once.
-    ///
-    /// Wait through a mutable borrow to retain ownership if the wait is interrupted.
-    /// Dropping the owner while work is pending requests abortion. Reclamation may
-    /// require further executor progress.
-    type LocalJoinHandle<T: 'static>: TaskHandle<T> + 'static;
+#[cfg(test)]
+mod tests {
+    use alloc::rc::Rc;
+    use core::future::{Future, poll_fn};
+    use core::pin::pin;
 
-    /// Schedules a task that can progress whenever the local executor is driven,
-    /// including before the caller polls the returned handle.
-    fn spawn_local_task<F, T>(&self, future: F) -> Self::LocalJoinHandle<T>
-    where
-        F: Future<Output = T> + 'static,
-        T: 'static;
+    use futures_lite::future::{block_on, poll_once, yield_now};
 
-    /// Attempts admission with a cooperative token. Return `Err(Cancelled)` from work
-    /// to acknowledge a request. Wrap application results in `Ok` to preserve them as output.
-    fn try_spawn_local_task<F, T>(
-        &self,
-        token: &CancellationToken,
-        future: F,
-    ) -> Result<Self::LocalJoinHandle<T>, SpawnError>
-    where
-        F: Future<Output = Result<T, Cancelled>> + 'static,
-        T: 'static;
-}
+    use super::TaskResult;
 
-/// Submits owned work to an executor that may move the task between threads.
-#[cgp_component(TaskSpawner)]
-pub trait CanSpawnTask {
-    /// Owns the task and can be moved to another thread to await its outcome.
-    /// Dropping a pending owner requests abortion. The executor must run to reclaim the task.
-    type JoinHandle<T: Send + 'static>: TaskHandle<T> + Send + 'static;
+    #[test]
+    fn task_result_drops_finished_work_before_caller_cleanup() {
+        let value = Rc::new(42);
+        let held = Rc::clone(&value);
+        let mut gate = pin!(yield_now());
+        let work = poll_fn(move |cx| gate.as_mut().poll(cx).map(|()| *held));
+        let mut run = pin!(TaskResult::capture(|| work).run());
 
-    /// Schedules the future immediately. Await a mutable borrow to retain ownership across waits.
-    fn spawn_task<F, T>(&self, future: F) -> Self::JoinHandle<T>
-    where
-        F: Future<Output = T> + Send + 'static,
-        T: Send + 'static;
-
-    /// Attempts admission with a cooperative token. Return `Err(Cancelled)` from work
-    /// to acknowledge a request. Wrap application results in `Ok` to preserve them as output.
-    fn try_spawn_task<F, T>(
-        &self,
-        token: &CancellationToken,
-        future: F,
-    ) -> Result<Self::JoinHandle<T>, SpawnError>
-    where
-        F: Future<Output = Result<T, Cancelled>> + Send + 'static,
-        T: Send + 'static;
+        assert!(block_on(poll_once(run.as_mut())).is_none());
+        assert_eq!(Rc::strong_count(&value), 2);
+        let result = block_on(run.as_mut());
+        let mut owners_at_cleanup = 0;
+        let output = result.finish(|| owners_at_cleanup = Rc::strong_count(&value));
+        assert_eq!(output, 42);
+        assert_eq!(owners_at_cleanup, 1);
+    }
 }

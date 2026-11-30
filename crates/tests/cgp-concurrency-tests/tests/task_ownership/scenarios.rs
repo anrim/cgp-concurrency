@@ -3,15 +3,15 @@ use std::fmt::Debug;
 use std::future::Future;
 use std::pin::pin;
 use std::rc::Rc;
-use std::task::{Context, Poll};
+use std::task::Poll;
 use std::thread::{self, ThreadId};
 
 use async_channel::{Receiver, Sender, bounded};
 use cgp_concurrency::prelude::*;
+use cgp_concurrency_tests::join_notification;
 use futures_lite::future;
 
 use crate::app::{App, check_errors};
-use crate::join_notification::{join_notification, wake_channel};
 
 pub(super) struct PanicOnDrop;
 
@@ -57,17 +57,6 @@ impl Drop for PanickingOutput {
     }
 }
 
-pub async fn signal_then_wait(start: Sender<()>) {
-    start.try_send(()).unwrap();
-    future::pending::<()>().await;
-}
-
-// The caller deliberately leaves the native executor idle while polling this handle.
-pub fn assert_passive_drain(owner: &mut impl TaskHandle<()>, started: &Receiver<()>) {
-    assert!(future::block_on(future::poll_once(owner.drain())).is_none());
-    assert!(started.is_empty(), "polling a join ran queued work");
-}
-
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Case {
     Refused,
@@ -84,6 +73,8 @@ enum Case {
     DropPending,
 }
 
+// `started` identifies the executor thread. `registered` follows the first poll of the
+// work, so cooperative cases can place a request on either side of waiter registration.
 struct Gates {
     started: Receiver<ThreadId>,
     register: Sender<()>,
@@ -156,6 +147,12 @@ fn fixture<T>(
 
 pub async fn local(runtime: impl CanSpawnLocalTask) {
     let runtime = App { runtime };
+    assert_eq!(
+        runtime
+            .spawn_local_task(async { Err::<(), _>(Cancelled) })
+            .await,
+        TaskOutcome::Completed(Err(Cancelled))
+    );
     assert_task_panic(
         runtime.spawn_local_task(cleanup_failure(true)),
         "poll panic",
@@ -192,6 +189,10 @@ pub async fn local(runtime: impl CanSpawnLocalTask) {
 
 pub async fn cross_thread(runtime: impl CanSpawnTask) {
     let runtime = App { runtime };
+    assert_eq!(
+        runtime.spawn_task(async { Err::<(), _>(Cancelled) }).await,
+        TaskOutcome::Completed(Err(Cancelled))
+    );
     check_errors(&runtime).await;
     assert_task_panic(runtime.spawn_task(cleanup_failure(true)), "poll panic").await;
     let owner = runtime
@@ -231,25 +232,6 @@ pub async fn cross_thread(runtime: impl CanSpawnTask) {
         (gates, runtime.try_spawn_task(token, task))
     })
     .await;
-}
-
-#[test]
-fn one_request_wakes_two_registered_waiters() {
-    let token = CancellationToken::new();
-    let mut first = pin!(token.cancelled());
-    let mut second = pin!(token.cancelled());
-    let (first_waker, wake_first) = wake_channel();
-    let (second_waker, wake_second) = wake_channel();
-    let mut first_cx = Context::from_waker(&first_waker);
-    let mut second_cx = Context::from_waker(&second_waker);
-    assert!(first.as_mut().poll(&mut first_cx).is_pending());
-    assert!(second.as_mut().poll(&mut second_cx).is_pending());
-
-    token.request_cancel();
-    wake_first.try_recv().expect("first waiter was not woken");
-    wake_second.try_recv().expect("second waiter was not woken");
-    assert!(first.poll(&mut first_cx).is_ready());
-    assert!(second.poll(&mut second_cx).is_ready());
 }
 
 async fn run<T, H>(
@@ -358,6 +340,10 @@ async fn run<T, H>(
             Case::DropPending => {
                 drop(owner);
                 gates.destroyed.recv().await.unwrap();
+                assert!(
+                    !token.is_cancelled(),
+                    "dropping one owner signalled the shared token"
+                );
                 continue;
             }
             Case::Refused => unreachable!(),
