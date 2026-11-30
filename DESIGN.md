@@ -21,7 +21,7 @@ futures. An executor drives forked children, which can run before the caller pol
 | Layer | What it owns |
 | --- | --- |
 | `cgp-concurrency` | Handler composition, admission policy, result ordering, and group cleanup. The facade optionally re-exports either adapter. |
-| `cgp-concurrency-runtime` | Portable spawn, task control, and outcomes. It reuses runtime selection from CGP’s `cgp-runtime`. |
+| `cgp-concurrency-runtime` | Portable spawn, blocking operations, task control, and outcomes. It reuses runtime selection from CGP’s `cgp-runtime`. |
 | Tokio and Smol adapters | Scheduling and joining tasks on the application’s native executor. Both implement the portable runtime contract. |
 
 For example, an application wires `HandlerTaskSpawnerComponent` to `SpawnWorkerTasks<Jobs>`.
@@ -77,7 +77,7 @@ unpolled submission releases its inputs before any child starts.
 
 Fallible spawn rejects a task with `SpawnError::Cancelled` if its token was already signalled.
 After admission, `request_cancel()` signals every clone of the token and lets the work clean
-up. Each owner can independently request `abort()`. Pending work stops at a poll boundary,
+up. Each owner can independently request `abort()`. A pending spawned future stops at a poll boundary,
 and a completed task keeps its outcome. The executor must run to reclaim the task.
 A caller can drop a pending `drain()` and borrow the owner again to
 observe termination after the task future is destroyed.
@@ -88,6 +88,26 @@ executor discards accepted work. Cancellation and abort have separate CGP compon
 owner can combine a cooperative token with a native abort handle.
 [Runtime contract and panic handling](crates/rtes/cgp-concurrency-runtime/README.md#cancellation-and-outcomes)
 
+## Blocking work
+
+`BlockOnComponent` drives a future on the calling thread. The future may hold non-`Send`
+values across an await, and its output may borrow from the caller.
+
+`UnblockComponent` returns a task owner immediately. The closure and result must be
+`Send + 'static`. For example, draining `app.unblock(move || std::fs::read(path))`
+yields `TaskOutcome<std::io::Result<Vec<u8>>>`.
+
+- **Admission.** Clones share a positive limit. Each submission waits asynchronously for
+  a slot and holds it from native submission through closure exit, including time in the queue.
+- **Cancellation.** A request, abort, or owner drop while waiting prevents submission.
+  A worker also checks for cancellation immediately before calling user code. In either
+  case, cancellation drops the closure and yields `Cancelled`, or `Panicked` if its destructor
+  unwinds. Once user code starts, it can finish normally or unwind.
+- **Drain.** The worker releases its slot before publishing the outcome, even if the owner
+  has been dropped. Normal return yields `Completed(T)`, including a typed application error.
+  An unwind yields `Panicked`. Dropping a pending `drain()` leaves the owner available to
+  await the terminal outcome once.
+
 ## Extending the design
 
 The facade and portable runtime are `no_std`. Adapters may use `std`. The facade builds with
@@ -95,7 +115,6 @@ neither, either, or both runtime features. All crates forbid unsafe code. Bare-m
 requires a compatible dependency chain and a successful target build.
 
 Add a portable operation when a public feature needs it and both adapters can honor its
-contract. For example, planned blocking work takes an owned `Send + 'static` closure and
-runs on the provider’s blocking pool. Leave storage to the provider. When a contract changes,
+contract. Leave storage to the provider. When a contract changes,
 update the public guide and verify the behavior through the facade. Exercise a replaceable
 component with a second representation. [Testing strategy](TESTING.md) · [Release tasks](TASKS.md)

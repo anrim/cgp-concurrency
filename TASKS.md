@@ -1,22 +1,138 @@
 # Release tasks
 
-Each checkbox is a reviewable change with an observable result. Include focused tests and
-usage documentation when adding public behavior. Give a separate acceptance task to a
-cross-component scenario or failure that warrants its own review. Keep open questions beside
-the feature and record settled API choices in [DESIGN.md](DESIGN.md).
+Each task has an observable outcome. Link its tests and usage evidence before checking it
+off. Keep open questions with the task and settled contracts in [DESIGN.md](DESIGN.md).
 
 ## Upcoming releases
 
-| Feature | Gap addressed in the plan |
+| Release | Focus |
 | --- | --- |
-| [v0.5 Blocking work](#v050--run-blocking-work) | Verify on Tokio and Smol that dropping the caller’s wait cannot free a slot while the native closure is still running. |
-| [v0.6 Dependency graphs](#v060--run-dependency-graphs) | Prove invalid graphs start zero nodes and that a failure stops even unrelated ready work from starting during drain. |
-| [v0.7 Handler stages](#v070--connect-handler-stages) | Test normal input closure separately from cancellation, downstream closure, and middle-stage failure during a blocked send. |
-| [v0.8 Stream mapping](#v080--map-streams) | With one handler pending and one result buffered under a limit of two, prove the third input stays unread. |
-| [v0.9 Stream merging](#v090--merge-streams) | Verify a continuously ready input cannot starve a newly ready peer, and buffered items arrive before end-of-stream. |
-| [v0.10 Stream routing](#v0100--route-stream-items) | Exercise both exits from a blocked send. Capacity returning delivers the item once. Destination closure wakes the sender with an error. |
-| [v0.11 Job balancing](#v0110--balance-jobs) | Use enqueue as the ownership boundary so cancellation and shutdown tests can account for every job. |
-| [v0.12 Keyed partitions](#v0120--partition-jobs-by-key) | Check same-key execution against observed acceptance order and verify that already-admitted work on another partition progresses. |
+| [v0.5 Blocking work](#v050--run-blocking-work) | Configure bounded offload and verify cleanup on both runtimes. |
+| [v0.6 Dependency graphs](#v060--run-dependency-graphs) | Validate before starting work, then schedule ready nodes. |
+| [v0.7 Handler stages](#v070--connect-handler-stages) | Connect bounded stages and drain or stop them on closure. |
+| [v0.8 Stream mapping](#v080--map-streams) | Bound active handlers and buffered results together. |
+| [v0.9 Stream merging](#v090--merge-streams) | Poll ready streams fairly and preserve per-stream order. |
+| [v0.10 Stream routing](#v0100--route-stream-items) | Pause intake while the selected destination is full. |
+| [v0.11 Job balancing](#v0110--balance-jobs) | Transfer job ownership on enqueue. |
+| [v0.12 Keyed partitions](#v0120--partition-jobs-by-key) | Preserve per-key order and progress on other partitions. |
+
+## v0.5.0 — Run blocking work
+
+Synchronous callers use `app.block_on(future)` to drive a future to completion. Async callers
+use `app.unblock(move || std::fs::read(path))` to offload blocking work.
+
+- [x] **Expose independent blocking operations.** The facade prelude exports `CanBlockOn`
+  for borrowed, possibly non-`Send` futures and `CanUnblock` for an owned `FnOnce() -> T`
+  with closure and result both `Send + 'static` (CGP `95fb7af1`). With runtimes off,
+  each [facade test](crates/tests/cgp-concurrency-tests/tests/blocking.rs) forwarded one
+  component through `UseRuntime`. [Compile-fail doctests](crates/tests/cgp-concurrency-tests/README.md#check-the-unblock-bounds)
+  checked all four closure and result bounds. `cargo cgp check` and the feature matrix passed.
+  [Offload contract](DESIGN.md#blocking-work) · [Feature checks](scripts/check-facade-features.sh)
+- [ ] **Drive a future from a synchronous entry point.** Implement `block_on` in both adapter
+  crates using the selected Tokio runtime or Smol executor. On each, drive a non-`Send`
+  future that borrows local data, waits for work on that executor, and returns its typed
+  result. Document use at a synchronous entry point.
+- [ ] **Configure bounded offload on Tokio and Smol.** Add `executor.with_blocking(2)?` to
+  worker and local executors. Reject zero and share the limit with `blocking_pool()` clones.
+  Reserve a slot before `Handle::spawn_blocking` or `smol::unblock` and release it at closure
+  exit, even if the result is unread. With two slots occupied, verify a third job waits while
+  async work progresses. At limit one, drive a spawned task awaiting the next offload,
+  including a local task holding an `Rc`. Read a file and preserve its typed I/O error.
+- [ ] **Account for cancellation, drop, and panic.** On Tokio and Smol, cancel a submission
+  waiting for capacity and verify the closure never starts. Gate startup after admission
+  and verify pre-start cancellation against the [offload contract](DESIGN.md#blocking-work). Cancel a
+  running closure and observe normal completion. Drop a pending drain and retry it on the same
+  owner. Drop the owner of a gated closure and verify its slot stays occupied until exit.
+  With unwinding enabled, a panic yields `TaskOutcome::Panicked` and frees the slot.
+
+## v0.6.0 — Run dependency graphs
+
+- [ ] Build a fixed graph of heterogeneous nodes with ordinary Rust calls for registering work
+  and declaring dependency-only edges. Registration starts zero nodes. When run, validate the whole
+  graph before admission. An unknown dependency or cycle must leave even an independent root
+  unstarted. Show graph construction and execution in a runnable facade example.
+- [ ] Execute each ready node once within the concurrency limit. In a diamond graph, hold one
+  predecessor pending after the other completes. Their dependent starts only after both succeed.
+- [ ] Stop admission on an observed node failure and drain running siblings before reporting it.
+  Keep a sibling gated and verify that neither the failed node's dependent nor another ready,
+  unstarted node begins during the drain.
+
+**Open question.** If a draining sibling fails, should the caller receive the failure that stopped admission?
+
+**Facade follow-ups.** Use the graph example to decide whether a default-tag `fork(child, inputs)`
+would simplify fixed groups. Try `executor.spawn_cancellable(|token| …)` for a task with its own
+token and keep explicit tokens for shared cancellation. Use the example's imports to settle what
+belongs in the caller prelude and what to expose under `wiring`, preserving existing import paths.
+
+## v0.7.0 — Connect handler stages
+
+- [ ] Connect handler stages through bounded channels. Keep stage coordination in the facade
+  and follow the [ownership rules](DESIGN.md#dependency-direction-and-ownership) for any new
+  portable channel operation. Pause the consumer, fill a channel, and verify the producer waits.
+  Free one slot and verify the pending item is delivered once, in order.
+- [ ] Drain accepted items on normal input closure. Close input with the last item still buffered
+  and verify the pipeline returns only after that item reaches the consumer.
+- [ ] Shut down a blocked pipeline on cancellation, downstream closure, or middle-stage failure.
+  Exercise each exit with a send pending. Blocked operations wake, every stage terminates,
+  and a middle-stage error reaches the caller after cleanup.
+
+## v0.8.0 — Map streams
+
+- [ ] Accept a standard Rust `Stream` and yield results in completion order through a `Stream`
+  consumable with `StreamExt::next`. With input still open and the first handler pending, observe
+  a later result. Drain outstanding results before ending the stream.
+- [ ] Bound admission by active handlers plus buffered results. With two slots, hold one
+  handler pending and one result buffered. Verify the third input stays unread until the
+  consumer takes the buffered result.
+- [ ] Cancel and drain a map with both a pending handler and a buffered result. Verify intake
+  stops and the pending handler is reclaimed before drain returns. Track the buffered result
+  through delivery or drop according to the cancellation contract.
+
+**Open policy questions.** Does an item error end the stream? Yielding it as an item would match the finite map.
+Should explicit cancellation deliver buffered results or discard them?
+
+## v0.9.0 — Merge streams
+
+- [ ] Merge a fixed set of streams, selecting ready inputs round-robin and preserving order
+  within each input. Deliver buffered items from a closing input, retire it when exhausted,
+  and end the output when all inputs are exhausted. An empty set ends immediately.
+- [ ] Verify wakeups and fairness with controlled inputs. Start with all inputs pending and
+  wake one. Keep it continuously ready, wake another, and verify the newly ready input supplies
+  an item within one rotation.
+
+## v0.10.0 — Route stream items
+
+- [ ] Route each item to its caller-selected bounded output using the v0.7 channel semantics.
+  Preserve order within each destination. Fill one destination and verify the router holds
+  the pending item and pauses upstream intake. Consumers of other outputs can still drain
+  their queues.
+- [ ] Exercise both exits from a blocked send. Free a slot and verify the router enqueues the
+  waiting item exactly once before reading more input. Close the selected destination in a
+  separate run and verify the sender wakes and reports the error without rerouting the item.
+
+## v0.11.0 — Balance jobs
+
+- [ ] Dispatch to a worker with queue capacity. Saturate one worker and verify another accepts
+  a job. Fill every queue, observe a pending submission, then free one slot and verify the job
+  is enqueued once.
+- [ ] Transfer ownership on enqueue. Cancel a submission waiting for capacity and verify its
+  job never runs, even after capacity returns.
+- [ ] Close admission while a submission is waiting. Gate a slot opening on either side of
+  shutdown. Verify rejection before enqueue or exactly one terminal outcome after enqueue.
+  Drain previously accepted jobs and check their outcomes as well.
+
+## v0.12.0 — Partition jobs by key
+
+- [ ] Route a key to the same partition for the pool's lifetime. Reuse v0.11's enqueue and
+  shutdown contract. With concurrent submissions for one key, record acceptance order,
+  hold the first job pending, and verify execution is serial in that order.
+- [ ] Bound each partition's queue under skewed input. Fill one partition and leave a send
+  waiting. Verify an accepted job on another partition progresses, then free capacity and
+  check the waiting job is accepted once on its original partition.
+
+**Open policy question.** Can another caller submit to a partition with capacity while the hot partition is full?
+The progress test above covers jobs already accepted. Independent admission would also let a
+second caller enqueue a new job before the hot partition frees a slot.
 
 ## v0.1.0 — Spawn owned tasks
 
@@ -118,102 +234,3 @@ The runner sets its two-job limit at build time. [Design decision](DESIGN.md#map
   With the [shared executor fixtures](crates/tests/cgp-concurrency-tests/src/executors.rs), `spawn_join` and `task_batches` both linked with Tokio
   and Smol, with and without `heap-profile`. The [local gate](TESTING.md#local-checks-and-ci) passed the Rust 1.89 workspace
   check and facade feature checks with neither, either, and both runtimes.
-
-## v0.5.0 — Run blocking work
-
-- [ ] Define `CanOffloadBlocking` in `cgp-concurrency-runtime`, expose it through the facade,
-  and implement the Tokio provider with `Handle::spawn_blocking`. Adapt the closure and result
-  bounds (`Send + 'static`) from CGP's `95fb7af1` (`crates/cgp-runtime/src/core/blocking.rs`).
-  Reserve a slot before native submission and hold it until the closure exits. With one slot,
-  a second submission waits while an async task can still advance. Release the first closure
-  and retrieve its typed result.
-- [ ] Implement the Smol provider with `unblock`. Run the same result, progress, and capacity
-  checks on both providers. With unwinding enabled, a closure panic also frees the slot for
-  the next submission.
-- [ ] Verify cancellation and slot lifetime on both providers. Cancel a waiting submission and
-  show its closure never starts. Request cancellation of a running closure and verify drain
-  waits for its exit. In a separate case, drop the caller's wait while that closure is running
-  and verify a second closure starts only after the first exits.
-
-## v0.6.0 — Run dependency graphs
-
-- [ ] Validate a fixed graph of heterogeneous nodes with dependency-only edges. Reject an
-  unknown dependency or a cycle before starting any node, even an independent ready root.
-- [ ] Execute each ready node once within the concurrency limit. In a diamond graph, hold one
-  predecessor pending after the other completes. Their dependent starts only after both succeed.
-- [ ] Stop admission on an observed node failure and drain running siblings before reporting it.
-  Keep a sibling gated and verify that neither the failed node's dependent nor another ready,
-  unstarted node begins during the drain.
-
-**Open policy question.** If a draining sibling also fails, which error reaches the caller? One option is to preserve
-the failure that stopped admission.
-
-## v0.7.0 — Connect handler stages
-
-- [ ] Connect handler stages through bounded channels. Keep stage coordination in the facade
-  and follow the [ownership rules](DESIGN.md#dependency-direction-and-ownership) for any new
-  portable channel operation. Pause the consumer, fill a channel, and verify the producer waits.
-  Free one slot and verify the pending item is delivered once, in order.
-- [ ] Drain accepted items on normal input closure. Close input with the last item still buffered
-  and verify the pipeline returns only after that item reaches the consumer.
-- [ ] Shut down a blocked pipeline on cancellation, downstream closure, or middle-stage failure.
-  Exercise each exit with a send pending. Blocked operations wake, every stage terminates,
-  and a middle-stage error reaches the caller after cleanup.
-
-## v0.8.0 — Map streams
-
-- [ ] Yield handler results in completion order while input is open. Hold the first handler
-  pending and observe a later result. On input exhaustion, deliver outstanding results before
-  ending the output stream.
-- [ ] Bound admission by active handlers plus buffered results. With two slots, hold one
-  handler pending and one result buffered. Verify the third input stays unread until the
-  consumer takes the buffered result.
-- [ ] Cancel and drain a map with both a pending handler and a buffered result. Verify intake
-  stops and the pending handler is reclaimed before drain returns. Track the buffered result
-  through delivery or drop according to the cancellation contract.
-
-**Open policy questions.** Does an item error end the stream? Yielding it as an item would match the finite map.
-Should explicit cancellation deliver buffered results or discard them?
-
-## v0.9.0 — Merge streams
-
-- [ ] Merge a fixed set of streams, selecting ready inputs round-robin and preserving order
-  within each input. Deliver buffered items from a closing input, retire it when exhausted,
-  and end the output when all inputs are exhausted. An empty set ends immediately.
-- [ ] Verify wakeups and fairness with controlled inputs. Start with all inputs pending and
-  wake one. Keep it continuously ready, wake another, and verify the newly ready input supplies
-  an item within one rotation.
-
-## v0.10.0 — Route stream items
-
-- [ ] Route each item to its caller-selected bounded output using the v0.7 channel semantics.
-  Preserve order within each destination. Fill one destination and verify the router holds
-  the pending item and pauses upstream intake. Consumers of other outputs can still drain
-  their queues.
-- [ ] Exercise both exits from a blocked send. Free a slot and verify the router enqueues the
-  waiting item exactly once before reading more input. Close the selected destination in a
-  separate run and verify the sender wakes and reports the error without rerouting the item.
-
-## v0.11.0 — Balance jobs
-
-- [ ] Dispatch to a worker with queue capacity. Saturate one worker and verify another accepts
-  a job. Fill every queue, observe a pending submission, then free one slot and verify the job
-  is enqueued once.
-- [ ] Transfer ownership on enqueue. Cancel a submission waiting for capacity and verify its
-  job never runs, even after capacity returns.
-- [ ] Close admission while a submission is waiting. Gate a slot opening on either side of
-  shutdown. Verify rejection before enqueue or exactly one terminal outcome after enqueue.
-  Drain previously accepted jobs and check their outcomes as well.
-
-## v0.12.0 — Partition jobs by key
-
-- [ ] Route a key to the same partition for the pool's lifetime. Reuse v0.11's enqueue and
-  shutdown contract. With concurrent submissions for one key, record acceptance order,
-  hold the first job pending, and verify execution is serial in that order.
-- [ ] Bound each partition's queue under skewed input. Fill one partition and leave a send
-  waiting. Verify an accepted job on another partition progresses, then free capacity and
-  check the waiting job is accepted once on its original partition.
-
-**Open policy question.** Can another caller submit to a partition with capacity while the hot partition is full?
-The progress test above covers jobs already accepted. Independent admission would also let a
-second caller enqueue a new job before the hot partition frees a slot.

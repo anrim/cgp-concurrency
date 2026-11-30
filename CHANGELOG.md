@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Forward either blocking component to the selected runtime with `UseRuntime`.
+
 ## v0.4.0 — 2026-11-30
 
 This release targets CGP v0.8.0 and requires Rust 1.89 or later.

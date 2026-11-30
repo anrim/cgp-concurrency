@@ -9,7 +9,7 @@ mod fork;
 mod join;
 mod map;
 
-pub use cgp_concurrency_runtime::{self as runtime, SpawnOnRuntime};
+pub use cgp_concurrency_runtime::{self as runtime, SpawnOnRuntime, UseRuntime};
 #[cfg(feature = "smol")]
 #[doc = concat!(
     "## Start, cancel, and drain one worker\n\n```rust\n",
@@ -33,19 +33,21 @@ pub mod __private {
     pub use cgp_handler::Handler;
 }
 
+/// Common imports for handler composition, task ownership, and provider wiring.
 pub mod prelude {
     pub use crate::runtime::{
-        CanAbortTask, CanRequestTaskCancellation, CanSpawnLocalTask, CanSpawnTask,
-        CancellationToken, Cancelled, HasRuntime, HasRuntimeType, LocalTaskSpawner,
-        LocalTaskSpawnerComponent, RuntimeGetter, RuntimeGetterComponent, RuntimeOf,
-        RuntimeTypeProvider, RuntimeTypeProviderComponent, SpawnError, TaskAborter,
-        TaskAborterComponent, TaskCancellationRequester, TaskCancellationRequesterComponent,
-        TaskHandle, TaskOutcome, TaskSpawner, TaskSpawnerComponent, UseTaskControl,
+        BlockOn, BlockOnComponent, CanAbortTask, CanBlockOn, CanRequestTaskCancellation,
+        CanSpawnLocalTask, CanSpawnTask, CanUnblock, CancellationToken, Cancelled, HasRuntime,
+        HasRuntimeType, LocalTaskSpawner, LocalTaskSpawnerComponent, RuntimeGetter,
+        RuntimeGetterComponent, RuntimeOf, RuntimeTypeProvider, RuntimeTypeProviderComponent,
+        SpawnError, TaskAborter, TaskAborterComponent, TaskCancellationRequester,
+        TaskCancellationRequesterComponent, TaskHandle, TaskOutcome, TaskSpawner,
+        TaskSpawnerComponent, Unblock, UnblockComponent, UseTaskControl,
     };
     pub use crate::{
         BoundedParallel, CanSpawnCancellableHandlerTasks, CanSpawnHandlerTasks,
         CanTrySpawnHandlerTasks, HandlerTaskSpawner, HandlerTaskSpawnerComponent, HandlerTasks,
         JoinHandlers, SendHandler, SpawnLocalTasks, SpawnOnRuntime, SpawnWorkerTasks,
-        TryHandlerTaskSpawner, TryHandlerTaskSpawnerComponent, impl_send_handler,
+        TryHandlerTaskSpawner, TryHandlerTaskSpawnerComponent, UseRuntime, impl_send_handler,
     };
 }

@@ -1,8 +1,7 @@
 # cgp-concurrency-tests
 
-This unpublished crate exercises the public facade as a downstream application. Local and
-worker fixtures drive the same scenarios on Tokio and Smol. Keep reusable executor and wake
-fixtures in `src/` and scenario-specific gates and handlers beside their integration tests.
+Downstream tests exercise the facade on Tokio and Smol. Shared executor and wake fixtures
+live in `src/`. Keep scenario-specific gates and handlers beside their tests.
 
 ## Run the integration tests
 
@@ -12,8 +11,56 @@ cargo nextest run --locked -p cgp-concurrency-tests --all-features --test fork_h
 ```
 
 The integration targets cover public imports, task ownership, typed joins, forked groups,
-and bounded maps. For performance comparisons, run the benchmarks separately.
+bounded maps, and blocking. Run the portable blocking tests with
+`cargo test --locked -p cgp-concurrency-tests --no-default-features --test blocking`.
 [Testing strategy](../../../TESTING.md) · [Benchmark commands and baselines](benches/README.md)
+
+## Check the `unblock` bounds
+
+The [portable facade test](tests/blocking.rs) submits an owned closure and drains its typed
+result. These doctests check each `Send + 'static` bound independently.
+
+A closure that borrows its caller's string can outlive the borrow.
+
+```compile_fail,E0521
+use cgp_concurrency::prelude::CanUnblock;
+
+async fn submit(app: &impl CanUnblock, text: &str) {
+    app.unblock(move || text.len()).await;
+}
+```
+
+Moving an `Rc` into the closure would send it to the worker.
+
+```compile_fail,E0277
+use cgp_concurrency::prelude::CanUnblock;
+use std::rc::Rc;
+
+async fn submit(app: &impl CanUnblock, text: Rc<String>) {
+    app.unblock(move || text.len()).await;
+}
+```
+
+Returning an `Rc` created on the worker would send it back to the caller.
+
+```compile_fail,E0277
+use cgp_concurrency::prelude::CanUnblock;
+use std::rc::Rc;
+
+async fn submit(app: &impl CanUnblock) {
+    app.unblock(|| Rc::new(42)).await;
+}
+```
+
+A generic caller must also require `T: 'static` on the result.
+
+```compile_fail,E0310
+use cgp_concurrency::prelude::CanUnblock;
+
+async fn submit<T: Send>(app: &impl CanUnblock, work: impl FnOnce() -> T + Send + 'static) {
+    app.unblock(work).await;
+}
+```
 
 ## Implement a test handler
 

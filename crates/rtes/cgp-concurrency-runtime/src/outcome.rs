@@ -5,13 +5,13 @@ use alloc::string::String;
 use core::any::Any;
 use core::future::Future;
 
-/// The terminal outcome observed by the owner of a spawned task.
+/// The terminal outcome of a spawned task or blocking submission.
 #[derive(Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum TaskOutcome<T> {
     /// The task returned its output, including any application-level error.
     Completed(T),
-    /// Work acknowledged cancellation or its owner aborted it.
+    /// Work acknowledged cancellation, was aborted, or was cancelled before startup.
     Cancelled,
     /// The task unwound. String panic payloads retain their message.
     Panicked(Option<String>),
