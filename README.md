@@ -19,6 +19,7 @@ for caller-driven joins and collection maps.
 | To | Use |
 | --- | --- |
 | Drive a borrowed future from synchronous code | `executor.block_on(future)` · [Block on a future](crates/main/cgp-concurrency/README.md#drive-a-future-from-synchronous-code) |
+| Run a blocking closure within a shared limit | `app.unblock(work)` · [Offload a closure](crates/main/cgp-concurrency/README.md#offload-a-blocking-closure) |
 | Start one owned task | `executor.spawn(future)` · [Spawn owned tasks](crates/main/cgp-concurrency/README.md#spawn-owned-tasks) |
 | Run different handlers that borrow caller data | `JoinHandlers::join` · [Join typed handlers](crates/main/cgp-concurrency/README.md#join-typed-handlers) |
 | Run one handler over a finite collection | `BoundedParallel::map` · [Run a batch of jobs](#run-a-batch-of-jobs) |
@@ -47,6 +48,7 @@ Run these from the workspace root.
 | [Join](crates/main/cgp-concurrency/examples/join.rs) | Borrow a title and count words. | `cargo run --locked -p cgp-concurrency --example join` |
 | [Fork](crates/main/cgp-concurrency/examples/fork.rs) | Collect two typed outcomes in declaration order. | `cargo run --locked -p cgp-concurrency --features smol --example fork` |
 | [Map](crates/main/cgp-concurrency/examples/map.rs) | Read two logs at a time and keep each result. | `cargo run --locked -p cgp-concurrency --example map` |
+| [Unblock](crates/main/cgp-concurrency/examples/unblock.rs) | Offload a file read and preserve its I/O error. | `cargo run --locked -p cgp-concurrency --features smol --example unblock -- Cargo.toml` |
 
 ## Workspace
 

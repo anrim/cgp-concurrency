@@ -13,6 +13,10 @@ description = "Runtime-neutral concurrency components for Context-Generic Progra
 readme = "README.md"
 
 [[example]]
+name = "unblock"
+required-features = ["smol"]
+
+[[example]]
 name = "spawn"
 required-features = ["smol"]
 

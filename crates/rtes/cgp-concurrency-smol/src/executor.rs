@@ -1,10 +1,12 @@
+use std::io;
+
 use cgp::prelude::*;
 
 use crate::runtime::{
-    BlockOnComponent, CanBlockOn, CanSpawnLocalTask, CanSpawnTask, HasRuntime,
+    BlockOnComponent, BlockingExecutor, CanBlockOn, CanSpawnLocalTask, CanSpawnTask, HasRuntime,
     LocalTaskSpawnerComponent, RuntimeTypeProviderComponent, TaskSpawnerComponent,
 };
-use crate::{BlockingProvider, SmolLocalTask, SmolTask, SpawnOnSmol};
+use crate::{BlockingProvider, SmolBlockingPool, SmolLocalTask, SmolTask, SpawnOnSmol};
 
 /// Owns a Smol executor for `Send` tasks. Calling `block_on` drives its scheduled tasks.
 #[derive(Default)]
@@ -14,6 +16,14 @@ impl Executor {
     /// Creates an empty executor.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Enable bounded blocking work on Smol's blocking pool. The limit must be positive.
+    pub fn with_blocking(
+        self,
+        slots: usize,
+    ) -> io::Result<BlockingExecutor<Self, SmolBlockingPool>> {
+        BlockingExecutor::new(self, slots, |_, slots| SmolBlockingPool::new(slots))
     }
 
     /// Submits an owned task to this executor.
@@ -53,6 +63,14 @@ impl LocalExecutor {
     /// Creates an empty local executor.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Enable bounded blocking work alongside this local executor.
+    pub fn with_blocking(
+        self,
+        slots: usize,
+    ) -> io::Result<BlockingExecutor<Self, SmolBlockingPool>> {
+        BlockingExecutor::new(self, slots, |_, slots| SmolBlockingPool::new(slots))
     }
 
     /// Submits an owned task to this executor's thread.

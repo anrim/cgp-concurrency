@@ -14,6 +14,33 @@ use futures_lite::{Stream, future};
 #[cfg(any(feature = "tokio", feature = "smol"))]
 #[path = "blocking/native.rs"]
 mod native;
+#[cfg(any(feature = "tokio", feature = "smol"))]
+#[path = "blocking/offload.rs"]
+mod offload;
+#[cfg(any(feature = "tokio", feature = "smol"))]
+#[path = "support/blocking.rs"]
+mod support;
+
+// Smol reads its process-wide blocking pool size on first use.
+#[cfg(feature = "smol")]
+fn smol_blocking_test(name: &str, workers: usize, run: impl FnOnce()) {
+    if std::env::var("CGP_SMOL_BLOCKING_TEST").as_deref() == Ok(name) {
+        run();
+        return;
+    }
+    let result = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", name])
+        .env("CGP_SMOL_BLOCKING_TEST", name)
+        .env("BLOCKING_MAX_THREADS", workers.to_string())
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&result.stdout);
+    assert!(
+        result.status.success() && stdout.contains("1 passed"),
+        "{name}: {stdout}\n{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+}
 
 #[derive(HasField)]
 struct App<R> {

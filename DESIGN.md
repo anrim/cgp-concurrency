@@ -90,6 +90,12 @@ owner can combine a cooperative token with a native abort handle.
 
 ## Blocking work
 
+Call `executor.with_blocking(slots)?` on either adapter's `Executor` or `LocalExecutor`.
+Zero slots returns `io::ErrorKind::InvalidInput`. The configured executor drives and spawns
+on the same runtime. Its `blocking_pool()` handle shares the offload limit with the executor.
+To use a native runtime directly, wrap it with the adapter’s `Blocking::new(runtime, slots)`.
+Custom CGP contexts can wire either component to `BlockingProvider`.
+
 `BlockOnComponent` drives a future on the calling thread. The future may hold non-`Send`
 values across an await, and its output may borrow from the caller.
 

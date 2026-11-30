@@ -32,6 +32,20 @@ assert_eq!(executor.block_on(task), TaskOutcome::Completed(Rc::new(42)));
 # Ok::<(), std::io::Error>(())
 ```
 
+## Blocking work
+
+Enable blocking on an `Executor` or `LocalExecutor` with a positive limit.
+
+```rust
+use cgp_concurrency_tokio::{Executor, runtime::{CanUnblock, TaskOutcome}};
+
+let executor = Executor::new()?.with_blocking(2)?;
+let pool = executor.blocking_pool();
+let task = executor.spawn(async move { pool.unblock(|| 42).await });
+assert_eq!(executor.block_on(task).into_result().unwrap(), TaskOutcome::Completed(42));
+# Ok::<(), std::io::Error>(())
+```
+
 ## Local and worker adapters
 
 `SpawnOnTokio` implements both spawn operations. The consumer traits are in `runtime`.

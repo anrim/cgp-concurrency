@@ -1,6 +1,7 @@
 # cgp-concurrency
 
-Fork owned handler tasks on Tokio or Smol. Join handlers or map one handler over a collection in the caller’s task.
+Spawn tasks and offload blocking work on Tokio or Smol. Join handlers and map collections
+in the caller’s task.
 
 ## Installation
 
@@ -38,6 +39,36 @@ assert_eq!(executor.block_on(async { text.as_str() }), "borrowed");
 For Tokio, construct the executor with `Executor::new()?`. Call `block_on` from
 synchronous code outside a Tokio async context. Use `LocalExecutor` to drive local
 children on the same thread.
+
+### Offload a blocking closure
+
+Call `with_blocking(slots)?` on either adapter’s `Executor` or `LocalExecutor`.
+Zero slots returns `io::ErrorKind::InvalidInput`.
+
+```rust
+# #[cfg(feature = "smol")] {
+use cgp_concurrency::prelude::TaskOutcome;
+use cgp_concurrency::smol::Executor;
+
+let app = Executor::new().with_blocking(2)?;
+assert_eq!(app.block_on(app.unblock(|| 42)), TaskOutcome::Completed(42));
+# }
+# Ok::<(), std::io::Error>(())
+```
+
+Move `app.blocking_pool()` into a spawned task to submit work under the same limit.
+For an existing native runtime, use the adapter’s `Blocking::new(runtime, slots)`.
+
+`unblock` returns an owner immediately. The closure and result must be `Send + 'static`.
+Pool clones share one limit on queued and running closures. Each closure releases its slot
+at exit, even if the caller has dropped the owner. For offload alone, use
+`TokioBlockingPool::new(handle, slots)` or `SmolBlockingPool::new(slots)`. [File reader](examples/unblock.rs)
+
+**Custom wiring.** Select `BlockingProvider` for either component. The driver uses
+`HasRuntime`. Offload reads a shared `blocking_limit: BlockingLimit` field exposed by
+`#[derive(HasField)]`. Tokio also reads its blocking handle from the selected runtime.
+If the runtime already implements the operation, select `UseRuntime` to forward it.
+Fork contexts forward both operations when available. [Application wiring](../../tests/cgp-concurrency-tests/tests/blocking/native.rs)
 
 ### Join typed handlers
 

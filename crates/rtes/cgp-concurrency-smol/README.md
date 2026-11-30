@@ -17,6 +17,12 @@ let task = executor.spawn(async move { value });
 assert_eq!(executor.block_on(task), TaskOutcome::Completed(Rc::new(42)));
 ```
 
+## Blocking work
+
+Call `executor.with_blocking(2)?` on either executor. Submit closures with `executor.unblock(work)`
+or move `executor.blocking_pool()` into a task to share its limit. For a native Smol executor,
+use `Blocking::new(&executor, slots)` with a `NonZeroUsize` limit.
+
 ## Local and worker adapters
 
 `SpawnOnSmol` accepts an owned or borrowed native executor, including an `Arc<Executor>`

@@ -2,18 +2,21 @@
 
 ## Unreleased
 
-- Drive a borrowed, non-`Send` future on the selected Tokio or Smol executor with
-  `app.block_on(future)`. [Drive a future](crates/main/cgp-concurrency/README.md#drive-a-future-from-synchronous-code)
-- Forward either blocking component to the selected runtime with `UseRuntime`.
-- Wire worker spawning and `block_on` to one Tokio runtime field. `SpawnOnTokio` accepts
-  a `Runtime` or `Handle`. [Tokio wiring](crates/rtes/cgp-concurrency-tokio/README.md#wire-a-worker-provider)
+- Drive borrowed, non-`Send` futures with `app.block_on(future)`. Offload owned closures with
+  `app.unblock(work)`. On Tokio and Smol, `executor.with_blocking(slots)?` adds a positive
+  limit to a worker or local executor. Its `blocking_pool()` handles share that limit on
+  queued and running closures. [Blocking operations](crates/main/cgp-concurrency/README.md#offload-a-blocking-closure)
+- Wire either blocking component to the adapter's `BlockingProvider`, or forward individual
+  spawn and blocking operations to the selected runtime with `UseRuntime`. `SpawnOnTokio`
+  accepts a `Runtime` or `Handle`, so one runtime field can serve worker spawn and both
+  blocking operations. [Tokio wiring](crates/rtes/cgp-concurrency-tokio/README.md#wire-a-worker-provider)
 - Spawn with `executor.spawn(future)` on either adapter's `Executor` or `LocalExecutor`, or
   use `cgp_concurrency::tokio::spawn` inside Tokio. Call `owner.cancel().await` to signal
   and drain. `TaskOutcome::into_result()` propagates task failure while preserving the
   application's result. [Spawn owned tasks](crates/main/cgp-concurrency/README.md#spawn-owned-tasks)
 - Use `JoinHandlers::join`, `BoundedParallel::map`, and `SpawnLocalTasks::on` or
   `SpawnWorkerTasks::on` directly. Fork contexts now drive their executor with `parent.block_on`.
-  Example targets are `spawn`, `join`, `fork`, and `map`. [Run the examples](README.md#run-the-examples)
+  Example targets are `spawn`, `join`, `fork`, `map`, and `unblock`. [Run the examples](README.md#run-the-examples)
 
 ## v0.4.0 — 2026-11-30
 

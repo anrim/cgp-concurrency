@@ -30,20 +30,25 @@ use `app.unblock(move || std::fs::read(path))` to offload blocking work.
   [Offload contract](DESIGN.md#blocking-work) · [Feature checks](scripts/check-facade-features.sh)
 - [x] **Drive a future from a synchronous entry point.** Wire `BlockOnComponent` to the
   [selected Tokio runtime or Smol executor](crates/main/cgp-concurrency/README.md#drive-a-future-from-synchronous-code).
-  The [facade tests](crates/tests/cgp-concurrency-tests/tests/blocking/native.rs) wired worker spawn and
-  `block_on` to one current-thread Tokio runtime. They returned a borrowed slice on Tokio and
-  both Smol executor types, and drove a child on a borrowed Tokio `LocalSet`.
+  The [facade tests](crates/tests/cgp-concurrency-tests/tests/blocking/native.rs) wired worker spawn,
+  `block_on`, and `unblock` to one current-thread Tokio runtime. They returned a borrowed slice
+  on Tokio and both Smol executor types, and drove a Tokio `LocalSet` child awaiting offload.
   The [Smol example](crates/main/cgp-concurrency/examples/spawn.rs) drove a worker from
   `main` and observed `Cancelled` on drain.
   Both adapters' [owned local executors](crates/tests/cgp-concurrency-tests/tests/task_ownership/local_spawn.rs)
   drove a task holding an `Rc` across suspension. [Tokio's facade spawn](crates/tests/cgp-concurrency-tests/tests/task_ownership/tokio_provider.rs)
   selected the entered runtime and aborted a queued task on owner drop.
-- [ ] **Configure bounded offload on Tokio and Smol.** Add `executor.with_blocking(2)?` to
-  worker and local executors. Reject zero and share the limit with `blocking_pool()` clones.
-  Reserve a slot before `Handle::spawn_blocking` or `smol::unblock` and release it at closure
-  exit, even if the result is unread. With two slots occupied, verify a third job waits while
-  async work progresses. At limit one, drive a spawned task awaiting the next offload,
-  including a local task holding an `Rc`. Read a file and preserve its typed I/O error.
+- [x] **Configure bounded offload on Tokio and Smol.** `executor.with_blocking(2)?` gives
+  worker and local executors a limit shared with their `blocking_pool()` handles.
+  [Admission](crates/rtes/cgp-concurrency-runtime/src/offload.rs) reserves a slot before
+  `Handle::spawn_blocking` or `smol::unblock`. In the [two-slot tests](crates/tests/cgp-concurrency-tests/tests/blocking/offload.rs),
+  a third job waited while async work progressed, then ran when the first closure exited with its result unread.
+  All four [configured executors](crates/tests/cgp-concurrency-tests/tests/acceptance/blocking.rs)
+  rejected zero slots. At limit one, a spawned task awaited the second offload and returned 42.
+  Both local tasks held an `Rc` across that await. With a [borrowed runtime](crates/tests/cgp-concurrency-tests/tests/blocking/native.rs),
+  `block_on` stayed on the caller's thread and `unblock` ran on a worker.
+  The [file reader](crates/main/cgp-concurrency/examples/unblock.rs) read 16 bytes and preserved
+  `io::ErrorKind::NotFound` for a missing path.
 - [ ] **Account for cancellation, drop, and panic.** On Tokio and Smol, cancel a submission
   waiting for capacity and verify the closure never starts. Gate startup after admission
   and verify pre-start cancellation against the [offload contract](DESIGN.md#blocking-work). Cancel a

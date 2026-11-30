@@ -5,10 +5,10 @@ use tokio::runtime::{Builder, Handle, Runtime};
 use tokio::task::LocalSet;
 
 use crate::runtime::{
-    CanBlockOn, CanSpawnLocalTask, CanSpawnTask, HasRuntime, LocalTaskSpawnerComponent,
-    RuntimeTypeProviderComponent, TaskSpawnerComponent,
+    BlockingExecutor, CanBlockOn, CanSpawnLocalTask, CanSpawnTask, HasRuntime,
+    LocalTaskSpawnerComponent, RuntimeTypeProviderComponent, TaskSpawnerComponent,
 };
-use crate::{SpawnOnTokio, TokioLocalTask, TokioTask};
+use crate::{SpawnOnTokio, TokioBlockingPool, TokioLocalTask, TokioTask};
 
 /// Owns a Tokio runtime for spawning `Send` tasks and driving futures from synchronous code.
 pub struct Executor(Runtime);
@@ -22,6 +22,16 @@ impl Executor {
     /// Use `Executor::from(runtime)` to select a configured runtime.
     pub fn new() -> io::Result<Self> {
         current_thread_runtime().map(Self)
+    }
+
+    /// Enable bounded blocking work on this runtime. The limit must be positive.
+    pub fn with_blocking(
+        self,
+        slots: usize,
+    ) -> io::Result<BlockingExecutor<Self, TokioBlockingPool>> {
+        BlockingExecutor::new(self, slots, |executor, slots| {
+            TokioBlockingPool::new(executor.0.handle().clone(), slots)
+        })
     }
 
     /// Submits an owned task to this runtime, including from outside its async context.
@@ -74,6 +84,16 @@ impl LocalExecutor {
     /// Creates a local task set on a new current-thread runtime.
     pub fn new() -> io::Result<Self> {
         current_thread_runtime().map(Self::from)
+    }
+
+    /// Enable bounded blocking work on the runtime that drives this local set.
+    pub fn with_blocking(
+        self,
+        slots: usize,
+    ) -> io::Result<BlockingExecutor<Self, TokioBlockingPool>> {
+        BlockingExecutor::new(self, slots, |executor, slots| {
+            TokioBlockingPool::new(executor.runtime.handle().clone(), slots)
+        })
     }
 
     /// Submits an owned task to this executor's local set.

@@ -8,14 +8,20 @@ extern crate cgp_core as cgp;
 extern crate std;
 
 mod blocking;
+#[cfg(feature = "std")]
+mod blocking_executor;
 mod cancellation;
 #[cfg(feature = "std")]
 mod completion;
 mod control;
+#[cfg(feature = "std")]
+mod offload;
 mod outcome;
 mod spawn;
 
 pub use blocking::{BlockOn, BlockOnComponent, CanBlockOn, CanUnblock, Unblock, UnblockComponent};
+#[cfg(feature = "std")]
+pub use blocking_executor::BlockingExecutor;
 pub use cancellation::{CancellationToken, Cancelled};
 pub use cgp_runtime::{
     HasRuntime, HasRuntimeType, RuntimeGetter, RuntimeGetterComponent, RuntimeOf,
@@ -28,6 +34,8 @@ pub use control::{
     TaskCancellationRequester, TaskCancellationRequesterComponent, TaskControl, TaskHandle,
     UseTaskControl,
 };
+#[cfg(feature = "std")]
+pub use offload::{BlockingLimit, BlockingRuntime, BlockingSubmission, BlockingTask};
 #[cfg(feature = "std")]
 pub use outcome::panic_message;
 pub use outcome::{TaskFailure, TaskOutcome, TaskResult, await_with_cleanup, discard};

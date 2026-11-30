@@ -14,6 +14,8 @@ pub use cgp_concurrency_runtime::{self as runtime, SpawnOnRuntime, UseRuntime};
 #[doc = concat!(
     "## Start, cancel, and drain one worker\n\n```rust\n",
     include_str!("../examples/spawn.rs"),
+    "```\n\n## Read a file on a blocking worker\n\n```rust\n",
+    include_str!("../examples/unblock.rs"),
     "```",
 )]
 pub use cgp_concurrency_smol as smol;

@@ -47,6 +47,16 @@ impl TaskCompletion {
 /// A native join's output. An abandoned application value stays guarded until it is destroyed.
 pub struct UnclaimedOutput<T>(Option<TaskOutcome<T>>);
 
+impl<T> UnclaimedOutput<T> {
+    pub(crate) fn new(outcome: TaskOutcome<T>) -> Self {
+        Self(Some(outcome))
+    }
+
+    pub(crate) fn claim(mut self) -> TaskOutcome<T> {
+        self.0.take().expect("output can be claimed once")
+    }
+}
+
 impl<T> Drop for UnclaimedOutput<T> {
     fn drop(&mut self) {
         if let Some(outcome) = self.0.take() {
@@ -89,6 +99,6 @@ where
             Ok(poll) => poll,
             Err(payload) => Poll::Ready(TaskOutcome::from_panic(payload)),
         };
-        outcome.map(|value| UnclaimedOutput(Some(value)))
+        outcome.map(UnclaimedOutput::new)
     }
 }

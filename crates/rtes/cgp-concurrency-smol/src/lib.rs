@@ -8,7 +8,7 @@ mod executor;
 mod spawn;
 mod task;
 
-pub use blocking::BlockingProvider;
+pub use blocking::{Blocking, BlockingProvider, SmolBlockingPool};
 pub use cgp_concurrency_runtime as runtime;
 pub use executor::{Executor, LocalExecutor};
 pub use spawn::{SmolLocalSpawner, SmolSpawner, SpawnOnSmol};

@@ -1,12 +1,19 @@
+use core::num::NonZeroUsize;
 use std::rc::Rc;
 use std::sync::Arc;
 
 use cgp::prelude::*;
 use smol::{Executor, LocalExecutor};
 
-use crate::runtime::{BlockOn, BlockOnComponent, HasRuntime, HasRuntimeType};
+use crate::runtime::{
+    BlockOn, BlockOnComponent, BlockingLimit, BlockingRuntime, BlockingTask, HasRuntime,
+    HasRuntimeType, Unblock, UnblockComponent,
+};
 
-/// Drives futures on the application's selected Smol executor.
+/// Drives the selected Smol executor and offloads closures to the native blocking pool.
+pub type Blocking<R = Executor<'static>> = BlockingRuntime<R, BlockingProvider>;
+
+/// Wire either blocking component on an application using Smol.
 #[derive(Clone, Copy)]
 pub struct BlockingProvider;
 
@@ -53,5 +60,48 @@ where
 {
     fn block_on<F: Future>(&self, future: F) -> F::Output {
         self.runtime().drive(future)
+    }
+}
+
+/// A cloneable, offload-only pool for callers using Smol's global blocking workers.
+#[derive(Clone, HasField)]
+pub struct SmolBlockingPool {
+    blocking_limit: BlockingLimit,
+}
+
+impl SmolBlockingPool {
+    pub fn new(slots: NonZeroUsize) -> Self {
+        Self {
+            blocking_limit: BlockingLimit::new(slots),
+        }
+    }
+}
+
+delegate_and_check_components! {
+    SmolBlockingPool {
+        UnblockComponent: BlockingProvider,
+    }
+}
+
+#[cgp_impl(BlockingProvider)]
+impl Unblock {
+    type BlockingHandle<T: Send + 'static> = BlockingTask<T, smol::Task<()>>;
+
+    fn unblock<F, T>(
+        &self,
+        work: F,
+        #[implicit] blocking_limit: &BlockingLimit,
+    ) -> Self::BlockingHandle<T>
+    where
+        F: FnOnce() -> T + Send + 'static,
+        T: Send + 'static,
+    {
+        blocking_limit.submit(work, |submission| {
+            smol::spawn(async move {
+                if let Some(work) = submission.admit().await {
+                    smol::unblock(work).await;
+                }
+            })
+        })
     }
 }
