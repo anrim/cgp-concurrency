@@ -70,10 +70,17 @@ concurrency test. To run the remaining workspace tests separately, use
 `cargo nextest run --locked --workspace --all-features -E 'not binary(=acceptance)'`.
 Run doctests with `cargo test --doc` and benchmarks locally with `cargo bench`. [Nextest configuration](.config/nextest.toml)
 
-Before review, run the full local gate. Linux CI checks portable, Tokio-only, Smol-only, and
-combined configurations on pull requests and pushes to `main`. The gate also covers minimum
-Rust version, formatting, Clippy, doctests, generated docs, and benchmark builds. Use
-`cargo cgp check` locally for wiring diagnostics. [Gate and exact commands](CONTRIBUTING.md#verification) · [CI workflow](.github/workflows/tests.yml)
+Before review, run the workflow’s checks from the workspace root with its tool versions and
+environment settings. Rustup selects the development compiler from the pinned toolchain.
+Linux CI runs on PRs and pushes to `main`. [CI workflow](.github/workflows/tests.yml) · [Rust toolchain](rust-toolchain.toml)
+
+For CGP changes, also check provider wiring locally with
+`cargo cgp check --locked --workspace --all-features --all-targets`. [CGP knowledge base](https://github.com/contextgeneric/cgp-knowledge-base)
+
+For dependency updates, check compatibility with the CGP target and minimum Rust version.
+`cargo update --dry-run` shows updates within manifest requirements. Cargo-edit’s
+`cargo upgrade --dry-run --incompatible allow` shows possible requirement changes.
+Verify any cross-target support claim by checking the dependency chain on that target.
 
 ## Tracing results to requirements
 

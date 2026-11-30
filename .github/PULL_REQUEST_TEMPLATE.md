@@ -1,6 +1,6 @@
 ## Outcome
 
-Describe the user-visible result and the target release in `TASKS.md`.
+Describe what callers can do after this change. Link the relevant task in `TASKS.md`.
 
 ## Boundary and risk
 
@@ -10,8 +10,8 @@ Describe the user-visible result and the target release in `TASKS.md`.
 
 ## Verification
 
-- [ ] Formatting and Clippy pass for the configurations in `CONTRIBUTING.md`.
+- [ ] Formatting and Clippy pass for the configurations in `.github/workflows/tests.yml`.
 - [ ] Facade builds with neither, Tokio, Smol, and both runtime features.
 - [ ] Relevant shared conformance and documentation tests pass.
 - [ ] Tests control task progress explicitly. Timeouts only detect stalls.
-- [ ] Public docs and `CHANGELOG.md` are updated or not applicable.
+- [ ] Public docs and the `Unreleased` changelog cover any user-visible changes.
