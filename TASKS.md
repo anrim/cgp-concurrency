@@ -29,7 +29,7 @@ A caller can own, cancel, and await one task through the same facade on Tokio an
 - [x] Implement [Tokio](crates/rtes/cgp-concurrency-tokio) and [Smol](crates/rtes/cgp-concurrency-smol) adapters for local and worker tasks.
 - [x] Support [admission refusal, cancellation, abort, drain, and failure reporting](crates/main/cgp-concurrency/README.md#cancellation-and-failure).
 - [x] [Test cancellation races, panic precedence during cleanup, and reclamation](crates/tests/cgp-concurrency-tests/tests/task_ownership/scenarios.rs) in all four execution modes.
-- [x] [Check CGP v0.8.0 compatibility](CONTRIBUTING.md#verification) with neither, either, and both runtime features.
+- [x] [Check CGP v0.8.0 compatibility](scripts/check-facade-features.sh) with neither, either, and both runtime features.
 - [x] [Verify CGP provider wiring and propagation of admission and application errors](crates/tests/cgp-concurrency-tests/tests/task_ownership/app.rs).
 
 ## v0.2.0 — Join handlers
@@ -116,7 +116,7 @@ The runner sets its two-job limit at build time. [Design decision](DESIGN.md#map
   [executor shutdown](crates/tests/cgp-concurrency-tests/tests/task_ownership/executor_loss.rs), a pending task reports `RuntimeFailure` and a panicking destructor
   reports its panic.
   With the [shared executor fixtures](crates/tests/cgp-concurrency-tests/src/executors.rs), `spawn_join` and `task_batches` both linked with Tokio
-  and Smol, with and without `heap-profile`. The [local gate](CONTRIBUTING.md#verification) passed the Rust 1.89 workspace
+  and Smol, with and without `heap-profile`. The [local gate](TESTING.md#local-checks-and-ci) passed the Rust 1.89 workspace
   check and facade feature checks with neither, either, and both runtimes.
 
 ## v0.5.0 — Run blocking work

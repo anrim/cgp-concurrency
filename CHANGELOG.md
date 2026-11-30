@@ -1,20 +1,24 @@
 # Changelog
 
-## Unreleased
+## v0.4.0 — 2026-11-30
+
+This release targets CGP v0.8.0 and requires Rust 1.89 or later.
 
 ### Handler operations
 
-- `BoundedParallel<Branch, LIMIT>` maps one handler over a finite collection in the caller’s
-  task, with at most `LIMIT` items in flight. Each completion frees a slot. Successes and
-  errors retain their input order. [Map collections](crates/main/cgp-concurrency/README.md#map-collections)
+- Map one handler over a finite collection with `BoundedParallel<Branch, LIMIT>`. Items can
+  borrow local data. The caller’s task drives up to `LIMIT` items at once. A success or error
+  frees a slot for the next item. The caller gets one typed result per input, in input
+  order. [Map collections](crates/main/cgp-concurrency/README.md#map-collections)
 
 ### Provider changes and migration
 
 - Custom task owners now implement cancellation and abort independently. Migrate a manual
   `TaskHandle<T>` implementation by wiring both components. Owners backed by `TaskControl`
   can implement `AsRef<TaskControl>` and select `UseTaskControl` for both. [Owner wiring](crates/rtes/cgp-concurrency-runtime/README.md#implement-a-native-handle)
-- Wire native submission with `SpawnOnTokio` or `SpawnOnSmol`. An application holding an
-  adapter can forward spawn operations with `SpawnOnRuntime`. [Runtime wiring](crates/rtes/cgp-concurrency-runtime/README.md#forward-spawn-to-the-selected-runtime)
+- Choose local and worker spawners independently. Use `SpawnOnTokio` or `SpawnOnSmol` for
+  native submission, or `SpawnOnRuntime` to forward to the application's runtime adapter.
+  [Runtime wiring](crates/rtes/cgp-concurrency-runtime/README.md#forward-spawn-to-the-selected-runtime)
 
 ## v0.3.0 — 2026-11-30
 
