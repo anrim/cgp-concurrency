@@ -3,6 +3,7 @@ use core::pin::Pin;
 use core::task::{Context, Poll};
 
 use cgp::base::types::{Cons, Nil};
+use cgp::component::UseFields;
 use cgp::prelude::*;
 use cgp_handler::{Computer, Handler, ReturnInput};
 use futures_util::future::{Either, FutureExt, join};
@@ -10,17 +11,17 @@ use pin_project_lite::pin_project;
 
 use crate::join::{BranchList, JoinBranches, TaskBranches, join_branches};
 use crate::runtime::{
-    CanSpawnLocalTask, CanSpawnTask, CancellationToken, HasRuntime, HasRuntimeType,
-    LocalTaskSpawnerComponent, SpawnError, TaskControl, TaskHandle, TaskOutcome, TaskResult,
-    TaskSpawnerComponent, discard,
+    BlockOnComponent, CanSpawnLocalTask, CanSpawnTask, CancellationToken, HasRuntime,
+    HasRuntimeType, LocalTaskSpawnerComponent, RuntimeGetterComponent,
+    RuntimeTypeProviderComponent, SpawnError, TaskControl, TaskHandle, TaskOutcome, TaskResult,
+    TaskSpawnerComponent, UnblockComponent, UseRuntime, discard,
 };
 
 /// Spawns one owned task per configured handler and returns the group immediately.
 ///
 /// Wire [`HandlerTaskSpawnerComponent`] to [`SpawnLocalTasks`] or [`SpawnWorkerTasks`].
-/// Both providers submit all branches in declaration order before returning, using the
-/// parent's selected runtime. Each child gets its own context clone, code tag, and input.
-/// The empty product starts no tasks. An application error does not stop its siblings.
+/// Both submit in declaration order on the parent's runtime. Each child owns its input
+/// and a context clone. An empty product starts no tasks. Siblings continue after a handler error.
 #[cgp_component(HandlerTaskSpawner)]
 pub trait CanSpawnHandlerTasks<Code, Child, Inputs> {
     /// Product of terminal task outcomes in handler declaration order.
@@ -29,7 +30,7 @@ pub trait CanSpawnHandlerTasks<Code, Child, Inputs> {
     /// The owned join future can outlive the parent and its runtime borrow.
     type Join: Future<Output = Self::Outcomes> + 'static;
 
-    /// Submits every handler before returning. The group can outlive this borrow of the parent.
+    /// Submits every handler before returning the owned group.
     fn spawn(
         &self,
         code: PhantomData<Code>,
@@ -86,15 +87,14 @@ impl<App: ?Sized, Code, Child, Inputs> CanSpawnCancellableHandlerTasks<Code, Chi
 }
 
 pin_project! {
-    /// Owns the children of one submission. Both `tasks.join().await` and `tasks.await`
-    /// wait for every child and yield their outcomes in declaration order. Application
-    /// errors are retained inside [`TaskOutcome::Completed`](crate::runtime::TaskOutcome::Completed).
+    /// Owns one group. Both `tasks.await` and `tasks.join().await` yield all outcomes
+    /// in declaration order. Handler errors stay inside [`TaskOutcome::Completed`](crate::runtime::TaskOutcome::Completed).
     ///
     /// Groups created with [`CanSpawnCancellableHandlerTasks::spawn_cancellable`] also support
     /// [`cancel`](Self::cancel) to request cooperative cancellation and drain every child.
     ///
-    /// Dropping the group or a pending join drops the owned handles and any retained outcomes.
-    /// Dropping a pending handle requests abortion. Reclamation requires executor progress.
+    /// Dropping the group or a pending join releases retained outcomes and requests abort
+    /// for unfinished children. The executor must run to reclaim them.
     #[must_use = "dropping the group requests abortion of its pending children"]
     pub struct HandlerTasks<F, C = ()> {
         #[pin]
@@ -121,8 +121,8 @@ impl<F: Future, C> HandlerTasks<F, C> {
 }
 
 impl<F: Future> HandlerTasks<F, CancellationToken> {
-    /// Immediately signals this group's children. Await the returned join future to wait for
-    /// cleanup and collect all outcomes, including results from children that keep working.
+    /// Signals the group immediately. Await the join for every outcome, including those
+    /// from children that finish normally after the request.
     /// Dropping the pending future releases retained outcomes and requests abort for unfinished children.
     pub fn cancel(self) -> F {
         self.cancellation.request_cancel();
@@ -144,12 +144,39 @@ pub type SpawnLocalTasks<Handlers> = SpawnHandlers<Handlers, LocalTaskSpawnerCom
 /// Spawns every handler in a product on the worker executor using its [`SendHandler`] impl.
 #[cfg_attr(feature = "smol", doc = concat!(
     "\n## Fork and join two Smol worker tasks\n\n```rust\n",
-    include_str!("../examples/fork_handlers.rs"),
+    include_str!("../examples/fork.rs"),
     "```",
 ))]
 pub type SpawnWorkerTasks<Handlers> = SpawnHandlers<Handlers, TaskSpawnerComponent>;
 
 pub struct SpawnHandlers<Handlers, Spawner>(PhantomData<(Handlers, Spawner)>);
+
+/// A runtime with its handler group already wired. Call `on(runtime)` on
+/// [`SpawnLocalTasks`] or [`SpawnWorkerTasks`] to construct it.
+#[derive(HasField)]
+pub struct ForkContext<R, Provider> {
+    runtime: R,
+    provider: PhantomData<Provider>,
+}
+
+delegate_components! {
+    <R, Provider> ForkContext<R, Provider> {
+        RuntimeTypeProviderComponent: UseType<R>,
+        RuntimeGetterComponent: UseFields,
+        [BlockOnComponent, UnblockComponent]: UseRuntime,
+        [HandlerTaskSpawnerComponent, TryHandlerTaskSpawnerComponent]: Provider,
+    }
+}
+
+impl<Handlers, Spawner> SpawnHandlers<Handlers, Spawner> {
+    /// Creates a context that submits this handler group through the selected runtime.
+    pub fn on<R>(runtime: R) -> ForkContext<R, Self> {
+        ForkContext {
+            runtime,
+            provider: PhantomData,
+        }
+    }
+}
 
 /// Recovers a [`Handler`]'s `Send` future for a worker branch.
 ///

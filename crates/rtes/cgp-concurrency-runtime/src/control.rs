@@ -124,6 +124,13 @@ pub trait TaskHandle<T>:
         self.request_task_cancellation();
     }
 
+    /// Requests cancellation immediately and borrows the owner to drain it.
+    /// If the wait is interrupted, the owner can still be drained.
+    fn cancel(&mut self) -> &mut Self {
+        self.request_cancel();
+        self.drain()
+    }
+
     /// Requests abort. Spawned futures stop at a poll boundary. Running blocking closures
     /// run to exit. A completed outcome survives a later abort.
     fn abort(&self) {

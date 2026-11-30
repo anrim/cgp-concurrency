@@ -80,8 +80,9 @@ fn cooperative_request_allows_work_to_finish() {
         });
         started.recv().await.unwrap();
         assert!(future::poll_once(owner.drain()).await.is_none());
-        owner.request_cancel();
+        let wait = owner.cancel();
         assert!(token.is_cancelled());
+        assert!(future::poll_once(wait).await.is_none());
         assert_eq!(owner.drain().await, TaskOutcome::Completed(42));
     });
 }

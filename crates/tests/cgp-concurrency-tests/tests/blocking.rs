@@ -11,6 +11,10 @@ use cgp::prelude::*;
 use cgp_concurrency::prelude::*;
 use futures_lite::{Stream, future};
 
+#[cfg(any(feature = "tokio", feature = "smol"))]
+#[path = "blocking/native.rs"]
+mod native;
+
 #[derive(HasField)]
 struct App<R> {
     runtime: R,

@@ -1,15 +1,33 @@
+use core::borrow::Borrow;
+
 use cgp::prelude::*;
 use tokio::runtime::Handle;
 use tokio::task::LocalSet;
 
 use crate::runtime::{
-    CancellationToken, Cancelled, HasRuntime, LocalTaskSpawner, LocalTaskSpawnerComponent,
-    RuntimeTypeProviderComponent, SpawnError, TaskCompletion, TaskControl, TaskSpawner,
-    TaskSpawnerComponent,
+    CanSpawnTask, CancellationToken, Cancelled, HasRuntime, HasRuntimeType, LocalTaskSpawner,
+    LocalTaskSpawnerComponent, RuntimeTypeProviderComponent, SpawnError, TaskCompletion,
+    TaskControl, TaskSpawner, TaskSpawnerComponent,
 };
+use crate::runtime_handle::HasTokioHandle;
 use crate::{TokioLocalTask, TokioTask};
 
+/// Submits an owned `Send` task to the current Tokio runtime.
+/// Dropping its pending handle requests abort.
+///
+/// # Panics
+///
+/// Panics outside an entered Tokio runtime. Use [`crate::Executor::spawn`] to select one explicitly.
+pub fn spawn<F>(future: F) -> TokioTask<F::Output>
+where
+    F: Future + Send + 'static,
+    F::Output: Send + 'static,
+{
+    TokioSpawner(&Handle::current()).spawn_task(future)
+}
+
 /// Submits owned tasks on the native Tokio executor borrowed through [`HasRuntime`].
+/// Workers use the selected runtime or handle. Local tasks use the selected [`LocalSet`].
 pub struct SpawnOnTokio;
 
 /// Submits owned tasks to the caller's Tokio local set.
@@ -29,9 +47,11 @@ delegate_and_check_components! {
 }
 
 #[cgp_impl(SpawnOnTokio)]
+#[use_type(HasRuntimeType.Runtime as SelectedRuntime)]
 impl LocalTaskSpawner
 where
-    Self: HasRuntime<Runtime = LocalSet>,
+    Self: HasRuntime,
+    SelectedRuntime: Borrow<LocalSet>,
 {
     type LocalJoinHandle<T: 'static> = TokioLocalTask<T>;
 
@@ -62,7 +82,7 @@ where
         Ok(TokioTask {
             control,
             completion,
-            join: self.runtime().spawn_local(work),
+            join: self.runtime().borrow().spawn_local(work),
         })
     }
 }
@@ -84,9 +104,11 @@ delegate_and_check_components! {
 }
 
 #[cgp_impl(SpawnOnTokio)]
+#[use_type(HasRuntimeType.Runtime as SelectedRuntime)]
 impl TaskSpawner
 where
-    Self: HasRuntime<Runtime = Handle>,
+    Self: HasRuntime,
+    SelectedRuntime: HasTokioHandle,
 {
     type JoinHandle<T: Send + 'static> = TokioTask<T>;
 
@@ -117,7 +139,7 @@ where
         Ok(TokioTask {
             control,
             completion,
-            join: self.runtime().spawn(work),
+            join: self.runtime().tokio_handle().spawn(work),
         })
     }
 }

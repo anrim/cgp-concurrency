@@ -10,15 +10,34 @@ From an application next to this checkout, add the facade with the runtime you u
 cargo add --path ../cgp-concurrency/crates/main/cgp-concurrency --features smol
 ```
 
-The optional `smol` and `tokio` features expose the corresponding adapter modules.
-The default feature set supports caller-driven joins and collection maps. To run these examples
-in your own application, add their CGP and executor dependencies as well.
+Enable `smol`, `tokio`, or both for native executors. Join and map work with the default
+features. The handler examples use `cgp-core` for macros and `futures-lite` to drive futures.
+The pipeline example also uses `PipeHandlers` from `cgp-handler`.
 
 ```sh
-cargo add cgp-core@0.8 cgp-handler@0.8 futures-lite@2
+cargo add cgp-core@0.8 futures-lite@2
 ```
 
 ## Usage
+
+### Drive a future from synchronous code
+
+An `Executor` or `LocalExecutor` can drive a future that borrows local data. Import the
+executor from the adapter you use.
+
+```rust
+# #[cfg(feature = "smol")] {
+use cgp_concurrency::smol::Executor;
+
+let text = String::from("borrowed");
+let executor = Executor::new();
+assert_eq!(executor.block_on(async { text.as_str() }), "borrowed");
+# }
+```
+
+For Tokio, construct the executor with `Executor::new()?`. Call `block_on` from
+synchronous code outside a Tokio async context. Use `LocalExecutor` to drive local
+children on the same thread.
 
 ### Join typed handlers
 
@@ -29,18 +48,15 @@ runtime features disabled.
 ```rust
 extern crate cgp_core as cgp;
 use cgp::prelude::*;
-use cgp_concurrency::JoinHandlers;
-use cgp_handler::{AsyncComputer, ReturnInput};
-
-struct App;
-impl HasErrorType for App { type Error = core::convert::Infallible; }
+use cgp_concurrency::prelude::*;
 
 type Endpoint = JoinHandlers<Product![ReturnInput, ReturnInput]>;
 
 futures_lite::future::block_on(async {
     let name = String::from("server");
     let inputs = product![name.as_str(), 443_u16];
-    let product![label, port] = Endpoint::compute_async(&App, PhantomData::<()>, inputs).await;
+    let app = ErrorOnly::<core::convert::Infallible>::default();
+    let product![label, port] = Endpoint::join(&app, inputs).await;
     assert_eq!(label, Ok("server"));
     assert_eq!(port, Ok(443));
 });
@@ -53,19 +69,15 @@ includes a complete example with a fallible branch.
 
 ### Map collections
 
-Wire `AsyncComputerComponent` to `BoundedParallel<Branch, LIMIT>` and pass a finite iterable
-to `compute_async`. Here `ParsePort` handles one string. The map drives up to two handlers
+Pass a context and a finite iterable to `BoundedParallel::<Branch, LIMIT>::map`.
+Here `ParsePort` handles one string. The map drives up to two handlers
 at once and returns every result in input order, including parse errors.
 
 ```rust
 extern crate cgp_core as cgp;
 use core::num::ParseIntError;
 use cgp::prelude::*;
-use cgp_concurrency::BoundedParallel;
-use cgp_handler::{AsyncComputerComponent, CanComputeAsync, Handler, HandlerComponent};
-
-struct App;
-impl HasErrorType for App { type Error = ParseIntError; }
+use cgp_concurrency::prelude::*;
 
 #[cgp_impl(new ParsePort)]
 #[use_type(HasErrorType.Error = ParseIntError)]
@@ -77,43 +89,47 @@ impl<'a> Handler<(), &'a str> {
     }
 }
 
-delegate_and_check_components! {
-    App {
-        #[check_params(((), [&'static str; 3]))]
-        AsyncComputerComponent: BoundedParallel<ParsePort, 2>,
-    }
-}
-
 futures_lite::future::block_on(async {
-    let ports = App.compute_async(PhantomData::<()>, ["80", "invalid", "443"]).await;
+    let app = ErrorOnly::<ParseIntError>::default();
+    let ports = BoundedParallel::<ParsePort, 2>::map(&app, ["80", "invalid", "443"]).await;
     assert!(matches!(ports.as_slice(), [Ok(80), Err(_), Ok(443)]));
 });
 ```
 
+The direct `join` and `map` calls use the unit code tag. For a custom code tag or a provider
+chosen by the application, wire `AsyncComputerComponent` and call `compute_async`.
 Dropping a pending map releases its in-flight handler futures and completed results. If a
 handler launches a subprocess, the task runner owns the policy for terminating and reaping it.
 
 ### Fork handlers
 
+Choose `SpawnWorkerTasks::<Jobs>::on(runtime)` for workers or `SpawnLocalTasks::<Jobs>::on(runtime)`
+for local tasks. Each child owns its input and a clone of the child context.
+[Runnable fork](examples/fork.rs)
+
 ```rust
 extern crate cgp_core as cgp;
+# #[cfg(feature = "smol")] {
 use cgp::prelude::*;
-use cgp_concurrency::CanSpawnHandlerTasks;
+use cgp_concurrency::{prelude::*, smol::Executor};
 
-async fn run_pair<Code, Child, Inputs, A, B>(
-    parent: &impl CanSpawnHandlerTasks<Code, Child, Inputs, Outcomes = Product![A, B]>,
-    code: PhantomData<Code>, child: Child, inputs: Inputs,
-) -> (A, B) {
-    let tasks = parent.spawn(code, child, inputs);
-    let product![first, second] = tasks.join().await;
-    (first, second)
-}
+#[derive(Clone)]
+struct Build;
+impl HasErrorType for Build { type Error = core::convert::Infallible; }
+
+type Workers = SpawnWorkerTasks<Product![ReturnInput, ReturnInput]>;
+let parent = Workers::on(Executor::new());
+let tasks = parent.spawn(PhantomData::<()>, Build, product!["release", 42_u32]);
+let product![profile, number] = parent.block_on(tasks);
+assert_eq!(profile, TaskOutcome::Completed(Ok("release")));
+assert_eq!(number, TaskOutcome::Completed(Ok(42)));
+# }
 ```
 
-`spawn` submits the handlers in declaration order before returning. Each child owns its
-input and a clone of the child context. Both `tasks.join().await` and `tasks.await` yield
-one `TaskOutcome<Result<Output, Error>>` per handler in that order. Dropping the group or
-a pending join requests abort for unfinished children.
+`spawn` submits every child before returning. Both `tasks.await` and `tasks.join().await`
+yield one `TaskOutcome<Result<Output, Error>>` per handler in declaration order.
+`outcome.into_result()?` propagates a task failure and returns the handler’s own result.
+Dropping the group or a pending join requests abort for unfinished children.
 
 #### Worker handlers
 
@@ -188,13 +204,31 @@ To signal several groups together, pass clones of one token to their child conte
 
 ### Spawn owned tasks
 
+In a Tokio async context, `cgp_concurrency::tokio::spawn(future)` submits to the current
+runtime. From synchronous code, select an executor and drive its tasks directly.
+
+```rust
+# #[cfg(feature = "tokio")] {
+use cgp_concurrency::{prelude::TaskOutcome, tokio::Executor};
+
+let executor = Executor::new()?;
+let task = executor.spawn(async { 42 });
+assert_eq!(executor.block_on(task), TaskOutcome::Completed(42));
+# }
+# Ok::<(), std::io::Error>(())
+```
+
+Smol uses the same calls with `smol::Executor::new()`. Tokio's constructor returns an
+`io::Result` and selects a current-thread runtime. Use `tokio::Executor::from(runtime)`
+for an existing Tokio configuration. Both modules also provide `LocalExecutor` with
+the same methods for owned futures and results that can hold `Rc`.
+
 The prelude re-exports `CanSpawnLocalTask` and `CanSpawnTask` for individual futures.
 Both operations submit immediately and return a handle implementing `TaskHandle<T>`.
 Await it for its `TaskOutcome<T>`, or call `drain().await` to wait through a mutable borrow.
 
 If your application stores a spawn adapter as its runtime, wire `LocalTaskSpawnerComponent`
-or `TaskSpawnerComponent` to `SpawnOnRuntime` to call the corresponding methods on the
-application itself. [Checked wiring example](../../rtes/cgp-concurrency-runtime/README.md#forward-spawn-to-the-selected-runtime)
+or `TaskSpawnerComponent` to `UseRuntime` to spawn through the application. [Checked wiring example](../../rtes/cgp-concurrency-runtime/README.md#forward-spawn-to-the-selected-runtime)
 
 ```rust
 use cgp_concurrency::prelude::*;
@@ -250,9 +284,8 @@ async fn read(runtime: &impl CanSpawnTask, gate: impl Future<Output = ()> + Send
 
 #### Cancellation and failure
 
-Use `try_spawn_task` or `try_spawn_local_task` when the task needs to observe a request.
-Pass a token to admission and a clone to the future. The owner can request cancellation,
-abort pending work, and drain the task.
+For cooperative cancellation, pass a token to `try_spawn_task` or `try_spawn_local_task`
+and give the future a clone.
 
 ```rust
 use cgp_concurrency::prelude::*;
@@ -265,8 +298,7 @@ async fn stop_worker(runtime: &impl CanSpawnTask) -> Result<TaskOutcome<()>, Spa
         // Finish asynchronous cleanup here before acknowledging the request.
         Err::<(), _>(cancelled)
     })?;
-    owner.request_cancel();
-    Ok(owner.drain().await)
+    Ok(owner.cancel().await)
 }
 ```
 
@@ -333,8 +365,3 @@ where
 ```
 
 A provider that submits its own tasks can wrap their join future with `HandlerTasks::new(join)`.
-Run the complete worker example from the workspace root.
-
-```sh
-cargo run --locked -p cgp-concurrency --features smol --example fork_handlers
-```

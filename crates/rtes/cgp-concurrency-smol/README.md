@@ -4,35 +4,31 @@ Run local and worker tasks on a Smol executor through the portable task traits.
 
 ## Quick start
 
-This example uses Smol 2 and the adapter crate directly. With the facade’s
-`smol` feature, import the same API from `cgp_concurrency::smol`.
+Use `Executor::new()` for `Send` tasks or `LocalExecutor::new()` for tasks that hold local
+state. With the facade's `smol` feature, import these types from `cgp_concurrency::smol`.
 
 ```rust
-use cgp_concurrency_smol::{runtime::{CanSpawnLocalTask, TaskOutcome}, SmolLocalSpawner};
-use smol::LocalExecutor;
+use cgp_concurrency_smol::{LocalExecutor, runtime::TaskOutcome};
+use std::rc::Rc;
 
-fn main() {
-    let executor = LocalExecutor::new();
-    let task = SmolLocalSpawner(&executor).spawn_local_task(async { 42 });
-    assert_eq!(smol::block_on(executor.run(task)), TaskOutcome::Completed(42));
-}
+let executor = LocalExecutor::new();
+let value = Rc::new(42);
+let task = executor.spawn(async move { value });
+assert_eq!(executor.block_on(task), TaskOutcome::Completed(Rc::new(42)));
 ```
 
 ## Local and worker adapters
 
-`SpawnOnSmol` implements both spawn operations. The consumer traits are in `runtime`.
+`SpawnOnSmol` accepts an owned or borrowed native executor, including an `Arc<Executor>`
+for workers or an `Rc<LocalExecutor>` for local tasks. The consumer traits are in `runtime`.
 
 | Consumer trait | Provider trait | Adapter | Returned handle |
 | --- | --- | --- | --- |
 | `CanSpawnLocalTask` | `LocalTaskSpawner` | `SmolLocalSpawner(&local_executor)` | `SmolLocalTask<T>` |
 | `CanSpawnTask` | `TaskSpawner` | `SmolSpawner(&executor)` | `SmolTask<T>` |
 
-Drive the `LocalExecutor` on its owning thread for tasks that can hold non-`Send`
-values. Drive the `Executor` on one or more threads for `Send` worker tasks.
-
-`SmolLocalTask<T>` is an alias for `SmolTask<T>`. Both implement `TaskHandle<T>`.
-Await the handle for a `TaskOutcome<T>`, or use `request_cancel()`, `abort()`, and
-`drain().await` to manage its lifetime. Dropping a pending handle requests abort.
+`SmolLocalTask<T>` is an alias for `SmolTask<T>`. Await either owner for
+`TaskOutcome<T>`, or call `cancel().await` to signal and drain. Dropping a pending owner requests abort.
 
 ## Wire a local provider
 

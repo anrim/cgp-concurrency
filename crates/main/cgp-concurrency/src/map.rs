@@ -6,25 +6,18 @@ use futures_util::stream::{FuturesUnordered, StreamExt};
 
 /// Maps one [`Handler`] over a finite iterable in the caller's task.
 ///
-/// Wire [`AsyncComputerComponent`] to `BoundedParallel<Branch, LIMIT>` with a positive
-/// compile-time limit. Each admitted item uses one slot until its handler finishes.
-/// A completion frees the slot immediately, even if earlier items are still pending.
-/// Each handler receives the caller's context and code tag and may borrow local data.
+/// Wire to [`AsyncComputerComponent`]. Each handler receives the caller's context and
+/// code tag and may borrow local data. The positive compile-time `LIMIT` bounds active
+/// handlers. Success or error frees a slot as soon as the handler finishes.
 ///
-/// The returned vector contains every item result in input order. Errors occupy their
-/// item's position and admission continues. Retained results use space proportional to
-/// the number of items and do not count toward the in-flight limit.
-///
-/// Dropping the map drops the iterator, pending futures, and retained results. A handler
-/// panic unwinds through the caller when unwinding is enabled.
+/// Results accumulate in input order and use space proportional to the batch size.
+/// Dropping the map releases the iterator, futures, and results. A handler panic
+/// unwinds through the caller when unwinding is enabled.
 ///
 /// ## Read a batch of job logs
 ///
-/// Read up to two logs at once. Invalid UTF-8 in the second log produces an error in
-/// the second slot, and the third log still contributes its line count.
-///
 /// ```rust
-#[doc = include_str!("../examples/map_collections.rs")]
+#[doc = include_str!("../examples/map.rs")]
 /// ```
 ///
 /// ## Zero limit
@@ -32,16 +25,26 @@ use futures_util::stream::{FuturesUnordered, StreamExt};
 /// Building a map with a zero limit fails at compile time.
 ///
 /// ```compile_fail,E0080
-/// use core::marker::PhantomData;
-/// use cgp_core::error::ErrorOnly;
-/// use cgp_concurrency::BoundedParallel;
-/// use cgp_handler::{AsyncComputer, ReturnInput};
+/// use cgp_concurrency::prelude::{BoundedParallel, ErrorOnly, ReturnInput};
 ///
 /// let app = ErrorOnly::<()>::default();
-/// let map = BoundedParallel::<ReturnInput, 0>::compute_async(&app, PhantomData::<()>, [42]);
+/// let map = BoundedParallel::<ReturnInput, 0>::map(&app, [42]);
 /// futures_lite::future::block_on(map);
 /// ```
 pub struct BoundedParallel<Branch, const LIMIT: usize>(PhantomData<Branch>);
+
+impl<Branch, const LIMIT: usize> BoundedParallel<Branch, LIMIT> {
+    /// Map this handler directly over the inputs with the unit code tag.
+    pub fn map<App, Inputs>(
+        app: &App,
+        inputs: Inputs,
+    ) -> impl Future<Output = <Self as AsyncComputer<App, (), Inputs>>::Output>
+    where
+        Self: AsyncComputer<App, (), Inputs>,
+    {
+        Self::compute_async(app, PhantomData, inputs)
+    }
+}
 
 #[cgp_impl(BoundedParallel<Branch, LIMIT>)]
 #[use_type(HasErrorType.Error)]

@@ -28,7 +28,7 @@ async fn answer(runtime: &impl CanSpawnTask) -> TaskOutcome<u32> {
 | `CanUnblock` | `Unblock` | `unblock(work)` returns a `BlockingHandle<T>`. The closure and result must be `Send + 'static`. |
 | `CanRequestTaskCancellation` | `TaskCancellationRequester` | `request_task_cancellation()` signals cooperative cancellation. |
 | `CanAbortTask` | `TaskAborter` | `abort_task()` requests abort independently of cooperative cancellation. |
-| `TaskHandle<T>` | Available on an `Unpin` outcome future with both controls. | Call `request_cancel()` or `abort()`. Await the owner or borrow it with `drain().await`. |
+| `TaskHandle<T>` | Available on an `Unpin` outcome future with both controls. | Use `cancel().await` to signal and drain together, or call `request_cancel()` or `abort()` and drain later. |
 
 Both spawn traits accept `'static` futures and outputs. Worker futures, outputs, and handles
 must also be `Send`. Accepted work can run before the handle is polled.
@@ -49,6 +49,10 @@ With ordinary `spawn_task` or `spawn_local_task`, returning `Err(Cancelled)` yie
 | `Cancelled` | Work acknowledged cancellation, was aborted, or was cancelled before startup. |
 | `Panicked(Option<String>)` | The task unwound. String payloads retain their message. |
 | `RuntimeFailure` | The executor discarded accepted work before it produced an outcome. |
+
+Call `outcome.into_result()` to propagate a `TaskFailure` with `?`. For a task that
+returns `Result<T, E>`, the conversion yields `Result<Result<T, E>, TaskFailure>`, so
+the caller can handle an application error separately from a failed task.
 
 For spawned futures, `abort()` stops pending work at a poll boundary. For blocking work,
 abort can prevent startup. A running closure keeps its slot through exit. Dropping a pending

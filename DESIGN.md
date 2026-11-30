@@ -1,9 +1,8 @@
 # Design
 
-A CGP handler takes a context, a code tag, and an input. Its future yields a typed result.
-Use **join** to run different handlers together, **map** to apply one handler to a collection, or
-**fork** to give each handler its own task. The caller drives join and map by polling their
-futures. An executor drives forked children, which can run before the caller polls their handles.
+A CGP handler takes a context, code tag, and input and yields a typed result. The caller
+polls **join** for a fixed group and **map** for a collection. **Fork** submits each handler
+to an executor, where it can run before the caller polls its handle.
 
 ## Design goals
 
@@ -24,11 +23,15 @@ futures. An executor drives forked children, which can run before the caller pol
 | `cgp-concurrency-runtime` | Portable spawn, blocking operations, task control, and outcomes. It reuses runtime selection from CGP’s `cgp-runtime`. |
 | Tokio and Smol adapters | Scheduling and joining tasks on the application’s native executor. Both implement the portable runtime contract. |
 
-For example, an application wires `HandlerTaskSpawnerComponent` to `SpawnWorkerTasks<Jobs>`.
-When it calls `parent.spawn(…)`, that provider borrows the parent’s runtime through
-`HasRuntime` and submits each child through `CanSpawnTask`. The selected adapter schedules
-the child. To change how the runtime accepts work, replace its spawn provider.
-[Runnable fork example](crates/main/cgp-concurrency/examples/fork_handlers.rs)
+`SpawnWorkerTasks<Jobs>` implements `HandlerTaskSpawnerComponent` by borrowing the parent's
+runtime through `HasRuntime` and submitting each child through `CanSpawnTask`. Replace the
+runtime’s spawn provider to change admission. [Fork example](crates/main/cgp-concurrency/examples/fork.rs)
+
+Both adapters expose an `Executor` for owned `Send` tasks and a `LocalExecutor` for
+owned tasks that can hold thread-local state. Their `block_on` drives the selected
+executor and accepts a borrowed future. Tokio's local executor drives its own `LocalSet`.
+Inside an entered Tokio runtime, the facade's `tokio::spawn` uses the current handle
+and returns the same abort-on-drop task owner.
 
 ## How handlers run
 
@@ -40,20 +43,17 @@ and retained results. A handler panic unwinds through the caller when unwinding 
 `JoinHandlers<Jobs>` pairs each handler with its input. It polls pending branches and keeps
 each result, including an application error, until all finish. The caller gets a typed product
 in declaration order, so one branch can return a borrowed title and another a word count.
-[Join example](crates/main/cgp-concurrency/examples/join_handlers.rs)
+[Join example](crates/main/cgp-concurrency/examples/join.rs)
 
 ### Map finite collections in the caller's task
 
-`BoundedParallel<Branch, LIMIT>` reads one item per free slot, assigns it an input index,
-and polls the in-flight handlers with `FuturesUnordered`. Any completion, including an
-error, frees a slot for the next item. Storing each result at its index preserves input order
-even if the first item finishes last. The positive limit bounds active handlers. The result
-vector grows with the batch. Dropping the map also releases unread input.
-[Map example](crates/main/cgp-concurrency/examples/map_collections.rs)
+`BoundedParallel<Branch, LIMIT>` reads one input per free slot. Success or error frees the
+slot immediately. Results accumulate in input order, so the compile-time limit bounds active
+handlers and the result vector grows with the batch. Dropping the map releases unread input.
+[Map example](crates/main/cgp-concurrency/examples/map.rs)
 
-The task runner sets its two-job cap at compile time. Revisit `--jobs N` if one binary needs
-different caps per invocation. A positive runtime value such as `NonZeroUsize` would change
-how many handlers can overlap while preserving the same ordering and ownership.
+The runner uses a compile-time limit of two. Revisit a runtime limit if callers need to
+choose `--jobs N` per invocation.
 
 ### Fork owned tasks
 

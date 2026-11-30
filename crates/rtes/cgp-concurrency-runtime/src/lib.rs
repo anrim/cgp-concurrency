@@ -30,7 +30,7 @@ pub use control::{
 };
 #[cfg(feature = "std")]
 pub use outcome::panic_message;
-pub use outcome::{TaskOutcome, TaskResult, await_with_cleanup, discard};
+pub use outcome::{TaskFailure, TaskOutcome, TaskResult, await_with_cleanup, discard};
 pub use spawn::{
     CanSpawnLocalTask, CanSpawnTask, LocalTaskSpawner, LocalTaskSpawnerComponent, SpawnError,
     TaskSpawner, TaskSpawnerComponent,

@@ -4,18 +4,32 @@ Run local and worker tasks on a Tokio runtime through the portable task traits.
 
 ## Quick start
 
-This example uses Tokio 1 with `rt` and the adapter crate directly. With the facade’s
-`tokio` feature, import the same API from `cgp_concurrency::tokio`.
+Inside an existing Tokio application, call `cgp_concurrency::tokio::spawn`. It submits
+to the entered runtime and returns an owner that requests abort on drop.
 
 ```rust
-use cgp_concurrency_tokio::{runtime::{CanSpawnTask, TaskOutcome}, TokioSpawner};
-use tokio::runtime::Builder;
+use cgp_concurrency_tokio::{runtime::TaskOutcome, spawn};
 
-fn main() {
-    let runtime = Builder::new_current_thread().build().unwrap();
-    let task = TokioSpawner(runtime.handle()).spawn_task(async { 42 });
-    assert_eq!(runtime.block_on(task), TaskOutcome::Completed(42));
-}
+# tokio::runtime::Builder::new_current_thread().build().unwrap().block_on(async {
+let task = spawn(async { 42 });
+assert_eq!(task.await, TaskOutcome::Completed(42));
+# });
+```
+
+From synchronous code, use `Executor::new()?` for `Send` tasks or `LocalExecutor::new()?`
+for tasks that hold local state. Both create a current-thread runtime. Use
+`Executor::from(runtime)` or `LocalExecutor::from(runtime)` with your own Tokio configuration.
+With the facade's `tokio` feature, import these types from `cgp_concurrency::tokio`.
+
+```rust
+use cgp_concurrency_tokio::{LocalExecutor, runtime::TaskOutcome};
+use std::rc::Rc;
+
+let executor = LocalExecutor::new()?;
+let value = Rc::new(42);
+let task = executor.spawn(async move { value });
+assert_eq!(executor.block_on(task), TaskOutcome::Completed(Rc::new(42)));
+# Ok::<(), std::io::Error>(())
 ```
 
 ## Local and worker adapters
@@ -27,38 +41,39 @@ fn main() {
 | `CanSpawnLocalTask` | `LocalTaskSpawner` | `TokioLocalSpawner(&local_set)` | `TokioLocalTask<T>` |
 | `CanSpawnTask` | `TaskSpawner` | `TokioSpawner(runtime.handle())` | `TokioTask<T>` |
 
-Drive the `LocalSet` on its owning thread for tasks that can hold non-`Send` values. The
+Local spawning accepts an owned or borrowed `LocalSet`, including an `Rc<LocalSet>`.
+Drive the set on its owning thread for tasks that can hold non-`Send` values. The
 selected Tokio runtime drives worker tasks. Its `Handle` accepts submissions from outside
 the runtime.
 
-`TokioLocalTask<T>` is an alias for `TokioTask<T>`. Both implement `TaskHandle<T>`.
-Await the handle for a `TaskOutcome<T>`, or use `request_cancel()`, `abort()`, and
-`drain().await` to manage its lifetime. Dropping a pending handle requests abort.
+`TokioLocalTask<T>` is an alias for `TokioTask<T>`. Await either owner for
+`TaskOutcome<T>`, or call `cancel().await` to signal and drain. Dropping a pending owner requests abort.
 
 ## Wire a worker provider
 
-An application that stores a Tokio runtime handle can select `SpawnOnTokio` directly.
+Worker spawning accepts a Tokio `Runtime` or `Handle`, including borrowed and `Arc`-shared
+forms. An application that owns the runtime can use the same field to drive its tasks.
 
 ```rust
 extern crate cgp_core as cgp;
 use cgp::component::UseFields;
 use cgp::prelude::*;
-use cgp_concurrency_tokio::{runtime::*, SpawnOnTokio};
-use tokio::runtime::{Builder, Handle};
+use cgp_concurrency_tokio::{runtime::*, BlockingProvider, SpawnOnTokio};
+use tokio::runtime::{Builder, Runtime};
 
 #[derive(HasField)]
-struct App { runtime: Handle }
+struct App { runtime: Runtime }
 
 delegate_and_check_components! {
     App {
-        RuntimeTypeProviderComponent: UseType<Handle>,
+        RuntimeTypeProviderComponent: UseType<Runtime>,
         RuntimeGetterComponent: UseFields,
         TaskSpawnerComponent: SpawnOnTokio,
+        BlockOnComponent: BlockingProvider,
     }
 }
 
-let runtime = Builder::new_current_thread().build().unwrap();
-let app = App { runtime: runtime.handle().clone() };
+let app = App { runtime: Builder::new_current_thread().build().unwrap() };
 let task = app.spawn_task(async { 42 });
-assert_eq!(runtime.block_on(task), TaskOutcome::Completed(42));
+assert_eq!(app.block_on(task), TaskOutcome::Completed(42));
 ```

@@ -2,7 +2,18 @@
 
 ## Unreleased
 
+- Drive a borrowed, non-`Send` future on the selected Tokio or Smol executor with
+  `app.block_on(future)`. [Drive a future](crates/main/cgp-concurrency/README.md#drive-a-future-from-synchronous-code)
 - Forward either blocking component to the selected runtime with `UseRuntime`.
+- Wire worker spawning and `block_on` to one Tokio runtime field. `SpawnOnTokio` accepts
+  a `Runtime` or `Handle`. [Tokio wiring](crates/rtes/cgp-concurrency-tokio/README.md#wire-a-worker-provider)
+- Spawn with `executor.spawn(future)` on either adapter's `Executor` or `LocalExecutor`, or
+  use `cgp_concurrency::tokio::spawn` inside Tokio. Call `owner.cancel().await` to signal
+  and drain. `TaskOutcome::into_result()` propagates task failure while preserving the
+  application's result. [Spawn owned tasks](crates/main/cgp-concurrency/README.md#spawn-owned-tasks)
+- Use `JoinHandlers::join`, `BoundedParallel::map`, and `SpawnLocalTasks::on` or
+  `SpawnWorkerTasks::on` directly. Fork contexts now drive their executor with `parent.block_on`.
+  Example targets are `spawn`, `join`, `fork`, and `map`. [Run the examples](README.md#run-the-examples)
 
 ## v0.4.0 — 2026-11-30
 

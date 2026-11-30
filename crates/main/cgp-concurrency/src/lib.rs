@@ -13,14 +13,14 @@ pub use cgp_concurrency_runtime::{self as runtime, SpawnOnRuntime, UseRuntime};
 #[cfg(feature = "smol")]
 #[doc = concat!(
     "## Start, cancel, and drain one worker\n\n```rust\n",
-    include_str!("../examples/spawn_owned_task.rs"),
+    include_str!("../examples/spawn.rs"),
     "```",
 )]
 pub use cgp_concurrency_smol as smol;
 #[cfg(feature = "tokio")]
 pub use cgp_concurrency_tokio as tokio;
 pub use fork::{
-    CanSpawnCancellableHandlerTasks, CanSpawnHandlerTasks, CanTrySpawnHandlerTasks,
+    CanSpawnCancellableHandlerTasks, CanSpawnHandlerTasks, CanTrySpawnHandlerTasks, ForkContext,
     HandlerTaskSpawner, HandlerTaskSpawnerComponent, HandlerTasks, SendHandler, SpawnLocalTasks,
     SpawnWorkerTasks, TryHandlerTaskSpawner, TryHandlerTaskSpawnerComponent,
 };
@@ -35,13 +35,19 @@ pub mod __private {
 
 /// Common imports for handler composition, task ownership, and provider wiring.
 pub mod prelude {
+    pub use cgp::error::ErrorOnly;
+    pub use cgp_handler::{
+        AsyncComputer, AsyncComputerComponent, CanComputeAsync, Handler, HandlerComponent,
+        ReturnInput,
+    };
+
     pub use crate::runtime::{
         BlockOn, BlockOnComponent, CanAbortTask, CanBlockOn, CanRequestTaskCancellation,
         CanSpawnLocalTask, CanSpawnTask, CanUnblock, CancellationToken, Cancelled, HasRuntime,
         HasRuntimeType, LocalTaskSpawner, LocalTaskSpawnerComponent, RuntimeGetter,
         RuntimeGetterComponent, RuntimeOf, RuntimeTypeProvider, RuntimeTypeProviderComponent,
         SpawnError, TaskAborter, TaskAborterComponent, TaskCancellationRequester,
-        TaskCancellationRequesterComponent, TaskHandle, TaskOutcome, TaskSpawner,
+        TaskCancellationRequesterComponent, TaskFailure, TaskHandle, TaskOutcome, TaskSpawner,
         TaskSpawnerComponent, Unblock, UnblockComponent, UseTaskControl,
     };
     pub use crate::{

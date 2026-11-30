@@ -3,6 +3,7 @@ use alloc::boxed::Box;
 use alloc::string::String;
 #[cfg(feature = "std")]
 use core::any::Any;
+use core::fmt;
 use core::future::Future;
 
 /// The terminal outcome of a spawned task or blocking submission.
@@ -18,6 +19,31 @@ pub enum TaskOutcome<T> {
     /// The executor discarded accepted work before it produced an outcome.
     RuntimeFailure,
 }
+
+/// Why a task ended before returning an application value.
+#[derive(Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum TaskFailure {
+    /// Work acknowledged cancellation, was aborted, or was cancelled before startup.
+    Cancelled,
+    /// The task unwound, with its string panic message when available.
+    Panicked(Option<String>),
+    /// The executor discarded the task before it produced an outcome.
+    RuntimeFailure,
+}
+
+impl fmt::Display for TaskFailure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Cancelled => f.write_str("task cancelled"),
+            Self::Panicked(Some(message)) => write!(f, "task panicked: {message}"),
+            Self::Panicked(None) => f.write_str("task panicked"),
+            Self::RuntimeFailure => f.write_str("runtime discarded the task"),
+        }
+    }
+}
+
+impl core::error::Error for TaskFailure {}
 
 #[cfg(feature = "std")]
 type PanicPayload = Box<dyn Any + Send>;
@@ -109,6 +135,17 @@ pub async fn await_with_cleanup<F: Future>(work: F) -> F::Output {
 }
 
 impl<T> TaskOutcome<T> {
+    /// Returns the completed value, including any application error inside it.
+    /// Cancellation, panic, and executor loss become task failures that callers can propagate with `?`.
+    pub fn into_result(self) -> Result<T, TaskFailure> {
+        match self {
+            Self::Completed(value) => Ok(value),
+            Self::Cancelled => Err(TaskFailure::Cancelled),
+            Self::Panicked(message) => Err(TaskFailure::Panicked(message)),
+            Self::RuntimeFailure => Err(TaskFailure::RuntimeFailure),
+        }
+    }
+
     /// Releases an unwanted outcome during cleanup. With `std` and unwinding enabled,
     /// contains a panic from destroying its value so other tasks can still be drained.
     pub fn discard(self) {
@@ -169,7 +206,27 @@ mod tests {
 
     use futures_lite::future::{block_on, poll_once, yield_now};
 
-    use super::TaskResult;
+    use super::{TaskFailure, TaskOutcome, TaskResult};
+
+    #[test]
+    fn into_result_preserves_application_errors_and_task_failures() {
+        let application = Err::<(), _>("invalid job");
+        assert_eq!(
+            TaskOutcome::Completed(application).into_result(),
+            Ok(application)
+        );
+        for (outcome, failure) in [
+            (TaskOutcome::Cancelled, TaskFailure::Cancelled),
+            (
+                TaskOutcome::Panicked(Some("boom".into())),
+                TaskFailure::Panicked(Some("boom".into())),
+            ),
+            (TaskOutcome::Panicked(None), TaskFailure::Panicked(None)),
+            (TaskOutcome::RuntimeFailure, TaskFailure::RuntimeFailure),
+        ] {
+            assert_eq!(TaskOutcome::<()>::into_result(outcome), Err(failure));
+        }
+    }
 
     #[test]
     fn task_result_drops_finished_work_before_caller_cleanup() {

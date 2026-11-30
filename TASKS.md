@@ -28,10 +28,16 @@ use `app.unblock(move || std::fs::read(path))` to offload blocking work.
   component through `UseRuntime`. [Compile-fail doctests](crates/tests/cgp-concurrency-tests/README.md#check-the-unblock-bounds)
   checked all four closure and result bounds. `cargo cgp check` and the feature matrix passed.
   [Offload contract](DESIGN.md#blocking-work) · [Feature checks](scripts/check-facade-features.sh)
-- [ ] **Drive a future from a synchronous entry point.** Implement `block_on` in both adapter
-  crates using the selected Tokio runtime or Smol executor. On each, drive a non-`Send`
-  future that borrows local data, waits for work on that executor, and returns its typed
-  result. Document use at a synchronous entry point.
+- [x] **Drive a future from a synchronous entry point.** Wire `BlockOnComponent` to the
+  [selected Tokio runtime or Smol executor](crates/main/cgp-concurrency/README.md#drive-a-future-from-synchronous-code).
+  The [facade tests](crates/tests/cgp-concurrency-tests/tests/blocking/native.rs) wired worker spawn and
+  `block_on` to one current-thread Tokio runtime. They returned a borrowed slice on Tokio and
+  both Smol executor types, and drove a child on a borrowed Tokio `LocalSet`.
+  The [Smol example](crates/main/cgp-concurrency/examples/spawn.rs) drove a worker from
+  `main` and observed `Cancelled` on drain.
+  Both adapters' [owned local executors](crates/tests/cgp-concurrency-tests/tests/task_ownership/local_spawn.rs)
+  drove a task holding an `Rc` across suspension. [Tokio's facade spawn](crates/tests/cgp-concurrency-tests/tests/task_ownership/tokio_provider.rs)
+  selected the entered runtime and aborted a queued task on owner drop.
 - [ ] **Configure bounded offload on Tokio and Smol.** Add `executor.with_blocking(2)?` to
   worker and local executors. Reject zero and share the limit with `blocking_pool()` clones.
   Reserve a slot before `Handle::spawn_blocking` or `smol::unblock` and release it at closure
@@ -137,7 +143,7 @@ second caller enqueue a new job before the hot partition frees a slot.
 ## v0.1.0 — Spawn owned tasks
 
 A caller can own, cancel, and await one task through the same facade on Tokio and Smol.
-[Runnable single-task example](crates/main/cgp-concurrency/examples/spawn_owned_task.rs)
+[Runnable single-task example](crates/main/cgp-concurrency/examples/spawn.rs)
 
 - [x] [Spawn and await local tasks](crates/tests/cgp-concurrency-tests/tests/task_ownership/local_spawn.rs) that hold non-`Send` values across suspension.
 - [x] Build [deterministic task ownership fixtures](crates/tests/cgp-concurrency-tests/tests/task_ownership) for Tokio and Smol.
@@ -151,7 +157,7 @@ A caller can own, cancel, and await one task through the same facade on Tokio an
 ## v0.2.0 — Join handlers
 
 A caller can drive several handlers that borrow local data and collect their typed results in declaration order.
-[Runnable typed-join example](crates/main/cgp-concurrency/examples/join_handlers.rs)
+[Runnable typed-join example](crates/main/cgp-concurrency/examples/join.rs)
 
 - [x] [Join handlers in the caller’s task](crates/main/cgp-concurrency/src/join.rs) with borrowed inputs and non-`Send` futures.
 - [x] [Test branch wakeups and typed result order](crates/tests/cgp-concurrency-tests/tests/typed_join.rs), including application errors.
@@ -170,9 +176,9 @@ A caller can submit handlers as owned child tasks and account for every child, i
 - [x] [Reclaim children and retained results when a pending cancellation wait is dropped](crates/tests/cgp-concurrency-tests/tests/fork_handlers/cancellation.rs).
 - [x] [Return an owned join](crates/tests/cgp-concurrency-tests/tests/fork_handlers/cancellation.rs) that can outlive its parent.
 - [x] [Benchmark spawn and join](crates/tests/cgp-concurrency-tests/benches/spawn_join.rs) for one and eight handlers on both runtimes and executor types.
-- [x] Document the public API in the [crate guides](README.md#workspace) and provide a [runnable fork/join example](crates/main/cgp-concurrency/examples/fork_handlers.rs).
+- [x] Document the public API in the [crate guides](README.md#workspace) and provide a [runnable fork/join example](crates/main/cgp-concurrency/examples/fork.rs).
 - [x] [Submit handlers with `parent.try_spawn(...)`](crates/main/cgp-concurrency/README.md#fallible-submission) and abort and drain accepted children on refusal.
-- [x] [Declare `SendHandler` forwarding](crates/main/cgp-concurrency/src/fork.rs) in one line for custom handlers and [use `ReturnInput` directly on workers](crates/main/cgp-concurrency/examples/fork_handlers.rs).
+- [x] [Declare `SendHandler` forwarding](crates/main/cgp-concurrency/src/fork.rs) in one line for custom handlers and [use `ReturnInput` directly on workers](crates/main/cgp-concurrency/examples/fork.rs).
 - [x] [Measure and reduce CPU and memory per task](crates/tests/cgp-concurrency-tests/benches/README.md#fork-handlers-baseline) for 1,000 and 10,000 children across spawn, join, cancel-and-drain, and abort-on-drop.
 
 ## v0.4.0 — Map collections
@@ -197,7 +203,7 @@ The runner sets its two-job limit at build time. [Design decision](DESIGN.md#map
   [map_collections::refills_after_error_and_success_while_first_item_is_pending](crates/tests/cgp-concurrency-tests/tests/acceptance/map_collections.rs). The
   [`map_collections` target](crates/tests/cgp-concurrency-tests/tests/map_collections.rs) checks all six completion orders against eight success/error
   combinations and edits a returned mutable borrow.
-  The [three-log runner](crates/main/cgp-concurrency/examples/map_collections.rs) returned `[Ok(2), Err(InvalidData), Ok(1)]` locally, identifying the
+  The [three-log runner](crates/main/cgp-concurrency/examples/map.rs) returned `[Ok(2), Err(InvalidData), Ok(1)]` locally, identifying the
   log to retry while preserving both good counts.
 
 - [x] **Spawn through the application’s selected runtime.** Wire local and worker submission
@@ -213,7 +219,7 @@ The runner sets its two-job limit at build time. [Design decision](DESIGN.md#map
   drain.
   The [Tokio](crates/rtes/cgp-concurrency-tokio/src/spawn.rs) and [Smol](crates/rtes/cgp-concurrency-smol/src/spawn.rs) providers separate submission from native ownership. The
   [fork admission suite](crates/tests/cgp-concurrency-tests/tests/fork_handlers/admission.rs) exercises refusal and interrupted rollback on both execution modes of
-  both runtimes. [Runnable fork example](crates/main/cgp-concurrency/examples/fork_handlers.rs)
+  both runtimes. [Runnable fork example](crates/main/cgp-concurrency/examples/fork.rs)
 
 - [x] **Stop and drain tasks through native owner handles.** Wire cooperative cancellation and
   forced abort independently. A native owner without a `TaskControl` field can finish after a
@@ -221,7 +227,7 @@ The runner sets its two-job limit at build time. [Design decision](DESIGN.md#map
   task.
   The [native owner contract in `task_ownership`](crates/tests/cgp-concurrency-tests/tests/task_ownership/native_control.rs) covers abort with and without a prior request.
   Portable unit tests check [wakeup of both token waiters](crates/rtes/cgp-concurrency-runtime/src/cancellation.rs) and [cleanup order](crates/rtes/cgp-concurrency-runtime/src/outcome.rs). Adapter tests
-  cover [Tokio abort](crates/rtes/cgp-concurrency-tokio/src/task.rs) and [Smol shutdown](crates/rtes/cgp-concurrency-smol/src/task.rs) before first poll. [Runnable owner example](crates/main/cgp-concurrency/examples/spawn_owned_task.rs)
+  cover [Tokio abort](crates/rtes/cgp-concurrency-tokio/src/task.rs) and [Smol shutdown](crates/rtes/cgp-concurrency-smol/src/task.rs) before first poll. [Runnable owner example](crates/main/cgp-concurrency/examples/spawn.rs)
 
 - [x] **Compare lifecycle behavior across supported configurations.** Run portable regressions
   without either runtime and run the same ownership and executor-loss cases on Tokio and Smol.

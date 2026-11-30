@@ -3,15 +3,9 @@ extern crate cgp_core as cgp;
 use core::convert::Infallible;
 
 use cgp::prelude::*;
-use cgp_concurrency::JoinHandlers;
-use cgp_handler::{
-    AsyncComputerComponent, CanComputeAsync, Handler, HandlerComponent, ReturnInput,
-};
+use cgp_concurrency::prelude::*;
 
-struct Editor;
-impl HasErrorType for Editor {
-    type Error = Infallible;
-}
+type Editor = ErrorOnly<Infallible>;
 
 #[cgp_impl(new CountWords)]
 impl Handler<(), &str> for Editor {
@@ -22,17 +16,15 @@ impl Handler<(), &str> for Editor {
     }
 }
 
-delegate_and_check_components! {
-    Editor {
-        #[check_params(((), Product![&'static str, &'static str]))]
-        AsyncComputerComponent: JoinHandlers<Product![ReturnInput, CountWords]>,
-    }
-}
-
 fn main() {
     let draft = String::from("Release notes\nBuilds now run concurrently.");
+    // Both inputs borrow from the draft.
     let (title, body) = draft.split_once('\n').unwrap();
-    let summary = Editor.compute_async(PhantomData::<()>, product![title, body]);
+    let editor = Editor::default();
+    // ReturnInput keeps the title slice. CountWords reads the body.
+    let summary =
+        JoinHandlers::<Product![ReturnInput, CountWords]>::join(&editor, product![title, body]);
+    // Drive both handlers in the caller’s task and unpack their ordered results.
     let product![title, words] = futures_lite::future::block_on(summary);
 
     let (title, words) = (title.unwrap(), words.unwrap());

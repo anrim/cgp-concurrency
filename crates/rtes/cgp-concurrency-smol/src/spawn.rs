@@ -1,12 +1,14 @@
+use core::borrow::Borrow;
+
 use cgp::prelude::*;
 use smol::{Executor, LocalExecutor};
 
 use crate::runtime::{
-    CancellationToken, Cancelled, HasRuntime, LocalTaskSpawner, LocalTaskSpawnerComponent,
-    RuntimeTypeProviderComponent, SpawnError, TaskCompletion, TaskControl, TaskSpawner,
-    TaskSpawnerComponent,
+    BlockOnComponent, CancellationToken, Cancelled, HasRuntime, HasRuntimeType, LocalTaskSpawner,
+    LocalTaskSpawnerComponent, RuntimeTypeProviderComponent, SpawnError, TaskCompletion,
+    TaskControl, TaskSpawner, TaskSpawnerComponent,
 };
-use crate::{SmolLocalTask, SmolTask};
+use crate::{BlockingProvider, SmolLocalTask, SmolTask};
 
 /// Submits owned tasks on the native Smol executor borrowed through [`HasRuntime`].
 pub struct SpawnOnSmol;
@@ -23,14 +25,17 @@ impl<'tasks> HasRuntime for SmolLocalSpawner<'_, 'tasks> {
 delegate_and_check_components! {
     <'a, 'tasks> SmolLocalSpawner<'a, 'tasks> {
         RuntimeTypeProviderComponent: UseType<LocalExecutor<'tasks>>,
+        BlockOnComponent: BlockingProvider,
         LocalTaskSpawnerComponent: SpawnOnSmol,
     }
 }
 
 #[cgp_impl(SpawnOnSmol)]
+#[use_type(HasRuntimeType.Runtime)]
 impl<'tasks> LocalTaskSpawner
 where
-    Self: HasRuntime<Runtime = LocalExecutor<'tasks>>,
+    Self: HasRuntime,
+    Runtime: Borrow<LocalExecutor<'tasks>>,
 {
     type LocalJoinHandle<T: 'static> = SmolLocalTask<T>;
 
@@ -61,7 +66,7 @@ where
         Ok(SmolTask {
             control,
             completion,
-            join: self.runtime().spawn(work).fallible(),
+            join: self.runtime().borrow().spawn(work).fallible(),
         })
     }
 }
@@ -78,14 +83,17 @@ impl<'tasks> HasRuntime for SmolSpawner<'_, 'tasks> {
 delegate_and_check_components! {
     <'a, 'tasks> SmolSpawner<'a, 'tasks> {
         RuntimeTypeProviderComponent: UseType<Executor<'tasks>>,
+        BlockOnComponent: BlockingProvider,
         TaskSpawnerComponent: SpawnOnSmol,
     }
 }
 
 #[cgp_impl(SpawnOnSmol)]
+#[use_type(HasRuntimeType.Runtime)]
 impl<'tasks> TaskSpawner
 where
-    Self: HasRuntime<Runtime = Executor<'tasks>>,
+    Self: HasRuntime,
+    Runtime: Borrow<Executor<'tasks>>,
 {
     type JoinHandle<T: Send + 'static> = SmolTask<T>;
 
@@ -116,7 +124,7 @@ where
         Ok(SmolTask {
             control,
             completion,
-            join: self.runtime().spawn(work).fallible(),
+            join: self.runtime().borrow().spawn(work).fallible(),
         })
     }
 }

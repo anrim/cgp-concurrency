@@ -65,3 +65,17 @@ fn tokio_local_spawn() {
 fn smol_local_spawn() {
     executors::smol_local(async |runtime| local_spawn(runtime).await);
 }
+
+#[cfg(feature = "tokio")]
+#[test]
+fn owned_tokio_local_executor_drives_its_children() {
+    let executor = cgp_concurrency::tokio::LocalExecutor::new().unwrap();
+    executor.block_on(recovers_rc_after_suspension(&executor));
+}
+
+#[cfg(feature = "smol")]
+#[test]
+fn owned_smol_local_executor_drives_its_children() {
+    let executor = cgp_concurrency::smol::LocalExecutor::new();
+    executor.block_on(recovers_rc_after_suspension(&executor));
+}

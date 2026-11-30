@@ -1,27 +1,14 @@
-# Testing plan
-
-We plan tests for both functional and non-functional requirements. **Verification** checks
-whether the software meets a stated requirement. **Validation** checks whether it meets the
-underlying need in a representative workflow or workload. Record the evidence alongside the
-requirement in the release plan. [Release requirements](TASKS.md)
+# Testing
 
 ## Verification
 
-Write requirements so the team can tell whether they have been met.
+Check each requirement at the smallest boundary that can expose a regression. For behavior,
+name the event and expected outcome. For a resource budget, specify the workload, executor,
+metric, and limit. Record the observed result beside the task in [TASKS.md](TASKS.md).
 
-- **Functional requirements** specify what the software does. Describe the input or event and
-  the expected behavior. For example, when a mapped handler fails, its error occupies the
-  corresponding input slot and the remaining jobs can still finish.
-- **Non-functional requirements** specify constraints such as compatibility, memory use, or
-  throughput. State the conditions and the pass criterion. Verify compiler compatibility by
-  building with the minimum supported Rust version. For a memory budget, specify the batch
-  size, executor, and limit on peak live bytes per child, then measure that workload.
-
-Choose the smallest check that would catch a plausible regression. When a requirement needs
-human judgment, state what the reviewer should examine and record the finding. To check an
-assertion’s sensitivity, try the suspected fault in a temporary checkout. For concurrency,
-use controlled futures, channels, or barriers to arrange the order of events. To verify a
-wakeup, observe `Pending`, release the gate, and require a wake before polling again.
+For a judgment call, record what the reviewer examined. To check test sensitivity, try the
+suspected fault in a temporary checkout. Control event order with futures, channels, or barriers. To test a wakeup, observe `Pending`,
+release the gate, and require a wake before polling again.
 
 | Test | Where and how |
 | --- | --- |
@@ -35,34 +22,25 @@ wakeup, observe `Pending`, release the gate, and require a wake before polling a
 
 ## Validation
 
-Keep the end-to-end workflow and its expected result together in one runnable file in
-`crates/main/cgp-concurrency/examples/`. Exercise the public facade and assert the outcome a
-caller cares about. Embed that file with `include_str!` in a runnable Rust block on the
-relevant API. Callers can run it with `cargo run --example`, and CI exercises the same code
-with `cargo test --doc`. [Map doctest wiring](crates/main/cgp-concurrency/src/map.rs) · [Release examples and commands](README.md#run-the-examples)
+Put the caller’s workflow and its expected outcome in one runnable facade example. Embed
+the file with `include_str!` in a rustdoc example so CI tests what callers run.
+[Map doctest](crates/main/cgp-concurrency/src/map.rs) · [Example commands](README.md#run-the-examples)
 
-Have an intended caller try the example or their downstream application when possible. Record
-what they tried, whether they could use the result, and any unmet need. Identify whether the
-observation came from a local run or from caller feedback. For a resource or performance
-target, use a representative workload to judge whether the agreed limit meets the application’s need.
+For bounded map, the acceptance test proves a failed job frees a slot. The example shows
+whether the runner can identify the failed log and keep the other counts. Record local
+results and downstream feedback separately. For performance targets, validate the budget
+against the caller’s workload. [Acceptance test](crates/tests/cgp-concurrency-tests/tests/acceptance/map_collections.rs) · [Caller example](crates/main/cgp-concurrency/examples/map.rs)
 
-For bounded map, an acceptance test checks that a failed job frees a slot while an earlier
-job is still pending. To validate the workflow, run the three-log example and ask a runner
-author to identify the log to retry while keeping the two successful results. If the report
-doesn’t give them enough information, revisit the requirement. [Acceptance test](crates/tests/cgp-concurrency-tests/tests/acceptance/map_collections.rs) · [Caller example](crates/main/cgp-concurrency/examples/map_collections.rs)
-
-For a supported CLI, try the command as a user would. Once the expected behavior is agreed,
-use `assert_cmd` in the CLI crate’s integration tests to check the exit status and relevant
-output. [assert_cmd](https://docs.rs/assert_cmd/latest/assert_cmd/)
+For a supported CLI, exercise the command as a user, then check its exit status and output
+with `assert_cmd`. [CLI testing](https://docs.rs/assert_cmd/latest/assert_cmd/)
 
 ## Local checks and CI
 
-From the workspace root, run the affected target during development. For bounded map, these
-commands run the portable acceptance suite and the caller example respectively.
+For a bounded map change, run the portable acceptance suite and example from the workspace root.
 
 ```sh
 cargo nextest run --locked -p cgp-concurrency-tests --no-default-features --test acceptance
-cargo run --locked -p cgp-concurrency --example map_collections
+cargo run --locked -p cgp-concurrency --example map
 ```
 
 Nextest runs unit and integration tests in isolated processes. Its timeout bounds a stalled
@@ -90,8 +68,7 @@ benchmark, link the command or report and record the configuration, expected res
 observed result. Link the validation workflow and its outcome where applicable. Keep the
 references current when the evidence moves.
 
-To find the requirement from a local or CI result, search the release plan for the test name
-printed by nextest. For example, this finds the v0.4 requirement for ordered reports after an error.
+Find a requirement by its nextest name.
 
 ```sh
 rg -nF 'map_collections::refills_after_error_and_success_while_first_item_is_pending' TASKS.md
