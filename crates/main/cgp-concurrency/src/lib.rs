@@ -6,6 +6,7 @@ extern crate alloc;
 extern crate cgp_core as cgp;
 
 mod fork;
+mod graph;
 mod join;
 mod map;
 
@@ -26,6 +27,7 @@ pub use fork::{
     HandlerTaskSpawner, HandlerTaskSpawnerComponent, HandlerTasks, SendHandler, SpawnLocalTasks,
     SpawnWorkerTasks, TryHandlerTaskSpawner, TryHandlerTaskSpawnerComponent,
 };
+pub use graph::{GraphError, HandlerGraph, NodeId, NodeOutput};
 pub use join::JoinHandlers;
 pub use map::BoundedParallel;
 
@@ -54,8 +56,9 @@ pub mod prelude {
     };
     pub use crate::{
         BoundedParallel, CanSpawnCancellableHandlerTasks, CanSpawnHandlerTasks,
-        CanTrySpawnHandlerTasks, HandlerTaskSpawner, HandlerTaskSpawnerComponent, HandlerTasks,
-        JoinHandlers, SendHandler, SpawnLocalTasks, SpawnOnRuntime, SpawnWorkerTasks,
-        TryHandlerTaskSpawner, TryHandlerTaskSpawnerComponent, UseRuntime, impl_send_handler,
+        CanTrySpawnHandlerTasks, GraphError, HandlerGraph, HandlerTaskSpawner,
+        HandlerTaskSpawnerComponent, HandlerTasks, JoinHandlers, NodeId, NodeOutput, SendHandler,
+        SpawnLocalTasks, SpawnOnRuntime, SpawnWorkerTasks, TryHandlerTaskSpawner,
+        TryHandlerTaskSpawnerComponent, UseRuntime, impl_send_handler,
     };
 }

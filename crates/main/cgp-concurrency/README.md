@@ -134,6 +134,18 @@ chosen by the application, wire `AsyncComputerComponent` and call `compute_async
 Dropping a pending map releases its in-flight handler futures and completed results. If a
 handler launches a subprocess, the task runner owns the policy for terminating and reaping it.
 
+### Validate a handler graph
+
+Create a `HandlerGraph::<App>::new()` and register each handler with `root` for a supplied
+input or `then` for a predecessor's typed output. Every call creates a distinct node.
+Use `output.id()` to keep an ordering reference before passing the output to `then`.
+`graph.order(before, after)` adds a dependency while leaving both outputs available.
+
+`graph.validate(limit)` checks every node, including components disconnected from the
+first root. It reports a `GraphError` for a zero limit, an unknown or foreign node, or a
+dependency cycle. Registration and validation require no runtime and start no handlers.
+[Runnable graph example](examples/validate_graph.rs)
+
 ### Fork handlers
 
 Choose `SpawnWorkerTasks::<Jobs>::on(runtime)` for workers or `SpawnLocalTasks::<Jobs>::on(runtime)`

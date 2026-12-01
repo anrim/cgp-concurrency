@@ -7,7 +7,7 @@ off. Keep open questions with the task and settled contracts in [DESIGN.md](DESI
 
 | Release | Focus |
 | --- | --- |
-| [v0.6 Dependency graphs](#v060--run-dependency-graphs) | Validate before starting work, then schedule ready nodes. |
+| [v0.6 Typed dependency graphs](#v060--run-dependency-graphs) | Run CGP handlers as a DAG with typed inputs, shared outputs, and bounded concurrency. |
 | [v0.7 Handler stages](#v070--connect-handler-stages) | Connect bounded stages and drain or stop them on closure. |
 | [v0.8 Stream mapping](#v080--map-streams) | Bound active handlers and buffered results together. |
 | [v0.9 Stream merging](#v090--merge-streams) | Poll ready streams fairly and preserve per-stream order. |
@@ -17,22 +17,67 @@ off. Keep open questions with the task and settled contracts in [DESIGN.md](DESI
 
 ## v0.6.0 — Run dependency graphs
 
-- [ ] Build a fixed graph of heterogeneous nodes with ordinary Rust calls for registering work
-  and declaring dependency-only edges. Registration starts zero nodes. When run, validate the whole
-  graph before admission. An unknown dependency or cycle must leave even an independent root
-  unstarted. Show graph construction and execution in a runnable facade example.
-- [ ] Execute each ready node once within the concurrency limit. In a diamond graph, hold one
-  predecessor pending after the other completes. Their dependent starts only after both succeed.
-- [ ] Stop admission on an observed node failure and drain running siblings before reporting it.
-  Keep a sibling gated and verify that neither the failed node's dependent nor another ready,
-  unstarted node begins during the drain.
+Rust graphs and Hypershell declarations use the same caller-driven facade runner.
 
-**Open question.** If a draining sibling fails, should the caller receive the failure that stopped admission?
+- [x] **Validate before starting work.** Register distinct nodes with ordering or typed value
+  edges. Registration starts nothing. Reject unknown nodes, references to another graph, cycles,
+  and a zero limit before any root starts. Reject mismatched inputs and double moves at compile time.
+  With runtime features off, the `acceptance` target observed zero handler calls and passed
+  [graph::registers_distinct_nodes_and_validates_without_starting_handlers][graph-tests],
+  [graph::rejects_unknown_ordering_endpoints_before_root][graph-tests],
+  [graph::rejects_foreign_ordering_and_value_edges_before_root][graph-tests],
+  [graph::rejects_disconnected_cycle_before_root][graph-tests], and
+  [graph::rejects_zero_limit_before_root][graph-tests].
+  The [facade doctests](crates/main/cgp-concurrency/src/graph.rs) rejected a mismatched value
+  edge (`E0308`), a second move (`E0382`), and a cloned output handle (`E0599`).
+  The [borrowed port configuration example](crates/main/cgp-concurrency/examples/validate_graph.rs)
+  validated at limit two with `cargo run --locked -p cgp-concurrency --no-default-features --example validate_graph`.
+  The [facade feature matrix](scripts/check-facade-features.sh) passed in all configurations.
+- [ ] **Schedule the whole graph.** On success, run each registered node once, including a root
+  whose result was unrequested. At limit two, release one of two gated roots and verify a third
+  starts while the other is still pending. A diamond's dependent waits for both successes.
+  Complete producers in reverse and verify inputs arrive in edge order and results in requested
+  order. Exercise a local handler holding `Rc` across an await.
+- [ ] **Move or share outputs.** Move a non-`Clone` output to one consumer. With explicit
+  sharing, verify two consumers receive the same allocation (`Arc::ptr_eq`) from one execution.
+  Test both through the facade with runtime features off.
+- [ ] **Drain on handler error.** Fail one active node while its sibling is gated. Its dependent
+  and an unrelated ready root stay unstarted. Fail the sibling too and verify the run returns
+  the first observed error after drain. Separately, drop a pending run and verify it releases
+  its handler futures and retained outputs exactly once. A started blocking closure holds its
+  slot until exit under the [offload contract](DESIGN.md#blocking-work).
+- [ ] **Run Hypershell on the same graph runner.** Interpret `Dag`, `Shared`, `Apply`, and `Inputs`
+  with one facade provider. Match Rust results for two graph shapes. Register the same handler
+  twice with distinct values and assert each consumer receives its own predecessor's output.
+- [ ] **Fork through the application context.** `ForkHandlers::<Jobs>::fork(&app, inputs)`
+  returns an owned group immediately. The context supplies the spawner and owned child state.
+  Fork two different job lists on one configured app. Use the same call in the
+  [fork example](crates/main/cgp-concurrency/examples/fork.rs) and check ordered outcomes on
+  Tokio and Smol with local `Rc` and worker `SendHandler` branches.
+  Preserve `SpawnLocalTasks::on` and `SpawnWorkerTasks::on`.
+- [ ] **Ship the Hypershell build.** From a clean checkout, run
+  `cargo run --locked -p cgp-concurrency --features smol --example build`. The caller defines
+  four handlers and awaits `app.handle(PhantomData::<ReleaseBuild>, ())` with the facade provider.
 
-**Facade follow-ups.** Use the graph example to decide whether a default-tag `fork(child, inputs)`
-would simplify fixed groups. Try `executor.spawn_cancellable(|token| …)` for a task with its own
-token and keep explicit tokens for shared cancellation. Use the example's imports to settle what
-belongs in the caller prelude and what to expose under `wiring`, preserving existing import paths.
+  ```rust
+  type ReleaseBuild = hypershell! {
+      Dag[
+          Shared<Compile>,
+          PrepareAssets,
+          Apply<Package, Inputs[Compile, PrepareAssets]>,
+          Apply<Sign, Inputs[Compile]>,
+      ]
+  };
+  ```
+
+  Use two graph slots and `with_blocking(1)?`. Hold assets pending after compilation and verify
+  signing starts via `unblock` while async packaging waits. Return `(Archive, Signature)`
+  and verify the detached signature against the archived executable.
+
+**Later API questions.** Revisit single-task `spawn_cancellable` and prelude versus `wiring`
+imports after the build example. Preserve explicit shared tokens and existing import paths.
+
+[graph-tests]: crates/tests/cgp-concurrency-tests/tests/acceptance/graph.rs
 
 ## v0.7.0 — Connect handler stages
 

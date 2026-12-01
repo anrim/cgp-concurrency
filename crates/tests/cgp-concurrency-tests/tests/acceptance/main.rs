@@ -4,4 +4,5 @@ extern crate cgp_core as cgp;
 mod blocking;
 #[path = "../support/map_collections.rs"]
 mod fixture;
+mod graph;
 mod map_collections;

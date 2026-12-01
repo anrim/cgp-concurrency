@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Register typed dependencies and validate a whole graph before starting handlers.
+
 ## v0.5.0 — 2026-11-30
 
 - Draining discarded blocking work reports `Panicked` if dropping the closure unwinds.

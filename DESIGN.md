@@ -38,6 +38,16 @@ and returns the same abort-on-drop task owner.
 Join and map can run non-`Send` futures. Dropping either operation drops its pending futures
 and retained results. A handler panic unwinds through the caller when unwinding is enabled.
 
+### Validate a dependency graph
+
+`HandlerGraph` assigns a new graph-scoped ID to each registration, including repeated uses of
+one handler. An ordering edge reuses an ID. A typed value edge consumes the predecessor's
+single output handle and requires a handler accepting that output type.
+
+Registration retains the inputs. Validation checks a positive concurrency limit, resolves every
+edge within the graph, and checks all components for cycles. Both operations leave every handler
+unstarted. [Graph example](crates/main/cgp-concurrency/examples/validate_graph.rs)
+
 ### Join a fixed set of handlers
 
 `JoinHandlers<Jobs>` pairs each handler with its input. It polls pending branches and keeps
