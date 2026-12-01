@@ -6,6 +6,21 @@ use smol::{Executor, LocalExecutor};
 use crate::{executor_loss, scenarios};
 
 #[test]
+fn owned_executor_drives_its_send_task_and_borrowing_caller() {
+    use cgp_concurrency::prelude::TaskOutcome;
+
+    let executor = cgp_concurrency::smol::Executor::new();
+    let text = std::rc::Rc::new(String::from("ready"));
+    let task = executor.spawn(async { 1 });
+    let slice = executor.block_on(async {
+        let TaskOutcome::Completed(start) = task.await else {
+            panic!("worker failed")
+        };
+        &text[start..]
+    });
+    assert_eq!(slice, "eady");
+}
+#[test]
 fn local_executor() {
     executors::smol_local(async |runtime| scenarios::local(runtime).await);
 }

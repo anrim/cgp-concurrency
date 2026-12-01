@@ -53,8 +53,7 @@ impl TaskControl {
         F: Future<Output = Result<T, Cancelled>>,
     {
         if token.is_cancelled() {
-            // No owner will receive an outcome for rejected work. Preserve the refusal
-            // even if destroying the submitted future unwinds on a native adapter.
+            // Preserve the refusal even if dropping the rejected future panics.
             crate::discard(work);
             return Err(SpawnError::Cancelled);
         }
@@ -83,10 +82,11 @@ pub trait CanRequestTaskCancellation {
     fn request_task_cancellation(&self);
 }
 
-/// Forces pending work to stop independently of cooperative cancellation.
+/// Requests abort independently of cooperative cancellation.
 #[cgp_component(TaskAborter)]
 pub trait CanAbortTask {
-    /// Wakes pending work for abortion at a poll boundary. A completed result wins.
+    /// Stops a pending spawned future at a poll boundary. Abort can prevent a queued closure from starting.
+    /// A running blocking closure keeps its slot through exit.
     fn abort_task(&self);
 }
 
@@ -124,13 +124,20 @@ pub trait TaskHandle<T>:
         self.request_task_cancellation();
     }
 
-    /// Wakes the task and forces pending work to stop at a poll boundary.
-    /// A result already produced by the executor wins over a later abort.
+    /// Requests cancellation immediately and borrows the owner to drain it.
+    /// If the wait is interrupted, the owner can still be drained.
+    fn cancel(&mut self) -> &mut Self {
+        self.request_cancel();
+        self.drain()
+    }
+
+    /// Requests abort. Spawned futures stop at a poll boundary. Running blocking closures
+    /// run to exit. A completed outcome survives a later abort.
     fn abort(&self) {
         self.abort_task();
     }
 
-    /// Waits for the terminal outcome and the destruction of the task future.
+    /// Borrows the owner to await its terminal outcome after cleanup.
     fn drain(&mut self) -> &mut Self {
         self
     }

@@ -1,7 +1,7 @@
 # cgp-concurrency-runtime
 
-This `no_std` crate defines owned tasks and re-exports runtime selection from CGP's
-`cgp-runtime`. Applications can import the full API through `cgp_concurrency::runtime`.
+This `no_std` crate defines traits for spawning, blocking, and task ownership. Import them
+through `cgp_concurrency::runtime`. Runtime selection comes from CGP’s `cgp-runtime`.
 
 ## Quick start
 
@@ -24,9 +24,11 @@ async fn answer(runtime: &impl CanSpawnTask) -> TaskOutcome<u32> {
 | `HasRuntime` | `RuntimeGetter` | `app.runtime()` borrows that runtime. |
 | `CanSpawnLocalTask` | `LocalTaskSpawner` | `spawn_local_task` and `try_spawn_local_task` submit work with a `LocalJoinHandle<T>`. |
 | `CanSpawnTask` | `TaskSpawner` | `spawn_task` and `try_spawn_task` submit work with a `JoinHandle<T>`. |
+| `CanBlockOn` | `BlockOn` | `block_on(future)` drives a borrowed, possibly non-`Send` future on the calling thread. |
+| `CanUnblock` | `Unblock` | `unblock(work)` returns a `BlockingHandle<T>`. The closure and result must be `Send + 'static`. |
 | `CanRequestTaskCancellation` | `TaskCancellationRequester` | `request_task_cancellation()` signals cooperative cancellation. |
-| `CanAbortTask` | `TaskAborter` | `abort_task()` forces pending work to stop. |
-| `TaskHandle<T>` | Available on an `Unpin` outcome future with both controls. | Call `request_cancel()` or `abort()`. Await the owner or borrow it with `drain().await`. |
+| `CanAbortTask` | `TaskAborter` | `abort_task()` requests abort independently of cooperative cancellation. |
+| `TaskHandle<T>` | Available on an `Unpin` outcome future with both controls. | Use `cancel().await` to signal and drain together, or call `request_cancel()` or `abort()` and drain later. |
 
 Both spawn traits accept `'static` futures and outputs. Worker futures, outputs, and handles
 must also be `Send`. Accepted work can run before the handle is polled.
@@ -44,13 +46,18 @@ With ordinary `spawn_task` or `spawn_local_task`, returning `Err(Cancelled)` yie
 | `TaskOutcome<T>` | Meaning |
 | --- | --- |
 | `Completed(T)` | The task returned its value, including any application-level `Result`. |
-| `Cancelled` | The task acknowledged cancellation or was aborted. |
+| `Cancelled` | Work acknowledged cancellation, was aborted, or was cancelled before startup. |
 | `Panicked(Option<String>)` | The task unwound. String payloads retain their message. |
 | `RuntimeFailure` | The executor discarded accepted work before it produced an outcome. |
 
-`abort()` stops pending work at a poll boundary and preserves an already completed outcome.
-Dropping a pending owner also requests abort. Keep the executor running to reclaim the task.
-A pending `drain()` can be retried and yields one terminal outcome after the task future is destroyed.
+Call `outcome.into_result()` to propagate a `TaskFailure` with `?`. For a task that
+returns `Result<T, E>`, the conversion yields `Result<Result<T, E>, TaskFailure>`, so
+the caller can handle an application error separately from a failed task.
+
+For spawned futures, `abort()` stops pending work at a poll boundary. For blocking work,
+abort can prevent startup. A running closure keeps its slot through exit. Dropping a pending
+owner requests abort. Keep the executor running for cleanup. Dropping a pending `drain()`
+preserves the owner for another wait. Each owner yields one terminal outcome.
 Call `outcome.discard()` for an unwanted result or `discard(value)` for an unused input.
 With `std` and unwinding enabled, each call contains a panic from dropping that value so
 cleanup can continue.
@@ -59,9 +66,11 @@ cleanup can continue.
 
 ### Forward spawn to the selected runtime
 
-Wire `LocalTaskSpawnerComponent` to `SpawnOnRuntime` to forward both local spawn methods to
-`app.runtime()`. For a worker adapter, wire `TaskSpawnerComponent` to the same provider and
-bound the runtime by `CanSpawnTask`. The caller receives the underlying adapter's handle.
+Wire `LocalTaskSpawnerComponent` or `TaskSpawnerComponent` to `UseRuntime` to submit
+through `app.runtime()`. The same provider can forward `BlockOnComponent` and
+`UnblockComponent` independently. Each operation requires only its own consumer trait on
+the selected adapter and preserves its return type. Existing `SpawnOnRuntime` wiring works
+through the same provider.
 
 ```rust
 extern crate cgp_core as cgp;
@@ -76,7 +85,7 @@ delegate_and_check_components! {
     <R: CanSpawnLocalTask> App<R> {
         RuntimeTypeProviderComponent: UseType<R>,
         RuntimeGetterComponent: UseFields,
-        LocalTaskSpawnerComponent: SpawnOnRuntime,
+        LocalTaskSpawnerComponent: UseRuntime,
     }
 }
 ```

@@ -30,8 +30,8 @@ impl TaskCompletion {
     }
 
     /// Consumes the native join result after the executor has destroyed its future.
-    pub fn finish<T>(&self, mut output: Option<UnclaimedOutput<T>>) -> TaskOutcome<T> {
-        let outcome = output.as_mut().and_then(|output| output.0.take());
+    pub fn finish<T>(&self, output: Option<UnclaimedOutput<T>>) -> TaskOutcome<T> {
+        let outcome = output.map(UnclaimedOutput::claim);
         match (outcome, self.cleanup_panic.get()) {
             (Some(panic @ TaskOutcome::Panicked(_)), _) => panic,
             (superseded, Some(message)) => {
@@ -46,6 +46,16 @@ impl TaskCompletion {
 
 /// A native join's output. An abandoned application value stays guarded until it is destroyed.
 pub struct UnclaimedOutput<T>(Option<TaskOutcome<T>>);
+
+impl<T> UnclaimedOutput<T> {
+    pub(crate) fn new(outcome: TaskOutcome<T>) -> Self {
+        Self(Some(outcome))
+    }
+
+    pub(crate) fn claim(mut self) -> TaskOutcome<T> {
+        self.0.take().expect("output can be claimed once")
+    }
+}
 
 impl<T> Drop for UnclaimedOutput<T> {
     fn drop(&mut self) {
@@ -89,6 +99,6 @@ where
             Ok(poll) => poll,
             Err(payload) => Poll::Ready(TaskOutcome::from_panic(payload)),
         };
-        outcome.map(|value| UnclaimedOutput(Some(value)))
+        outcome.map(UnclaimedOutput::new)
     }
 }

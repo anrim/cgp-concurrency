@@ -1,9 +1,8 @@
 # Design
 
-A CGP handler takes a context, a code tag, and an input. Its future yields a typed result.
-Use **join** to run different handlers together, **map** to apply one handler to a collection, or
-**fork** to give each handler its own task. The caller drives join and map by polling their
-futures. An executor drives forked children, which can run before the caller polls their handles.
+A CGP handler takes a context, code tag, and input and yields a typed result. The caller
+polls **join** for a fixed group and **map** for a collection. **Fork** submits each handler
+to an executor, where it can run before the caller polls its handle.
 
 ## Design goals
 
@@ -21,14 +20,18 @@ futures. An executor drives forked children, which can run before the caller pol
 | Layer | What it owns |
 | --- | --- |
 | `cgp-concurrency` | Handler composition, admission policy, result ordering, and group cleanup. The facade optionally re-exports either adapter. |
-| `cgp-concurrency-runtime` | Portable spawn, task control, and outcomes. It reuses runtime selection from CGP’s `cgp-runtime`. |
+| `cgp-concurrency-runtime` | Portable spawn, blocking operations, task control, and outcomes. It reuses runtime selection from CGP’s `cgp-runtime`. |
 | Tokio and Smol adapters | Scheduling and joining tasks on the application’s native executor. Both implement the portable runtime contract. |
 
-For example, an application wires `HandlerTaskSpawnerComponent` to `SpawnWorkerTasks<Jobs>`.
-When it calls `parent.spawn(…)`, that provider borrows the parent’s runtime through
-`HasRuntime` and submits each child through `CanSpawnTask`. The selected adapter schedules
-the child. To change how the runtime accepts work, replace its spawn provider.
-[Runnable fork example](crates/main/cgp-concurrency/examples/fork_handlers.rs)
+`SpawnWorkerTasks<Jobs>` implements `HandlerTaskSpawnerComponent` by borrowing the parent's
+runtime through `HasRuntime` and submitting each child through `CanSpawnTask`. Replace the
+runtime’s spawn provider to change admission. [Fork example](crates/main/cgp-concurrency/examples/fork.rs)
+
+Both adapters expose an `Executor` for owned `Send` tasks and a `LocalExecutor` for
+owned tasks that can hold thread-local state. Their `block_on` drives the selected
+executor and accepts a borrowed future. Tokio's local executor drives its own `LocalSet`.
+Inside an entered Tokio runtime, the facade's `tokio::spawn` uses the current handle
+and returns the same abort-on-drop task owner.
 
 ## How handlers run
 
@@ -40,20 +43,17 @@ and retained results. A handler panic unwinds through the caller when unwinding 
 `JoinHandlers<Jobs>` pairs each handler with its input. It polls pending branches and keeps
 each result, including an application error, until all finish. The caller gets a typed product
 in declaration order, so one branch can return a borrowed title and another a word count.
-[Join example](crates/main/cgp-concurrency/examples/join_handlers.rs)
+[Join example](crates/main/cgp-concurrency/examples/join.rs)
 
 ### Map finite collections in the caller's task
 
-`BoundedParallel<Branch, LIMIT>` reads one item per free slot, assigns it an input index,
-and polls the in-flight handlers with `FuturesUnordered`. Any completion, including an
-error, frees a slot for the next item. Storing each result at its index preserves input order
-even if the first item finishes last. The positive limit bounds active handlers. The result
-vector grows with the batch. Dropping the map also releases unread input.
-[Map example](crates/main/cgp-concurrency/examples/map_collections.rs)
+`BoundedParallel<Branch, LIMIT>` reads one input per free slot. Success or error frees the
+slot immediately. Results accumulate in input order, so the compile-time limit bounds active
+handlers and the result vector grows with the batch. Dropping the map releases unread input.
+[Map example](crates/main/cgp-concurrency/examples/map.rs)
 
-The task runner sets its two-job cap at compile time. Revisit `--jobs N` if one binary needs
-different caps per invocation. A positive runtime value such as `NonZeroUsize` would change
-how many handlers can overlap while preserving the same ordering and ownership.
+The runner uses a compile-time limit of two. Revisit a runtime limit if callers need to
+choose `--jobs N` per invocation.
 
 ### Fork owned tasks
 
@@ -77,7 +77,7 @@ unpolled submission releases its inputs before any child starts.
 
 Fallible spawn rejects a task with `SpawnError::Cancelled` if its token was already signalled.
 After admission, `request_cancel()` signals every clone of the token and lets the work clean
-up. Each owner can independently request `abort()`. Pending work stops at a poll boundary,
+up. Each owner can independently request `abort()`. A pending spawned future stops at a poll boundary,
 and a completed task keeps its outcome. The executor must run to reclaim the task.
 A caller can drop a pending `drain()` and borrow the owner again to
 observe termination after the task future is destroyed.
@@ -88,6 +88,33 @@ executor discards accepted work. Cancellation and abort have separate CGP compon
 owner can combine a cooperative token with a native abort handle.
 [Runtime contract and panic handling](crates/rtes/cgp-concurrency-runtime/README.md#cancellation-and-outcomes)
 
+## Blocking work
+
+Call `executor.with_blocking(slots)?` on either adapter's `Executor` or `LocalExecutor`.
+Zero slots returns `io::ErrorKind::InvalidInput`. The configured executor drives and spawns
+on the same runtime. Its `blocking_pool()` handle shares the offload limit with the executor.
+To use a native runtime directly, wrap it with the adapter’s `Blocking::new(runtime, slots)`.
+Custom CGP contexts can wire either component to `BlockingProvider`.
+
+`BlockOnComponent` drives a future on the calling thread. The future may hold non-`Send`
+values across an await, and its output may borrow from the caller.
+
+`UnblockComponent` returns a task owner immediately. The closure and result must be
+`Send + 'static`. For example, draining `app.unblock(move || std::fs::read(path))`
+yields `TaskOutcome<std::io::Result<Vec<u8>>>`.
+
+- **Admission.** Clones share a positive limit. Each submission waits asynchronously for
+  a slot and holds it from native submission through closure exit, including time in the queue.
+- **Cancellation.** A request, abort, or owner drop while waiting prevents submission.
+  A worker also checks for cancellation immediately before calling user code. In either
+  case, cancellation drops the closure and yields `Cancelled`, or `Panicked` if its destructor
+  unwinds. Once user code starts, it can finish normally or unwind.
+- **Drain.** The worker releases its slot before publishing the outcome, even if the owner
+  has been dropped. Normal return yields `Completed(T)`, including a typed application error.
+  If the runtime discards the job before startup, drain yields `RuntimeFailure`. An unwind
+  during execution or cleanup yields `Panicked`. Dropping a pending `drain()` leaves the
+  owner available to await the terminal outcome once.
+
 ## Extending the design
 
 The facade and portable runtime are `no_std`. Adapters may use `std`. The facade builds with
@@ -95,7 +122,6 @@ neither, either, or both runtime features. All crates forbid unsafe code. Bare-m
 requires a compatible dependency chain and a successful target build.
 
 Add a portable operation when a public feature needs it and both adapters can honor its
-contract. For example, planned blocking work takes an owned `Send + 'static` closure and
-runs on the provider’s blocking pool. Leave storage to the provider. When a contract changes,
+contract. Leave storage to the provider. When a contract changes,
 update the public guide and verify the behavior through the facade. Exercise a replaceable
 component with a second representation. [Testing strategy](TESTING.md) · [Release tasks](TASKS.md)

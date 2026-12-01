@@ -300,12 +300,16 @@ async fn local(runtime: impl CanSpawnLocalTask) {
     drop_pending::<_, Pending>(&parent).await;
 
     type One = SpawnLocalTasks<Product![ReturnInput]>;
-    let one = One::spawn(
-        &parent,
-        PhantomData::<ReadPair>,
-        Child { value: () },
-        product![7],
-    );
+    let parent = One::on(parent.runtime);
+    let one = parent
+        .try_spawn(
+            &CancellationToken::new(),
+            PhantomData::<ReadPair>,
+            Child { value: () },
+            product![7],
+        )
+        .await
+        .unwrap();
     drop(parent);
     assert_eq!(one.await, product![TaskOutcome::Completed(Ok(7))]);
 }

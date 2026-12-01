@@ -13,11 +13,15 @@ description = "Runtime-neutral concurrency components for Context-Generic Progra
 readme = "README.md"
 
 [[example]]
-name = "spawn_owned_task"
+name = "unblock"
 required-features = ["smol"]
 
 [[example]]
-name = "fork_handlers"
+name = "spawn"
+required-features = ["smol"]
+
+[[example]]
+name = "fork"
 required-features = ["smol"]
 
 [features]
@@ -35,7 +39,6 @@ futures-util = { version = "0.3", default-features = false, features = ["alloc"]
 pin-project-lite = "0.2"
 
 [dev-dependencies]
-async-channel = "2.5"
 futures-lite = "2.6"
 
 [lints]

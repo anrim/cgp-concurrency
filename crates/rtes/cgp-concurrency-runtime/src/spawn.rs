@@ -3,7 +3,7 @@ use core::future::Future;
 
 use cgp::prelude::*;
 
-use crate::{CancellationToken, Cancelled, HasRuntime, HasRuntimeType, TaskHandle};
+use crate::{CancellationToken, Cancelled, HasRuntime, HasRuntimeType, TaskHandle, UseRuntime};
 
 /// Failure to admit work. No task owner was created.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -26,11 +26,8 @@ impl core::error::Error for SpawnError {}
 /// Submits owned futures to a local executor. The future, output, and handle may be non-`Send`.
 #[cgp_component(LocalTaskSpawner)]
 pub trait CanSpawnLocalTask {
-    /// Owns the submitted task and yields its terminal outcome once.
-    ///
-    /// Wait through a mutable borrow to retain ownership if the wait is interrupted.
-    /// Dropping the owner while work is pending requests abortion. Reclamation may
-    /// require further executor progress.
+    /// Yields one outcome. Borrow it to retry an interrupted wait. Dropping the owner
+    /// requests abort. Drive the executor to reclaim the task.
     type LocalJoinHandle<T: 'static>: TaskHandle<T> + 'static;
 
     /// Schedules a task that can progress whenever the local executor is driven,
@@ -77,11 +74,7 @@ pub trait CanSpawnTask {
         T: Send + 'static;
 }
 
-/// Forwards local or worker task submission to the adapter selected by [`HasRuntime`].
-/// Wire each spawn component independently according to the capabilities of that adapter.
-pub struct SpawnOnRuntime;
-
-#[cgp_impl(SpawnOnRuntime)]
+#[cgp_impl(UseRuntime)]
 #[use_type(HasRuntimeType.Runtime)]
 impl LocalTaskSpawner
 where
@@ -111,7 +104,7 @@ where
     }
 }
 
-#[cgp_impl(SpawnOnRuntime)]
+#[cgp_impl(UseRuntime)]
 #[use_type(HasRuntimeType.Runtime)]
 impl TaskSpawner
 where

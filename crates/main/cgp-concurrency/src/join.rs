@@ -10,27 +10,18 @@ use pin_project_lite::pin_project;
 
 /// Joins a fixed `Product!` of CGP [`Handler`] providers in the caller's future.
 ///
-/// Wire this provider to [`AsyncComputerComponent`] and pass a product with one input per
-/// handler. Each handler receives the same context and code tag. Inputs and outputs may borrow
-/// caller-local data, and a handler may hold non-`Send` values across suspension.
+/// Wire to [`AsyncComputerComponent`] and pass one input per handler. All branches share
+/// the context and code tag. Inputs and outputs may borrow, and futures may be non-`Send`.
 ///
-/// The list length is the concurrency limit. On the first poll, every branch can progress
-/// while its siblings are pending. The join retains each completed branch's `Result` until
-/// all branches finish, then returns them in declaration order. An application error occupies
-/// its branch's slot. An empty product completes immediately.
-/// Each branch stores its pending future or its completed result inline. The join assembles
-/// the output product once, when all branches are ready.
-///
-/// Dropping the join drops pending branches and any retained results. A branch panic unwinds
-/// through the caller when unwinding is enabled.
+/// The first poll drives all branches. Each stores its future or completed `Result` inline.
+/// After all finish, the join returns one product in declaration order, including errors.
+/// An empty product is ready immediately. Dropping the join releases futures and results.
+/// A branch panic unwinds through the caller when unwinding is enabled.
 ///
 /// ## Summarize a borrowed document
 ///
-/// One handler returns the title and the other counts words in the body. Both inputs
-/// borrow from the same draft, and the caller receives a string slice and a word count.
-///
 /// ```rust
-#[doc = include_str!("../examples/join_handlers.rs")]
+#[doc = include_str!("../examples/join.rs")]
 /// ```
 ///
 /// ## Compose a join with a reporting handler
@@ -100,15 +91,27 @@ use pin_project_lite::pin_project;
 /// extern crate cgp_core as cgp;
 ///
 /// use cgp::prelude::*;
-/// use cgp_concurrency::JoinHandlers;
-/// use cgp_handler::{AsyncComputer, ReturnInput};
+/// use cgp_concurrency::prelude::{JoinHandlers, ReturnInput};
 ///
 /// async fn surplus_input(app: &impl HasErrorType) {
 ///     type One = JoinHandlers<Product![ReturnInput]>;
-///     One::compute_async(app, PhantomData::<()>, product![42_u8, true]).await;
+///     One::join(app, product![42_u8, true]).await;
 /// }
 /// ```
 pub struct JoinHandlers<Handlers>(PhantomData<Handlers>);
+
+impl<Handlers> JoinHandlers<Handlers> {
+    /// Join these handlers directly with the unit code tag.
+    pub fn join<App, Inputs>(
+        app: &App,
+        inputs: Inputs,
+    ) -> impl Future<Output = <Self as AsyncComputer<App, (), Inputs>>::Output>
+    where
+        Self: AsyncComputer<App, (), Inputs>,
+    {
+        Self::compute_async(app, PhantomData, inputs)
+    }
+}
 
 #[cgp_impl(JoinHandlers<Handlers>)]
 impl<Handlers, Code, Inputs, Outputs> AsyncComputer<Code, Inputs>

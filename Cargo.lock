@@ -233,7 +233,6 @@ checksum = "a66541013e9a41b0ea2557f4c942a8dc9113323008276e7f880626d19de01e1b"
 name = "cgp-concurrency"
 version = "0.4.0"
 dependencies = [
- "async-channel",
  "cgp-concurrency-runtime",
  "cgp-concurrency-smol",
  "cgp-concurrency-tokio",
@@ -248,9 +247,11 @@ dependencies = [
 name = "cgp-concurrency-runtime"
 version = "0.4.0"
 dependencies = [
+ "async-lock",
  "cgp-core",
  "cgp-runtime",
  "event-listener",
+ "futures-channel",
  "futures-lite",
  "futures-util",
  "pin-project-lite",
@@ -548,6 +549,15 @@ name = "fastrand"
 version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
+
+[[package]]
+name = "futures-channel"
+version = "0.3.34"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b1f9e3d69d39e4862ffed03ed071a76f9a13ba1d9109d355b0f0aa6b15e393c4"
+dependencies = [
+ "futures-core",
+]
 
 [[package]]
 name = "futures-core"
