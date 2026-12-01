@@ -7,7 +7,6 @@ off. Keep open questions with the task and settled contracts in [DESIGN.md](DESI
 
 | Release | Focus |
 | --- | --- |
-| [v0.5 Blocking work](#v050--run-blocking-work) | Configure bounded offload and verify cleanup on both runtimes. |
 | [v0.6 Dependency graphs](#v060--run-dependency-graphs) | Validate before starting work, then schedule ready nodes. |
 | [v0.7 Handler stages](#v070--connect-handler-stages) | Connect bounded stages and drain or stop them on closure. |
 | [v0.8 Stream mapping](#v080--map-streams) | Bound active handlers and buffered results together. |
@@ -15,52 +14,6 @@ off. Keep open questions with the task and settled contracts in [DESIGN.md](DESI
 | [v0.10 Stream routing](#v0100--route-stream-items) | Pause intake while the selected destination is full. |
 | [v0.11 Job balancing](#v0110--balance-jobs) | Transfer job ownership on enqueue. |
 | [v0.12 Keyed partitions](#v0120--partition-jobs-by-key) | Preserve per-key order and progress on other partitions. |
-
-## v0.5.0 — Run blocking work
-
-Synchronous callers use `app.block_on(future)` to drive a future to completion. Async callers
-use `app.unblock(move || std::fs::read(path))` to offload blocking work.
-
-- [x] **Expose independent blocking operations.** The facade prelude exports `CanBlockOn`
-  for borrowed, possibly non-`Send` futures and `CanUnblock` for an owned `FnOnce() -> T`
-  with closure and result both `Send + 'static` (CGP `95fb7af1`). With runtimes off,
-  each [facade test](crates/tests/cgp-concurrency-tests/tests/blocking.rs) forwarded one
-  component through `UseRuntime`. [Compile-fail doctests](crates/tests/cgp-concurrency-tests/README.md#check-the-unblock-bounds)
-  checked all four closure and result bounds. `cargo cgp check` and the feature matrix passed.
-  [Offload contract](DESIGN.md#blocking-work) · [Feature checks](scripts/check-facade-features.sh)
-- [x] **Drive a future from a synchronous entry point.** Wire `BlockOnComponent` to the
-  [selected Tokio runtime or Smol executor](crates/main/cgp-concurrency/README.md#drive-a-future-from-synchronous-code).
-  The [facade tests](crates/tests/cgp-concurrency-tests/tests/blocking/native.rs) wired worker spawn,
-  `block_on`, and `unblock` to one current-thread Tokio runtime. They returned a borrowed slice
-  on Tokio and both Smol executor types, and drove a Tokio `LocalSet` child awaiting offload.
-  The [Smol example](crates/main/cgp-concurrency/examples/spawn.rs) drove a worker from
-  `main` and observed `Cancelled` on drain.
-  Both adapters' [owned local executors](crates/tests/cgp-concurrency-tests/tests/task_ownership/local_spawn.rs)
-  drove a task holding an `Rc` across suspension. [Tokio's facade spawn](crates/tests/cgp-concurrency-tests/tests/task_ownership/tokio_provider.rs)
-  selected the entered runtime and aborted a queued task on owner drop.
-- [x] **Configure bounded offload on Tokio and Smol.** `executor.with_blocking(2)?` gives
-  worker and local executors a limit shared with their `blocking_pool()` handles.
-  [Admission](crates/rtes/cgp-concurrency-runtime/src/offload.rs) reserves a slot before
-  `Handle::spawn_blocking` or `smol::unblock`. In the [two-slot tests](crates/tests/cgp-concurrency-tests/tests/blocking/offload.rs),
-  a third job waited while async work progressed, then ran when the first closure exited with its result unread.
-  All four [configured executors](crates/tests/cgp-concurrency-tests/tests/acceptance/blocking.rs)
-  rejected zero slots. At limit one, a spawned task awaited the second offload and returned 42.
-  Both local tasks held an `Rc` across that await. With a [borrowed runtime](crates/tests/cgp-concurrency-tests/tests/blocking/native.rs),
-  `block_on` stayed on the caller's thread and `unblock` ran on a worker.
-  The [file reader](crates/main/cgp-concurrency/examples/unblock.rs) read 16 bytes and preserved
-  `io::ErrorKind::NotFound` for a missing path.
-- [x] **Account for cancellation, drop, and panic.** In the `blocking` target,
-  [`lifecycle::tokio_blocking_lifecycle` and `lifecycle::smol_blocking_lifecycle`](crates/tests/cgp-concurrency-tests/tests/blocking/lifecycle.rs)
-  observed `Cancelled` before admission and after admission with the native worker gated.
-  After cancel or abort, a running closure held its slot and returned 42 on a retried drain.
-  Dropping its owner also held the slot until exit. Panics in a running closure or a discarded
-  capture yielded `Panicked` and freed capacity. An [unread result](crates/rtes/cgp-concurrency-runtime/src/offload.rs)
-  was destroyed once whether its owner was dropped before or after publication, even when
-  its destructor panicked. Tokio shutdown reported `RuntimeFailure` for clean disposal and `Panicked`
-  for a panicking destructor. The [admission tests](crates/rtes/cgp-concurrency-runtime/src/offload.rs)
-  cancelled a registered waiter with the slot held and with capacity restored before its next poll.
-  All 12 blocking tests passed with both adapters enabled and `BLOCKING_MAX_THREADS=1` in the
-  parent process. [Offload contract](DESIGN.md#blocking-work)
 
 ## v0.6.0 — Run dependency graphs
 
@@ -251,3 +204,49 @@ The runner sets its two-job limit at build time. [Design decision](DESIGN.md#map
   With the [shared executor fixtures](crates/tests/cgp-concurrency-tests/src/executors.rs), `spawn_join` and `task_batches` both linked with Tokio
   and Smol, with and without `heap-profile`. The [local gate](TESTING.md#local-checks-and-ci) passed the Rust 1.89 workspace
   check and facade feature checks with neither, either, and both runtimes.
+
+## v0.5.0 — Run blocking work
+
+Synchronous callers use `app.block_on(future)` to drive a future to completion. Async callers
+use `app.unblock(move || std::fs::read(path))` to offload blocking work.
+
+- [x] **Expose independent blocking operations.** The facade prelude exports `CanBlockOn`
+  for borrowed, possibly non-`Send` futures and `CanUnblock` for an owned `FnOnce() -> T`
+  with closure and result both `Send + 'static` (CGP `95fb7af1`). With runtimes off,
+  each [facade test](crates/tests/cgp-concurrency-tests/tests/blocking.rs) forwarded one
+  component through `UseRuntime`. [Compile-fail doctests](crates/tests/cgp-concurrency-tests/README.md#check-the-unblock-bounds)
+  checked all four closure and result bounds. `cargo cgp check` and the feature matrix passed.
+  [Offload contract](DESIGN.md#blocking-work) · [Feature checks](scripts/check-facade-features.sh)
+- [x] **Drive a future from a synchronous entry point.** Wire `BlockOnComponent` to the
+  [selected Tokio runtime or Smol executor](crates/main/cgp-concurrency/README.md#drive-a-future-from-synchronous-code).
+  The [facade tests](crates/tests/cgp-concurrency-tests/tests/blocking/native.rs) wired worker spawn,
+  `block_on`, and `unblock` to one current-thread Tokio runtime. They returned a borrowed slice
+  on Tokio and both Smol executor types, and drove a Tokio `LocalSet` child awaiting offload.
+  The [Smol example](crates/main/cgp-concurrency/examples/spawn.rs) drove a worker from
+  `main` and observed `Cancelled` on drain.
+  Both adapters' [owned local executors](crates/tests/cgp-concurrency-tests/tests/task_ownership/local_spawn.rs)
+  drove a task holding an `Rc` across suspension. [Tokio's facade spawn](crates/tests/cgp-concurrency-tests/tests/task_ownership/tokio_provider.rs)
+  selected the entered runtime and aborted a queued task on owner drop.
+- [x] **Configure bounded offload on Tokio and Smol.** `executor.with_blocking(2)?` gives
+  worker and local executors a limit shared with their `blocking_pool()` handles.
+  [Admission](crates/rtes/cgp-concurrency-runtime/src/offload.rs) reserves a slot before
+  `Handle::spawn_blocking` or `smol::unblock`. In the [two-slot tests](crates/tests/cgp-concurrency-tests/tests/blocking/offload.rs),
+  a third job waited while async work progressed, then ran when the first closure exited with its result unread.
+  All four [configured executors](crates/tests/cgp-concurrency-tests/tests/acceptance/blocking.rs)
+  rejected zero slots. At limit one, a spawned task awaited the second offload and returned 42.
+  Both local tasks held an `Rc` across that await. With a [borrowed runtime](crates/tests/cgp-concurrency-tests/tests/blocking/native.rs),
+  `block_on` stayed on the caller's thread and `unblock` ran on a worker.
+  The [file reader](crates/main/cgp-concurrency/examples/unblock.rs) read 16 bytes and preserved
+  `io::ErrorKind::NotFound` for a missing path.
+- [x] **Account for cancellation, drop, and panic.** In the `blocking` target,
+  [`lifecycle::tokio_blocking_lifecycle` and `lifecycle::smol_blocking_lifecycle`](crates/tests/cgp-concurrency-tests/tests/blocking/lifecycle.rs)
+  observed `Cancelled` before admission and after admission with the native worker gated.
+  After cancel or abort, a running closure held its slot and returned 42 on a retried drain.
+  Dropping its owner also held the slot until exit. Panics in a running closure or a discarded
+  capture yielded `Panicked` and freed capacity. An [unread result](crates/rtes/cgp-concurrency-runtime/src/offload.rs)
+  was destroyed once whether its owner was dropped before or after publication, even when
+  its destructor panicked. Tokio shutdown reported `RuntimeFailure` for clean disposal and `Panicked`
+  for a panicking destructor. The [admission tests](crates/rtes/cgp-concurrency-runtime/src/offload.rs)
+  cancelled a registered waiter with the slot held and with capacity restored before its next poll.
+  All 12 blocking tests passed with both adapters enabled and `BLOCKING_MAX_THREADS=1` in the
+  parent process. [Offload contract](DESIGN.md#blocking-work)
