@@ -37,7 +37,8 @@ delegate_and_check_components! {
 }
 
 #[cgp_impl(new CountStart)]
-impl Handler<(), Rc<Cell<usize>>> for App {
+#[use_type(HasErrorType.Error)]
+impl Handler<(), Rc<Cell<usize>>> {
     type Output = usize;
 
     // Detect even a call that constructs the future and never polls it.
@@ -45,7 +46,7 @@ impl Handler<(), Rc<Cell<usize>>> for App {
         &self,
         _: PhantomData<()>,
         calls: Rc<Cell<usize>>,
-    ) -> impl Future<Output = Result<usize, ()>> {
+    ) -> impl Future<Output = Result<usize, Error>> {
         calls.set(calls.get() + 1);
         ready(Ok(calls.get()))
     }
@@ -237,27 +238,41 @@ impl Handler<(), Product![Rc<str>, Rc<str>]> for App {
 
 #[test]
 fn diamond_waits_for_both_branches_and_preserves_edge_order() {
-    let app = App::default();
-    let mut graph = HandlerGraph::new();
-    let (seed, seed_gate) = gated(&mut graph, 3, "seed");
-    let (right, first_gate) = gated(&mut graph, 0, "right");
-    let (left, second_gate) = gated(&mut graph, 1, "left");
-    graph.order(seed.id(), right.id());
-    graph.order(seed.id(), left.id());
-    let pair = graph.then_all::<Pair, _>(product![left, right]);
-    let mut run = pin!(graph.run(&app, 2, pair));
-    let wake = try_finish(run.as_mut()).expect_err("seed gated");
-    assert_eq!(*app.started.borrow(), [3]);
-    wake.assert_triggered_by(|| seed_gate.try_send(()).unwrap());
-    let wake = try_finish(run.as_mut()).expect_err("both branches gated");
-    wake.assert_triggered_by(|| first_gate.try_send(()).unwrap());
-    let wake = try_finish(run.as_mut()).expect_err("dependent waits for left");
-    assert_eq!(*app.started.borrow(), [3, 0, 1]);
-    assert_eq!(*app.finished.borrow(), [3, 0]);
-    wake.assert_triggered_by(|| second_gate.try_send(()).unwrap());
-    let [left, right] = block_on(run).unwrap();
-    assert_eq!([&*left, &*right], ["left", "right"]);
-    assert_eq!(*app.started.borrow(), [3, 0, 1, 2]);
+    for [first, second] in [[0, 1], [1, 0]] {
+        let app = App::default();
+        let mut graph = HandlerGraph::new();
+        let (seed, seed_gate) = gated(&mut graph, 3, "seed");
+        let (right, right_gate) = gated(&mut graph, 0, "right");
+        let (left, left_gate) = gated(&mut graph, 1, "left");
+        let gates = [right_gate, left_gate];
+        graph.order(seed.id(), right.id());
+        graph.order(seed.id(), left.id());
+        let pair = graph.then::<Pair, _>(product![left, right]);
+        let mut run = pin!(graph.run(&app, 2, pair));
+        let wake = try_finish(run.as_mut()).expect_err("seed gated");
+        assert_eq!(*app.started.borrow(), [3]);
+        wake.assert_triggered_by(|| seed_gate.try_send(()).unwrap());
+        let wake = try_finish(run.as_mut()).expect_err("both branches gated");
+        wake.assert_triggered_by(|| gates[first].try_send(()).unwrap());
+        let wake = try_finish(run.as_mut()).expect_err("dependent waits for the remaining branch");
+        assert_eq!(*app.started.borrow(), [3, 0, 1]);
+        assert_eq!(*app.finished.borrow(), [3, first]);
+        wake.assert_triggered_by(|| gates[second].try_send(()).unwrap());
+        let [left, right] = block_on(run).unwrap();
+        assert_eq!([&*left, &*right], ["left", "right"]);
+        assert_eq!(*app.started.borrow(), [3, 0, 1, 2]);
+    }
+}
+
+#[test]
+fn then_moves_a_non_clone_value_into_a_single_consumer() {
+    struct Ticket(u32);
+
+    let mut graph = HandlerGraph::<App>::new();
+    let producer = graph.root::<ReturnInput, _>(Ticket(42));
+    let consumer = graph.then::<ReturnInput, Ticket>(producer);
+    let ticket = block_on(graph.run(&App::default(), 1, consumer)).unwrap();
+    assert_eq!(ticket.0, 42);
 }
 
 #[test]
@@ -279,14 +294,17 @@ fn early_provider_success_is_reported_before_reading_outputs() {
         type Error = ();
     }
     impl CanRunGraph for EarlyReturn {
-        async fn run_validated_graph(&self, _: &mut ValidatedGraph<'_, ()>) -> Result<(), ()> {
+        async fn run_validated_graph(&self, graph: &mut ValidatedGraph<'_, ()>) -> Result<(), ()> {
+            assert!(graph.start_next());
             Ok(())
         }
     }
+    let calls = Rc::new(Cell::new(0));
     let mut graph = HandlerGraph::<EarlyReturn>::new();
-    let output = graph.root::<ReturnInput, _>(42);
+    let output = graph.root::<CountStart, _>(calls.clone());
     assert_eq!(
         block_on(graph.run(&EarlyReturn, 1, output)),
         Err(GraphRunError::Incomplete)
     );
+    assert_eq!(calls.get(), 0);
 }

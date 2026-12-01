@@ -2,25 +2,31 @@ extern crate cgp_core as cgp;
 
 use core::convert::Infallible;
 
+use cgp::component::UseContext;
 use cgp::prelude::*;
 use cgp_concurrency::prelude::*;
 
 struct App;
+struct BuildEndpoint;
 
 impl HasErrorType for App {
     type Error = Infallible;
 }
 
 delegate_components! {
-    App { GraphRunnerComponent: RunReadyNodes }
+    App {
+        open HandlerComponent;
+        @HandlerComponent.BuildEndpoint: ReturnInput,
+        GraphRunnerComponent: RunReadyNodes,
+    }
 }
 
 fn main() -> Result<(), GraphRunError<Infallible>> {
     let hostname = String::from("localhost");
-    let mut graph = HandlerGraph::<App>::new();
+    let mut graph = HandlerGraph::<App, BuildEndpoint>::new();
     let port = graph.root::<ReturnInput, _>(443_u16);
     let host = graph.root::<ReturnInput, _>(hostname.as_str());
-    let endpoint = graph.then_all::<ReturnInput, _>(product![host, port]);
+    let endpoint = graph.then::<UseContext, _>(product![host, port]);
     let scheme = graph.root::<ReturnInput, _>("https");
 
     let product![scheme, product![host, port]] =

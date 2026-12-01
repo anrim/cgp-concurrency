@@ -44,6 +44,11 @@ and retained results. A handler panic unwinds through the caller when unwinding 
 one handler. An ordering edge reuses an ID. A typed value edge consumes the predecessor's
 single output handle and requires a handler accepting that output type.
 
+Use `graph.then::<Compile, _>(source)` for one value or
+`graph.then::<Package, _>(product![object, assets])` for several. Registration consumes the
+handles. When the consumer runs, it receives the values in edge order. `order(before, after)`
+adds a prerequisite between existing nodes and leaves their values available.
+
 Registration retains the inputs. Validation checks a positive concurrency limit, resolves every
 edge within the graph, and checks all components for cycles. Both operations leave every handler
 unstarted. [Graph example](crates/main/cgp-concurrency/examples/validate_graph.rs)
@@ -69,11 +74,6 @@ On each call, `Dag` would create a fresh `HandlerGraph<App, Code>`. The definiti
 the nodes, and return a concurrency limit and typed output handles. A single handle requests
 one value. A product requests values in the specified order. For example, if `BuildRelease`
 requests a `NodeOutput<Archive>`, then `PublishRelease` receives an `Archive`.
-
-The builder would use `then` for both `graph.then::<Compile, _>(source)` and
-`graph.then::<Package, _>(product![object, assets])`. Registration consumes the handles.
-When the consumer runs, it receives the values in edge order. `order(before, after)` adds a
-prerequisite between existing nodes and leaves their values available.
 
 `Dag` would call `HandlerGraph::run` with the definition’s limit and requests. Each invocation
 validates its own graph before calling the application’s runner. The application maps

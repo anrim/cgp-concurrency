@@ -137,7 +137,7 @@ handler launches a subprocess, the task runner owns the policy for terminating a
 ### Validate a handler graph
 
 Create a `HandlerGraph::<App>::new()` and register each handler with `root` for a supplied
-input or `then` for a predecessor's typed output. Every call creates a distinct node.
+input or `then` for one or more predecessors' typed outputs. Every call creates a distinct node.
 Use `output.id()` to keep an ordering reference before passing the output to `then`.
 `graph.order(before, after)` adds a dependency while leaving both outputs available.
 
@@ -151,8 +151,10 @@ dependency cycle. Registration and validation require no runtime and start no ha
 Wire `GraphRunnerComponent: RunReadyNodes` on the application. Call
 `graph.run(&app, limit, outputs).await` with a single output handle, a `product![...]` in
 the desired result order, or `product![]` to wait for completion alone. A successful run
-waits for every registered node. Use `then_all::<Handler, _>(product![left, right])` to
-pass several outputs to a handler in that order. [Runnable graph](examples/run_graph.rs)
+waits for every registered node. Use `then::<Handler, _>(product![left, right])` to
+pass several outputs to a handler in that order. Use `UseContext` as the node's provider
+to select its handler through the application's `HandlerComponent` wiring. The example
+wires the `BuildEndpoint` code tag to `ReturnInput`. [Runnable graph](examples/run_graph.rs)
 
 A custom `GraphRunner` receives a `ValidatedGraph` after the facade checks the graph and
 requested outputs. It can delegate to `RunReadyNodes` or admit ready nodes with `start_next`

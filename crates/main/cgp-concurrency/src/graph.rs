@@ -107,8 +107,10 @@ struct Registration<H, Inputs, Output> {
 
 trait RegisteredNode<App, Code> {
     fn visit(&self, visit: &mut VisitNode<'_>) -> Result<(), GraphError>;
-    fn job<'run>(&'run mut self, app: &'run App, index: usize) -> Job<'run, App::Error>
+    // The job owns its inputs so the runner can borrow the next registration immediately.
+    fn job<'run>(&mut self, app: &'run App, index: usize) -> Job<'run, App::Error>
     where
+        Self: 'run,
         App: HasErrorType;
 }
 
@@ -125,16 +127,17 @@ where
             .visit(visit)
     }
 
-    fn job<'run>(&'run mut self, app: &'run App, index: usize) -> Job<'run, App::Error> {
+    fn job<'run>(&mut self, app: &'run App, index: usize) -> Job<'run, App::Error>
+    where
+        Self: 'run,
+    {
+        let inputs = self.inputs.take().expect("a registration runs once");
+        let slot = Rc::clone(&self.output);
         Box::pin(async move {
-            let inputs = self
-                .inputs
-                .take()
-                .expect("a registration runs once")
-                .read(&Ready(()));
-            let result = H::handle(app, PhantomData, inputs).await.map(|output| {
-                if Rc::weak_count(&self.output) > 0 {
-                    self.output.set(Some(output));
+            let input = inputs.read(&Ready(()));
+            let result = H::handle(app, PhantomData, input).await.map(|output| {
+                if Rc::weak_count(&slot) > 0 {
+                    slot.set(Some(output));
                 }
             });
             (index, result)
@@ -167,11 +170,12 @@ impl<'a, App: HasErrorType, Code> HandlerGraph<'a, App, Code> {
         self.register::<H, _>(Supplied(input))
     }
 
-    /// Registers a fresh node whose input is the given predecessor's output.
+    /// Registers a fresh node that consumes one output handle or a product of handles.
+    /// A product supplies the handler's inputs in the declared order.
     ///
-    /// The predecessor must produce the handler's input type.
+    /// The selected values must match the handler's input type.
     ///
-    /// ```compile_fail,E0308
+    /// ```compile_fail,E0271
     /// use cgp_concurrency::prelude::{ErrorOnly, HandlerGraph, ReturnInput};
     /// let mut graph = HandlerGraph::<ErrorOnly<()>>::new();
     /// let text = graph.root::<ReturnInput, _>(String::from("42"));
@@ -187,19 +191,12 @@ impl<'a, App: HasErrorType, Code> HandlerGraph<'a, App, Code> {
     /// graph.then::<ReturnInput, _>(port);
     /// graph.then::<ReturnInput, _>(port);
     /// ```
-    pub fn then<H, T: 'a>(&mut self, predecessor: NodeOutput<T>) -> NodeOutput<H::Output>
+    pub fn then<H, T>(
+        &mut self,
+        inputs: impl GraphOutputs<Output = T> + 'a,
+    ) -> NodeOutput<H::Output>
     where
         H: Handler<App, Code, T> + 'a,
-        H::Output: 'a,
-    {
-        self.register::<H, _>(predecessor)
-    }
-
-    /// Registers a handler with inputs from multiple predecessors in the given product order.
-    pub fn then_all<H, Inputs>(&mut self, inputs: Inputs) -> NodeOutput<H::Output>
-    where
-        Inputs: GraphOutputs + 'a,
-        H: Handler<App, Code, Inputs::Output> + 'a,
         H::Output: 'a,
     {
         self.register::<H, _>(inputs)
@@ -297,14 +294,7 @@ impl<'a, App: HasErrorType, Code> HandlerGraph<'a, App, Code> {
         outputs
             .visit(&mut |id| self.resolve(id).map(|_| ()))
             .map_err(GraphRunError::Invalid)?;
-        // Borrow each registration once, constructing its future only when a slot opens.
-        let mut nodes: Vec<_> = self.nodes.iter_mut().map(Some).collect();
-        let mut graph = ValidatedGraph::new(plan, move |index| {
-            nodes[index]
-                .take()
-                .expect("a node becomes ready once")
-                .job(app, index)
-        });
+        let mut graph = ValidatedGraph::new(plan, |index| self.nodes[index].job(app, index));
         app.run_validated_graph(&mut graph)
             .await
             .map_err(GraphRunError::Handler)?;
