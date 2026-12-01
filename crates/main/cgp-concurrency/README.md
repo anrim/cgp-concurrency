@@ -160,6 +160,10 @@ When `RunReadyNodes` observes a handler error, it stops admitting nodes and drop
 inputs and unclaimed outputs before waiting for admitted siblings to finish. The caller receives
 the first observed error in `GraphRunError::Handler`, even if a sibling also fails.
 
+Dropping the run future releases its active handlers, queued inputs, and retained outputs
+immediately, including during an error drain. A blocking closure that has already started
+continues to hold its offload slot until it exits.
+
 Call `output.share()` when several handlers need the same producer's value. Pass
 `shared.clone()` to the first `then` and `shared` to the last. Each handler receives
 an `Arc<T>` to the same allocation, even when `T` cannot be cloned. The example builds

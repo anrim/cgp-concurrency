@@ -8,8 +8,7 @@ use cgp_concurrency::prelude::*;
 use cgp_concurrency::runtime::{BlockingExecutor, BlockingLimit};
 use futures_lite::future;
 
-#[path = "../support/blocking.rs"]
-mod support;
+use crate::blocking_support::slot_is_occupied;
 
 // Hold the executor's only slot and return the work its spawned child will drive.
 fn bounded_work<E, P>(executor: &BlockingExecutor<E, P>) -> impl Future<Output = u32> + 'static
@@ -32,7 +31,7 @@ where
         .get_field(PhantomData::<Symbol!("blocking_limit")>)
         .clone();
     async move {
-        assert!(support::slot_is_occupied(&limit).await);
+        assert!(slot_is_occupied(&limit).await);
         let mut second = pool.unblock(move || exited.try_recv().unwrap() + 1);
         assert!(future::poll_once(second.drain()).await.is_none());
         release.try_send(()).unwrap();

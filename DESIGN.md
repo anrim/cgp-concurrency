@@ -69,6 +69,11 @@ A successful run covers every registered node. Value inputs arrive in edge order
 product follows the caller's request order.
 [Runner example](crates/main/cgp-concurrency/examples/run_graph.rs)
 
+Dropping an unpolled run releases its registered inputs. Once polled, the run owns its active
+handler futures and retained outputs. Dropping it releases those resources even during an error
+drain. If a handler is awaiting an offloaded closure that has already started, the worker holds
+the slot until the closure exits. [Blocking work](#blocking-work)
+
 ### Composite DAG handler
 
 `Dag<Definition>` implements CGP’s `Handler<App, Code, Input>`. A caller can put a DAG

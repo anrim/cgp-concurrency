@@ -8,6 +8,7 @@
 - Compose a graph as a pipeline stage or nest it in another graph with `Dag`.
 - Share one output allocation across multiple consumers with `share()`.
 - Drain admitted handlers after the first error and return that error.
+- Drop a pending run to release its handlers, queued inputs and retained outputs.
 
 ## v0.5.0 — 2026-11-30
 

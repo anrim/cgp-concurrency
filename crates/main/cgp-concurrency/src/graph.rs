@@ -329,6 +329,10 @@ impl<'a, App: HasErrorType, Code> HandlerGraph<'a, App, Code> {
     /// Validates the graph and requested outputs before invoking the application's runner.
     /// All nodes participate, including roots with unrequested outputs. Request one handle,
     /// a `product![...]` of handles, or `Nil` for no results.
+    ///
+    /// Dropping the run releases its active handler futures, queued inputs, and retained
+    /// outputs, including during an error drain. A blocking closure that has already started
+    /// holds its offload slot until it exits.
     pub async fn run<Outputs>(
         mut self,
         app: &App,
