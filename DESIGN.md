@@ -111,8 +111,9 @@ yields `TaskOutcome<std::io::Result<Vec<u8>>>`.
   unwinds. Once user code starts, it can finish normally or unwind.
 - **Drain.** The worker releases its slot before publishing the outcome, even if the owner
   has been dropped. Normal return yields `Completed(T)`, including a typed application error.
-  An unwind yields `Panicked`. Dropping a pending `drain()` leaves the owner available to
-  await the terminal outcome once.
+  If the runtime discards the job before startup, drain yields `RuntimeFailure`. An unwind
+  during execution or cleanup yields `Panicked`. Dropping a pending `drain()` leaves the
+  owner available to await the terminal outcome once.
 
 ## Extending the design
 

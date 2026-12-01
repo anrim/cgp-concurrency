@@ -12,6 +12,9 @@ use cgp_concurrency::prelude::*;
 use futures_lite::{Stream, future};
 
 #[cfg(any(feature = "tokio", feature = "smol"))]
+#[path = "blocking/lifecycle.rs"]
+mod lifecycle;
+#[cfg(any(feature = "tokio", feature = "smol"))]
 #[path = "blocking/native.rs"]
 mod native;
 #[cfg(any(feature = "tokio", feature = "smol"))]

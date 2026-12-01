@@ -1,4 +1,3 @@
-use alloc::boxed::Box;
 use alloc::sync::Arc;
 use core::future::Future;
 use core::marker::PhantomData;
@@ -7,11 +6,10 @@ use core::pin::{Pin, pin};
 use core::task::{Context, Poll};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use async_channel::{Receiver, Sender};
-use async_lock::Semaphore;
+use async_lock::{Semaphore, SemaphoreGuardArc};
 use cgp::component::UseFields;
 use cgp::prelude::*;
-use futures_util::Stream;
+use futures_channel::oneshot;
 use futures_util::future::{Either, select};
 
 use crate::{
@@ -69,16 +67,18 @@ impl BlockingLimit {
         Driver: Send + Unpin + 'static,
     {
         let token = CancellationToken::new();
-        let (done, result) = async_channel::bounded(1);
+        let (done, result) = oneshot::channel();
         let driver = schedule(BlockingSubmission {
             slots: self.0.clone(),
             token: token.clone(),
-            work,
-            done,
+            job: BlockingJob {
+                pending: Some((work, done)),
+                permit: None,
+            },
         });
         BlockingTask {
             token,
-            result: Box::pin(result),
+            result,
             _driver: driver,
         }
     }
@@ -88,8 +88,7 @@ impl BlockingLimit {
 pub struct BlockingSubmission<F, T> {
     slots: Arc<Semaphore>,
     token: CancellationToken,
-    work: F,
-    done: Sender<UnclaimedOutput<T>>,
+    job: BlockingJob<F, T>,
 }
 
 impl<F, T> BlockingSubmission<F, T>
@@ -102,40 +101,55 @@ where
         let Self {
             slots,
             token,
-            work,
-            done,
+            mut job,
         } = self;
-        let permit = match select(pin!(token.cancelled()), pin!(slots.acquire_arc())).await {
+        job.permit = match select(pin!(token.cancelled()), pin!(slots.acquire_arc())).await {
             Either::Right((permit, _)) => Some(permit),
             Either::Left(_) => None,
         };
-        let Some(permit) = permit.filter(|_| !token.is_cancelled()) else {
-            let outcome = catch_unwind(AssertUnwindSafe(|| drop(work)))
-                .map(|()| TaskOutcome::Cancelled)
-                .unwrap_or_else(TaskOutcome::from_panic);
-            let _ = done.try_send(UnclaimedOutput::new(outcome));
+        if job.permit.is_none() || token.is_cancelled() {
+            job.finish(|_| TaskOutcome::Cancelled);
             return None;
-        };
+        }
         Some(move || {
-            let outcome = catch_unwind(AssertUnwindSafe(|| {
+            job.finish(|work| {
                 if token.is_cancelled() {
-                    drop(work);
                     TaskOutcome::Cancelled
                 } else {
                     TaskOutcome::Completed(work())
                 }
-            }))
-            .unwrap_or_else(TaskOutcome::from_panic);
-            drop(permit);
-            let _ = done.try_send(UnclaimedOutput::new(outcome));
+            });
         })
+    }
+}
+
+// The driver or native pool can discard a job before its closure is called.
+struct BlockingJob<F, T> {
+    pending: Option<(F, oneshot::Sender<UnclaimedOutput<T>>)>,
+    permit: Option<SemaphoreGuardArc>,
+}
+
+impl<F, T> BlockingJob<F, T> {
+    fn finish(&mut self, complete: impl FnOnce(F) -> TaskOutcome<T>) {
+        if let Some((work, done)) = self.pending.take() {
+            let outcome = catch_unwind(AssertUnwindSafe(|| complete(work)))
+                .unwrap_or_else(TaskOutcome::from_panic);
+            drop(self.permit.take());
+            let _ = done.send(UnclaimedOutput::new(outcome));
+        }
+    }
+}
+
+impl<F, T> Drop for BlockingJob<F, T> {
+    fn drop(&mut self) {
+        self.finish(|_| TaskOutcome::RuntimeFailure);
     }
 }
 
 /// Owns one blocking submission. The native closure publishes its outcome after releasing its slot.
 pub struct BlockingTask<T, Driver> {
     token: CancellationToken,
-    result: Pin<Box<Receiver<UnclaimedOutput<T>>>>,
+    result: oneshot::Receiver<UnclaimedOutput<T>>,
     _driver: Driver,
 }
 
@@ -161,26 +175,115 @@ impl<T, Driver: Unpin> Future for BlockingTask<T, Driver> {
     type Output = TaskOutcome<T>;
 
     fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
-        self.result
-            .as_mut()
-            .poll_next(cx)
+        Pin::new(&mut self.result)
+            .poll(cx)
             .map(|output| output.map_or(TaskOutcome::RuntimeFailure, UnclaimedOutput::claim))
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use core::future::poll_fn;
+
     use futures_lite::future::{block_on, poll_once};
 
     use super::*;
+    use crate::TaskHandle;
+
+    #[cfg(panic = "unwind")]
+    #[test]
+    fn dropping_the_owner_before_or_after_publication_reclaims_the_result_once() {
+        use core::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::mpsc;
+
+        struct Output(Arc<AtomicUsize>);
+        impl Drop for Output {
+            fn drop(&mut self) {
+                self.0.fetch_add(1, Ordering::Relaxed);
+                panic!("unread blocking output");
+            }
+        }
+
+        let limit = BlockingLimit::new(NonZeroUsize::MIN);
+        for already_published in [false, true] {
+            let drops = Arc::new(AtomicUsize::new(0));
+            let count = drops.clone();
+            let (entered, started) = mpsc::channel();
+            let (release, gate) = mpsc::channel::<()>();
+            let mut queued = None;
+            let owner = limit.submit(
+                move || {
+                    entered.send(()).unwrap();
+                    gate.recv().unwrap();
+                    Output(count)
+                },
+                |job| queued = Some(job),
+            );
+            let worker = std::thread::spawn(block_on(queued.unwrap().admit()).unwrap());
+            started.recv().unwrap();
+            if already_published {
+                release.send(()).unwrap();
+                worker.join().unwrap();
+                assert_eq!(drops.load(Ordering::Relaxed), 0);
+                drop(owner);
+            } else {
+                drop(owner);
+                release.send(()).unwrap();
+                worker.join().unwrap();
+            }
+            assert_eq!(drops.load(Ordering::Relaxed), 1);
+        }
+    }
+
+    #[test]
+    fn cancellation_wakes_admission_while_the_slot_is_occupied() {
+        block_on(async {
+            let limit = BlockingLimit::new(NonZeroUsize::MIN);
+            let _occupied = limit.0.try_acquire().unwrap();
+            let mut admission = None;
+            let owner = limit.submit(|| 7, |job| admission = Some(job.admit()));
+            let mut admission = pin!(admission.unwrap());
+
+            let job = poll_fn(|cx| {
+                let result = admission.as_mut().poll(cx);
+                if result.is_pending() {
+                    // Request cancellation only after admission registers its waker.
+                    owner.request_cancel();
+                }
+                result
+            })
+            .await;
+            assert!(job.is_none());
+            assert_eq!(owner.await, TaskOutcome::Cancelled);
+        });
+    }
+
+    #[test]
+    fn cancelled_waiter_skips_submission_when_capacity_returns() {
+        block_on(async {
+            let limit = BlockingLimit::new(NonZeroUsize::MIN);
+            let occupied = limit.0.try_acquire().unwrap();
+            let mut pending = None;
+            let owner = limit.submit(|| 7, |job| pending = Some(job));
+            let mut admission = pin!(pending.unwrap().admit());
+            assert!(poll_once(admission.as_mut()).await.is_none());
+
+            // Both cancellation and capacity are ready on the next admission poll.
+            owner.request_cancel();
+            drop(occupied);
+            assert!(admission.await.is_none());
+            assert_eq!(owner.await, TaskOutcome::Cancelled);
+            assert!(limit.0.try_acquire().is_some());
+        });
+    }
 
     #[test]
     fn native_submission_waits_for_a_permit_even_before_queued_closures_start() {
         block_on(async {
             let limit = BlockingLimit::new(NonZeroUsize::new(2).unwrap());
-            let (send, queue) = async_channel::unbounded();
+            let (send, queue) = std::sync::mpsc::channel();
             let submit = |limit: &BlockingLimit| {
-                limit.submit(|| 7, |submission| send.try_send(submission).unwrap())
+                limit.submit(|| 7, |submission| send.send(submission).unwrap())
             };
             let first = submit(&limit);
             let _second = submit(&limit);

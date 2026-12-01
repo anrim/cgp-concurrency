@@ -49,12 +49,18 @@ use `app.unblock(move || std::fs::read(path))` to offload blocking work.
   `block_on` stayed on the caller's thread and `unblock` ran on a worker.
   The [file reader](crates/main/cgp-concurrency/examples/unblock.rs) read 16 bytes and preserved
   `io::ErrorKind::NotFound` for a missing path.
-- [ ] **Account for cancellation, drop, and panic.** On Tokio and Smol, cancel a submission
-  waiting for capacity and verify the closure never starts. Gate startup after admission
-  and verify pre-start cancellation against the [offload contract](DESIGN.md#blocking-work). Cancel a
-  running closure and observe normal completion. Drop a pending drain and retry it on the same
-  owner. Drop the owner of a gated closure and verify its slot stays occupied until exit.
-  With unwinding enabled, a panic yields `TaskOutcome::Panicked` and frees the slot.
+- [x] **Account for cancellation, drop, and panic.** In the `blocking` target,
+  [`lifecycle::tokio_blocking_lifecycle` and `lifecycle::smol_blocking_lifecycle`](crates/tests/cgp-concurrency-tests/tests/blocking/lifecycle.rs)
+  observed `Cancelled` before admission and after admission with the native worker gated.
+  After cancel or abort, a running closure held its slot and returned 42 on a retried drain.
+  Dropping its owner also held the slot until exit. Panics in a running closure or a discarded
+  capture yielded `Panicked` and freed capacity. An [unread result](crates/rtes/cgp-concurrency-runtime/src/offload.rs)
+  was destroyed once whether its owner was dropped before or after publication, even when
+  its destructor panicked. Tokio shutdown reported `RuntimeFailure` for clean disposal and `Panicked`
+  for a panicking destructor. The [admission tests](crates/rtes/cgp-concurrency-runtime/src/offload.rs)
+  cancelled a registered waiter with the slot held and with capacity restored before its next poll.
+  All 12 blocking tests passed with both adapters enabled and `BLOCKING_MAX_THREADS=1` in the
+  parent process. [Offload contract](DESIGN.md#blocking-work)
 
 ## v0.6.0 — Run dependency graphs
 

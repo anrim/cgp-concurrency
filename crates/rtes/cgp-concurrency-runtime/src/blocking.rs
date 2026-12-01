@@ -22,6 +22,7 @@ pub trait CanUnblock {
     /// Cancellation, abort, or owner drop can prevent the closure from starting.
     /// Once started, it runs to completion or unwind and holds its slot until exit.
     /// Borrow the owner with [`TaskHandle::drain`] to observe its terminal outcome.
+    #[must_use = "keep the owner to await the blocking result. Dropping it requests cancellation"]
     fn unblock<F, T>(&self, work: F) -> Self::BlockingHandle<T>
     where
         F: FnOnce() -> T + Send + 'static,

@@ -30,8 +30,8 @@ impl TaskCompletion {
     }
 
     /// Consumes the native join result after the executor has destroyed its future.
-    pub fn finish<T>(&self, mut output: Option<UnclaimedOutput<T>>) -> TaskOutcome<T> {
-        let outcome = output.as_mut().and_then(|output| output.0.take());
+    pub fn finish<T>(&self, output: Option<UnclaimedOutput<T>>) -> TaskOutcome<T> {
+        let outcome = output.map(UnclaimedOutput::claim);
         match (outcome, self.cleanup_panic.get()) {
             (Some(panic @ TaskOutcome::Panicked(_)), _) => panic,
             (superseded, Some(message)) => {

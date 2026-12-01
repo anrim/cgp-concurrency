@@ -59,9 +59,11 @@ assert_eq!(app.block_on(app.unblock(|| 42)), TaskOutcome::Completed(42));
 Move `app.blocking_pool()` into a spawned task to submit work under the same limit.
 For an existing native runtime, use the adapter’s `Blocking::new(runtime, slots)`.
 
-`unblock` returns an owner immediately. The closure and result must be `Send + 'static`.
+`unblock` returns an owner immediately. Keep it or await it directly. Dropping it requests
+cancellation. The closure and result must be `Send + 'static`.
 Pool clones share one limit on queued and running closures. Each closure releases its slot
-at exit, even if the caller has dropped the owner. For offload alone, use
+at exit, even if the caller has dropped the owner. Cancellation can prevent startup.
+Once the closure starts, `owner.cancel().await` waits for its outcome. For offload alone, use
 `TokioBlockingPool::new(handle, slots)` or `SmolBlockingPool::new(slots)`. [File reader](examples/unblock.rs)
 
 **Custom wiring.** Select `BlockingProvider` for either component. The driver uses

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Draining discarded blocking work reports `Panicked` if dropping the closure unwinds.
+  Any reserved slot is released before the outcome is delivered. Ignoring the owner
+  returned by `unblock` now warns that dropping it requests cancellation. [Blocking contract](DESIGN.md#blocking-work)
 - Drive borrowed, non-`Send` futures with `app.block_on(future)`. Offload owned closures with
   `app.unblock(work)`. On Tokio and Smol, `executor.with_blocking(slots)?` adds a positive
   limit to a worker or local executor. Its `blocking_pool()` handles share that limit on

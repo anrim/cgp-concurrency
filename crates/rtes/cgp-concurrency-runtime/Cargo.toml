@@ -13,12 +13,12 @@ description = "Portable task lifecycle contracts for CGP concurrency."
 readme = "README.md"
 
 [features]
-std = ["dep:async-channel", "dep:async-lock"]
+std = ["dep:async-lock", "dep:futures-channel"]
 
 [dependencies]
-async-channel = { version = "2.5", optional = true }
 async-lock = { version = "3.4", optional = true }
 event-listener = { version = "5.4", default-features = false }
+futures-channel = { version = "0.3", optional = true }
 futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
 pin-project-lite = "0.2"
 cgp-core = { workspace = true }
