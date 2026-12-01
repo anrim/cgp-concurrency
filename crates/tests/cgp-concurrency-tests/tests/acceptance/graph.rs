@@ -2,6 +2,7 @@ use core::cell::{Cell, RefCell};
 use core::future::ready;
 use core::pin::pin;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use async_channel::{Receiver, Sender, bounded};
 use cgp::prelude::*;
@@ -165,6 +166,31 @@ fn validates_requested_outputs_before_calling_provider() {
     assert_eq!(app.runner_calls.get(), 0);
 }
 
+#[test]
+fn rejects_foreign_shared_inputs_and_requests_before_starting_work() {
+    let foreign = HandlerGraph::<App>::new()
+        .root::<ReturnInput, _>(42)
+        .share();
+    rejects_before_root(
+        |graph| {
+            graph.then::<ReturnInput, _>(foreign.clone());
+        },
+        1,
+        GraphError::ForeignNode(0),
+    );
+
+    let app = App::default();
+    let calls = Rc::new(Cell::new(0));
+    let mut graph = HandlerGraph::new();
+    let local = graph.root::<CountStart, _>(calls.clone());
+    assert_eq!(
+        block_on(graph.run(&app, 1, product![local, foreign])),
+        Err(GraphRunError::Invalid(GraphError::ForeignNode(0)))
+    );
+    assert_eq!(app.runner_calls.get(), 0);
+    assert_eq!(calls.get(), 0);
+}
+
 type Gate = (usize, Receiver<()>, Rc<str>);
 
 #[cgp_impl(new WaitForGate)]
@@ -273,6 +299,97 @@ fn then_moves_a_non_clone_value_into_a_single_consumer() {
     let consumer = graph.then::<ReturnInput, Ticket>(producer);
     let ticket = block_on(graph.run(&App::default(), 1, consumer)).unwrap();
     assert_eq!(ticket.0, 42);
+}
+
+#[test]
+fn one_producer_supplies_the_same_arc_to_two_handlers_and_the_caller() {
+    let app = App::default();
+    let mut graph = HandlerGraph::new();
+    let (producer, release) = gated(&mut graph, 0, "artifact");
+    let id = producer.id();
+    let shared = producer.share();
+    assert_eq!(shared.id(), id);
+
+    let left = graph.then::<ReturnInput, Arc<Rc<str>>>(shared.clone());
+    let right = graph.then::<ReturnInput, _>(product![shared.clone(), shared.clone()]);
+    let mut run = pin!(graph.run(&app, 2, product![left, right, shared.clone(), shared]));
+    let wake = try_finish(run.as_mut()).expect_err("producer is pending");
+    assert_eq!(*app.started.borrow(), [0]);
+    wake.assert_triggered_by(|| release.try_send(()).unwrap());
+    let Ok(result) = try_finish(run.as_mut()) else {
+        panic!("both dependents should finish after the producer succeeds");
+    };
+    let product![left, product![a, b], requested, repeated] = result.unwrap();
+    for value in [left, a, b, repeated] {
+        assert!(Arc::ptr_eq(&value, &requested));
+    }
+    assert_eq!(&**requested, "artifact");
+    assert_eq!(*app.finished.borrow(), [0]);
+}
+
+#[test]
+fn shared_handles_do_not_keep_a_completed_graphs_value_alive() {
+    struct Ticket(Rc<()>);
+
+    let lifetime = Rc::new(());
+    let mut graph = HandlerGraph::<App>::new();
+    let shared = graph
+        .root::<ReturnInput, _>(Ticket(lifetime.clone()))
+        .share();
+    let output = graph.then::<ReturnInput, _>(shared.clone());
+    let ticket = block_on(graph.run(&App::default(), 1, output)).unwrap();
+    assert!(Rc::ptr_eq(&ticket.0, &lifetime));
+    drop(ticket);
+    assert_eq!(Rc::strong_count(&lifetime), 1);
+    drop(shared);
+}
+
+#[cgp_impl(new SendMessage)]
+impl Handler<(), Arc<Sender<()>>> for App {
+    type Output = ();
+
+    async fn handle(&self, _: PhantomData<()>, sender: Arc<Sender<()>>) -> Result<(), ()> {
+        sender.send(()).await.map_err(|_| ())
+    }
+}
+
+#[cgp_impl(new CountUntilClosed)]
+impl Handler<(), Receiver<()>> for App {
+    type Output = usize;
+
+    async fn handle(&self, _: PhantomData<()>, receiver: Receiver<()>) -> Result<usize, ()> {
+        let mut count = 0;
+        while receiver.recv().await.is_ok() {
+            count += 1;
+        }
+        Ok(count)
+    }
+}
+
+#[test]
+fn spare_shared_handle_allows_channel_to_close_after_registered_reads() {
+    for readers in [0, 2] {
+        let app = App::default();
+        let (sender, receiver) = bounded(2);
+        let mut graph = HandlerGraph::new();
+        let spare = graph.root::<ReturnInput, _>(sender).share();
+        let mut previous = spare.id();
+        for _ in 0..readers {
+            let reader = graph.then::<SendMessage, _>(spare.clone());
+            graph.order(previous, reader.id());
+            previous = reader.id();
+        }
+        let count = graph.root::<CountUntilClosed, _>(receiver);
+        graph.order(previous, count.id());
+        assert_eq!(graph.validate(1), Ok(()));
+
+        let mut run = pin!(graph.run(&app, 1, count));
+        let Ok(result) = try_finish(run.as_mut()) else {
+            panic!("the channel stayed open after {readers} registered reads");
+        };
+        assert_eq!(result, Ok(readers));
+        drop(spare);
+    }
 }
 
 #[test]

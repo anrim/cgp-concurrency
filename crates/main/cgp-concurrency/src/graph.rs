@@ -2,7 +2,6 @@ use alloc::boxed::Box;
 use alloc::rc::{Rc, Weak};
 use alloc::vec;
 use alloc::vec::Vec;
-use core::cell::Cell;
 use core::fmt;
 use core::marker::PhantomData;
 use core::num::NonZeroUsize;
@@ -16,7 +15,7 @@ mod runner;
 
 pub use composite::{Dag, DefineGraph};
 pub use outputs::GraphOutputs;
-use outputs::{ReadValues, Ready, Supplied, VisitNode};
+use outputs::{OutputSlot, ReadValues, Ready, Supplied, VisitNode};
 pub use runner::{
     CanRunGraph, GraphRunError, GraphRunner, GraphRunnerComponent, RunReadyNodes, ValidatedGraph,
 };
@@ -50,13 +49,51 @@ impl Eq for NodeId {}
 #[derive(Debug)]
 pub struct NodeOutput<T> {
     id: NodeId,
-    slot: Weak<Cell<Option<T>>>,
+    slot: Weak<OutputSlot<T>>,
 }
 
 impl<T> NodeOutput<T> {
     /// Returns a reusable reference for ordering edges.
     pub fn id(&self) -> NodeId {
         self.id.clone()
+    }
+
+    /// Share this producer's value as an `Arc<T>`. Clone the returned handle for each
+    /// additional consumer or result request. The producer keeps its original node ID.
+    /// Sharing consumes the right to move the original value.
+    ///
+    /// ```compile_fail,E0382
+    /// use cgp_concurrency::prelude::{ErrorOnly, HandlerGraph, ReturnInput};
+    /// let mut graph = HandlerGraph::<ErrorOnly<()>>::new();
+    /// let output = graph.root::<ReturnInput, _>(String::from("artifact"));
+    /// let shared = output.share();
+    /// graph.then::<ReturnInput, _>(output);
+    /// ```
+    #[must_use = "pass the shared handle to a graph consumer or request it as a result"]
+    pub fn share(self) -> SharedNodeOutput<T> {
+        SharedNodeOutput(self)
+    }
+}
+
+/// A cloneable handle to one producer. Each read yields an `Arc<T>` to the same value.
+/// Create it with [`NodeOutput::share`] and pass it to [`HandlerGraph::then`] or
+/// [`HandlerGraph::run`], individually or in a product.
+#[derive(Debug)]
+pub struct SharedNodeOutput<T>(NodeOutput<T>);
+
+impl<T> SharedNodeOutput<T> {
+    /// Returns the producer's reference for ordering edges.
+    pub fn id(&self) -> NodeId {
+        self.0.id()
+    }
+}
+
+impl<T> Clone for SharedNodeOutput<T> {
+    fn clone(&self) -> Self {
+        Self(NodeOutput {
+            id: self.id(),
+            slot: self.0.slot.clone(),
+        })
     }
 }
 
@@ -104,13 +141,13 @@ pub struct HandlerGraph<'a, App, Code = ()> {
 struct Registration<H, Inputs, Output> {
     handler: PhantomData<H>,
     inputs: Option<Inputs>,
-    output: Rc<Cell<Option<Output>>>,
+    output: Rc<OutputSlot<Output>>,
 }
 
 trait RegisteredNode<App, Code> {
     fn visit(&self, visit: &mut VisitNode<'_>) -> Result<(), GraphError>;
     // The job owns its inputs so the runner can borrow the next registration immediately.
-    fn job<'run>(&mut self, app: &'run App, index: usize) -> Job<'run, App::Error>
+    fn job<'run>(&mut self, app: &'run App, index: usize, reads: usize) -> Job<'run, App::Error>
     where
         Self: 'run,
         App: HasErrorType;
@@ -129,7 +166,7 @@ where
             .visit(visit)
     }
 
-    fn job<'run>(&mut self, app: &'run App, index: usize) -> Job<'run, App::Error>
+    fn job<'run>(&mut self, app: &'run App, index: usize, reads: usize) -> Job<'run, App::Error>
     where
         Self: 'run,
     {
@@ -137,11 +174,9 @@ where
         let slot = Rc::clone(&self.output);
         Box::pin(async move {
             let input = inputs.read(&Ready(()));
-            let result = H::handle(app, PhantomData, input).await.map(|output| {
-                if Rc::weak_count(&slot) > 0 {
-                    slot.set(Some(output));
-                }
-            });
+            let result = H::handle(app, PhantomData, input)
+                .await
+                .map(|output| slot.publish(output, reads));
             (index, result)
         })
     }
@@ -211,7 +246,7 @@ impl<'a, App: HasErrorType, Code> HandlerGraph<'a, App, Code> {
         H::Output: 'a,
     {
         let id = self.node_id(self.nodes.len());
-        let output = Rc::new(Cell::new(None));
+        let output = Rc::new(OutputSlot::new());
         let slot = Rc::downgrade(&output);
         self.nodes.push(Box::new(Registration::<H, _, _> {
             handler: PhantomData,
@@ -241,22 +276,27 @@ impl<'a, App: HasErrorType, Code> HandlerGraph<'a, App, Code> {
         self.plan(limit).map(|_| ())
     }
 
-    fn plan(&self, limit: usize) -> Result<Plan, GraphError> {
+    fn plan(&self, limit: usize) -> Result<(Plan, Vec<usize>), GraphError> {
         let limit = NonZeroUsize::new(limit).ok_or(GraphError::ZeroLimit)?;
         let count = self.nodes.len();
         let mut successors = vec![Vec::new(); count];
         let mut remaining = vec![0usize; count];
-        let mut add_edge = |from: &NodeId, to: usize| {
-            let from = self.resolve(from)?;
+        let mut reads = vec![0usize; count];
+        let mut add_edge = |from: usize, to: usize| {
             successors[from].push(to);
             remaining[to] += 1;
-            Ok(())
         };
         for (to, node) in self.nodes.iter().enumerate() {
-            node.visit(&mut |from| add_edge(from, to))?;
+            node.visit(&mut |id| {
+                let from = self.resolve(id)?;
+                reads[from] += 1;
+                add_edge(from, to);
+                Ok(())
+            })?;
         }
         for (from, to) in &self.ordering {
-            add_edge(from, self.resolve(to)?)?;
+            let to = self.resolve(to)?;
+            add_edge(self.resolve(from)?, to);
         }
 
         let ready = (0..count).filter(|&i| remaining[i] == 0).collect();
@@ -269,11 +309,14 @@ impl<'a, App: HasErrorType, Code> HandlerGraph<'a, App, Code> {
         }
 
         if visited == count {
-            Ok(Plan {
-                limit,
-                successors,
-                readiness,
-            })
+            Ok((
+                Plan {
+                    limit,
+                    successors,
+                    readiness,
+                },
+                reads,
+            ))
         } else {
             Err(GraphError::Cycle)
         }
@@ -292,11 +335,16 @@ impl<'a, App: HasErrorType, Code> HandlerGraph<'a, App, Code> {
         App: CanRunGraph,
         Outputs: GraphOutputs,
     {
-        let plan = self.plan(limit).map_err(GraphRunError::Invalid)?;
+        let (plan, mut reads) = self.plan(limit).map_err(GraphRunError::Invalid)?;
         outputs
-            .visit(&mut |id| self.resolve(id).map(|_| ()))
+            .visit(&mut |id| {
+                reads[self.resolve(id)?] += 1;
+                Ok(())
+            })
             .map_err(GraphRunError::Invalid)?;
-        let mut graph = ValidatedGraph::new(plan, |index| self.nodes[index].job(app, index));
+        let mut graph = ValidatedGraph::new(plan, |index| {
+            self.nodes[index].job(app, index, reads[index])
+        });
         app.run_validated_graph(&mut graph)
             .await
             .map_err(GraphRunError::Handler)?;

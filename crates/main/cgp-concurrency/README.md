@@ -154,7 +154,12 @@ the desired result order, or `product![]` to wait for completion alone. A succes
 waits for every registered node. Use `then::<Handler, _>(product![left, right])` to
 pass several outputs to a handler in that order. Use `UseContext` as the node's provider
 to select its handler through the application's `HandlerComponent` wiring. The example
-wires the `BuildEndpoint` code tag to `ReturnInput`. [Runnable graph](examples/run_graph.rs)
+wires the `BuildEndpoint` code tag to `ReturnInput`.
+
+Call `output.share()` when several handlers need the same producer's value. Pass
+`shared.clone()` to the first `then` and `shared` to the last. Each handler receives
+an `Arc<T>` to the same allocation, even when `T` cannot be cloned. The example builds
+two endpoints from one hostname. [Runnable graph](examples/run_graph.rs)
 
 A custom `GraphRunner` receives a `ValidatedGraph` after the facade checks the graph and
 requested outputs. It can delegate to `RunReadyNodes` or admit ready nodes with `start_next`
@@ -168,7 +173,8 @@ and the handles whose values the next handler needs. Put `Dag<Definition>` in a 
 product or register it with `root` or `then` in another graph. Each call can borrow its input.
 When nested, the DAG holds one slot in the outer graph and uses its own limit for its children.
 The application implements `CanRaiseError<GraphRunError<Infallible>>` for invalid graphs and
-incomplete runs. Child errors pass through directly.
+incomplete runs. Child errors pass through directly. The example wires the same endpoint
+graph with a caller-supplied hostname in one context and a loopback address in another.
 [Runnable pipeline and nested graph](examples/graph_stage.rs)
 
 ### Fork handlers

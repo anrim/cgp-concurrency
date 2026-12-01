@@ -45,9 +45,9 @@ These operations work through the facade with runtime features off.
   It preserves child errors and maps invalid graphs and incomplete runs into the application's
   error type. A nested DAG occupies one outer slot until it returns and uses its own limit
   for its children. [Composite handler example](crates/main/cgp-concurrency/examples/graph_stage.rs)
-- [ ] **Share one producer's output with two consumers.** Provide an explicit sharing
-  operation so both consumers receive an `Arc` to the same allocation through `then`. The
-  producer runs once.
+- [x] **Share one producer's output with two consumers.** `output.share()` gives both
+  consumers an `Arc` to the same allocation through `then`. The producer runs once.
+  [Shared hostname example](crates/main/cgp-concurrency/examples/run_graph.rs)
 
 ### Graph cleanup
 

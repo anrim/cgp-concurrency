@@ -1,8 +1,51 @@
+use alloc::sync::Arc;
+use core::cell::Cell;
+
 use cgp::base::types::{Cons, Nil};
 
-use super::{GraphError, NodeId, NodeOutput};
+use super::{GraphError, NodeId, NodeOutput, SharedNodeOutput};
 
-/// A single node output, an empty `Nil`, or a `product![...]` of output handles.
+enum StoredOutput<T> {
+    Owned(T),
+    Shared(Arc<T>),
+}
+
+// An occupied slot holds the value and the number of registered reads still to come.
+pub(super) struct OutputSlot<T>(Cell<Option<(StoredOutput<T>, usize)>>);
+
+impl<T> OutputSlot<T> {
+    pub(super) fn new() -> Self {
+        Self(Cell::new(None))
+    }
+
+    pub(super) fn publish(&self, value: T, reads: usize) {
+        if reads > 0 {
+            self.0.set(Some((StoredOutput::Owned(value), reads)));
+        }
+    }
+
+    fn take_owned(&self) -> T {
+        let Some((StoredOutput::Owned(value), 1)) = self.0.take() else {
+            unreachable!("an owned output has exactly one reader");
+        };
+        value
+    }
+
+    fn take_shared(&self) -> Arc<T> {
+        let (output, reads) = self.0.take().expect("validated producer succeeded");
+        let value = match output {
+            StoredOutput::Owned(value) => Arc::new(value),
+            StoredOutput::Shared(value) => value,
+        };
+        if reads > 1 {
+            self.0
+                .set(Some((StoredOutput::Shared(Arc::clone(&value)), reads - 1)));
+        }
+        value
+    }
+}
+
+/// An owned or shared node output, an empty `Nil`, or a `product![...]` of output handles.
 /// The product's order determines the order of the values passed to a handler or caller.
 pub trait GraphOutputs: ReadValues<Values = Self::Output> {
     /// Values obtained by consuming the selected handles.
@@ -49,8 +92,24 @@ impl<T> ReadValues for NodeOutput<T> {
     fn read(self, _: &Ready) -> T {
         self.slot
             .upgrade()
-            .and_then(|slot| slot.take())
-            .expect("validated producer succeeded")
+            .expect("validated graph owns the slot")
+            .take_owned()
+    }
+}
+
+impl<T> ReadValues for SharedNodeOutput<T> {
+    type Values = Arc<T>;
+
+    fn visit(&self, visit: &mut VisitNode<'_>) -> Result<(), GraphError> {
+        self.0.visit(visit)
+    }
+
+    fn read(self, _: &Ready) -> Arc<T> {
+        self.0
+            .slot
+            .upgrade()
+            .expect("validated graph owns the slot")
+            .take_shared()
     }
 }
 

@@ -49,6 +49,12 @@ Use `graph.then::<Compile, _>(source)` for one value or
 handles. When the consumer runs, it receives the values in edge order. `order(before, after)`
 adds a prerequisite between existing nodes and leaves their values available.
 
+`output.share()` consumes the owned handle and returns a cloneable `SharedNodeOutput<T>`
+with the same node ID. Each dependent waits for that producer and receives an `Arc<T>` to
+the same allocation. A caller can also request a shared output in the graph result. The slot
+keeps the value until its last registered read. Value inputs and result requests each count
+once per occurrence. Ordering edges and handles retained by the builder's caller count zero.
+
 Registration retains the inputs. Validation checks a positive concurrency limit, resolves every
 edge within the graph, and checks all components for cycles. Both operations leave every handler
 unstarted. [Graph example](crates/main/cgp-concurrency/examples/validate_graph.rs)
@@ -79,7 +85,8 @@ requests a `NodeOutput<Archive>`, then `PublishRelease` receives an `Archive`.
 invoking the application’s runner. It returns child errors directly. The application’s
 `CanRaiseError<GraphRunError<Infallible>>` implementation translates validation failures and
 incomplete runs into handler errors. A nested DAG occupies one outer slot until it returns.
-Its inner limit bounds its own active children.
+Its inner limit bounds its own active children. A definition can take child provider types
+as parameters, so different application contexts can reuse the same graph shape.
 [Pipeline and nested graph example](crates/main/cgp-concurrency/examples/graph_stage.rs)
 
 ### Join a fixed set of handlers
