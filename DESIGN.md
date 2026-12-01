@@ -62,8 +62,11 @@ unstarted. [Graph example](crates/main/cgp-concurrency/examples/validate_graph.r
 `HandlerGraph::run` consumes the builder and validates the graph, limit, and requested outputs
 before invoking the application's `GraphRunnerComponent` provider. `RunReadyNodes` polls ready
 handlers in the caller's task up to the limit. Each success frees a slot and releases dependents
-whose last prerequisite succeeded. A successful run covers every registered node. Value inputs
-arrive in edge order and the result product follows the caller's request order.
+whose last prerequisite succeeded. On the first observed handler error, `RunReadyNodes` stops
+admitting nodes and releases skipped inputs and unclaimed outputs. Admitted siblings keep
+their inputs and run to completion before the caller receives that error.
+A successful run covers every registered node. Value inputs arrive in edge order and the result
+product follows the caller's request order.
 [Runner example](crates/main/cgp-concurrency/examples/run_graph.rs)
 
 ### Composite DAG handler

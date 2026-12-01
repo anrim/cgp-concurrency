@@ -248,6 +248,63 @@ fn refills_at_two_and_waits_for_unrequested_root() {
     assert_eq!(app.runner_calls.get(), 1);
 }
 
+struct DrainApp;
+
+impl HasErrorType for DrainApp {
+    type Error = &'static str;
+}
+
+delegate_and_check_components! { DrainApp { GraphRunnerComponent: RunReadyNodes } }
+
+type Outcome = Result<(), &'static str>;
+
+#[cgp_impl(new AwaitOutcome)]
+impl Handler<(), Receiver<Outcome>> for DrainApp {
+    type Output = ();
+
+    async fn handle(&self, _: PhantomData<()>, gate: Receiver<Outcome>) -> Outcome {
+        gate.recv().await.expect("outcome sender is held by test")
+    }
+}
+
+#[test]
+fn drains_active_handlers_without_refilling_and_returns_first_observed_error() {
+    let mut graph = HandlerGraph::new();
+    let mut gated_root = || {
+        let (sender, receiver) = bounded(1);
+        (graph.root::<AwaitOutcome, _>(receiver), sender)
+    };
+    let (_, later_error) = gated_root();
+    let (producer, success) = gated_root();
+    let (_, first_error) = gated_root();
+    let (_, finish) = gated_root();
+
+    let skipped = Rc::new(Cell::new(0));
+    graph.root::<CountStart, _>(skipped.clone());
+    let dependent = graph.root::<CountStart, _>(skipped.clone());
+    graph.order(producer.id(), dependent.id());
+
+    let mut run = pin!(graph.run(&DrainApp, 4, dependent));
+    let wake = try_finish(run.as_mut()).expect_err("four active handlers await outcomes");
+    wake.assert_triggered_by(|| first_error.try_send(Err("first")).unwrap());
+    let wake = try_finish(run.as_mut()).expect_err("three active siblings still need to finish");
+    wake.assert_triggered_by(|| success.try_send(Ok(())).unwrap());
+    let wake = try_finish(run.as_mut()).expect_err("two active siblings still need to finish");
+    assert_eq!(
+        skipped.get(),
+        0,
+        "a success during drain must not refill slots"
+    );
+    wake.assert_triggered_by(|| later_error.try_send(Err("later")).unwrap());
+    let wake = try_finish(run.as_mut()).expect_err("one sibling still needs to finish");
+    wake.assert_triggered_by(|| finish.try_send(Ok(())).unwrap());
+    let Ok(result) = try_finish(run.as_mut()) else {
+        panic!("all admitted handlers have finished");
+    };
+    assert_eq!(result, Err(GraphRunError::Handler("first")));
+    assert_eq!(skipped.get(), 0, "queued root and dependent must stay idle");
+}
+
 #[cgp_impl(new Pair)]
 impl Handler<(), Product![Rc<str>, Rc<str>]> for App {
     type Output = [Rc<str>; 2];
@@ -390,6 +447,29 @@ fn spare_shared_handle_allows_channel_to_close_after_registered_reads() {
         assert_eq!(result, Ok(readers));
         drop(spare);
     }
+}
+
+#[test]
+fn draining_releases_skipped_inputs_and_unclaimed_outputs() {
+    let app = App::default();
+    let (sender, receiver) = bounded(1);
+    let (closed_sender, closed_receiver) = bounded(1);
+    drop(closed_receiver);
+    let mut graph = HandlerGraph::new();
+    let requested = graph.root::<ReturnInput, _>(sender.clone());
+    let closed = graph.root::<ReturnInput, _>(closed_sender).share();
+    graph.root::<CountUntilClosed, _>(receiver);
+    // Both senders are admitted together. One still needs its typed input after the other fails.
+    let failing = graph.then::<SendMessage, _>(closed.clone());
+    graph.then::<SendMessage, _>(closed);
+    let skipped = graph.root::<ReturnInput, _>(sender);
+    graph.order(failing.id(), skipped.id());
+
+    let mut run = pin!(graph.run(&app, 4, requested));
+    let Ok(result) = try_finish(run.as_mut()) else {
+        panic!("graph-owned senders kept an admitted receiver waiting");
+    };
+    assert!(matches!(result, Err(GraphRunError::Handler(()))));
 }
 
 #[test]

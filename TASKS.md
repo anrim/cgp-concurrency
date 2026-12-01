@@ -51,8 +51,9 @@ These operations work through the facade with runtime features off.
 
 ### Graph cleanup
 
-- [ ] **Drain active handlers after the first error.** Stop admitting nodes, drain active
+- [x] **Drain active handlers after the first error.** Stop admitting nodes, drain active
   siblings, and return the first observed error even if a sibling also fails.
+  [Graph runner](crates/main/cgp-concurrency/src/graph/runner.rs)
 - [ ] **Release graph-owned work when the caller drops a run.** Drop each active handler
   future and retained output exactly once. A running blocking closure holds its offload
   slot until it exits. [Blocking work contract](DESIGN.md#blocking-work)

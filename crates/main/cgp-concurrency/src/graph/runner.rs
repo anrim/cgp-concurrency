@@ -70,7 +70,8 @@ pub(super) type Job<'a, E> = LocalBoxFuture<'a, (usize, Result<(), E>)>;
 /// [`Self::start_next`] and drive active handlers with [`Self::join_next`].
 pub struct ValidatedGraph<'a, E> {
     plan: Plan,
-    make_job: Box<dyn FnMut(usize) -> Job<'a, E> + 'a>,
+    // Owns registrations and output slots until success or the start of the error drain.
+    make_job: Option<Box<dyn FnMut(usize) -> Job<'a, E> + 'a>>,
     active: FuturesUnordered<Job<'a, E>>,
     succeeded: usize,
 }
@@ -79,7 +80,7 @@ impl<'a, E> ValidatedGraph<'a, E> {
     pub(super) fn new(plan: Plan, make_job: impl FnMut(usize) -> Job<'a, E> + 'a) -> Self {
         Self {
             plan,
-            make_job: Box::new(make_job),
+            make_job: Some(Box::new(make_job)),
             active: FuturesUnordered::new(),
             succeeded: 0,
         }
@@ -90,15 +91,18 @@ impl<'a, E> ValidatedGraph<'a, E> {
         self.plan.limit
     }
 
-    /// Admits one ready node when a slot is free. Its handler runs on poll.
+    /// Admits one ready node when a slot is free and takes its inputs. Its handler runs on poll.
     pub fn start_next(&mut self) -> bool {
         if self.active.len() == self.limit().get() {
             return false;
         }
+        let Some(make_job) = &mut self.make_job else {
+            return false;
+        };
         let Some(index) = self.plan.readiness.ready.pop_front() else {
             return false;
         };
-        self.active.push((self.make_job)(index));
+        self.active.push(make_job(index));
         true
     }
 
@@ -111,6 +115,12 @@ impl<'a, E> ValidatedGraph<'a, E> {
             self.plan.readiness.release(&self.plan.successors[index]);
         }
         Some(result)
+    }
+
+    async fn drain_after_error(&mut self) {
+        // An active sibling may be waiting for a skipped input or unclaimed output to drop.
+        self.make_job.take();
+        while self.active.next().await.is_some() {}
     }
 
     pub(super) fn is_complete(&self) -> bool {
@@ -135,6 +145,8 @@ pub trait CanRunGraph {
 }
 
 /// Fills the available slots, polls active nodes together, and refills after each success.
+/// On the first observed handler error, it stops admitting nodes, waits for every
+/// already-admitted handler to finish, and returns that first error.
 ///
 /// ```rust
 #[doc = include_str!("../../examples/run_graph.rs")]
@@ -148,12 +160,15 @@ impl GraphRunner {
         &self,
         graph: &mut ValidatedGraph<'_, Error>,
     ) -> Result<(), Error> {
-        loop {
+        let first_error = loop {
             while graph.start_next() {}
             match graph.join_next().await {
-                Some(result) => result?,
+                Some(Ok(())) => {}
+                Some(Err(error)) => break error,
                 None => return Ok(()),
             }
-        }
+        };
+        graph.drain_after_error().await;
+        Err(first_error)
     }
 }

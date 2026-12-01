@@ -156,6 +156,10 @@ pass several outputs to a handler in that order. Use `UseContext` as the node's 
 to select its handler through the application's `HandlerComponent` wiring. The example
 wires the `BuildEndpoint` code tag to `ReturnInput`.
 
+When `RunReadyNodes` observes a handler error, it stops admitting nodes and drops skipped
+inputs and unclaimed outputs before waiting for admitted siblings to finish. The caller receives
+the first observed error in `GraphRunError::Handler`, even if a sibling also fails.
+
 Call `output.share()` when several handlers need the same producer's value. Pass
 `shared.clone()` to the first `then` and `shared` to the last. Each handler receives
 an `Arc<T>` to the same allocation, even when `T` cannot be cloned. The example builds

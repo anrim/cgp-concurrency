@@ -170,10 +170,14 @@ where
     where
         Self: 'run,
     {
-        let inputs = self.inputs.take().expect("a registration runs once");
+        // An admitted job must keep its input even if the runner discards all registrations.
+        let input = self
+            .inputs
+            .take()
+            .expect("a registration runs once")
+            .read(&Ready(()));
         let slot = Rc::clone(&self.output);
         Box::pin(async move {
-            let input = inputs.read(&Ready(()));
             let result = H::handle(app, PhantomData, input)
                 .await
                 .map(|output| slot.publish(output, reads));
@@ -342,7 +346,7 @@ impl<'a, App: HasErrorType, Code> HandlerGraph<'a, App, Code> {
                 Ok(())
             })
             .map_err(GraphRunError::Invalid)?;
-        let mut graph = ValidatedGraph::new(plan, |index| {
+        let mut graph = ValidatedGraph::new(plan, move |index| {
             self.nodes[index].job(app, index, reads[index])
         });
         app.run_validated_graph(&mut graph)
