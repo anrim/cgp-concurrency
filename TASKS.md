@@ -18,9 +18,9 @@ example when checking it off. Keep open questions with the task and settled cont
 
 ## v0.6.0 — Run dependency graphs
 
-Rust graphs and Hypershell declarations use the same caller-driven facade runner. The proposed
-[`Dag<Definition>` handler](DESIGN.md#proposed-composite-dag-handler) makes either definition
-usable as a pipeline stage or a graph node.
+Rust graph definitions use the caller-driven facade runner through the
+[`Dag<Definition>` handler](DESIGN.md#composite-dag-handler).
+Hypershell support will use the same handler.
 
 - [x] **Validate before starting work.** Registration assigns a distinct ID to each node and
   starts no handlers. Before invoking the runner, the graph rejects a zero limit, cycles,
@@ -39,12 +39,12 @@ These operations work through the facade with runtime features off.
   handle or a product of handles. It moves owned values, including non-`Clone` values, into
   the handler in edge order. Rust rejects mismatched inputs and a second move of a handle.
   [Graph builder](crates/main/cgp-concurrency/src/graph.rs)
-- [ ] **Use the same DAG as a pipeline stage and a graph node.** Implement `DefineGraph` and
-  `Dag<Definition>` over `HandlerGraph::run`. Each pipeline invocation builds a fresh graph
+- [x] **Use the same DAG as a pipeline stage and a graph node.** `Dag<Definition>` uses
+  `DefineGraph` and `HandlerGraph::run`. Each pipeline invocation builds a fresh graph
   from its input, which may be borrowed, and passes the requested values to the next stage.
-  Preserve child errors and map invalid graphs and incomplete runs into the application's
+  It preserves child errors and maps invalid graphs and incomplete runs into the application's
   error type. A nested DAG occupies one outer slot until it returns and uses its own limit
-  for its children.
+  for its children. [Composite handler example](crates/main/cgp-concurrency/examples/graph_stage.rs)
 - [ ] **Share one producer's output with two consumers.** Provide an explicit sharing
   operation so both consumers receive an `Arc` to the same allocation through `then`. The
   producer runs once.

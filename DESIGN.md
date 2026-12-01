@@ -60,27 +60,27 @@ whose last prerequisite succeeded. A successful run covers every registered node
 arrive in edge order and the result product follows the caller's request order.
 [Runner example](crates/main/cgp-concurrency/examples/run_graph.rs)
 
-### Proposed composite DAG handler
+### Composite DAG handler
 
-`Dag<Definition>` would implement CGP’s `Handler<App, Code, Input>`. A caller could put a DAG
-between two ordinary handlers, or register that same DAG as a node in another graph.
+`Dag<Definition>` implements CGP’s `Handler<App, Code, Input>`. A caller can put a DAG
+between two ordinary handlers or register that same DAG as a node in another graph.
 
 ```rust
 type Release = PipeHandlers<Product![ReadSources, Dag<BuildRelease>, PublishRelease]>;
 ```
 
-On each call, `Dag` would create a fresh `HandlerGraph<App, Code>`. The definition’s
-`DefineGraph::register` method would take the application, builder, and stage input, register
-the nodes, and return a concurrency limit and typed output handles. A single handle requests
+On each call, `Dag` creates a fresh `HandlerGraph<App, Code>`. The definition’s
+`DefineGraph::register` method takes the application, builder, and stage input, registers
+the nodes, and returns a concurrency limit and typed output handles. A single handle requests
 one value. A product requests values in the specified order. For example, if `BuildRelease`
 requests a `NodeOutput<Archive>`, then `PublishRelease` receives an `Archive`.
 
-`Dag` would call `HandlerGraph::run` with the definition’s limit and requests. Each invocation
-validates its own graph before calling the application’s runner. The application maps
-`GraphRunError` into its handler error type, preserving child errors and translating invalid
-graphs and incomplete runs. A nested DAG occupies one outer slot until it returns. Its inner
-limit bounds its own active children. Hypershell’s `Dag[...]` would supply a definition to
-this same handler. [v0.6 release tasks](TASKS.md#v060--run-dependency-graphs)
+`Dag` calls `HandlerGraph::run` to validate the definition’s graph and requests before
+invoking the application’s runner. It returns child errors directly. The application’s
+`CanRaiseError<GraphRunError<Infallible>>` implementation translates validation failures and
+incomplete runs into handler errors. A nested DAG occupies one outer slot until it returns.
+Its inner limit bounds its own active children.
+[Pipeline and nested graph example](crates/main/cgp-concurrency/examples/graph_stage.rs)
 
 ### Join a fixed set of handlers
 

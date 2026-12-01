@@ -124,6 +124,10 @@ impl<'a, E> ValidatedGraph<'a, E> {
 #[use_type(HasErrorType.Error)]
 pub trait CanRunGraph {
     /// Admit and poll nodes until every node succeeds or an error occurs.
+    ///
+    /// A nested [`Dag`](super::Dag) calls this method on the same application while the
+    /// parent awaits [`ValidatedGraph::join_next`]. Each invocation has its own graph and
+    /// limit. Release any lock needed by a nested run before polling child handlers.
     fn run_validated_graph(
         &self,
         graph: &mut ValidatedGraph<'_, Error>,

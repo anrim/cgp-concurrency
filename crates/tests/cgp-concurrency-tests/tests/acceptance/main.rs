@@ -5,4 +5,5 @@ mod blocking;
 #[path = "../support/map_collections.rs"]
 mod fixture;
 mod graph;
+mod graph_stage;
 mod map_collections;

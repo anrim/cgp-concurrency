@@ -10,9 +10,11 @@ use core::num::NonZeroUsize;
 use cgp::prelude::HasErrorType;
 use cgp_handler::Handler;
 
+mod composite;
 mod outputs;
 mod runner;
 
+pub use composite::{Dag, DefineGraph};
 pub use outputs::GraphOutputs;
 use outputs::{ReadValues, Ready, Supplied, VisitNode};
 pub use runner::{

@@ -5,6 +5,7 @@
 - Register typed dependencies and validate a whole graph before starting handlers.
 - Run the graph with an application-selected concurrency limit and request typed outputs.
 - Move one output or a product of outputs into a handler with `then`.
+- Compose a graph as a pipeline stage or nest it in another graph with `Dag`.
 
 ## v0.5.0 — 2026-11-30
 

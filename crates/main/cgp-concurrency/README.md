@@ -161,6 +161,16 @@ requested outputs. It can delegate to `RunReadyNodes` or admit ready nodes with 
 and poll for a completion with `join_next`. The graph enforces its slot limit and releases
 dependents after all predecessors succeed. Returning success early yields `GraphRunError::Incomplete`.
 
+### Use a graph as a handler
+
+Implement `DefineGraph<App, Code, Input>` to register nodes for one call and return a limit
+and the handles whose values the next handler needs. Put `Dag<Definition>` in a `PipeHandlers`
+product or register it with `root` or `then` in another graph. Each call can borrow its input.
+When nested, the DAG holds one slot in the outer graph and uses its own limit for its children.
+The application implements `CanRaiseError<GraphRunError<Infallible>>` for invalid graphs and
+incomplete runs. Child errors pass through directly.
+[Runnable pipeline and nested graph](examples/graph_stage.rs)
+
 ### Fork handlers
 
 Choose `SpawnWorkerTasks::<Jobs>::on(runtime)` for workers or `SpawnLocalTasks::<Jobs>::on(runtime)`
