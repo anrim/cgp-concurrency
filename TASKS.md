@@ -17,7 +17,9 @@ off. Keep open questions with the task and settled contracts in [DESIGN.md](DESI
 
 ## v0.6.0 — Run dependency graphs
 
-Rust graphs and Hypershell declarations use the same caller-driven facade runner.
+Rust graphs and Hypershell declarations use the same caller-driven facade runner. The proposed
+[`Dag<Definition>` handler](DESIGN.md#proposed-composite-dag-handler) makes either definition
+usable as a pipeline stage or a graph node.
 
 - [x] **Validate before starting work.** Register distinct nodes with ordering or typed value
   edges. Registration starts nothing. Reject unknown nodes, references to another graph, cycles,
@@ -33,28 +35,65 @@ Rust graphs and Hypershell declarations use the same caller-driven facade runner
   The [borrowed port configuration example](crates/main/cgp-concurrency/examples/validate_graph.rs)
   validated at limit two with `cargo run --locked -p cgp-concurrency --no-default-features --example validate_graph`.
   The [facade feature matrix](scripts/check-facade-features.sh) passed in all configurations.
-- [ ] **Schedule the whole graph.** On success, run each registered node once, including a root
+- [x] **Schedule the whole graph.** On success, run each registered node once, including a root
   whose result was unrequested. At limit two, release one of two gated roots and verify a third
   starts while the other is still pending. A diamond's dependent waits for both successes.
   Complete producers in reverse and verify inputs arrive in edge order and results in requested
   order. Exercise a local handler holding `Rc` across an await.
-- [ ] **Move or share outputs.** Move a non-`Clone` output to one consumer. With explicit
-  sharing, verify two consumers receive the same allocation (`Arc::ptr_eq`) from one execution.
-  Test both through the facade with runtime features off.
-- [ ] **Drain on handler error.** Fail one active node while its sibling is gated. Its dependent
-  and an unrelated ready root stay unstarted. Fail the sibling too and verify the run returns
-  the first observed error after drain. Separately, drop a pending run and verify it releases
-  its handler futures and retained outputs exactly once. A started blocking closure holds its
-  slot until exit under the [offload contract](DESIGN.md#blocking-work).
-- [ ] **Run Hypershell on the same graph runner.** Interpret `Dag`, `Shared`, `Apply`, and `Inputs`
-  with one facade provider. Match Rust results for two graph shapes. Register the same handler
-  twice with distinct values and assert each consumer receives its own predecessor's output.
-- [ ] **Fork through the application context.** `ForkHandlers::<Jobs>::fork(&app, inputs)`
-  returns an owned group immediately. The context supplies the spawner and owned child state.
-  Fork two different job lists on one configured app. Use the same call in the
-  [fork example](crates/main/cgp-concurrency/examples/fork.rs) and check ordered outcomes on
-  Tokio and Smol with local `Rc` and worker `SendHandler` branches.
-  Preserve `SpawnLocalTasks::on` and `SpawnWorkerTasks::on`.
+  The runtime-free `acceptance` target passed all ten graph tests.
+  [graph::refills_at_two_and_waits_for_unrequested_root][graph-tests] observed each gated root
+  start once, held an `Rc` across each wait, and collected results in the requested order.
+  [graph::diamond_waits_for_both_branches_and_preserves_edge_order][graph-tests] completed the
+  right branch first and received the left value first.
+  [graph::an_empty_request_still_runs_every_node][graph-tests] covered empty result requests.
+  The tracing provider received one call for a valid run and zero for invalid graphs, including
+  [graph::validates_requested_outputs_before_calling_provider][graph-tests].
+  [graph::early_provider_success_is_reported_before_reading_outputs][graph-tests] checked the
+  completion contract. The [runner example](crates/main/cgp-concurrency/examples/run_graph.rs)
+  assembled `https://localhost:443` with
+  `cargo run --locked -p cgp-concurrency --no-default-features --example run_graph`.
+
+### Typed graph composition
+
+Exercise these tasks through the facade with runtime features off.
+
+- [ ] **Move typed outputs into a handler with `then`.** Accept `impl GraphOutputs<Output = T>`
+  in `then::<H, T>`. Move a non-`Clone` value through an explicitly typed single-input call.
+  Migrate the facade, examples, and diamond test from `then_all`. Complete the right branch
+  first and verify `then::<Pair, _>(product![left, right])` delivers left then right. Keep the
+  compile-fail checks for a mismatched input and a second move.
+- [ ] **Use the same DAG as a pipeline stage and a graph node.** Implement `DefineGraph` and
+  `Dag<Definition>` once against `HandlerGraph::run`. Exercise the same `Dag<Endpoint>` in both
+  positions.
+
+  - **Pipeline.** Run `PipeHandlers<Product![TrimHost, Dag<Endpoint>, FormatEndpoint]>` twice
+    with different borrowed hostnames. Assert one fresh graph per call and the expected host
+    and port at the final stage. Preserve a child handler error and check the application's
+    mappings for an invalid definition (zero runner calls) and early runner success.
+  - **Nested graph.** At outer limit one, admit the DAG ahead of an independent root. At inner
+    limit two, observe both gated children start. Release one and verify the outer root still
+    waits. Release the other and verify the root runs and the caller receives the requested result.
+- [ ] **Share one producer's output with two consumers.** Register explicit sharing once.
+  Count one producer execution, deliver both values through `then`, and use `Arc::ptr_eq` to
+  verify that both consumers received the same allocation.
+
+### Graph cleanup
+
+- [ ] **Drain active handlers after the first error.** Fail a node while its sibling is gated.
+  Verify the run stays pending and both the failed node's dependent and an unrelated ready
+  root stay unstarted. Fail the sibling and verify the caller receives the first observed error.
+- [ ] **Release graph-owned work when the caller drops a run.** Drop a pending run with an
+  active handler and a retained output. Count one drop for each active future and retained
+  value. With a blocking closure already running, verify its offload slot becomes available
+  only after the closure exits. [Blocking work contract](DESIGN.md#blocking-work)
+
+### Hypershell
+
+- [ ] **Run Hypershell through the composite handler.** Translate `Dag`, `Shared`, `Apply`, and
+  `Inputs` into a graph definition for the same `Dag<Definition>` provider used by Rust callers.
+  Compare results with Rust definitions for two shapes. In one, two consumers share an output.
+  In the other, register the same handler twice with distinct values and verify each consumer
+  receives its own predecessor's output.
 - [ ] **Ship the Hypershell build.** From a clean checkout, run
   `cargo run --locked -p cgp-concurrency --features smol --example build`. The caller defines
   four handlers and awaits `app.handle(PhantomData::<ReleaseBuild>, ())` with the facade provider.
@@ -73,6 +112,15 @@ Rust graphs and Hypershell declarations use the same caller-driven facade runner
   Use two graph slots and `with_blocking(1)?`. Hold assets pending after compilation and verify
   signing starts via `unblock` while async packaging waits. Return `(Archive, Signature)`
   and verify the detached signature against the archived executable.
+
+### Independent fork API
+
+- [ ] **Fork through the application context.** `ForkHandlers::<Jobs>::fork(&app, inputs)`
+  returns an owned group immediately. The context supplies the spawner and owned child state.
+  Fork two different job lists on one configured app. Use the same call in the
+  [fork example](crates/main/cgp-concurrency/examples/fork.rs) and check ordered outcomes on
+  Tokio and Smol with local `Rc` and worker `SendHandler` branches.
+  Preserve `SpawnLocalTasks::on` and `SpawnWorkerTasks::on`.
 
 **Later API questions.** Revisit single-task `spawn_cancellable` and prelude versus `wiring`
 imports after the build example. Preserve explicit shared tokens and existing import paths.

@@ -27,7 +27,10 @@ pub use fork::{
     HandlerTaskSpawner, HandlerTaskSpawnerComponent, HandlerTasks, SendHandler, SpawnLocalTasks,
     SpawnWorkerTasks, TryHandlerTaskSpawner, TryHandlerTaskSpawnerComponent,
 };
-pub use graph::{GraphError, HandlerGraph, NodeId, NodeOutput};
+pub use graph::{
+    CanRunGraph, GraphError, GraphOutputs, GraphRunError, GraphRunner, GraphRunnerComponent,
+    HandlerGraph, NodeId, NodeOutput, RunReadyNodes, ValidatedGraph,
+};
 pub use join::JoinHandlers;
 pub use map::BoundedParallel;
 
@@ -55,10 +58,11 @@ pub mod prelude {
         TaskSpawnerComponent, Unblock, UnblockComponent, UseTaskControl,
     };
     pub use crate::{
-        BoundedParallel, CanSpawnCancellableHandlerTasks, CanSpawnHandlerTasks,
-        CanTrySpawnHandlerTasks, GraphError, HandlerGraph, HandlerTaskSpawner,
-        HandlerTaskSpawnerComponent, HandlerTasks, JoinHandlers, NodeId, NodeOutput, SendHandler,
+        BoundedParallel, CanRunGraph, CanSpawnCancellableHandlerTasks, CanSpawnHandlerTasks,
+        CanTrySpawnHandlerTasks, GraphError, GraphOutputs, GraphRunError, GraphRunner,
+        GraphRunnerComponent, HandlerGraph, HandlerTaskSpawner, HandlerTaskSpawnerComponent,
+        HandlerTasks, JoinHandlers, NodeId, NodeOutput, RunReadyNodes, SendHandler,
         SpawnLocalTasks, SpawnOnRuntime, SpawnWorkerTasks, TryHandlerTaskSpawner,
-        TryHandlerTaskSpawnerComponent, UseRuntime, impl_send_handler,
+        TryHandlerTaskSpawnerComponent, UseRuntime, ValidatedGraph, impl_send_handler,
     };
 }

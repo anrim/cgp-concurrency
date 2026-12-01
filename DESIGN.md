@@ -48,6 +48,40 @@ Registration retains the inputs. Validation checks a positive concurrency limit,
 edge within the graph, and checks all components for cycles. Both operations leave every handler
 unstarted. [Graph example](crates/main/cgp-concurrency/examples/validate_graph.rs)
 
+`HandlerGraph::run` consumes the builder and validates the graph, limit, and requested outputs
+before invoking the application's `GraphRunnerComponent` provider. `RunReadyNodes` polls ready
+handlers in the caller's task up to the limit. Each success frees a slot and releases dependents
+whose last prerequisite succeeded. A successful run covers every registered node. Value inputs
+arrive in edge order and the result product follows the caller's request order.
+[Runner example](crates/main/cgp-concurrency/examples/run_graph.rs)
+
+### Proposed composite DAG handler
+
+`Dag<Definition>` would implement CGP’s `Handler<App, Code, Input>`. A caller could put a DAG
+between two ordinary handlers, or register that same DAG as a node in another graph.
+
+```rust
+type Release = PipeHandlers<Product![ReadSources, Dag<BuildRelease>, PublishRelease]>;
+```
+
+On each call, `Dag` would create a fresh `HandlerGraph<App, Code>`. The definition’s
+`DefineGraph::register` method would take the application, builder, and stage input, register
+the nodes, and return a concurrency limit and typed output handles. A single handle requests
+one value. A product requests values in the specified order. For example, if `BuildRelease`
+requests a `NodeOutput<Archive>`, then `PublishRelease` receives an `Archive`.
+
+The builder would use `then` for both `graph.then::<Compile, _>(source)` and
+`graph.then::<Package, _>(product![object, assets])`. Registration consumes the handles.
+When the consumer runs, it receives the values in edge order. `order(before, after)` adds a
+prerequisite between existing nodes and leaves their values available.
+
+`Dag` would call `HandlerGraph::run` with the definition’s limit and requests. Each invocation
+validates its own graph before calling the application’s runner. The application maps
+`GraphRunError` into its handler error type, preserving child errors and translating invalid
+graphs and incomplete runs. A nested DAG occupies one outer slot until it returns. Its inner
+limit bounds its own active children. Hypershell’s `Dag[...]` would supply a definition to
+this same handler. [v0.6 release tasks](TASKS.md#v060--run-dependency-graphs)
+
 ### Join a fixed set of handlers
 
 `JoinHandlers<Jobs>` pairs each handler with its input. It polls pending branches and keeps

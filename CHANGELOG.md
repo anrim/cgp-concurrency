@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Register typed dependencies and validate a whole graph before starting handlers.
+- Run the graph with an application-selected concurrency limit and request typed outputs.
 
 ## v0.5.0 — 2026-11-30
 

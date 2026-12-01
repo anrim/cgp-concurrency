@@ -1,12 +1,24 @@
 use alloc::boxed::Box;
-use alloc::rc::Rc;
+use alloc::rc::{Rc, Weak};
 use alloc::vec;
 use alloc::vec::Vec;
+use core::cell::Cell;
 use core::fmt;
 use core::marker::PhantomData;
+use core::num::NonZeroUsize;
 
 use cgp::prelude::HasErrorType;
 use cgp_handler::Handler;
+
+mod outputs;
+mod runner;
+
+pub use outputs::GraphOutputs;
+use outputs::{ReadValues, Ready, Supplied, VisitNode};
+pub use runner::{
+    CanRunGraph, GraphRunError, GraphRunner, GraphRunnerComponent, RunReadyNodes, ValidatedGraph,
+};
+use runner::{Job, Plan, Readiness};
 
 /// A reference to a registration position in one [`HandlerGraph`].
 #[derive(Clone, Debug)]
@@ -36,7 +48,7 @@ impl Eq for NodeId {}
 #[derive(Debug)]
 pub struct NodeOutput<T> {
     id: NodeId,
-    output: PhantomData<fn(T) -> T>,
+    slot: Weak<Cell<Option<T>>>,
 }
 
 impl<T> NodeOutput<T> {
@@ -87,29 +99,46 @@ pub struct HandlerGraph<'a, App, Code = ()> {
 }
 
 // Keep the concrete handler and input type together while traversing heterogeneous nodes.
-struct Registration<H, T> {
+struct Registration<H, Inputs, Output> {
     handler: PhantomData<H>,
-    input: Input<T>,
-}
-
-enum Input<T> {
-    Supplied(T),
-    Predecessor(NodeOutput<T>),
+    inputs: Option<Inputs>,
+    output: Rc<Cell<Option<Output>>>,
 }
 
 trait RegisteredNode<App, Code> {
-    fn predecessor(&self) -> Option<&NodeId>;
+    fn visit(&self, visit: &mut VisitNode<'_>) -> Result<(), GraphError>;
+    fn job<'run>(&'run mut self, app: &'run App, index: usize) -> Job<'run, App::Error>
+    where
+        App: HasErrorType;
 }
 
-impl<App: HasErrorType, Code, H, T> RegisteredNode<App, Code> for Registration<H, T>
+impl<App: HasErrorType, Code, H, Inputs, Output> RegisteredNode<App, Code>
+    for Registration<H, Inputs, Output>
 where
-    H: Handler<App, Code, T>,
+    Inputs: ReadValues,
+    H: Handler<App, Code, Inputs::Values, Output = Output>,
 {
-    fn predecessor(&self) -> Option<&NodeId> {
-        match &self.input {
-            Input::Supplied(_) => None,
-            Input::Predecessor(output) => Some(&output.id),
-        }
+    fn visit(&self, visit: &mut VisitNode<'_>) -> Result<(), GraphError> {
+        self.inputs
+            .as_ref()
+            .expect("validation precedes execution")
+            .visit(visit)
+    }
+
+    fn job<'run>(&'run mut self, app: &'run App, index: usize) -> Job<'run, App::Error> {
+        Box::pin(async move {
+            let inputs = self
+                .inputs
+                .take()
+                .expect("a registration runs once")
+                .read(&Ready(()));
+            let result = H::handle(app, PhantomData, inputs).await.map(|output| {
+                if Rc::weak_count(&self.output) > 0 {
+                    self.output.set(Some(output));
+                }
+            });
+            (index, result)
+        })
     }
 }
 
@@ -133,8 +162,9 @@ impl<'a, App: HasErrorType, Code> HandlerGraph<'a, App, Code> {
     pub fn root<H, T: 'a>(&mut self, input: T) -> NodeOutput<H::Output>
     where
         H: Handler<App, Code, T> + 'a,
+        H::Output: 'a,
     {
-        self.register::<H, T>(Input::Supplied(input))
+        self.register::<H, _>(Supplied(input))
     }
 
     /// Registers a fresh node whose input is the given predecessor's output.
@@ -160,23 +190,36 @@ impl<'a, App: HasErrorType, Code> HandlerGraph<'a, App, Code> {
     pub fn then<H, T: 'a>(&mut self, predecessor: NodeOutput<T>) -> NodeOutput<H::Output>
     where
         H: Handler<App, Code, T> + 'a,
+        H::Output: 'a,
     {
-        self.register::<H, T>(Input::Predecessor(predecessor))
+        self.register::<H, _>(predecessor)
     }
 
-    fn register<H, T: 'a>(&mut self, input: Input<T>) -> NodeOutput<H::Output>
+    /// Registers a handler with inputs from multiple predecessors in the given product order.
+    pub fn then_all<H, Inputs>(&mut self, inputs: Inputs) -> NodeOutput<H::Output>
     where
-        H: Handler<App, Code, T> + 'a,
+        Inputs: GraphOutputs + 'a,
+        H: Handler<App, Code, Inputs::Output> + 'a,
+        H::Output: 'a,
+    {
+        self.register::<H, _>(inputs)
+    }
+
+    fn register<H, Inputs>(&mut self, inputs: Inputs) -> NodeOutput<H::Output>
+    where
+        Inputs: ReadValues + 'a,
+        H: Handler<App, Code, Inputs::Values> + 'a,
+        H::Output: 'a,
     {
         let id = self.node_id(self.nodes.len());
-        self.nodes.push(Box::new(Registration::<H, T> {
+        let output = Rc::new(Cell::new(None));
+        let slot = Rc::downgrade(&output);
+        self.nodes.push(Box::new(Registration::<H, _, _> {
             handler: PhantomData,
-            input,
+            inputs: Some(inputs),
+            output,
         }));
-        NodeOutput {
-            id,
-            output: PhantomData,
-        }
+        NodeOutput { id, slot }
     }
 
     /// Refers to a zero-based registration position, allowing forward ordering edges.
@@ -196,10 +239,11 @@ impl<'a, App: HasErrorType, Code> HandlerGraph<'a, App, Code> {
     /// Checks the limit, every dependency reference, and the entire graph for cycles.
     /// Uses linear time and scratch space in the number of registrations and edges.
     pub fn validate(&self, limit: usize) -> Result<(), GraphError> {
-        if limit == 0 {
-            return Err(GraphError::ZeroLimit);
-        }
+        self.plan(limit).map(|_| ())
+    }
 
+    fn plan(&self, limit: usize) -> Result<Plan, GraphError> {
+        let limit = NonZeroUsize::new(limit).ok_or(GraphError::ZeroLimit)?;
         let count = self.nodes.len();
         let mut successors = vec![Vec::new(); count];
         let mut remaining = vec![0usize; count];
@@ -210,31 +254,64 @@ impl<'a, App: HasErrorType, Code> HandlerGraph<'a, App, Code> {
             Ok(())
         };
         for (to, node) in self.nodes.iter().enumerate() {
-            if let Some(from) = node.predecessor() {
-                add_edge(from, to)?;
-            }
+            node.visit(&mut |from| add_edge(from, to))?;
         }
         for (from, to) in &self.ordering {
             add_edge(from, self.resolve(to)?)?;
         }
 
-        let mut ready: Vec<_> = (0..count).filter(|&i| remaining[i] == 0).collect();
+        let ready = (0..count).filter(|&i| remaining[i] == 0).collect();
+        let readiness = Readiness { ready, remaining };
+        let mut check = readiness.clone();
         let mut visited = 0;
-        while let Some(node) = ready.pop() {
+        while let Some(node) = check.ready.pop_front() {
             visited += 1;
-            for &next in &successors[node] {
-                remaining[next] -= 1;
-                if remaining[next] == 0 {
-                    ready.push(next);
-                }
-            }
+            check.release(&successors[node]);
         }
 
         if visited == count {
-            Ok(())
+            Ok(Plan {
+                limit,
+                successors,
+                readiness,
+            })
         } else {
             Err(GraphError::Cycle)
         }
+    }
+
+    /// Validates the graph and requested outputs before invoking the application's runner.
+    /// All nodes participate, including roots with unrequested outputs. Request one handle,
+    /// a `product![...]` of handles, or `Nil` for no results.
+    pub async fn run<Outputs>(
+        mut self,
+        app: &App,
+        limit: usize,
+        outputs: Outputs,
+    ) -> Result<Outputs::Output, GraphRunError<App::Error>>
+    where
+        App: CanRunGraph,
+        Outputs: GraphOutputs,
+    {
+        let plan = self.plan(limit).map_err(GraphRunError::Invalid)?;
+        outputs
+            .visit(&mut |id| self.resolve(id).map(|_| ()))
+            .map_err(GraphRunError::Invalid)?;
+        // Borrow each registration once, constructing its future only when a slot opens.
+        let mut nodes: Vec<_> = self.nodes.iter_mut().map(Some).collect();
+        let mut graph = ValidatedGraph::new(plan, move |index| {
+            nodes[index]
+                .take()
+                .expect("a node becomes ready once")
+                .job(app, index)
+        });
+        app.run_validated_graph(&mut graph)
+            .await
+            .map_err(GraphRunError::Handler)?;
+        if !graph.is_complete() {
+            return Err(GraphRunError::Incomplete);
+        }
+        Ok(outputs.read(&Ready(())))
     }
 
     fn resolve(&self, node: &NodeId) -> Result<usize, GraphError> {

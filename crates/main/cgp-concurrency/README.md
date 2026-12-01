@@ -1,7 +1,7 @@
 # cgp-concurrency
 
-Spawn tasks and offload blocking work on Tokio or Smol. Join handlers and map collections
-in the caller’s task.
+Spawn tasks and offload blocking work on Tokio or Smol. Join handlers, map collections
+and run dependency graphs in the caller’s task.
 
 ## Installation
 
@@ -11,12 +11,12 @@ From an application next to this checkout, add the facade with the runtime you u
 cargo add --path ../cgp-concurrency/crates/main/cgp-concurrency --features smol
 ```
 
-Enable `smol`, `tokio`, or both for native executors. Join and map work with the default
-features. The handler examples use `cgp-core` for macros and `futures-lite` to drive futures.
+Enable `smol`, `tokio`, or both for native executors. Joins, maps and graphs work without
+either feature. The examples use `cgp-core` for macros and `futures-lite` to drive futures.
 The pipeline example also uses `PipeHandlers` from `cgp-handler`.
 
 ```sh
-cargo add cgp-core@0.8 futures-lite@2
+cargo add cgp-core@0.8 cgp-handler@0.8 futures-lite@2
 ```
 
 ## Usage
@@ -145,6 +145,19 @@ Use `output.id()` to keep an ordering reference before passing the output to `th
 first root. It reports a `GraphError` for a zero limit, an unknown or foreign node, or a
 dependency cycle. Registration and validation require no runtime and start no handlers.
 [Runnable graph example](examples/validate_graph.rs)
+
+### Run a handler graph
+
+Wire `GraphRunnerComponent: RunReadyNodes` on the application. Call
+`graph.run(&app, limit, outputs).await` with a single output handle, a `product![...]` in
+the desired result order, or `product![]` to wait for completion alone. A successful run
+waits for every registered node. Use `then_all::<Handler, _>(product![left, right])` to
+pass several outputs to a handler in that order. [Runnable graph](examples/run_graph.rs)
+
+A custom `GraphRunner` receives a `ValidatedGraph` after the facade checks the graph and
+requested outputs. It can delegate to `RunReadyNodes` or admit ready nodes with `start_next`
+and poll for a completion with `join_next`. The graph enforces its slot limit and releases
+dependents after all predecessors succeed. Returning success early yields `GraphRunError::Incomplete`.
 
 ### Fork handlers
 

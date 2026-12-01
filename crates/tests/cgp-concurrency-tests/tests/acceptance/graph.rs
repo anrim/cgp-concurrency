@@ -1,11 +1,40 @@
-use core::cell::Cell;
+use core::cell::{Cell, RefCell};
 use core::future::ready;
+use core::pin::pin;
 use std::rc::Rc;
 
+use async_channel::{Receiver, Sender, bounded};
 use cgp::prelude::*;
 use cgp_concurrency::prelude::*;
+use futures_lite::future::block_on;
 
-type App = ErrorOnly<()>;
+use crate::fixture::try_finish;
+
+#[derive(Default)]
+struct App {
+    runner_calls: Cell<usize>,
+    started: RefCell<Vec<usize>>,
+    finished: RefCell<Vec<usize>>,
+}
+
+impl HasErrorType for App {
+    type Error = ();
+}
+
+#[cgp_impl(new TraceRun)]
+impl GraphRunner for App {
+    fn run_validated_graph(
+        &self,
+        graph: &mut ValidatedGraph<'_, ()>,
+    ) -> impl Future<Output = Result<(), ()>> {
+        self.runner_calls.set(self.runner_calls.get() + 1);
+        RunReadyNodes::run_validated_graph(self, graph)
+    }
+}
+
+delegate_and_check_components! {
+    App { GraphRunnerComponent: TraceRun }
+}
 
 #[cgp_impl(new CountStart)]
 impl Handler<(), Rc<Cell<usize>>> for App {
@@ -52,6 +81,12 @@ fn rejects_before_root(
     graph.root::<CountStart, _>(calls.clone());
     build(&mut graph);
     assert_eq!(graph.validate(limit), Err(error));
+    let app = App::default();
+    assert_eq!(
+        block_on(graph.run(&app, limit, product![])),
+        Err(GraphRunError::Invalid(error))
+    );
+    assert_eq!(app.runner_calls.get(), 0);
     assert_eq!(calls.get(), 0);
 }
 
@@ -113,4 +148,145 @@ fn rejects_disconnected_cycle_before_root() {
 #[test]
 fn rejects_zero_limit_before_root() {
     rejects_before_root(|_| {}, 0, GraphError::ZeroLimit);
+}
+
+#[test]
+fn validates_requested_outputs_before_calling_provider() {
+    let app = App::default();
+    let mut graph = HandlerGraph::<App>::new();
+    let local = graph.root::<ReturnInput, _>(1);
+    let foreign = HandlerGraph::<App>::new().root::<ReturnInput, _>(2);
+    let result = block_on(graph.run(&app, 1, product![local, foreign]));
+    assert_eq!(
+        result,
+        Err(GraphRunError::Invalid(GraphError::ForeignNode(0)))
+    );
+    assert_eq!(app.runner_calls.get(), 0);
+}
+
+type Gate = (usize, Receiver<()>, Rc<str>);
+
+#[cgp_impl(new WaitForGate)]
+impl Handler<(), Gate> for App {
+    type Output = Rc<str>;
+
+    async fn handle(&self, _: PhantomData<()>, (id, gate, value): Gate) -> Result<Rc<str>, ()> {
+        self.started.borrow_mut().push(id);
+        gate.recv().await.map_err(|_| ())?;
+        self.finished.borrow_mut().push(id);
+        Ok(value)
+    }
+}
+
+fn gated(
+    graph: &mut HandlerGraph<App>,
+    id: usize,
+    value: &str,
+) -> (NodeOutput<Rc<str>>, Sender<()>) {
+    let (sender, gate) = bounded(1);
+    (
+        graph.root::<WaitForGate, _>((id, gate, Rc::from(value))),
+        sender,
+    )
+}
+
+#[test]
+fn refills_at_two_and_waits_for_unrequested_root() {
+    let app = App::default();
+    let mut graph = HandlerGraph::new();
+    let (a, first) = gated(&mut graph, 0, "a");
+    let (b, second) = gated(&mut graph, 1, "b");
+    let (c, third) = gated(&mut graph, 2, "c");
+    let (_, last) = gated(&mut graph, 3, "unrequested");
+    let mut run = pin!(graph.run(&app, 2, product![a, c, b]));
+    assert_eq!(app.runner_calls.get(), 0);
+    let wake = try_finish(run.as_mut()).expect_err("two gated roots");
+    assert_eq!(*app.started.borrow(), [0, 1]);
+
+    wake.assert_triggered_by(|| second.try_send(()).unwrap());
+    let wake = try_finish(run.as_mut()).expect_err("first and third gated");
+    assert_eq!(*app.started.borrow(), [0, 1, 2]);
+    assert_eq!(*app.finished.borrow(), [1]);
+
+    wake.assert_triggered_by(|| third.try_send(()).unwrap());
+    let wake = try_finish(run.as_mut()).expect_err("first and last gated");
+    wake.assert_triggered_by(|| first.try_send(()).unwrap());
+    let wake = try_finish(run.as_mut()).expect_err("unrequested root still pending");
+    assert_eq!(*app.started.borrow(), [0, 1, 2, 3]);
+    assert_eq!(*app.finished.borrow(), [1, 2, 0]);
+    wake.assert_triggered_by(|| last.try_send(()).unwrap());
+    let product![a, c, b] = block_on(run).unwrap();
+    assert_eq!([&*a, &*c, &*b], ["a", "c", "b"]);
+    assert_eq!(*app.finished.borrow(), [1, 2, 0, 3]);
+    assert_eq!(app.runner_calls.get(), 1);
+}
+
+#[cgp_impl(new Pair)]
+impl Handler<(), Product![Rc<str>, Rc<str>]> for App {
+    type Output = [Rc<str>; 2];
+
+    async fn handle(
+        &self,
+        _: PhantomData<()>,
+        product![left, right]: Product![Rc<str>, Rc<str>],
+    ) -> Result<Self::Output, ()> {
+        self.started.borrow_mut().push(2);
+        Ok([left, right])
+    }
+}
+
+#[test]
+fn diamond_waits_for_both_branches_and_preserves_edge_order() {
+    let app = App::default();
+    let mut graph = HandlerGraph::new();
+    let (seed, seed_gate) = gated(&mut graph, 3, "seed");
+    let (right, first_gate) = gated(&mut graph, 0, "right");
+    let (left, second_gate) = gated(&mut graph, 1, "left");
+    graph.order(seed.id(), right.id());
+    graph.order(seed.id(), left.id());
+    let pair = graph.then_all::<Pair, _>(product![left, right]);
+    let mut run = pin!(graph.run(&app, 2, pair));
+    let wake = try_finish(run.as_mut()).expect_err("seed gated");
+    assert_eq!(*app.started.borrow(), [3]);
+    wake.assert_triggered_by(|| seed_gate.try_send(()).unwrap());
+    let wake = try_finish(run.as_mut()).expect_err("both branches gated");
+    wake.assert_triggered_by(|| first_gate.try_send(()).unwrap());
+    let wake = try_finish(run.as_mut()).expect_err("dependent waits for left");
+    assert_eq!(*app.started.borrow(), [3, 0, 1]);
+    assert_eq!(*app.finished.borrow(), [3, 0]);
+    wake.assert_triggered_by(|| second_gate.try_send(()).unwrap());
+    let [left, right] = block_on(run).unwrap();
+    assert_eq!([&*left, &*right], ["left", "right"]);
+    assert_eq!(*app.started.borrow(), [3, 0, 1, 2]);
+}
+
+#[test]
+fn an_empty_request_still_runs_every_node() {
+    let app = App::default();
+    let calls = Rc::new(Cell::new(0));
+    let mut graph = HandlerGraph::new();
+    graph.root::<CountStart, _>(calls.clone());
+    assert_eq!(block_on(graph.run(&app, 1, product![])), Ok(product![]));
+    assert_eq!(calls.get(), 1);
+    let empty = HandlerGraph::<App>::new();
+    assert_eq!(block_on(empty.run(&app, 1, product![])), Ok(product![]));
+}
+
+#[test]
+fn early_provider_success_is_reported_before_reading_outputs() {
+    struct EarlyReturn;
+    impl HasErrorType for EarlyReturn {
+        type Error = ();
+    }
+    impl CanRunGraph for EarlyReturn {
+        async fn run_validated_graph(&self, _: &mut ValidatedGraph<'_, ()>) -> Result<(), ()> {
+            Ok(())
+        }
+    }
+    let mut graph = HandlerGraph::<EarlyReturn>::new();
+    let output = graph.root::<ReturnInput, _>(42);
+    assert_eq!(
+        block_on(graph.run(&EarlyReturn, 1, output)),
+        Err(GraphRunError::Incomplete)
+    );
 }

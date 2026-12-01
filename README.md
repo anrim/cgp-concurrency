@@ -49,6 +49,7 @@ Run these from the workspace root.
 | [Fork](crates/main/cgp-concurrency/examples/fork.rs) | Collect two typed outcomes in declaration order. | `cargo run --locked -p cgp-concurrency --features smol --example fork` |
 | [Map](crates/main/cgp-concurrency/examples/map.rs) | Read two logs at a time and keep each result. | `cargo run --locked -p cgp-concurrency --example map` |
 | [Graph validation](crates/main/cgp-concurrency/examples/validate_graph.rs) | Check value and ordering dependencies before starting any handler. | `cargo run --locked -p cgp-concurrency --no-default-features --example validate_graph` |
+| [Graph](crates/main/cgp-concurrency/examples/run_graph.rs) | Run dependencies with a configured provider and collect typed outputs. | `cargo run --locked -p cgp-concurrency --no-default-features --example run_graph` |
 | [Unblock](crates/main/cgp-concurrency/examples/unblock.rs) | Offload a file read and preserve its I/O error. | `cargo run --locked -p cgp-concurrency --features smol --example unblock -- Cargo.toml` |
 
 ## Workspace
