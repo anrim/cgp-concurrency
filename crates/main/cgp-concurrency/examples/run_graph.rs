@@ -18,7 +18,7 @@ delegate_components! {
     App {
         open HandlerComponent;
         @HandlerComponent.BuildEndpoint: ReturnInput,
-        GraphRunnerComponent: RunReadyNodes,
+        GraphRunnerComponent: RunDependencyGraph,
     }
 }
 

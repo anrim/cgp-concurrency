@@ -1,6 +1,6 @@
 use core::cell::{Cell, RefCell};
 use core::future::ready;
-use core::pin::pin;
+use core::pin::{Pin, pin};
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -13,6 +13,7 @@ use crate::fixture::try_finish;
 
 #[derive(Default)]
 struct App {
+    scope_bindings: Cell<usize>,
     runner_calls: Cell<usize>,
     started: RefCell<Vec<usize>>,
     finished: RefCell<Vec<usize>>,
@@ -24,12 +25,21 @@ impl HasErrorType for App {
 
 #[cgp_impl(new TraceRun)]
 impl GraphRunner for App {
+    type Scope = TraceRun;
+
     fn run_validated_graph(
         &self,
         graph: &mut ValidatedGraph<'_, ()>,
     ) -> impl Future<Output = Result<(), ()>> {
         self.runner_calls.set(self.runner_calls.get() + 1);
-        RunReadyNodes::run_validated_graph(self, graph)
+        RunDependencyGraph::run_validated_graph(self, graph)
+    }
+}
+
+impl GraphScopeBinding<App> for TraceRun {
+    fn bind<'a>(app: &'a App, _: &CancellationToken) -> impl core::borrow::Borrow<App> + 'a {
+        app.scope_bindings.set(app.scope_bindings.get() + 1);
+        app
     }
 }
 
@@ -153,17 +163,41 @@ fn rejects_zero_limit_before_root() {
 }
 
 #[test]
+fn cancelling_before_first_poll_validates_before_binding_or_running() {
+    for (limit, error) in [
+        (1, GraphRunError::Cancelled),
+        (0, GraphRunError::Invalid(GraphError::ZeroLimit)),
+    ] {
+        let app = App::default();
+        let calls = Rc::new(Cell::new(0));
+        let mut graph = HandlerGraph::new();
+        let output = graph.root::<CountStart, _>(calls.clone());
+        let mut run = graph.run(&app, limit, output);
+        assert_eq!(block_on(run.cancel()), Err(error));
+        assert_eq!(app.scope_bindings.get(), 0);
+        assert_eq!(app.runner_calls.get(), 0);
+        assert_eq!(calls.get(), 0);
+    }
+}
+
+#[test]
 fn validates_requested_outputs_before_calling_provider() {
-    let app = App::default();
-    let mut graph = HandlerGraph::<App>::new();
-    let local = graph.root::<ReturnInput, _>(1);
-    let foreign = HandlerGraph::<App>::new().root::<ReturnInput, _>(2);
-    let result = block_on(graph.run(&app, 1, product![local, foreign]));
-    assert_eq!(
-        result,
-        Err(GraphRunError::Invalid(GraphError::ForeignNode(0)))
-    );
-    assert_eq!(app.runner_calls.get(), 0);
+    for cancel in [false, true] {
+        let app = App::default();
+        let mut graph = HandlerGraph::<App>::new();
+        let local = graph.root::<ReturnInput, _>(1);
+        let foreign = HandlerGraph::<App>::new().root::<ReturnInput, _>(2);
+        let mut run = graph.run(&app, 1, product![local, foreign]);
+        if cancel {
+            run.cancel();
+        }
+        assert_eq!(
+            block_on(run),
+            Err(GraphRunError::Invalid(GraphError::ForeignNode(0)))
+        );
+        assert_eq!(app.scope_bindings.get(), 0);
+        assert_eq!(app.runner_calls.get(), 0);
+    }
 }
 
 #[test]
@@ -245,6 +279,7 @@ fn refills_at_two_and_waits_for_unrequested_root() {
     let product![a, c, b] = block_on(run).unwrap();
     assert_eq!([&*a, &*c, &*b], ["a", "c", "b"]);
     assert_eq!(*app.finished.borrow(), [1, 2, 0, 3]);
+    assert_eq!(app.scope_bindings.get(), 1);
     assert_eq!(app.runner_calls.get(), 1);
 }
 
@@ -254,7 +289,7 @@ impl HasErrorType for DrainApp {
     type Error = &'static str;
 }
 
-delegate_and_check_components! { DrainApp { GraphRunnerComponent: RunReadyNodes } }
+delegate_and_check_components! { DrainApp { GraphRunnerComponent: RunDependencyGraph } }
 
 type Outcome = Result<(), &'static str>;
 
@@ -305,6 +340,49 @@ fn drains_active_handlers_without_refilling_and_returns_first_observed_error() {
     assert_eq!(skipped.get(), 0, "queued root and dependent must stay idle");
 }
 
+#[test]
+fn cancelling_during_an_error_drain_preserves_the_first_error() {
+    let mut graph = HandlerGraph::new();
+    let (first, a) = bounded(1);
+    let (last, b) = bounded(1);
+    graph.root::<AwaitOutcome, _>(a);
+    graph.root::<AwaitOutcome, _>(b);
+    let mut run = graph.run(&DrainApp, 2, product![]);
+    let wake = try_finish(Pin::new(&mut run)).expect_err("both handlers are pending");
+    wake.assert_triggered_by(|| first.try_send(Err("first")).unwrap());
+    assert!(try_finish(Pin::new(&mut run)).is_err());
+    let wake = try_finish(Pin::new(run.cancel())).expect_err("last handler is pending");
+    wake.assert_triggered_by(|| last.try_send(Err("later")).unwrap());
+    assert_eq!(block_on(run), Err(GraphRunError::Handler("first")));
+}
+
+#[test]
+fn cancellation_wakes_a_parked_provider_and_drains_only_its_admitted_node() {
+    struct Park;
+    impl HasErrorType for Park {
+        type Error = ();
+    }
+    impl CanRunGraph for Park {
+        type Scope = ();
+
+        async fn run_validated_graph(&self, graph: &mut ValidatedGraph<'_, ()>) -> Result<(), ()> {
+            assert!(graph.start_next());
+            core::future::pending().await
+        }
+    }
+    let admitted = Rc::new(Cell::new(0));
+    let queued = Rc::new(Cell::new(0));
+    let mut graph = HandlerGraph::new();
+    let stop = graph.cancellation_token();
+    graph.root::<CountStart, _>(admitted.clone());
+    graph.root::<CountStart, _>(queued.clone());
+    let mut run = graph.run(&Park, 1, product![]);
+    let wake = try_finish(Pin::new(&mut run)).expect_err("provider is parked");
+    assert_eq!(admitted.get(), 0);
+    wake.assert_triggered_by(|| stop.request_cancel());
+    assert_eq!(block_on(run), Err(GraphRunError::Cancelled));
+    assert_eq!((admitted.get(), queued.get()), (1, 0));
+}
 #[cgp_impl(new Pair)]
 impl Handler<(), Product![Rc<str>, Rc<str>]> for App {
     type Output = [Rc<str>; 2];
@@ -491,6 +569,8 @@ fn early_provider_success_is_reported_before_reading_outputs() {
         type Error = ();
     }
     impl CanRunGraph for EarlyReturn {
+        type Scope = ();
+
         async fn run_validated_graph(&self, graph: &mut ValidatedGraph<'_, ()>) -> Result<(), ()> {
             assert!(graph.start_next());
             Ok(())

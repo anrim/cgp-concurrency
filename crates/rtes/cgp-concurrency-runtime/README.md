@@ -38,6 +38,8 @@ must also be `Send`. Accepted work can run before the handle is polled.
 Create a token with `CancellationToken::new()` and give a clone to the work submitted
 with `try_spawn_local_task` or `try_spawn_task`. A prior request rejects admission with
 `SpawnError::Cancelled`. After admission, `request_cancel()` on the token or owner signals every clone.
+Use `child_token()` for a one-way link. The child observes a request on any ancestor,
+including a request made before the child was created. A child request affects its own subtree.
 `is_cancelled()` stays true and `cancelled().await` yields `Cancelled`, including for
 later waiters. The task can clean up and return `Err(Cancelled)` or finish with `Ok(value)`.
 With ordinary `spawn_task` or `spawn_local_task`, returning `Err(Cancelled)` yields

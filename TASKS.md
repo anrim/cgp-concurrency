@@ -58,6 +58,13 @@ These operations work through the facade with runtime features off.
   future and retained output exactly once. A running blocking closure holds its offload
   slot until it exits. [Graph run](crates/main/cgp-concurrency/src/graph.rs) ·
   [Blocking work contract](DESIGN.md#blocking-work)
+- [x] **Cancel a graph run and await cleanup.** `run.cancel()` signals the graph's token
+  and closes admission. Await the run for `GraphRunError::Cancelled` after admitted handlers
+  finish. Preserve the first recorded handler error through runner cleanup. Nested DAGs
+  automatically inherit parent cancellation through `root`, `then`, and pipeline stages. A child can cancel its own
+  descendants independently of its parent, siblings, and other runs on the same application.
+  [Graph run owner](crates/main/cgp-concurrency/src/graph/runner.rs) ·
+  [Graph scope](crates/main/cgp-concurrency/src/graph/scope.rs)
 
 ### Hypershell
 

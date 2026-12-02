@@ -28,9 +28,9 @@ pub use fork::{
     SpawnWorkerTasks, TryHandlerTaskSpawner, TryHandlerTaskSpawnerComponent,
 };
 pub use graph::{
-    CanRunGraph, Dag, DefineGraph, GraphError, GraphOutputs, GraphRunError, GraphRunner,
-    GraphRunnerComponent, HandlerGraph, NodeId, NodeOutput, RunReadyNodes, SharedNodeOutput,
-    ValidatedGraph,
+    CanRunGraph, Dag, DefineGraph, GraphError, GraphOutputs, GraphRun, GraphRunError, GraphRunner,
+    GraphRunnerComponent, GraphScope, GraphScopeBinding, HandlerGraph, NestedGraphScope, NodeId,
+    NodeOutput, RunDependencyGraph, SharedNodeOutput, ValidatedGraph, WithGraphScope,
 };
 pub use join::JoinHandlers;
 pub use map::BoundedParallel;
@@ -60,11 +60,12 @@ pub mod prelude {
     };
     pub use crate::{
         BoundedParallel, CanRunGraph, CanSpawnCancellableHandlerTasks, CanSpawnHandlerTasks,
-        CanTrySpawnHandlerTasks, Dag, DefineGraph, GraphError, GraphOutputs, GraphRunError,
-        GraphRunner, GraphRunnerComponent, HandlerGraph, HandlerTaskSpawner,
-        HandlerTaskSpawnerComponent, HandlerTasks, JoinHandlers, NodeId, NodeOutput, RunReadyNodes,
-        SendHandler, SharedNodeOutput, SpawnLocalTasks, SpawnOnRuntime, SpawnWorkerTasks,
-        TryHandlerTaskSpawner, TryHandlerTaskSpawnerComponent, UseRuntime, ValidatedGraph,
+        CanTrySpawnHandlerTasks, Dag, DefineGraph, GraphError, GraphOutputs, GraphRun,
+        GraphRunError, GraphRunner, GraphRunnerComponent, GraphScope, GraphScopeBinding,
+        HandlerGraph, HandlerTaskSpawner, HandlerTaskSpawnerComponent, HandlerTasks, JoinHandlers,
+        NestedGraphScope, NodeId, NodeOutput, RunDependencyGraph, SendHandler, SharedNodeOutput,
+        SpawnLocalTasks, SpawnOnRuntime, SpawnWorkerTasks, TryHandlerTaskSpawner,
+        TryHandlerTaskSpawnerComponent, UseRuntime, ValidatedGraph, WithGraphScope,
         impl_send_handler,
     };
 }

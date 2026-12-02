@@ -148,7 +148,7 @@ dependency cycle. Registration and validation require no runtime and start no ha
 
 ### Run a handler graph
 
-Wire `GraphRunnerComponent: RunReadyNodes` on the application. Call
+Wire `GraphRunnerComponent: RunDependencyGraph` on the application. Call
 `graph.run(&app, limit, outputs).await` with a single output handle, a `product![...]` in
 the desired result order, or `product![]` to wait for completion alone. A successful run
 waits for every registered node. Use `then::<Handler, _>(product![left, right])` to
@@ -156,7 +156,7 @@ pass several outputs to a handler in that order. Use `UseContext` as the node's 
 to select its handler through the application's `HandlerComponent` wiring. The example
 wires the `BuildEndpoint` code tag to `ReturnInput`.
 
-When `RunReadyNodes` observes a handler error, it stops admitting nodes and drops skipped
+When `RunDependencyGraph` observes a handler error, it stops admitting nodes and drops skipped
 inputs and unclaimed outputs before waiting for admitted siblings to finish. The caller receives
 the first observed error in `GraphRunError::Handler`, even if a sibling also fails.
 
@@ -164,24 +164,50 @@ Dropping the run future releases its active handlers, queued inputs, and retaine
 immediately, including during an error drain. A blocking closure that has already started
 continues to hold its offload slot until it exits.
 
+For cooperative cancellation, bind `let mut run = graph.run(&app, limit, outputs)`.
+Call `run.cancel().await` to stop admission and wait for admitted handlers to finish.
+The default runner returns `Err(GraphRunError::Cancelled)` unless it was already draining
+a handler error. An interrupted cancellation wait leaves the owner available to await again.
+Pass `graph.cancellation_token()` to handlers that need to await `token.cancelled()`
+and perform async cleanup.
+
 Call `output.share()` when several handlers need the same producer's value. Pass
 `shared.clone()` to the first `then` and `shared` to the last. Each handler receives
 an `Arc<T>` to the same allocation, even when `T` cannot be cloned. The example builds
 two endpoints from one hostname. [Runnable graph](examples/run_graph.rs)
 
-A custom `GraphRunner` receives a `ValidatedGraph` after the facade checks the graph and
-requested outputs. It can delegate to `RunReadyNodes` or admit ready nodes with `start_next`
-and poll for a completion with `join_next`. The graph enforces its slot limit and releases
-dependents after all predecessors succeed. Returning success early yields `GraphRunError::Incomplete`.
+A custom `GraphRunner` declares `type Scope = ();` to borrow its application. It receives
+a `ValidatedGraph` after the facade checks the graph and requested outputs. It can delegate
+to `RunDependencyGraph` or admit ready nodes with `start_next` and poll for a completion
+with `join_next`. Returning success before all nodes complete yields `GraphRunError::Incomplete`
+on a healthy graph.
+
+`graph.drain_after_error(error).await` records the first handler error and waits for admitted
+siblings. The runner's `Result` reports whether the provider finished its scheduling work.
+A wrapping provider can inspect `graph.handler_error()` after delegation. If that provider
+returns during the drain or cancellation interrupts it, the facade waits for the remaining
+admitted handlers before returning the first recorded error.
 
 ### Use a graph as a handler
 
 Implement `DefineGraph<App, Code, Input>` to register nodes for one call and return a limit
 and the handles whose values the next handler needs. Put `Dag<Definition>` in a `PipeHandlers`
 product or register it with `root` or `then` in another graph. Each call can borrow its input.
-When nested, the DAG holds one slot in the outer graph and uses its own limit for its children.
-The application implements `CanRaiseError<GraphRunError<Infallible>>` for invalid graphs and
-incomplete runs. Child errors pass through directly. The example wires the same endpoint
+For the default scope binding, derive `Clone` and `HasField` on the context, add a
+`graph_scope: GraphScope` field initialized with `GraphScope::default()`, and wire
+`GraphRunnerComponent: WithGraphScope<RunDependencyGraph>` (or wrap your custom runner).
+The runner and handlers use a per-run context clone. Keep shared services or mutable
+application state behind a reference, `Rc`, or `Arc` as appropriate.
+To use another context layout, wire `WithGraphScope<Runner, Binding>`. Implement
+`GraphScopeBinding::bind` to supply the per-run context and `NestedGraphScope::current_token`
+to read its token. `Dag` creates the one-way child link.
+
+A nested DAG holds one outer slot and has its own limit. Parent cancellation automatically
+reaches DAGs registered with `root` or `then`, including DAGs inside a pipeline.
+Each descendant closes admission and finishes its active handlers. A child can cancel its
+own subtree. Concurrent top-level runs on the same application remain independent.
+The application implements `CanRaiseError<GraphRunError<Infallible>>` for invalid graphs,
+cancellation, and incomplete runs. Child errors pass through directly. The example wires the same endpoint
 graph with a caller-supplied hostname in one context and a loopback address in another.
 [Runnable pipeline and nested graph](examples/graph_stage.rs)
 

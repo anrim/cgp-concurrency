@@ -9,6 +9,7 @@
 - Share one output allocation across multiple consumers with `share()`.
 - Drain admitted handlers after the first error and return that error.
 - Drop a pending run to release its handlers, queued inputs and retained outputs.
+- Cancel a run and await cleanup, including nested graphs.
 
 ## v0.5.0 — 2026-11-30
 

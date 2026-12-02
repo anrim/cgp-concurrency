@@ -7,7 +7,21 @@ use cgp_concurrency::prelude::*;
 use cgp_handler::{CanHandle, PipeHandlers};
 use futures_lite::future::block_on;
 
-struct App<Host>(PhantomData<Host>);
+#[derive(HasField)]
+struct App<Host> {
+    graph_scope: GraphScope,
+    host: PhantomData<Host>,
+}
+
+impl<Host> Clone for App<Host> {
+    fn clone(&self) -> Self {
+        Self {
+            graph_scope: self.graph_scope.clone(),
+            host: PhantomData,
+        }
+    }
+}
+
 struct Render;
 struct Endpoint<Host>(PhantomData<Host>);
 
@@ -69,15 +83,21 @@ impl Handler<Render, Product![&str, u16]> {
 
 delegate_components! {
     <Host> App<Host> {
-        GraphRunnerComponent: RunReadyNodes,
+        GraphRunnerComponent: WithGraphScope<RunDependencyGraph>,
         HandlerComponent: PipeHandlers<Product![Dag<Endpoint<Host>>, FormatEndpoint]>,
     }
 }
 
 fn main() -> Result<(), String> {
     block_on(async {
-        let service = App::<ReturnInput>(PhantomData);
-        let local = App::<UseLoopback>(PhantomData);
+        let service = App::<ReturnInput> {
+            graph_scope: GraphScope::default(),
+            host: PhantomData,
+        };
+        let local = App::<UseLoopback> {
+            graph_scope: GraphScope::default(),
+            host: PhantomData,
+        };
         for name in ["localhost", "example.org"] {
             let input = format!(" {name} ");
             let endpoint = service

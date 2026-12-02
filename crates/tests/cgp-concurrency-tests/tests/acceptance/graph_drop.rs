@@ -1,5 +1,6 @@
 use core::cell::{Cell, RefCell};
 use core::future::pending;
+use core::pin::Pin;
 use std::rc::Rc;
 
 use async_channel::bounded;
@@ -23,7 +24,7 @@ impl HasErrorType for App {
     type Error = OnDrop;
 }
 
-delegate_and_check_components! { App { GraphRunnerComponent: RunReadyNodes } }
+delegate_and_check_components! { App { GraphRunnerComponent: RunDependencyGraph } }
 
 #[cgp_impl(new AwaitResult)]
 #[use_type(HasErrorType.Error)]
@@ -33,6 +34,99 @@ impl<T, F: Future<Output = Result<T, Error>>> Handler<(), F> {
     async fn handle(&self, _: PhantomData<()>, work: F) -> Result<T, Error> {
         work.await
     }
+}
+
+#[test]
+fn cancellation_during_a_wrapped_runners_cleanup_preserves_the_handler_error() {
+    struct ParkAfterDrain(Cell<bool>);
+
+    impl HasErrorType for ParkAfterDrain {
+        type Error = OnDrop;
+    }
+
+    impl CanRunGraph for ParkAfterDrain {
+        type Scope = ();
+
+        async fn run_validated_graph(
+            &self,
+            graph: &mut ValidatedGraph<'_, OnDrop>,
+        ) -> Result<(), OnDrop> {
+            RunDependencyGraph::run_validated_graph(self, graph).await?;
+            assert_eq!(graph.handler_error().unwrap().0, "first");
+            self.0.set(true);
+            pending().await
+        }
+    }
+
+    let app = ParkAfterDrain(Cell::new(false));
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let (release, gate) = bounded::<()>(1);
+    let mut graph = HandlerGraph::new();
+    let token = graph.cancellation_token();
+    graph.root::<AwaitResult, _>(core::future::ready(Err::<(), _>(OnDrop(
+        "first",
+        log.clone(),
+    ))));
+    graph.root::<AwaitResult, _>(async move {
+        gate.recv().await.unwrap();
+        token.request_cancel();
+        Ok(())
+    });
+
+    let mut run = graph.run(&app, 2, product![]);
+    let wake =
+        try_finish(Pin::new(&mut run)).expect_err("the failed handler has a pending sibling");
+    wake.assert_triggered_by(|| release.try_send(()).unwrap());
+    let Ok(Err(GraphRunError::Handler(error))) = try_finish(Pin::new(&mut run)) else {
+        panic!("the caller must receive the first handler error");
+    };
+    assert!(app.0.get(), "the wrapping provider parked after the drain");
+    assert_eq!(error.0, "first");
+    assert!(log.borrow().is_empty());
+    drop(error);
+    assert_eq!(*log.borrow(), ["first"]);
+}
+
+#[test]
+fn facade_finishes_an_error_drain_after_the_provider_returns() {
+    struct InterruptDrain;
+
+    impl HasErrorType for InterruptDrain {
+        type Error = &'static str;
+    }
+
+    impl CanRunGraph for InterruptDrain {
+        type Scope = ();
+
+        async fn run_validated_graph(
+            &self,
+            graph: &mut ValidatedGraph<'_, &'static str>,
+        ) -> Result<(), &'static str> {
+            let scheduling = RunDependencyGraph::run_validated_graph(self, graph);
+            assert!(futures_lite::future::poll_once(scheduling).await.is_none());
+            assert_eq!(graph.handler_error(), Some(&"first"));
+            Err("provider")
+        }
+    }
+
+    let (release, gate) = bounded::<()>(1);
+    let finished = Cell::new(false);
+    let mut graph = HandlerGraph::new();
+    graph.root::<AwaitResult, _>(core::future::ready(Err::<(), _>("first")));
+    graph.root::<AwaitResult, _>(async {
+        gate.recv().await.unwrap();
+        finished.set(true);
+        Err::<(), _>("sibling")
+    });
+    let mut run = graph.run(&InterruptDrain, 2, product![]);
+    let wake =
+        try_finish(Pin::new(&mut run)).expect_err("an admitted sibling still needs to finish");
+    wake.assert_triggered_by(|| release.try_send(()).unwrap());
+    assert!(matches!(
+        try_finish(Pin::new(&mut run)),
+        Ok(Err(GraphRunError::Handler("first")))
+    ));
+    assert!(finished.get());
 }
 
 #[test]
@@ -92,6 +186,64 @@ fn dropping_a_pending_run_releases_active_handlers_and_retained_values_once() {
     }
 }
 
+#[test]
+fn cancel_signals_handlers_then_waits_for_cleanup_without_starting_dependents() {
+    let (sender, receiver) = bounded::<()>(1);
+    let (finish, gate) = bounded::<()>(1);
+    let cleaning = Cell::new(false);
+    let skipped = Cell::new(false);
+    let mut graph = HandlerGraph::new();
+    let stop = graph.cancellation_token();
+    let worker_stop = stop.clone();
+    let cleaning_started = &cleaning;
+    let requested = graph.root::<ReturnInput, _>(sender.clone());
+    let active = graph.root::<AwaitResult, _>(async move {
+        worker_stop.cancelled().await;
+        assert!(receiver.recv().await.is_err(), "graph still holds a sender");
+        cleaning_started.set(true);
+        gate.recv().await.unwrap();
+        Ok(())
+    });
+    let next = graph.root::<AwaitResult, _>(async {
+        skipped.set(true);
+        Ok(sender)
+    });
+    graph.order(active.id(), next.id());
+
+    let mut run = graph.run(&App, 2, requested);
+    let wake = try_finish(Pin::new(&mut run)).expect_err("active handler awaits cancellation");
+    wake.assert_triggered_by(|| {
+        let _wait = run.cancel();
+    });
+    assert!(stop.is_cancelled());
+    let wake = try_finish(Pin::new(run.cancel())).expect_err("cleanup is still gated");
+    assert!(cleaning.get());
+    wake.assert_triggered_by(|| finish.try_send(()).unwrap());
+    assert!(matches!(
+        try_finish(Pin::new(&mut run)),
+        Ok(Err(GraphRunError::Cancelled))
+    ));
+    assert!(!skipped.get());
+}
+
+#[test]
+fn a_handler_can_cancel_without_refilling_in_the_same_poll() {
+    let skipped = Cell::new(false);
+    let mut graph = HandlerGraph::new();
+    let stop = graph.cancellation_token();
+    graph.root::<AwaitResult, _>(async move {
+        stop.request_cancel();
+        Ok(())
+    });
+    graph.root::<AwaitResult, _>(async {
+        skipped.set(true);
+        Ok(())
+    });
+    let result = futures_lite::future::block_on(graph.run(&App, 1, product![]));
+    assert!(matches!(result, Err(GraphRunError::Cancelled)));
+    assert!(!skipped.get());
+}
+
 #[cfg(any(feature = "tokio", feature = "smol"))]
 mod blocking {
     use cgp::field::traits::HasField;
@@ -101,7 +253,7 @@ mod blocking {
     use super::*;
     use crate::blocking_support::slot_is_occupied;
 
-    async fn check_slot<P>(pool: P)
+    async fn check_slot<P>(pool: P, cancel: bool)
     where
         P: CanUnblock + HasField<Symbol!("blocking_limit"), Value = BlockingLimit>,
     {
@@ -120,34 +272,47 @@ mod blocking {
             Ok(())
         });
 
-        let mut run = Box::pin(graph.run(&App, 1, product![]));
+        let mut run = graph.run(&App, 1, product![]);
         assert!(future::poll_once(&mut run).await.is_none());
         started.recv().await.unwrap();
-        drop(run);
+        let drain = if cancel {
+            assert!(future::poll_once(run.cancel()).await.is_none());
+            Some(run)
+        } else {
+            drop(run);
+            None
+        };
         assert!(slot_is_occupied(limit).await);
 
         let next = pool.unblock(move || exited.try_recv());
         release.try_send(()).unwrap();
+        if let Some(run) = drain {
+            assert!(matches!(run.await, Err(GraphRunError::Cancelled)));
+        }
         assert_eq!(next.await, TaskOutcome::Completed(Ok(())));
         assert!(!slot_is_occupied(limit).await);
     }
 
     #[cfg(feature = "tokio")]
     #[test]
-    fn tokio_running_closure_keeps_its_slot_on_graph_drop() {
+    fn tokio_running_closure_keeps_its_slot_on_graph_drop_or_cancel() {
         let executor = cgp_concurrency::tokio::Executor::new()
             .unwrap()
             .with_blocking(1)
             .unwrap();
-        executor.block_on(check_slot(executor.blocking_pool()));
+        for cancel in [false, true] {
+            executor.block_on(check_slot(executor.blocking_pool(), cancel));
+        }
     }
 
     #[cfg(feature = "smol")]
     #[test]
-    fn smol_running_closure_keeps_its_slot_on_graph_drop() {
+    fn smol_running_closure_keeps_its_slot_on_graph_drop_or_cancel() {
         let executor = cgp_concurrency::smol::Executor::new()
             .with_blocking(1)
             .unwrap();
-        executor.block_on(check_slot(executor.blocking_pool()));
+        for cancel in [false, true] {
+            executor.block_on(check_slot(executor.blocking_pool(), cancel));
+        }
     }
 }

@@ -2,24 +2,29 @@ use alloc::boxed::Box;
 use alloc::rc::{Rc, Weak};
 use alloc::vec;
 use alloc::vec::Vec;
+use core::borrow::Borrow;
 use core::fmt;
 use core::marker::PhantomData;
 use core::num::NonZeroUsize;
 
 use cgp::prelude::HasErrorType;
+use cgp_concurrency_runtime::CancellationToken;
 use cgp_handler::Handler;
 
 mod composite;
 mod outputs;
 mod runner;
+mod scope;
 
 pub use composite::{Dag, DefineGraph};
 pub use outputs::GraphOutputs;
 use outputs::{OutputSlot, ReadValues, Ready, Supplied, VisitNode};
 pub use runner::{
-    CanRunGraph, GraphRunError, GraphRunner, GraphRunnerComponent, RunReadyNodes, ValidatedGraph,
+    CanRunGraph, GraphRun, GraphRunError, GraphRunner, GraphRunnerComponent, RunDependencyGraph,
+    ValidatedGraph,
 };
 use runner::{Job, Plan, Readiness};
+pub use scope::{GraphScope, GraphScopeBinding, NestedGraphScope, WithGraphScope};
 
 /// A reference to a registration position in one [`HandlerGraph`].
 #[derive(Clone, Debug)]
@@ -133,6 +138,7 @@ impl core::error::Error for GraphError {}
 /// ```
 pub struct HandlerGraph<'a, App, Code = ()> {
     identity: Rc<()>,
+    cancellation: CancellationToken,
     nodes: Vec<Box<dyn RegisteredNode<App, Code> + 'a>>,
     ordering: Vec<(NodeId, NodeId)>,
 }
@@ -188,8 +194,15 @@ where
 
 impl<App, Code> Default for HandlerGraph<'_, App, Code> {
     fn default() -> Self {
+        Self::with_token(CancellationToken::new())
+    }
+}
+
+impl<App, Code> HandlerGraph<'_, App, Code> {
+    fn with_token(cancellation: CancellationToken) -> Self {
         Self {
             identity: Rc::new(()),
+            cancellation,
             nodes: Vec::new(),
             ordering: Vec::new(),
         }
@@ -200,6 +213,12 @@ impl<'a, App: HasErrorType, Code> HandlerGraph<'a, App, Code> {
     /// Creates an empty graph for this context and code tag.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// A clone of this run's token. Pass it to handlers that perform cooperative cleanup,
+    /// or signal it from another task while the caller awaits the run.
+    pub fn cancellation_token(&self) -> CancellationToken {
+        self.cancellation.clone()
     }
 
     /// Registers a fresh node with a caller-supplied input.
@@ -329,11 +348,27 @@ impl<'a, App: HasErrorType, Code> HandlerGraph<'a, App, Code> {
     /// Validates the graph and requested outputs before invoking the application's runner.
     /// All nodes participate, including roots with unrequested outputs. Request one handle,
     /// a `product![...]` of handles, or `Nil` for no results.
+    /// Await the owner for those outputs, or use [`GraphRun::cancel`] to close admission
+    /// and wait for admitted handlers to finish their cleanup.
     ///
     /// Dropping the run releases its active handler futures, queued inputs, and retained
     /// outputs, including during an error drain. A blocking closure that has already started
     /// holds its offload slot until it exits.
-    pub async fn run<Outputs>(
+    pub fn run<Outputs>(
+        self,
+        app: &App,
+        limit: usize,
+        outputs: Outputs,
+    ) -> GraphRun<impl Future<Output = Result<Outputs::Output, GraphRunError<App::Error>>>>
+    where
+        App: CanRunGraph,
+        Outputs: GraphOutputs,
+    {
+        let cancellation = self.cancellation_token();
+        GraphRun::new(self.execute(app, limit, outputs), cancellation)
+    }
+
+    async fn execute<Outputs>(
         mut self,
         app: &App,
         limit: usize,
@@ -350,15 +385,15 @@ impl<'a, App: HasErrorType, Code> HandlerGraph<'a, App, Code> {
                 Ok(())
             })
             .map_err(GraphRunError::Invalid)?;
-        let mut graph = ValidatedGraph::new(plan, move |index| {
+        if self.cancellation.is_cancelled() {
+            return Err(GraphRunError::Cancelled);
+        }
+        let bound = App::Scope::bind(app, &self.cancellation);
+        let app = bound.borrow();
+        let mut graph = ValidatedGraph::new(plan, self.cancellation, move |index| {
             self.nodes[index].job(app, index, reads[index])
         });
-        app.run_validated_graph(&mut graph)
-            .await
-            .map_err(GraphRunError::Handler)?;
-        if !graph.is_complete() {
-            return Err(GraphRunError::Incomplete);
-        }
+        graph.run(app).await?;
         Ok(outputs.read(&Ready(())))
     }
 

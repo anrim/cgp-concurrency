@@ -60,9 +60,9 @@ edge within the graph, and checks all components for cycles. Both operations lea
 unstarted. [Graph example](crates/main/cgp-concurrency/examples/validate_graph.rs)
 
 `HandlerGraph::run` consumes the builder and validates the graph, limit, and requested outputs
-before invoking the application's `GraphRunnerComponent` provider. `RunReadyNodes` polls ready
+before invoking the application's `GraphRunnerComponent` provider. `RunDependencyGraph` polls ready
 handlers in the caller's task up to the limit. Each success frees a slot and releases dependents
-whose last prerequisite succeeded. On the first observed handler error, `RunReadyNodes` stops
+whose last prerequisite succeeded. On the first observed handler error, `RunDependencyGraph` stops
 admitting nodes and releases skipped inputs and unclaimed outputs. Admitted siblings keep
 their inputs and run to completion before the caller receives that error.
 A successful run covers every registered node. Value inputs arrive in edge order and the result
@@ -73,6 +73,23 @@ Dropping an unpolled run releases its registered inputs. Once polled, the run ow
 handler futures and retained outputs. Dropping it releases those resources even during an error
 drain. If a handler is awaiting an offloaded closure that has already started, the worker holds
 the slot until the closure exits. [Blocking work](#blocking-work)
+
+`graph.run(...)` returns an awaitable `GraphRun`. Calling `run.cancel()` signals its
+`CancellationToken` immediately and borrows the run to wait for cleanup. The caller can
+also keep a clone from `graph.cancellation_token()` before registering handlers and pass
+it to handlers that need to wake and clean up. Validation still precedes cancellation.
+A valid run cancelled before its first poll returns before binding the application
+context, invoking the runner, or starting handlers.
+
+Once cancellation is observed, the facade stops the configured runner, releases queued
+inputs and unclaimed outputs, and polls admitted handlers to completion. It returns
+`GraphRunError::Cancelled`. An error recorded by `ValidatedGraph::drain_after_error` takes
+precedence. The graph keeps the first such error through provider cleanup and returns it to
+the caller. Wrapping providers can borrow the error through `handler_error()`.
+Each nested `Dag` has a child token. Cancelling an ancestor signals all its
+descendants immediately. Each graph closes admission and drains its admitted handlers as it
+is polled. Cancelling a child leaves its parent and siblings' tokens independent. Once that
+child returns its cancellation as a handler error, the parent's usual error policy applies.
 
 ### Composite DAG handler
 
@@ -91,9 +108,15 @@ requests a `NodeOutput<Archive>`, then `PublishRelease` receives an `Archive`.
 
 `Dag` calls `HandlerGraph::run` to validate the definition’s graph and requests before
 invoking the application’s runner. It returns child errors directly. The application’s
-`CanRaiseError<GraphRunError<Infallible>>` implementation translates validation failures and
-incomplete runs into handler errors. A nested DAG occupies one outer slot until it returns.
-Its inner limit bounds its own active children. A definition can take child provider types
+`CanRaiseError<GraphRunError<Infallible>>` implementation translates validation failures,
+cancellation, and incomplete runs into handler errors. A nested DAG occupies one outer slot until it returns.
+Its inner limit bounds its own active children. Applications using the default scope binding wire
+`WithGraphScope<Runner>` and carry a `graph_scope: GraphScope` field. Each run binds its
+token on a clone of the application context. Services and mutable state can be shared
+across those clones. A custom `NestedGraphScope` binding supplies the invocation context
+and exposes its current token to `Dag`. Separate top-level calls on the same application get independent
+tokens. The context carries the scope through ordinary CGP handlers, including pipeline
+stages, with no change to their inputs. A definition can take child provider types
 as parameters, so different application contexts can reuse the same graph shape.
 [Pipeline and nested graph example](crates/main/cgp-concurrency/examples/graph_stage.rs)
 
