@@ -66,14 +66,17 @@ Build a typed dependency graph and use it as one CGP handler. The
   [Cargo.lock](Cargo.lock) to 0.2.19. With v0.6 versions applied in a temporary copy,
   `cargo package --locked --workspace --exclude cgp-concurrency-tests` built and
   verified all five archives.
-- [x] **Check generated graphs against reachability.** The [graph property test](crates/tests/cgp-concurrency-tests/tests/acceptance/graph/properties.rs)
-  checks cycle rejection, prerequisite order, exactly-once execution and the concurrency
-  limit. Proptest detected an extra admission and replayed the failure from a saved seed.
-- [x] **Exercise slot refills and shared reads.** Generate completion orders and check
-  that eligible nodes fill free slots. Move an owned result through a chain and verify
-  each shared allocation. Each [property](crates/tests/cgp-concurrency-tests/tests/acceptance/graph/properties.rs)
-  passed 10,000 seeded cases with up to 32 nodes. The tests caught injected faults that
-  forced serial execution or discarded a shared value too early. [Run and replay cases](TESTING.md#local-checks-and-ci)
+- [x] **Check generated graphs against reachability.** Check cycle rejection, prerequisite
+  order, exactly-once execution and the concurrency limit on graphs of up to 32 nodes.
+  [Graph property test](crates/tests/cgp-concurrency-tests/tests/acceptance/graph/properties.rs)
+- [x] **Exercise slot refills and shared reads.** Vary completion order and check that
+  eligible nodes fill free slots. Move an owned result through a chain and verify that
+  each shared input retains its original allocation.
+  [Scheduling and ownership tests](crates/tests/cgp-concurrency-tests/tests/acceptance/graph/properties.rs)
+- [x] **Pass the DAG fuzzing suite.** Each property passed 10,000 cases with seed `42`
+  and no runtime features. In a temporary checkout, Proptest detected and replayed
+  failures when the runner exceeded the concurrency limit, forced serial execution
+  or discarded a shared output too early. [Run and replay cases](TESTING.md#local-checks-and-ci)
 
 ## v0.7.0 — Composable concurrency
 
