@@ -62,8 +62,10 @@ Build a typed dependency graph and use it as one CGP handler. The
   [Runnable example](crates/main/cgp-concurrency/examples/hypershell.rs) ·
   [Facade tests](crates/tests/cgp-concurrency-tests/tests/acceptance/hypershell.rs) ·
   [Macro publication order](CONTRIBUTING.md#release)
-- [ ] **Resolve the archive warning.** Replace the yanked `pin-project-lite` lock entry
-  and build all five v0.6 archives with their release versions in a temporary checkout.
+- [x] **Prepare the release archives.** Updated the yanked `pin-project-lite` entry in
+  [Cargo.lock](Cargo.lock) to 0.2.19. With v0.6 versions applied in a temporary copy,
+  `cargo package --locked --workspace --exclude cgp-concurrency-tests` built and
+  verified all five archives.
 
 ## v0.7.0 — Composable concurrency
 
