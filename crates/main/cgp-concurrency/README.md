@@ -13,7 +13,7 @@ cargo add --path ../cgp-concurrency/crates/main/cgp-concurrency --features smol
 
 Enable `smol`, `tokio`, or both for native executors. Joins, maps and graphs work without
 either feature. The examples use `cgp-core` for macros and `futures-lite` to drive futures.
-The pipeline example also uses `PipeHandlers` from `cgp-handler`.
+The pipeline and Hypershell examples also import traits or providers from `cgp-handler`.
 
 ```sh
 cargo add cgp-core@0.8 cgp-handler@0.8 futures-lite@2
@@ -144,7 +144,7 @@ Use `output.id()` to keep an ordering reference before passing the output to `th
 `graph.validate(limit)` checks every node, including components disconnected from the
 first root. It reports a `GraphError` for a zero limit, an unknown or foreign node, or a
 dependency cycle. Registration and validation require no runtime and start no handlers.
-[Runnable graph example](examples/validate_graph.rs)
+[Runnable graph example][validate_graph]
 
 ### Run a handler graph
 
@@ -174,7 +174,7 @@ and perform async cleanup.
 Call `output.share()` when several handlers need the same producer's value. Pass
 `shared.clone()` to the first `then` and `shared` to the last. Each handler receives
 an `Arc<T>` to the same allocation, even when `T` cannot be cloned. The example builds
-two endpoints from one hostname. [Runnable graph](examples/run_graph.rs)
+two endpoints from one hostname. [Runnable graph][run_graph]
 
 A custom `GraphRunner` declares `type Scope = ();` to borrow its application. It receives
 a `ValidatedGraph` after the facade checks the graph and requested outputs. It can delegate
@@ -209,7 +209,18 @@ own subtree. Concurrent top-level runs on the same application remain independen
 The application implements `CanRaiseError<GraphRunError<Infallible>>` for invalid graphs,
 cancellation, and incomplete runs. Child errors pass through directly. The example wires the same endpoint
 graph with a caller-supplied hostname in one context and a loopback address in another.
-[Runnable pipeline and nested graph](examples/graph_stage.rs)
+[Runnable pipeline and nested graph][graph_stage]
+
+### Declare a graph with Hypershell
+
+For a fixed graph with unit input, import `dag` and `hypershell!` from
+`cgp_concurrency::hypershell`. Annotate a `hypershell! { Dag[...] }` type alias with
+`#[dag(limit = 2)]`. Bind each command to a handler and the graph tag to the generated
+alias. The graph uses the same scoped runner and error handling as `Dag<Definition>`.
+
+The [Hypershell example][hypershell] reads a hostname once. Two commands
+share it and return the hostname and URL in declaration order. Command outputs must
+be `'static`. Use `DefineGraph` when a graph needs to borrow an invocation's input.
 
 ### Fork handlers
 
@@ -475,3 +486,8 @@ where
 ```
 
 A provider that submits its own tasks can wrap their join future with `HandlerTasks::new(join)`.
+
+[validate_graph]: examples/validate_graph.rs
+[run_graph]: examples/run_graph.rs
+[graph_stage]: examples/graph_stage.rs
+[hypershell]: examples/hypershell.rs

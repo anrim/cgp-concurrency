@@ -36,6 +36,15 @@ with `assert_cmd`. [CLI testing](https://docs.rs/assert_cmd/latest/assert_cmd/)
 
 ## Local checks and CI
 
+For DAG changes, run the graph and Hypershell acceptance tests without a runtime.
+The facade doctests run all four [graph examples](README.md#run-the-examples) and
+check rejected types and repeated moves.
+
+```sh
+cargo nextest run --locked -p cgp-concurrency-tests --no-default-features --test acceptance -E 'test(/^graph|^hypershell/)'
+cargo test --locked -p cgp-concurrency --no-default-features --doc
+```
+
 For a bounded map change, run the portable acceptance suite and example from the workspace root.
 
 ```sh

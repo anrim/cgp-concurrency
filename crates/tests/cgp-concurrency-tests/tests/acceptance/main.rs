@@ -10,4 +10,5 @@ mod fixture;
 mod graph;
 mod graph_drop;
 mod graph_stage;
+mod hypershell;
 mod map_collections;

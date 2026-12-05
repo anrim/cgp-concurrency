@@ -142,11 +142,39 @@ to bind a child token on a per-invocation context clone. Custom contexts can sup
 signals descendants. Cancelling a child signals only its subtree. If that child returns
 an error, the parent applies its ordinary failure policy. Top-level runs are independent.
 
+### Hypershell graph definitions
+
+The facade re-exports `#[dag]` and `hypershell!` from `cgp_concurrency::hypershell`.
+Use them for a fixed graph of application commands with unit input.
+
+```rust
+#[dag(limit = 2)]
+type Endpoint = hypershell! {
+    Dag[
+        Shared<ReadHost>,
+        Apply<KeepHost, Inputs[ReadHost]>,
+        Apply<FormatUrl, Inputs[ReadHost]>,
+    ]
+};
+```
+
+The macro generates a `DefineGraph` implementation and a `Dag` alias. Here it registers
+one root, shares its output and connects both readers with `then`. Wire each command
+tag to a handler and the endpoint tag to `Endpoint`. The two readers receive the same
+`Arc`. Their terminal outputs form a product in declaration order. A single terminal
+node returns its value directly. [Runnable example](crates/main/cgp-concurrency/examples/hypershell.rs)
+
+Names refer to earlier registrations. Use `At<N>` for the zero-based position of a
+repeated command. Rust checks the generated handler inputs and owned moves. Each
+invocation uses the application's configured graph runner and validates the limit
+before starting work. [Repeated commands and builder equivalence](crates/tests/cgp-concurrency-tests/tests/acceptance/hypershell.rs)
+
 ## Dependency direction and ownership
 
 | Layer | What it owns |
 | --- | --- |
 | `cgp-concurrency` | Handler composition, admission policy, result ordering, and group cleanup. The facade optionally re-exports either adapter. |
+| `cgp-concurrency-macros` | Compile-time expansion of Hypershell aliases into facade graph registrations. |
 | `cgp-concurrency-runtime` | Portable spawn, blocking operations, task control, and outcomes. It reuses runtime selection from CGP’s `cgp-runtime`. |
 | Tokio and Smol adapters | Scheduling and joining tasks on the application’s native executor. Both implement the portable runtime contract. |
 

@@ -1,5 +1,13 @@
 #![no_std]
 #![forbid(unsafe_code)]
+// Rustdoc uses the first link definition. The README points to the same examples on disk.
+#![doc = "
+[validate_graph]: crate::HandlerGraph
+[run_graph]: crate::RunDependencyGraph
+[graph_stage]: crate::Dag
+[hypershell]: crate::hypershell
+
+"]
 #![doc = include_str!("../README.md")]
 
 extern crate alloc;
@@ -7,6 +15,7 @@ extern crate cgp_core as cgp;
 
 mod fork;
 mod graph;
+pub mod hypershell;
 mod join;
 mod map;
 
@@ -37,8 +46,10 @@ pub use map::BoundedParallel;
 
 #[doc(hidden)]
 pub mod __private {
-    pub use cgp::prelude::HasErrorType;
-    pub use cgp_handler::Handler;
+    pub use alloc::sync::Arc;
+
+    pub use cgp::prelude::{HasErrorType, Product, product};
+    pub use cgp_handler::{CanHandle, Handler};
 }
 
 /// Common imports for handler composition, task ownership, and provider wiring.

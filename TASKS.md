@@ -57,9 +57,13 @@ Build a typed dependency graph and use it as one CGP handler. The
 - [x] **Define how graphs compose with CGP.** Trace a typed pipe through graph validation,
   scheduling and cancellation. Document the [package boundaries](DESIGN.md#package-boundaries)
   and distinguish reusable concurrency providers from application policy.
-- [ ] **Define graphs in Hypershell.** Compile `#[dag(limit = N)]` into the same composite
-  handler. Support shared outputs, ordered inputs and repeated commands. Include the
-  macro crate in the release before the facade.
+- [x] **Define graphs in Hypershell.** Compile `#[dag(limit = N)]` into the same composite
+  handler. Support shared outputs, ordered inputs and repeated commands.
+  [Runnable example](crates/main/cgp-concurrency/examples/hypershell.rs) ·
+  [Facade tests](crates/tests/cgp-concurrency-tests/tests/acceptance/hypershell.rs) ·
+  [Macro publication order](CONTRIBUTING.md#release)
+- [ ] **Resolve the archive warning.** Replace the yanked `pin-project-lite` lock entry
+  and build all five v0.6 archives with their release versions in a temporary checkout.
 
 ## v0.7.0 — Composable concurrency
 

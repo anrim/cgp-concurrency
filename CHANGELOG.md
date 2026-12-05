@@ -9,6 +9,10 @@
   limits active nodes and drains admitted work on failure. Call `run.cancel().await` to
   signal descendants and wait for cleanup. Dropping a run releases graph-owned work.
   [Graph lifecycle](DESIGN.md#failure-cancellation-and-drop)
+- Define a graph with `#[dag(limit = N)]` and `hypershell!`. Import both from
+  `cgp_concurrency::hypershell`. The generated handler uses the same typed edges,
+  runner and cancellation scope as a Rust definition.
+  [Hypershell graph definitions](DESIGN.md#hypershell-graph-definitions)
 
 ## v0.5.0 — 2026-11-30
 

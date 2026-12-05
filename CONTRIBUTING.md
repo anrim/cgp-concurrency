@@ -51,6 +51,8 @@ compatibility, tests, benchmark builds, and documentation.
      git push origin "refs/tags/$tag"
    ```
 
-5. Check out the signed tag with `git switch --detach "$tag"`. Publish the portable runtime,
-   then the providers, then the facade. Use the dated changelog as the release notes and
+5. Check out the signed tag with `git switch --detach "$tag"`. Publish the portable runtime
+   and `cgp-concurrency-macros`, then the runtime providers, then the facade. Wait for
+   dependencies to appear in the registry before publishing their consumers.
+   Use the dated changelog as the release notes and
    verify the published crates and docs. Ship corrections in a new release.

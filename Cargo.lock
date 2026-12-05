@@ -233,6 +233,7 @@ checksum = "a66541013e9a41b0ea2557f4c942a8dc9113323008276e7f880626d19de01e1b"
 name = "cgp-concurrency"
 version = "0.5.0"
 dependencies = [
+ "cgp-concurrency-macros",
  "cgp-concurrency-runtime",
  "cgp-concurrency-smol",
  "cgp-concurrency-tokio",
@@ -240,7 +241,17 @@ dependencies = [
  "cgp-handler",
  "futures-lite",
  "futures-util",
+ "hypershell-macro",
  "pin-project-lite",
+]
+
+[[package]]
+name = "cgp-concurrency-macros"
+version = "0.5.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -618,6 +629,16 @@ name = "hermit-abi"
 version = "0.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e17592d60ebacc7d5e169f4663c5f84f9161cc90328abcfe8456f41e4dfcb284"
+
+[[package]]
+name = "hypershell-macro"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bd22be6f04b73a6cc1b369c0e6fa936e3640fe5b41751884b5e4317c1deea2ab"
+dependencies = [
+ "proc-macro2",
+ "quote",
+]
 
 [[package]]
 name = "itertools"
