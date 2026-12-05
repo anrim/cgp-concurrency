@@ -45,9 +45,14 @@ cargo nextest run --locked -p cgp-concurrency-tests --no-default-features --test
 cargo test --locked -p cgp-concurrency --no-default-features --doc
 ```
 
-The [graph property test](crates/tests/cgp-concurrency-tests/tests/acceptance/graph/properties.rs)
-checks up to 32 nodes against an independent reachability calculation. It runs in the
-normal acceptance suite. For a larger repeatable run, set the case count and seed.
+The [graph property tests](crates/tests/cgp-concurrency-tests/tests/acceptance/graph/properties.rs)
+run in the normal acceptance suite. One checks cycle rejection against reachability,
+then releases handlers in generated orders on valid graphs. After each completion,
+the runner must fill available slots with eligible nodes. The other moves a vector
+through a chain of handlers and checks that every shared input retains its original
+allocation and position in the result.
+
+For a larger repeatable run, set the case count per property and the seed.
 
 ```sh
 PROPTEST_CASES=10000 PROPTEST_RNG_SEED=42 cargo test --locked -p cgp-concurrency-tests --no-default-features --test acceptance graph::properties

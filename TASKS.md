@@ -66,11 +66,14 @@ Build a typed dependency graph and use it as one CGP handler. The
   [Cargo.lock](Cargo.lock) to 0.2.19. With v0.6 versions applied in a temporary copy,
   `cargo package --locked --workspace --exclude cgp-concurrency-tests` built and
   verified all five archives.
-- [x] **Check generated graphs against reachability.** The [property test](crates/tests/cgp-concurrency-tests/tests/acceptance/graph/properties.rs)
-  passed 10,000 seeded cases with up to 32 nodes. Cycles must fail before execution.
-  Valid graphs must run each node once, after its prerequisites and within the limit.
-  In a temporary checkout, Proptest detected an extra admission, shrank the failure
-  and replayed it from the saved seed. [Run and replay cases](TESTING.md#local-checks-and-ci)
+- [x] **Check generated graphs against reachability.** The [graph property test](crates/tests/cgp-concurrency-tests/tests/acceptance/graph/properties.rs)
+  checks cycle rejection, prerequisite order, exactly-once execution and the concurrency
+  limit. Proptest detected an extra admission and replayed the failure from a saved seed.
+- [x] **Exercise slot refills and shared reads.** Generate completion orders and check
+  that eligible nodes fill free slots. Move an owned result through a chain and verify
+  each shared allocation. Each [property](crates/tests/cgp-concurrency-tests/tests/acceptance/graph/properties.rs)
+  passed 10,000 seeded cases with up to 32 nodes. The tests caught injected faults that
+  forced serial execution or discarded a shared value too early. [Run and replay cases](TESTING.md#local-checks-and-ci)
 
 ## v0.7.0 — Composable concurrency
 
