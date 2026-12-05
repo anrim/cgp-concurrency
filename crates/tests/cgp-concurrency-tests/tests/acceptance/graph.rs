@@ -11,6 +11,8 @@ use futures_lite::future::block_on;
 
 use crate::fixture::try_finish;
 
+mod properties;
+
 #[derive(Default)]
 struct App {
     scope_bindings: Cell<usize>,
