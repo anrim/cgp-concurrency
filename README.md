@@ -12,7 +12,7 @@ cargo add --path ../cgp-concurrency/crates/main/cgp-concurrency --features smol
 ```
 
 Use `tokio` for the Tokio adapter. You can enable both features, or omit `--features`
-for caller-driven joins and collection maps.
+for caller-driven joins, collection maps and dependency graphs.
 
 ## Usage
 
@@ -23,6 +23,8 @@ for caller-driven joins and collection maps.
 | Start one owned task | `executor.spawn(future)` · [Spawn owned tasks](crates/main/cgp-concurrency/README.md#spawn-owned-tasks) |
 | Run different handlers that borrow caller data | `JoinHandlers::join` · [Join typed handlers](crates/main/cgp-concurrency/README.md#join-typed-handlers) |
 | Run one handler over a finite collection | `BoundedParallel::map` · [Run a batch of jobs](#run-a-batch-of-jobs) |
+| Schedule dependencies under one limit | `HandlerGraph::run` · [Run a graph](crates/main/cgp-concurrency/README.md#run-a-handler-graph) |
+| Use a graph as a pipeline stage | `Dag<Definition>` · [Composite DAG handler](DESIGN.md#composite-dag-handler) |
 | Start handlers as independent tasks | `parent.spawn(…)`, then `tasks.await` · [Fork handlers](crates/main/cgp-concurrency/README.md#fork-handlers) |
 | Handle an admission refusal | `parent.try_spawn(…).await?` · [Fallible submission](crates/main/cgp-concurrency/README.md#fallible-submission) |
 | Cancel and drain a group | `parent.spawn_cancellable(…)`, then `tasks.cancel().await` · [Cancellable groups](crates/main/cgp-concurrency/README.md#cancel-and-drain-a-group) |
@@ -57,7 +59,7 @@ Run these from the workspace root.
 
 | Crate | Provides |
 | --- | --- |
-| [`cgp-concurrency`](crates/main/cgp-concurrency/README.md#handler-traits) | Handler groups, cooperative cancellation, caller-task joins, and bounded collection maps |
+| [`cgp-concurrency`](crates/main/cgp-concurrency/README.md#handler-traits) | Handler groups, cancellation, joins, bounded maps and dependency graphs |
 | [`cgp-concurrency-runtime`](crates/rtes/cgp-concurrency-runtime/README.md#runtime-consumer-traits) | Runtime selection, spawning, blocking, cancellation, and outcomes |
 | [`cgp-concurrency-tokio`](crates/rtes/cgp-concurrency-tokio) | Local tasks on a `LocalSet`, worker tasks through a `Handle` |
 | [`cgp-concurrency-smol`](crates/rtes/cgp-concurrency-smol) | Local tasks on a `LocalExecutor`, worker tasks on an `Executor` |

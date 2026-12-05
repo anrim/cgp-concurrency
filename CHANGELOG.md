@@ -2,14 +2,13 @@
 
 ## Unreleased
 
-- Register typed dependencies and validate a whole graph before starting handlers.
-- Run the graph with an application-selected concurrency limit and request typed outputs.
-- Move one output or a product of outputs into a handler with `then`.
-- Compose a graph as a pipeline stage or nest it in another graph with `Dag`.
-- Share one output allocation across multiple consumers with `share()`.
-- Drain admitted handlers after the first error and return that error.
-- Drop a pending run to release its handlers, queued inputs and retained outputs.
-- Cancel a run and await cleanup, including nested graphs.
+- Register typed dependencies in `HandlerGraph`. Move one output or a product into
+  `then`, share a value with `share()`, or order nodes by ID. The facade validates the
+  whole graph before calling the configured runner. [Run a graph](crates/main/cgp-concurrency/examples/run_graph.rs)
+- Compose `Dag<Definition>` with ordinary handlers and nested graphs. The default runner
+  limits active nodes and drains admitted work on failure. Call `run.cancel().await` to
+  signal descendants and wait for cleanup. Dropping a run releases graph-owned work.
+  [Graph lifecycle](DESIGN.md#failure-cancellation-and-drop)
 
 ## v0.5.0 — 2026-11-30
 
