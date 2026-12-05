@@ -23,5 +23,10 @@ fn main() -> Result<(), GraphError> {
     let host = graph.root::<ReturnInput, _>("localhost");
     let port = graph.then::<ParsePort, _>(port_text);
     graph.order(host.id(), port.id());
-    graph.validate(2)
+    graph.validate(2)?;
+
+    // Requiring each node to wait for the other makes the graph impossible to run.
+    graph.order(port.id(), host.id());
+    assert_eq!(graph.validate(2), Err(GraphError::Cycle));
+    Ok(())
 }

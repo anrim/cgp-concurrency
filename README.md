@@ -50,8 +50,9 @@ Run these from the workspace root.
 | [Join](crates/main/cgp-concurrency/examples/join.rs) | Borrow a title and count words. | `cargo run --locked -p cgp-concurrency --example join` |
 | [Fork](crates/main/cgp-concurrency/examples/fork.rs) | Collect two typed outcomes in declaration order. | `cargo run --locked -p cgp-concurrency --features smol --example fork` |
 | [Map](crates/main/cgp-concurrency/examples/map.rs) | Read two logs at a time and keep each result. | `cargo run --locked -p cgp-concurrency --example map` |
-| [Graph validation](crates/main/cgp-concurrency/examples/validate_graph.rs) | Check value and ordering dependencies before starting any handler. | `cargo run --locked -p cgp-concurrency --no-default-features --example validate_graph` |
+| [Graph validation](crates/main/cgp-concurrency/examples/validate_graph.rs) | Validate dependencies and catch a cycle before starting any handler. | `cargo run --locked -p cgp-concurrency --no-default-features --example validate_graph` |
 | [Graph](crates/main/cgp-concurrency/examples/run_graph.rs) | Run dependencies with a configured provider and collect typed outputs. | `cargo run --locked -p cgp-concurrency --no-default-features --example run_graph` |
+| [Graph cancellation](crates/main/cgp-concurrency/examples/cancel_graph.rs) | Signal a waiting sibling and recover the first handler error. | `cargo run --locked -p cgp-concurrency --no-default-features --example cancel_graph` |
 | [Graph stage](crates/main/cgp-concurrency/examples/graph_stage.rs) | Use the same graph in a handler pipeline and as a nested node. | `cargo run --locked -p cgp-concurrency --no-default-features --example graph_stage` |
 | [Hypershell](crates/main/cgp-concurrency/examples/hypershell.rs) | Declare a graph with `#[dag]`, share a hostname and return two results. | `cargo run --locked -p cgp-concurrency --no-default-features --example hypershell` |
 | [Unblock](crates/main/cgp-concurrency/examples/unblock.rs) | Offload a file read and preserve its I/O error. | `cargo run --locked -p cgp-concurrency --features smol --example unblock -- Cargo.toml` |

@@ -144,7 +144,8 @@ Use `output.id()` to keep an ordering reference before passing the output to `th
 `graph.validate(limit)` checks every node, including components disconnected from the
 first root. It reports a `GraphError` for a zero limit, an unknown or foreign node, or a
 dependency cycle. Registration and validation require no runtime and start no handlers.
-[Runnable graph example][validate_graph]
+The [validation example][validate_graph] checks a valid graph, then adds a reverse
+ordering edge and checks for `GraphError::Cycle`.
 
 ### Run a handler graph
 
@@ -159,17 +160,21 @@ wires the `BuildEndpoint` code tag to `ReturnInput`.
 When `RunDependencyGraph` observes a handler error, it stops admitting nodes and drops skipped
 inputs and unclaimed outputs before waiting for admitted siblings to finish. The caller receives
 the first observed error in `GraphRunError::Handler`, even if a sibling also fails.
-
-Dropping the run future releases its active handlers, queued inputs, and retained outputs
-immediately, including during an error drain. A blocking closure that has already started
-continues to hold its offload slot until it exits.
+The graph token stays unchanged on failure. If a sibling waits only for cancellation,
+the run stays pending until someone signals the token.
 
 For cooperative cancellation, bind `let mut run = graph.run(&app, limit, outputs)`.
 Call `run.cancel().await` to stop admission and wait for admitted handlers to finish.
 The default runner returns `Err(GraphRunError::Cancelled)` unless it was already draining
 a handler error. An interrupted cancellation wait leaves the owner available to await again.
-Pass `graph.cancellation_token()` to handlers that need to await `token.cancelled()`
-and perform async cleanup.
+Get `graph.cancellation_token()` before `run` consumes the graph. Pass a clone to handlers
+that await `token.cancelled()` and perform async cleanup. Another task can call
+`token.request_cancel()` while the owner awaits the run.
+[Cancel a pending run and recover the original error][cancel_graph]
+
+Dropping the run future releases its active handlers, queued inputs, and retained outputs
+immediately, including during an error drain. A blocking closure that has already started
+continues to hold its offload slot until it exits.
 
 Call `output.share()` when several handlers need the same producer's value. Pass
 `shared.clone()` to the first `then` and `shared` to the last. Each handler receives
@@ -489,5 +494,6 @@ A provider that submits its own tasks can wrap their join future with `HandlerTa
 
 [validate_graph]: examples/validate_graph.rs
 [run_graph]: examples/run_graph.rs
+[cancel_graph]: examples/cancel_graph.rs
 [graph_stage]: examples/graph_stage.rs
 [hypershell]: examples/hypershell.rs

@@ -31,6 +31,14 @@ impl<F: Future> GraphRun<F> {
     /// Signals cancellation immediately and borrows the run to drain admitted handlers.
     /// After interrupting the wait, the owner can still be awaited. Dropping the owner
     /// releases its active futures.
+    ///
+    /// A handler failure leaves the cancellation token unchanged. Here one check fails
+    /// while its sibling waits for a shutdown signal. Cancelling lets the sibling finish
+    /// and preserves the error already recorded by [`RunDependencyGraph`].
+    ///
+    /// ```rust
+    #[doc = include_str!("../../examples/cancel_graph.rs")]
+    /// ```
     pub fn cancel(&mut self) -> &mut Self {
         self.request_task_cancellation();
         self
@@ -171,6 +179,7 @@ impl<'a, E> ValidatedGraph<'a, E> {
     }
 
     /// Records the first handler failure, closes admission, and waits for active siblings.
+    /// Draining leaves the cancellation token unchanged. See [`GraphRun::cancel`].
     /// If the provider returns during the drain, the facade finishes waiting before
     /// returning the recorded error to the graph owner.
     pub async fn drain_after_error(&mut self, error: E) {

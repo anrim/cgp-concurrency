@@ -125,8 +125,10 @@ incomplete execution if a runner returns success early.
 ### Failure, cancellation and drop
 
 - **Failure.** The default runner stops admission on the first observed error, releases
-  skipped work and drains admitted handlers. An error recorded by `drain_after_error`
-  survives provider cleanup and cancellation.
+  skipped work and drains admitted handlers. Failure leaves the cancellation token
+  unchanged. A sibling waiting only on that token needs an explicit cancellation request.
+  An error recorded by `drain_after_error` survives provider cleanup and cancellation.
+  [Cancel during an error drain](crates/main/cgp-concurrency/examples/cancel_graph.rs)
 - **Cancellation.** `run.cancel()` signals immediately. Await the run to drain admitted
   handlers. Handlers can observe a clone of `graph.cancellation_token()`. A run cancelled
   before its first poll still validates, then exits before binding the context or starting work.

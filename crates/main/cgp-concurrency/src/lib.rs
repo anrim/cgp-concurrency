@@ -4,6 +4,7 @@
 #![doc = "
 [validate_graph]: crate::HandlerGraph
 [run_graph]: crate::RunDependencyGraph
+[cancel_graph]: crate::GraphRun::cancel
 [graph_stage]: crate::Dag
 [hypershell]: crate::hypershell
 

@@ -77,6 +77,10 @@ Build a typed dependency graph and use it as one CGP handler. The
   and no runtime features. In a temporary checkout, Proptest detected and replayed
   failures when the runner exceeded the concurrency limit, forced serial execution
   or discarded a shared output too early. [Run and replay cases](TESTING.md#local-checks-and-ci)
+- [x] **Show how to handle graph errors.** Detect a cycle before starting work in
+  the [validation example](crates/main/cgp-concurrency/examples/validate_graph.rs).
+  After a handler fails, signal a waiting sibling and recover the original error in the
+  [cancellation example](crates/main/cgp-concurrency/examples/cancel_graph.rs).
 
 ## v0.7.0 — Composable concurrency
 
