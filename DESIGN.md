@@ -1,25 +1,182 @@
-# Design
+# Composing concurrent handlers
 
-A CGP handler takes a context, code tag, and input and yields a typed result. The caller
-polls **join** for a fixed group and **map** for a collection. **Fork** submits each handler
-to an executor, where it can run before the caller polls its handle.
+A CGP handler takes a context, a code tag and a typed input. It returns one output or
+an application error. A whole pipe or dependency graph can implement the same contract,
+so callers can nest them.
 
-## Design goals
+## Package boundaries
 
-- **Keep work owned.** Every spawned task has an owner and one terminal outcome. Dropping a
-  pending owner requests abort. Keeping it lets the caller wait for cleanup.
-- **Allow borrowed and local data.** Caller-driven handlers can borrow across an await.
-  Require `Send` where work crosses threads and `Sync` where shared references cross threads.
-- **Make concurrency predictable.** Each combinator defines when work starts, what counts
-  toward capacity, how results are ordered, and what happens to remaining work on failure or drop.
-- **Keep executors replaceable.** Applications select providers at compile time. Handler and
-  caller code use the same operations with Tokio, Smol, or a custom provider.
+Arrows point from a consumer to its dependencies. Dashed arrows show optional
+dependencies. The two proposed packages describe where reusable extensions could live.
+
+```mermaid
+flowchart TB
+    app["Application<br/>Domain handlers, input records and provider choices"]
+    workflow["CGP Workflow · proposed<br/>Run history, retries, progress and recovery"]
+    extensions["CGP Handler Extended · proposed<br/>ConvertTo, TryConvertTo, BranchHandlers<br/>Validate, RaiseError, RaiseResult, MatchHandlers"]
+    concurrency["CGP Concurrency<br/>Typed joins, owned tasks, bounded maps<br/>DAG scheduling, cancellation and runtime providers"]
+
+    subgraph core["CGP Core · upstream"]
+        direction LR
+        dispatch["cgp-dispatch<br/>Variant dispatch"]
+        handlers["cgp-handler<br/>Handler, Computer, PipeHandlers, ReturnInput"]
+        foundation["cgp-core and cgp-runtime<br/>Components, records, errors and runtime selection"]
+    end
+
+    app -.-> workflow
+    app -.-> extensions
+    app --> concurrency
+    workflow -.-> extensions
+    workflow --> concurrency
+    extensions --> dispatch
+    extensions --> handlers
+    concurrency --> handlers
+    concurrency --> foundation
+```
+
+- **CGP Core** supplies records, component wiring and errors. `cgp-handler` supplies
+  sequential composition. `cgp-dispatch` selects a handler for a variant.
+- **CGP Concurrency** owns admission, scheduling, result ordering and cleanup. The
+  application selects providers. The facade works with runtime features disabled.
+- **Applications** own domain decisions and per-run inputs. Share services through the
+  context. Pass artifacts through handler outputs so concurrent invocations stay independent.
+- **CGP Workflow** could reuse these primitives when applications need common run history,
+  retries or checkpoint recovery.
+
+### Proposed upstream CGP adapters
+
+Keep general adapters with their first caller and propose reusable ones upstream.
+Extract a separate handler extension crate only when several callers need it.
+
+| Upstream home | Proposed composition |
+| --- | --- |
+| `cgp-handler` | Insert `ConvertTo<T>` or `TryConvertTo<T>` as a stage. Lift a fallible computer with `RaiseResult` and `CanRaiseError`. |
+| `cgp-handler` | `BranchHandlers<P, Yes, No>` borrows the input for a predicate and moves it into one branch. `Validate<P, E>` uses `ReturnInput` and `RaiseError<E>` as the branches. |
+| `cgp-dispatch` | `MatchHandlers` dispatches a variant by payload type through context wiring and forwards the selected result. |
+
+## Choosing concurrency
+
+| Caller needs | Operation | Result |
+| --- | --- | --- |
+| Feed one success into the next stage | `PipeHandlers` | Final output or the first error |
+| Run a fixed list with distinct inputs | `JoinHandlers` | Every result in declaration order |
+| Apply one handler to many inputs | `BoundedParallel` | Every result in input order |
+| Start owned tasks and await them later | `SpawnLocalTasks` or `SpawnWorkerTasks` | One terminal outcome per child |
+| Schedule dependencies under a shared limit | `HandlerGraph` or `Dag<Definition>` | Requested outputs or a graph error |
+
+The caller polls pipes, joins, maps and the default graph runner. Their handlers may
+borrow data and hold local values across an await. Spawned tasks own their inputs.
+The [roadmap](TASKS.md#v070--composable-concurrency) covers the planned parallel
+combinator and map and fork names.
+
+## Dependency graphs
+
+Use a graph when a stage depends on selected earlier results, registrations vary by
+invocation or the whole computation shares a concurrency limit. Each registration gets
+a distinct graph-scoped ID, even when two nodes use the same handler.
+
+### Composite DAG handler
+
+The [endpoint example](crates/main/cgp-concurrency/examples/graph_stage.rs) wires a
+graph into an ordinary pipe. The graph registers two independent roots, one for the
+host and one for the port. It requests both values in that order.
+
+```rust
+type RenderEndpoint<Host> = PipeHandlers<Product![
+    Dag<Endpoint<Host>>,
+    FormatEndpoint,
+]>;
+```
+
+**At compile time**, Rust checks that the chosen host provider accepts the input,
+that the requested product matches the formatter's input and that the application
+supplies the required capabilities. A pipe forwards each successful output directly.
+A conversion is another handler in the pipe.
+
+**At runtime**, each call to `Dag<Endpoint<Host>>` builds a fresh graph from the input.
+`DefineGraph::register` returns the concurrency limit and output handles. After both
+roots succeed, the pipe passes their values to `FormatEndpoint`. Changing the host
+provider lets the same pipe render a supplied hostname or a loopback address.
+
+### Edges and ownership
+
+- `root` supplies an initial input. `then` consumes one output handle or a product
+  of handles. A consumer receives the values in the specified edge order.
+- Rust rejects a type mismatch or a second move. To give multiple readers the same
+  allocation, consume the handle with `share()` and clone the resulting handle.
+  Each registered reader receives an `Arc<T>`. The graph releases its copy after
+  the last registered read, including any requested result.
+- `order(before, after)` adds a prerequisite by ID and leaves both values available.
+  Registration starts no work. [Graph builder](crates/main/cgp-concurrency/examples/validate_graph.rs)
+
+### Validation and scheduling
+
+`HandlerGraph::run` checks the entire graph and requested outputs before invoking the
+configured `GraphRunnerComponent`. A zero limit, cycle, unknown ID or foreign handle
+rejects the run before even an independent root starts.
+
+`RunDependencyGraph` fills free slots with ready nodes. Success releases dependents
+whose final prerequisite has completed. Every registered node runs once on success,
+including disconnected nodes. Requested results follow caller order. A custom runner
+receives a `ValidatedGraph` and can choose when to admit ready work. The facade reports
+incomplete execution if a runner returns success early.
+[Runner example](crates/main/cgp-concurrency/examples/run_graph.rs)
+
+### Failure, cancellation and drop
+
+- **Failure.** The default runner stops admission on the first observed error, releases
+  skipped work and drains admitted handlers. Failure leaves the cancellation token
+  unchanged. A sibling waiting only on that token needs an explicit cancellation request.
+  An error recorded by `drain_after_error` survives provider cleanup and cancellation.
+  [Cancel during an error drain](crates/main/cgp-concurrency/examples/cancel_graph.rs)
+- **Cancellation.** `run.cancel()` signals immediately. Await the run to drain admitted
+  handlers. Handlers can observe a clone of `graph.cancellation_token()`. A run cancelled
+  before its first poll still validates, then exits before binding the context or starting work.
+- **Drop.** Dropping the run releases queued inputs, active futures and retained outputs,
+  including during a drain. A running [blocking closure](#blocking-work) retains its slot.
+- **Composition.** `Dag` forwards handler errors. The application's
+  `CanRaiseError<GraphRunError<Infallible>>` translates invalid, cancelled and incomplete runs.
+
+A nested DAG holds one outer slot and has its own limit. Wire
+`WithGraphScope<RunDependencyGraph>` and provide a `graph_scope: GraphScope` field
+to bind a child token on a per-invocation context clone. Custom contexts can supply
+`NestedGraphScope`. The scope passes through ordinary pipes. Parent cancellation
+signals descendants. Cancelling a child signals only its subtree. If that child returns
+an error, the parent applies its ordinary failure policy. Top-level runs are independent.
+
+### Hypershell graph definitions
+
+The facade re-exports `#[dag]` and `hypershell!` from `cgp_concurrency::hypershell`.
+Use them for a fixed graph of application commands with unit input.
+
+```rust
+#[dag(limit = 2)]
+type Endpoint = hypershell! {
+    Dag[
+        Shared<ReadHost>,
+        Apply<KeepHost, Inputs[ReadHost]>,
+        Apply<FormatUrl, Inputs[ReadHost]>,
+    ]
+};
+```
+
+The macro generates a `DefineGraph` implementation and a `Dag` alias. Here it registers
+one root, shares its output and connects both readers with `then`. Wire each command
+tag to a handler and the endpoint tag to `Endpoint`. The two readers receive the same
+`Arc`. Their terminal outputs form a product in declaration order. A single terminal
+node returns its value directly. [Runnable example](crates/main/cgp-concurrency/examples/hypershell.rs)
+
+Names refer to earlier registrations. Use `At<N>` for the zero-based position of a
+repeated command. Rust checks the generated handler inputs and owned moves. Each
+invocation uses the application's configured graph runner and validates the limit
+before starting work. [Repeated commands and builder equivalence](crates/tests/cgp-concurrency-tests/tests/acceptance/hypershell.rs)
 
 ## Dependency direction and ownership
 
 | Layer | What it owns |
 | --- | --- |
 | `cgp-concurrency` | Handler composition, admission policy, result ordering, and group cleanup. The facade optionally re-exports either adapter. |
+| `cgp-concurrency-macros` | Compile-time expansion of Hypershell aliases into facade graph registrations. |
 | `cgp-concurrency-runtime` | Portable spawn, blocking operations, task control, and outcomes. It reuses runtime selection from CGP’s `cgp-runtime`. |
 | Tokio and Smol adapters | Scheduling and joining tasks on the application’s native executor. Both implement the portable runtime contract. |
 
@@ -51,9 +208,6 @@ in declaration order, so one branch can return a borrowed title and another a wo
 slot immediately. Results accumulate in input order, so the compile-time limit bounds active
 handlers and the result vector grows with the batch. Dropping the map releases unread input.
 [Map example](crates/main/cgp-concurrency/examples/map.rs)
-
-The runner uses a compile-time limit of two. Revisit a runtime limit if callers need to
-choose `--jobs N` per invocation.
 
 ### Fork owned tasks
 

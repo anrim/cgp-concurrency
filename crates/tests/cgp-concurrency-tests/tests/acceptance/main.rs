@@ -2,6 +2,13 @@ extern crate cgp_core as cgp;
 
 #[cfg(any(feature = "tokio", feature = "smol"))]
 mod blocking;
+#[cfg(any(feature = "tokio", feature = "smol"))]
+#[path = "../support/blocking.rs"]
+mod blocking_support;
 #[path = "../support/map_collections.rs"]
 mod fixture;
+mod graph;
+mod graph_drop;
+mod graph_stage;
+mod hypershell;
 mod map_collections;

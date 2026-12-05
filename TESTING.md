@@ -16,7 +16,7 @@ release the gate, and require a wake before polling again.
 | Facade integration | Exercise public wiring, types, and lifecycle behavior in the feature’s integration target in `cgp-concurrency-tests`. Use `async-channel` gates to control progress. |
 | Release acceptance | Put caller-visible release scenarios in the downstream crate’s `tests/acceptance/` directory and register them in its `main.rs`. [Acceptance suite](crates/tests/cgp-concurrency-tests/tests/acceptance) |
 | Provider contract | Run shared assertions on the supported Tokio and Smol executors. Exercise a replacement provider when the requirement promises custom wiring. [Shared scenarios](crates/tests/cgp-concurrency-tests/tests/task_ownership/scenarios.rs) |
-| Property | Compare outcomes with an independent rule in the owning unit or integration test. Enumerate small case sets. Consider `proptest` as a dev-dependency when generated inputs and shrinking would improve coverage. [Proptest](https://github.com/proptest-rs/proptest) |
+| Property | Compare outcomes with an independent rule. Enumerate small case sets. The downstream test crate uses [Proptest](https://github.com/proptest-rs/proptest) to generate graphs and shrink failures. |
 | Doctest | Use rustdoc to compile and run public examples. Pair a `compile_fail` example with a supported use to check a type restriction. |
 | Benchmark | Use Criterion for elapsed time and throughput, `cpu-time` for process CPU, and `mod-alloc` for allocations. Compare revisions on the same workload and executor, measuring time and heap use separately. [Benchmark guide](crates/tests/cgp-concurrency-tests/benches/README.md) |
 
@@ -35,6 +35,33 @@ For a supported CLI, exercise the command as a user, then check its exit status 
 with `assert_cmd`. [CLI testing](https://docs.rs/assert_cmd/latest/assert_cmd/)
 
 ## Local checks and CI
+
+For DAG changes, run the graph and Hypershell acceptance tests without a runtime.
+The facade doctests run the [graph examples](README.md#run-the-examples) and
+check rejected types and repeated moves.
+
+```sh
+cargo nextest run --locked -p cgp-concurrency-tests --no-default-features --test acceptance -E 'test(/^graph|^hypershell/)'
+cargo test --locked -p cgp-concurrency --no-default-features --doc
+```
+
+The [graph property tests](crates/tests/cgp-concurrency-tests/tests/acceptance/graph/properties.rs)
+run in the normal acceptance suite. One checks cycle rejection against reachability,
+then releases handlers in generated orders on valid graphs. After each completion,
+the runner must fill available slots with eligible nodes. The other moves a vector
+through a chain of handlers and checks that every shared input retains its original
+allocation and position in the result.
+
+For a larger repeatable run, set the case count per property and the seed.
+
+```sh
+PROPTEST_CASES=10000 PROPTEST_RNG_SEED=42 cargo test --locked -p cgp-concurrency-tests --no-default-features --test acceptance graph::properties
+```
+
+On failure, Proptest prints a smaller counterexample and saves the failing seed in
+`properties.proptest-regressions` beside the test. Commit that file with the fix so
+subsequent runs replay the failure. For a CI failure, copy the seed line from the
+test output into the same file locally.
 
 For a bounded map change, run the portable acceptance suite and example from the workspace root.
 

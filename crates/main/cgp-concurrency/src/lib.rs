@@ -1,11 +1,22 @@
 #![no_std]
 #![forbid(unsafe_code)]
+// Rustdoc uses the first link definition. The README points to the same examples on disk.
+#![doc = "
+[validate_graph]: crate::HandlerGraph
+[run_graph]: crate::RunDependencyGraph
+[cancel_graph]: crate::GraphRun::cancel
+[graph_stage]: crate::Dag
+[hypershell]: crate::hypershell
+
+"]
 #![doc = include_str!("../README.md")]
 
 extern crate alloc;
 extern crate cgp_core as cgp;
 
 mod fork;
+mod graph;
+pub mod hypershell;
 mod join;
 mod map;
 
@@ -26,13 +37,20 @@ pub use fork::{
     HandlerTaskSpawner, HandlerTaskSpawnerComponent, HandlerTasks, SendHandler, SpawnLocalTasks,
     SpawnWorkerTasks, TryHandlerTaskSpawner, TryHandlerTaskSpawnerComponent,
 };
+pub use graph::{
+    CanRunGraph, Dag, DefineGraph, GraphError, GraphOutputs, GraphRun, GraphRunError, GraphRunner,
+    GraphRunnerComponent, GraphScope, GraphScopeBinding, HandlerGraph, NestedGraphScope, NodeId,
+    NodeOutput, RunDependencyGraph, SharedNodeOutput, ValidatedGraph, WithGraphScope,
+};
 pub use join::JoinHandlers;
 pub use map::BoundedParallel;
 
 #[doc(hidden)]
 pub mod __private {
-    pub use cgp::prelude::HasErrorType;
-    pub use cgp_handler::Handler;
+    pub use alloc::sync::Arc;
+
+    pub use cgp::prelude::{HasErrorType, Product, product};
+    pub use cgp_handler::{CanHandle, Handler};
 }
 
 /// Common imports for handler composition, task ownership, and provider wiring.
@@ -53,9 +71,13 @@ pub mod prelude {
         TaskSpawnerComponent, Unblock, UnblockComponent, UseTaskControl,
     };
     pub use crate::{
-        BoundedParallel, CanSpawnCancellableHandlerTasks, CanSpawnHandlerTasks,
-        CanTrySpawnHandlerTasks, HandlerTaskSpawner, HandlerTaskSpawnerComponent, HandlerTasks,
-        JoinHandlers, SendHandler, SpawnLocalTasks, SpawnOnRuntime, SpawnWorkerTasks,
-        TryHandlerTaskSpawner, TryHandlerTaskSpawnerComponent, UseRuntime, impl_send_handler,
+        BoundedParallel, CanRunGraph, CanSpawnCancellableHandlerTasks, CanSpawnHandlerTasks,
+        CanTrySpawnHandlerTasks, Dag, DefineGraph, GraphError, GraphOutputs, GraphRun,
+        GraphRunError, GraphRunner, GraphRunnerComponent, GraphScope, GraphScopeBinding,
+        HandlerGraph, HandlerTaskSpawner, HandlerTaskSpawnerComponent, HandlerTasks, JoinHandlers,
+        NestedGraphScope, NodeId, NodeOutput, RunDependencyGraph, SendHandler, SharedNodeOutput,
+        SpawnLocalTasks, SpawnOnRuntime, SpawnWorkerTasks, TryHandlerTaskSpawner,
+        TryHandlerTaskSpawnerComponent, UseRuntime, ValidatedGraph, WithGraphScope,
+        impl_send_handler,
     };
 }
