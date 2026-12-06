@@ -21,8 +21,12 @@
 - Choose jobs at the call site with [`Fork::<Jobs>::fork`](crates/main/cgp-concurrency/README.md#fork-handlers).
   The application selects a spawner and child context per job list. Custom
   spawners implement `ExecutesHandlers<Jobs>`. Rust checks one typed outcome
-  per job. Generic callers can name the product with `ForkOutcomes`. Existing
-  parent methods and both built-in spawners' `::on(runtime)` constructors remain available.
+  per job for immediate and fallible submission. Generic callers can name
+  the product with `ForkOutcomes`. Existing parent methods and both built-in
+  spawners' `::on(runtime)` constructors remain available.
+- Use [`try_fork`](crates/main/cgp-concurrency/README.md#fallible-submission) for
+  fallible admission, `fork_cancellable` for a fresh token or
+  `fork_cancellable_with` to share cancellation across groups.
 
 ## v0.6.0 — 2026-12-06
 

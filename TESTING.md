@@ -107,6 +107,21 @@ Run the owned predicate cases on both workers.
 cargo test --locked -p cgp-concurrency-tests --all-features --test acceptance input_combinators
 ```
 
+For `Fork`, check empty admission and fresh tokens without a runtime. On both
+adapters, the [admission tests](crates/tests/cgp-concurrency-tests/tests/fork_handlers/admission.rs)
+exercise partial refusal and interrupted rollback. The
+[cancellation tests](crates/tests/cgp-concurrency-tests/tests/fork_handlers/cancellation.rs)
+hold one group pending while another drains after a shared request. The facade doctests
+exercise the [application example](crates/main/cgp-concurrency/examples/fork.rs) and the
+[explicit executor example](crates/main/cgp-concurrency/README.md#migrating-existing-forks).
+
+```sh
+cargo test --locked -p cgp-concurrency --no-default-features --lib fork::
+cargo nextest run --locked -p cgp-concurrency-tests --all-features --test fork_handlers
+cargo test --locked -p cgp-concurrency --all-features --doc
+cargo run --locked -p cgp-concurrency --features smol --example fork
+```
+
 Nextest runs unit and integration tests in isolated processes. Its timeout bounds a stalled
 concurrency test. To run the remaining workspace tests separately, use
 `cargo nextest run --locked --workspace --all-features -E 'not binary(=acceptance)'`.

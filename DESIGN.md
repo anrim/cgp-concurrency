@@ -304,7 +304,7 @@ draft and can use non-`Send` futures.
 `ParallelHandlers` and `HasForkConfig` require `ExecutesHandlers<Jobs>` for the
 exact ordered product. A stage declaring A then B rejects `Join<Product![B, A]>`
 even if both jobs have the same signature. Rust checks the ordered result types
-for parallel stages and the corresponding task outcomes for `Fork::fork` and `Fork::fork_with`.
+for parallel stages and the corresponding task outcomes for every fork submission.
 The marker declares intent. Test a custom provider with same-typed
 jobs that finish in reverse order. It must run the declared jobs, forward the
 tag and return every result in its declared position. Document who owns any
@@ -649,20 +649,24 @@ and child to `fork_with` to skip the default child constructor. To bind an
 executor directly, use
 `SpawnLocalTasks::<Jobs>::on(runtime)` or `SpawnWorkerTasks::<Jobs>::on(runtime)`.
 
-Each child owns its input and a clone of the child context, so the group can outlive its
-parent. Local spawning accepts `'static` futures and outputs, including non-`Send` values.
-Worker spawning also requires a `Send` future, output, and handle. `SendHandler` expresses
-the worker future bound. Awaiting the group collects one `TaskOutcome<Result<Output, Error>>`
-per child in declaration order.
+Each child owns its input and a clone of the child context. It can outlive the
+parent. The built-in spawners provide three submission paths.
 
-| Operation | When work starts and how it ends |
-| --- | --- |
-| `spawn` | Submits all children before returning the owned group. |
-| `try_spawn` | Submits in declaration order on first poll. An empty group succeeds. On the first refusal, it stops submission, aborts all accepted children, drains them together, then returns the admission error. |
-| `spawn_cancellable` | Gives the child constructor a fresh token. Calling `tasks.cancel()` signals it immediately and returns the join. Children may acknowledge cancellation or finish normally. |
+| Operation | Admission | Cancellation |
+| --- | --- | --- |
+| `fork`, `fork_with`, `spawn` | Submit immediately. | Drop the group to request abort. |
+| `try_fork`, `try_fork_with`, `try_spawn` | First poll checks admission per child in declaration order. | A signalled token rejects further submissions. Give handlers a clone to observe it after admission. |
+| `fork_cancellable`, `fork_cancellable_with`, `spawn_cancellable` | Submit immediately, even with a signalled token. | Only these groups expose `tasks.cancel()`. It signals immediately and returns the join. |
 
-Dropping the group or an unfinished join requests abort for remaining children. Dropping an
-unpolled submission releases its inputs before any child starts.
+`try_fork` constructs the default child immediately. Dropping the unpolled
+submission starts no jobs. An empty group succeeds even after cancellation.
+On refusal the spawner stops, aborts accepted children and drains them before
+returning the admission error. Effects may already have happened.
+
+Cancellable groups use a fresh token unless the caller supplies one to
+`fork_cancellable_with`. Share a token to signal several groups and await
+each separately. Dropping a group or its join requests abort for that group's
+unfinished children and leaves the token unchanged.
 [Fork API and examples](crates/main/cgp-concurrency/README.md#fork-handlers)
 
 ## Cancellation and outcomes

@@ -509,16 +509,22 @@ be `'static`. Use `DefineGraph` when a graph needs to borrow an invocation's inp
 ### Fork handlers
 
 Call `Fork::<Jobs>::fork(&app, inputs)` to submit one owned task per handler.
-Wire `ForkConfigProviderComponent` once for all job lists. Its provider selects the
-spawner and builds one child context per group. Each child owns a clone of that context
-and its own input.
+Wire `ForkConfigProviderComponent` to select the spawner and build the child
+context for each job list. Each task owns its input and a clone of that context.
 
-The call returns a `HandlerTasks` group immediately after submission. Both `tasks.await`
-and `tasks.join().await` yield one `TaskOutcome<Result<Output, Error>>` per handler in
-declaration order. Use `outcome.into_result()?` to propagate a task failure and keep the
-handler's result. Dropping the group or a pending join requests abort for unfinished children.
+```text
+fork(app, inputs) --> HandlerTasks --> await --> one outcome per job
+try_fork(...)     --> await admission --+--> Ok(HandlerTasks)
+                                        +--> Err(SpawnError) after cleanup
+```
 
-Run the two-worker example from the workspace root.
+Both `tasks.await` and `tasks.join().await` yield one `TaskOutcome<Result<Output, Error>>`
+per job in declaration order. Use `outcome.into_result()?` to propagate a task
+failure and keep the handler's result. Dropping the group or a pending join
+requests abort for unfinished children.
+
+Run the example from the workspace root to join two workers, stop two groups with one
+token and reject a late submission.
 
 ```sh
 cargo run --locked -p cgp-concurrency --features smol --example fork
@@ -581,7 +587,8 @@ assert_eq!(ready, TaskOutcome::Completed(Ok(true)));
 #### Worker handlers
 
 Workers require a `SendHandler` because their futures may move between threads.
-For a composed job, the whole job must implement `SendHandler`. A local fork
+For a composed job, check the complete concrete pipeline with `impl_send_handler!`,
+including its child context, code tag and owned input. A local fork
 only requires `Handler` and can keep an `Rc` across an await.
 `ReturnInput` already implements it. For a custom handler, `impl_send_handler!`
 forwards the existing method and checks its `Send` bound. Here the application
@@ -636,16 +643,19 @@ let tasks = Fork::<Jobs>::fork_with(
     &app, PhantomData::<()>, Child { factor: 5 }, product![3],
 );
 assert_eq!(app.runtime.block_on(tasks), product![TaskOutcome::Completed(Ok(15))]);
+
+let token = CancellationToken::new();
+let admission = Fork::<Jobs>::try_fork(&app, &token, product![4]);
+let tasks = app.runtime.block_on(admission).unwrap();
+assert_eq!(app.runtime.block_on(tasks), product![TaskOutcome::Completed(Ok(8))]);
 # }
 ```
-
-Custom group spawners selected by `HasForkConfig<Jobs>` implement `ExecutesHandlers<Jobs>`
-for the job lists they submit. The built-in spawners already declare their lists.
 
 #### Migrating existing forks
 
 To select jobs at the call site, move the spawner choice and child construction into
-a `ForkConfigProvider` implementation as shown above. Use `fork` for the unit code tag
+a `ForkConfigProvider` implementation as shown above. For a custom group spawner,
+[declare its job list](#handler-traits). Use `fork` for the unit code tag
 and the application's child. Use `fork_with(&app, code, child, inputs)` to supply both
 explicitly and skip `fork_child`.
 
@@ -670,47 +680,48 @@ assert_eq!(parent.block_on(tasks), product![TaskOutcome::Completed(Ok(42))]);
 # }
 ```
 
-Fallible and cancellable submission still use the parent methods below.
+The existing parent methods remain available. To move an explicit call to the
+application, use the corresponding method on `Fork::<Jobs>`.
+
+| Existing call | Application call |
+| --- | --- |
+| `parent.spawn(code, child, inputs)` | `fork_with(&app, code, child, inputs)` |
+| `parent.try_spawn(&token, code, child, inputs)` | `try_fork_with(&app, &token, code, child, inputs)` |
+| `parent.spawn_cancellable(code, make_child, inputs)` | `fork_cancellable_with(&app, CancellationToken::new(), code, make_child, inputs)` |
 
 #### Fallible submission
 
-```rust
-use cgp_concurrency::prelude::*;
-use core::marker::PhantomData;
+Call `Fork::<Jobs>::try_fork(&app, &token, inputs).await?` to obtain an owned
+group. The call builds the default child immediately. To supply your own code tag
+and context, use `try_fork_with(&app, &token, code, child, inputs)`.
 
-async fn run<Code, Child, Inputs, P: CanTrySpawnHandlerTasks<Code, Child, Inputs>>(
-    parent: &P, token: &CancellationToken, code: PhantomData<Code>, child: Child, inputs: Inputs,
-) -> Result<P::Outcomes, SpawnError> {
-    let tasks = parent.try_spawn(token, code, child, inputs).await?;
-    Ok(tasks.join().await)
-}
-```
+The first poll starts admission. Dropping the unpolled future starts no work. The
+built-in spawners admit children in declaration order. On refusal they stop, abort
+all accepted children and drain them before returning `SpawnError`. Dropping that
+wait releases the handles so the executor can finish cleanup.
 
-The first await admits children in declaration order. On refusal, it aborts all accepted
-children and drains them together, releasing each outcome as it arrives. Dropping this wait
-releases their handles. On success, the owned group can outlive the parent.
+On success, await the group separately for the handler outcomes. An empty group
+succeeds even if the token is already cancelled. To let running handlers observe
+the admission token, pass a clone in the child context or inputs.
 
 #### Cancel and drain a group
 
-```rust
-use cgp_concurrency::prelude::*;
-use std::marker::PhantomData;
+Use `Fork::<Jobs>::fork_cancellable(&app, make_child, inputs)` for a fresh
+token and the unit code tag. The call passes the token to `make_child` once and
+submits immediately. For example, `|cancel| Child { cancel }` lets each handler
+await `cancel.cancelled()` and finish its cleanup.
 
-#[derive(Clone)]
-struct Child { cancel: CancellationToken }
+To share a shutdown request, call
+`fork_cancellable_with(&app, token.clone(), code, make_child, inputs)` for each group.
+Both forms use the supplied builder in place of `fork_child`. An already-signalled
+token still allows submission here. Handlers can observe the request immediately.
+Use `try_fork` or `try_fork_with` to reject new work after shutdown.
 
-async fn stop<Code, Inputs, P: CanSpawnHandlerTasks<Code, Child, Inputs>>(
-    parent: &P, code: PhantomData<Code>, inputs: Inputs,
-) -> P::Outcomes {
-    let tasks = parent.spawn_cancellable(code, |cancel| Child { cancel }, inputs);
-    tasks.cancel().await
-}
-```
-
-`cancel()` signals the group immediately. A child can await `cancel.cancelled()`, clean up,
-and return its result. The join waits for every child, including those that ignore the
-request. Dropping the wait releases retained outcomes and aborts unfinished children.
-To signal several groups together, pass clones of one token to their child contexts.
+- `tasks.await` collects outcomes without requesting cancellation.
+- `tasks.cancel()` signals the token immediately and returns this group's join.
+  Other groups sharing the token receive the same request. Await each group separately.
+- Dropping a group or pending join requests abort for its unfinished children.
+  The executor must run to reclaim them. The shared token stays unchanged.
 
 ### Spawn owned tasks
 
@@ -842,7 +853,7 @@ for example `impl<Jobs> ExecutesHandlers<Jobs> for MySpawner<Jobs> {}`. Implemen
 `HandlerTaskSpawner` for immediate submission or `TryHandlerTaskSpawner` for
 fallible admission. Both built-in spawners support both paths.
 
-`Fork` checks one `TaskOutcome<Result<Output, Child::Error>>`
+For either path, `Fork` checks one `TaskOutcome<Result<Output, Child::Error>>`
 per handler in declaration order. Generic callers can use
 `<Jobs as ForkOutcomes<Child, Code, Inputs>>::Outcomes` for the expected product.
 The spawner remains responsible for preserving order when two outcomes have the same type.

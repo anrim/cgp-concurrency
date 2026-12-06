@@ -136,10 +136,13 @@ one handler to a finite batch under a limit supplied by the application.
   in declaration order.
   [Ownership tests](crates/tests/cgp-concurrency-tests/tests/acceptance/composition.rs)
   · [Fork migration](crates/main/cgp-concurrency/README.md#migrating-existing-forks)
-- [ ] **Clean up refused forks and cancel running groups.** On refusal, stop
+- [x] **Clean up refused forks and cancel running groups.** On refusal, stop
   submitting, abort accepted children and drain them before returning the
   admission error. For running groups, support fresh or shared cancellation
   tokens and let each owner drain independently.
+  [Admission tests](crates/tests/cgp-concurrency-tests/tests/fork_handlers/admission.rs)
+  · [Cancellation tests](crates/tests/cgp-concurrency-tests/tests/fork_handlers/cancellation.rs)
+  · [Fork example](crates/main/cgp-concurrency/examples/fork.rs)
 
 ## v0.8.0 — Graphs on workers
 

@@ -269,26 +269,16 @@ type GatedInputs = Product![
     (Gate, PanicOnDrop)
 ];
 
-delegate_and_check_components! {
-    #[check_trait(CheckLocalRollback)]
-    <R: CanSpawnLocalTask> Parent<R, SpawnLocalTasks<Jobs>> {
-        #[check_params((ReadPair, Child<PanicOnDrop>, GatedInputs))]
-        TryHandlerTaskSpawnerComponent: SpawnLocalTasks<Jobs>,
-    }
-}
-
-delegate_and_check_components! {
-    #[check_trait(CheckWorkerRollback)]
-    <R: CanSpawnTask> Parent<R, SpawnWorkerTasks<Jobs>> {
-        #[check_params((ReadPair, Child<PanicOnDrop>, GatedInputs))]
-        TryHandlerTaskSpawnerComponent: SpawnWorkerTasks<Jobs>,
-    }
-}
-
 async fn partial<'a, R, Spawner>(runtime: &'a R, local: bool, interrupt: bool)
 where
-    Parent<RefuseAt<'a, R>, Spawner>:
-        CanTrySpawnHandlerTasks<ReadPair, Child<PanicOnDrop>, GatedInputs>,
+    Parent<RefuseAt<'a, R>, Spawner>: HasForkConfig<Jobs, Spawner = Spawner>,
+    Spawner: TryHandlerTaskSpawner<
+            Parent<RefuseAt<'a, R>, Spawner>,
+            ReadPair,
+            Child<PanicOnDrop>,
+            GatedInputs,
+            Outcomes = <Jobs as ForkOutcomes<Child<PanicOnDrop>, ReadPair, GatedInputs>>::Outcomes,
+        >,
 {
     let (first, first_gate) = bounded(1);
     first.try_send(()).unwrap();
@@ -327,8 +317,13 @@ where
         branches: PhantomData::<Spawner>,
     };
     let token = CancellationToken::new();
-    let mut submission =
-        Box::pin(parent.try_spawn(&token, PhantomData, Child { value: child }, inputs));
+    let mut submission = Box::pin(Fork::<Jobs>::try_fork_with(
+        &parent,
+        &token,
+        PhantomData::<ReadPair>,
+        Child { value: child },
+        inputs,
+    ));
     assert_eq!(parent.runtime.attempts.get(), 0);
     assert!(future::poll_once(&mut submission).await.is_none());
     assert_eq!(parent.runtime.attempts.get(), 3);
@@ -396,14 +391,17 @@ impl Drop for Capture {
 }
 
 type CaptureJobs = Product![cgp_handler::ReturnInput, cgp_handler::ReturnInput];
+type CaptureInputs = Product![Capture, Capture];
 
 async fn unused_captures<R, S>(runtime: &R)
 where
+    for<'a> Parent<RefuseAt<'a, R>, S>: HasForkConfig<CaptureJobs, Spawner = S>,
     for<'a> S: TryHandlerTaskSpawner<
             Parent<RefuseAt<'a, R>, S>,
             ReadPair,
             Child<Capture>,
-            Product![Capture, Capture],
+            CaptureInputs,
+            Outcomes = <CaptureJobs as ForkOutcomes<Child<Capture>, ReadPair, CaptureInputs>>::Outcomes,
         >,
 {
     enum Submission {
@@ -444,10 +442,10 @@ where
         let child = Child {
             value: Capture(signal.clone()),
         };
-        let submission = S::try_spawn(
+        let submission = Fork::<CaptureJobs>::try_fork_with(
             &parent,
             &token,
-            PhantomData,
+            PhantomData::<ReadPair>,
             child,
             product![Capture(signal.clone()), Capture(signal)],
         );

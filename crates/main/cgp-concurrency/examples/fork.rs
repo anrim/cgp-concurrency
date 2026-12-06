@@ -37,10 +37,47 @@ impl<Jobs> ForkConfigProvider<Jobs> for App {
     }
 }
 
+#[derive(Clone)]
+struct Watch(CancellationToken);
+
+impl HasErrorType for Watch {
+    type Error = Infallible;
+}
+
+#[cgp_impl(new WatchUntilStopped)]
+impl Handler<(), &'static str> for Watch {
+    type Output = &'static str;
+
+    async fn handle(
+        &self,
+        _: PhantomData<()>,
+        name: &'static str,
+    ) -> Result<Self::Output, Infallible> {
+        self.0.cancelled().await;
+        Ok(name)
+    }
+}
+
+impl_send_handler!((Watch, (), &'static str) for WatchUntilStopped);
+
 fn main() {
     let app = App {
         runtime: Executor::new(),
     };
+
+    // Two independent groups observe the same shutdown request.
+    let stop = CancellationToken::new();
+    let watch = |name| {
+        Fork::<Product![WatchUntilStopped]>::fork_cancellable_with(
+            &app,
+            stop.clone(),
+            PhantomData::<()>,
+            Watch,
+            product![name],
+        )
+    };
+    let logs = watch("logs");
+    let metrics = watch("metrics");
 
     // The application submits both jobs before returning the group.
     type Jobs = Product![ReturnInput, ReturnInput];
@@ -51,4 +88,25 @@ fn main() {
     assert_eq!(profile, TaskOutcome::Completed(Ok("release")));
     assert_eq!(number, TaskOutcome::Completed(Ok(42)));
     println!("Build profile {profile:?}, build number {number:?}");
+
+    // Cancelling one group signals both. Each group still owns its own join.
+    let drain_logs = logs.cancel();
+    assert!(stop.is_cancelled());
+    let product![metrics] = app.runtime.block_on(metrics);
+    let product![logs] = app.runtime.block_on(drain_logs);
+    assert_eq!(metrics, TaskOutcome::Completed(Ok("metrics")));
+    assert_eq!(logs, TaskOutcome::Completed(Ok("logs")));
+    println!("Shared shutdown returned {metrics:?} and {logs:?}");
+
+    // A cooperative job still starts and observes the outstanding request.
+    let product![cleanup] = app.runtime.block_on(watch("cleanup"));
+    assert_eq!(cleanup, TaskOutcome::Completed(Ok("cleanup")));
+
+    // Fallible admission checks the same token before starting any job.
+    let late = Fork::<Jobs>::try_fork(&app, &stop, product!["retry", 43_u32]);
+    let Err(error) = app.runtime.block_on(late) else {
+        panic!("the cancelled token should prevent admission");
+    };
+    assert_eq!(error, SpawnError::Cancelled);
+    println!("Retry {error}");
 }

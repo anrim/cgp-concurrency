@@ -286,9 +286,18 @@ where
     assert_eq!(second, TaskOutcome::Completed(Err(Rejected(17))));
 }
 
-async fn drop_pending<P, Spawner>(parent: &P)
+type PendingJobs = Product![RejectRecord, RejectRecord];
+
+async fn drop_pending<P>(parent: &P)
 where
-    Spawner: HandlerTaskSpawner<P, ReadPair, Child<Sender<()>>, Product![Record, Record]>,
+    P: HasForkConfig<PendingJobs>,
+    P::Spawner: HandlerTaskSpawner<
+            P,
+            ReadPair,
+            Child<Sender<()>>,
+            Product![Record, Record],
+            Outcomes = Outcomes<bool>,
+        >,
 {
     for join_first in [false, true] {
         let (value, contexts) = bounded::<()>(1);
@@ -299,7 +308,14 @@ where
             release: blocked,
         };
         let records = product![(gate.clone(), Cell::new(1)), (gate, Cell::new(2))];
-        let tasks = Spawner::spawn(parent, PhantomData, Child { value }, records);
+        let shared = CancellationToken::new();
+        let tasks = Fork::<PendingJobs>::fork_cancellable_with(
+            parent,
+            shared.clone(),
+            PhantomData::<ReadPair>,
+            |_| Child { value },
+            records,
+        );
         for _ in 0..2 {
             started.recv().await.unwrap();
         }
@@ -315,6 +331,7 @@ where
         // The executor reclaims both aborted children while their gate stays shut.
         release.closed().await;
         assert!(contexts.recv().await.is_err());
+        assert!(!shared.is_cancelled());
     }
 }
 
@@ -330,8 +347,7 @@ async fn local(runtime: impl CanSpawnLocalTask) {
     assert!(Rc::ptr_eq(&returned, &value));
     child_panic_preserves_sibling(&parent, value).await;
     panic::check::<_, SpawnLocalTasks<panic::Jobs>>(&parent).await;
-    type Pending = SpawnLocalTasks<Product![RejectRecord, RejectRecord]>;
-    drop_pending::<_, Pending>(&parent).await;
+    drop_pending(&parent).await;
 
     type One = SpawnLocalTasks<Product![ReturnInput]>;
     let parent = One::on(parent.runtime);
@@ -356,7 +372,10 @@ async fn worker(runtime: impl CanSpawnTask) {
         runtime,
         branches: PhantomData::<Workers>,
     };
-    let defaults = Fork::<Product![ReadChild]>::fork(&parent, product![()]);
+    let defaults =
+        Fork::<Product![ReadChild]>::try_fork(&parent, &CancellationToken::new(), product![()])
+            .await
+            .unwrap();
     assert_eq!(
         reverse_completion(&parent, Cell::new(42), false)
             .await
@@ -366,8 +385,7 @@ async fn worker(runtime: impl CanSpawnTask) {
     assert_eq!(defaults.await, product![TaskOutcome::Completed(Ok(23))]);
     child_panic_preserves_sibling(&parent, Cell::new(42)).await;
     panic::check::<_, SpawnWorkerTasks<panic::Jobs>>(&parent).await;
-    type Pending = SpawnWorkerTasks<Product![RejectRecord, RejectRecord]>;
-    drop_pending::<_, Pending>(&parent).await;
+    drop_pending(&parent).await;
 
     // Move both groups out of the parent. The workers ignore cooperative requests.
     let (start, _started) = bounded(4);

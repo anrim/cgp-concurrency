@@ -73,12 +73,9 @@ pub trait CanSpawnCancellableHandlerTasks<Code, Child, Inputs>:
         make_child: impl FnOnce(CancellationToken) -> Child,
         inputs: Inputs,
     ) -> HandlerTasks<Self::Join, CancellationToken> {
-        let token = CancellationToken::new();
-        let tasks = self.spawn(code, make_child(token.clone()), inputs);
-        HandlerTasks {
-            join: tasks.join(),
-            cancellation: token,
-        }
+        HandlerTasks::submit_cancellable(CancellationToken::new(), |token| {
+            self.spawn(code, make_child(token), inputs)
+        })
     }
 }
 
@@ -91,7 +88,8 @@ pin_project! {
     /// Owns one group. Both `tasks.await` and `tasks.join().await` yield all outcomes
     /// in declaration order. Handler errors stay inside [`TaskOutcome::Completed`](crate::runtime::TaskOutcome::Completed).
     ///
-    /// Groups created with [`CanSpawnCancellableHandlerTasks::spawn_cancellable`] also support
+    /// Groups created with [`Fork::fork_cancellable`], [`Fork::fork_cancellable_with`]
+    /// or [`CanSpawnCancellableHandlerTasks::spawn_cancellable`] also support
     /// [`cancel`](Self::cancel) to request cooperative cancellation and drain every child.
     ///
     /// Dropping the group or a pending join releases retained outcomes and requests abort
@@ -118,6 +116,19 @@ impl<F: Future, C> HandlerTasks<F, C> {
     /// Returns a future that waits for every child and yields their outcomes in declaration order.
     pub fn join(self) -> F {
         self.join
+    }
+}
+
+impl<F> HandlerTasks<F, CancellationToken> {
+    fn submit_cancellable(
+        token: CancellationToken,
+        submit: impl FnOnce(CancellationToken) -> HandlerTasks<F>,
+    ) -> Self {
+        let tasks = submit(token.clone());
+        Self {
+            join: tasks.join,
+            cancellation: token,
+        }
     }
 }
 
@@ -203,12 +214,16 @@ pub type SpawnLocalTasks<Handlers> = Fork<Handlers, LocalTaskSpawnerComponent>;
 /// Select this provider in [`HasForkConfig`] or call `SpawnWorkerTasks::<Jobs>::on(runtime)`.
 pub type SpawnWorkerTasks<Handlers> = Fork<Handlers, TaskSpawnerComponent>;
 
-/// Starts a product of owned handler tasks and returns the group immediately.
+/// Starts a product of owned handler tasks through the application's spawner.
 ///
 /// Use `Fork::<Jobs>::fork(&app, inputs)` with [`HasForkConfig`]. The application
 /// selects a spawner for `Jobs`. Use [`Self::fork_with`] for an explicit code tag and
 /// child context. Await the group for outcomes in declaration order.
 /// Dropping the group requests abort for unfinished children.
+///
+/// [`Self::try_fork`] defers admission until the first poll and reports refusal.
+/// [`Self::fork_cancellable`] starts immediately and gives the child constructor a
+/// fresh token. Use [`Self::fork_cancellable_with`] to share a token across groups.
 ///
 /// To bind an explicit runtime with `on(runtime)`, choose [`SpawnLocalTasks`] or
 /// [`SpawnWorkerTasks`]. Both implement [`HandlerTaskSpawner`].
@@ -234,7 +249,7 @@ pub type SpawnWorkerTasks<Handlers> = Fork<Handlers, TaskSpawnerComponent>;
 /// }
 /// ```
 #[cfg_attr(feature = "smol", doc = concat!(
-    "\n## Fork and join two Smol worker tasks\n\n```rust\n",
+    "\n## Join workers and stop two groups with a shared token\n\n```rust\n",
     include_str!("../examples/fork.rs"),
     "```",
 ))]
@@ -286,6 +301,111 @@ impl<Jobs> Fork<Jobs> {
             HandlerTaskSpawner<App, Code, Child, Inputs, Outcomes = Jobs::Outcomes, Join = Join>,
     {
         App::Spawner::spawn(app, code, child, inputs)
+    }
+
+    /// Build the application's child now and submit on first poll using the unit code tag.
+    /// The token controls admission. To let handlers observe it, also pass a clone in
+    /// their context or inputs. Await admission to obtain the group, then await the
+    /// group for outcomes. See [`Self::try_fork_with`] for refusal and cleanup.
+    ///
+    /// Even after fallible admission, each outcome must match its handler's position.
+    ///
+    /// ```compile_fail,E0271
+    /// # extern crate cgp_core as cgp;
+    /// # use cgp::prelude::*;
+    /// # use cgp_concurrency::prelude::*;
+    /// type Jobs = Product![ReturnInput, ReturnInput];
+    /// type Reversed = Product![TaskOutcome<Result<bool, ()>>, TaskOutcome<Result<u8, ()>>];
+    /// fn submit<A: HasForkConfig<Jobs, Child = ErrorOnly<()>>>(app: &A, token: &CancellationToken)
+    /// where
+    ///     A::Spawner: TryHandlerTaskSpawner<A, (), A::Child, Product![u8, bool], Outcomes = Reversed>,
+    /// {
+    ///     let _admission = Fork::<Jobs>::try_fork(app, token, product![1u8, true]);
+    /// }
+    /// ```
+    pub fn try_fork<App, Inputs, Join>(
+        app: &App,
+        token: &CancellationToken,
+        inputs: Inputs,
+    ) -> impl Future<Output = Result<HandlerTasks<Join>, SpawnError>>
+    where
+        App: HasForkConfig<Jobs>,
+        Jobs: ForkOutcomes<App::Child, (), Inputs>,
+        App::Spawner: TryHandlerTaskSpawner<
+                App,
+                (),
+                App::Child,
+                Inputs,
+                Outcomes = Jobs::Outcomes,
+                Join = Join,
+            >,
+    {
+        Self::try_fork_with(app, token, PhantomData, app.fork_child(), inputs)
+    }
+
+    /// Submit with an explicit code tag and child. On refusal the built-in spawners
+    /// abort and drain all accepted children before returning the admission error.
+    /// Dropping an unpolled submission starts no work.
+    pub fn try_fork_with<App, Code, Child, Inputs, Join>(
+        app: &App,
+        token: &CancellationToken,
+        code: PhantomData<Code>,
+        child: Child,
+        inputs: Inputs,
+    ) -> impl Future<Output = Result<HandlerTasks<Join>, SpawnError>>
+    where
+        App: HasForkConfig<Jobs>,
+        Jobs: ForkOutcomes<Child, Code, Inputs>,
+        App::Spawner:
+            TryHandlerTaskSpawner<App, Code, Child, Inputs, Outcomes = Jobs::Outcomes, Join = Join>,
+    {
+        App::Spawner::try_spawn(app, token, code, child, inputs)
+    }
+
+    /// Submit immediately with the unit code tag and a fresh cooperative cancellation
+    /// token. The builder receives the token once to construct the group's child context.
+    pub fn fork_cancellable<App, Child, Inputs, Join>(
+        app: &App,
+        make_child: impl FnOnce(CancellationToken) -> Child,
+        inputs: Inputs,
+    ) -> HandlerTasks<Join, CancellationToken>
+    where
+        App: HasForkConfig<Jobs>,
+        Jobs: ForkOutcomes<Child, (), Inputs>,
+        App::Spawner:
+            HandlerTaskSpawner<App, (), Child, Inputs, Outcomes = Jobs::Outcomes, Join = Join>,
+    {
+        Self::fork_cancellable_with(
+            app,
+            CancellationToken::new(),
+            PhantomData,
+            make_child,
+            inputs,
+        )
+    }
+
+    /// Submit immediately with the supplied token and code tag. Even a previously
+    /// signalled token allows submission. Use [`Self::try_fork_with`] for admission control.
+    ///
+    /// Calling [`HandlerTasks::cancel`] signals every group sharing this token immediately.
+    /// The returned join waits only for this group's children.
+    /// Dropping a group requests abort for its own children without signalling the token.
+    pub fn fork_cancellable_with<App, Code, Child, Inputs, Join>(
+        app: &App,
+        token: CancellationToken,
+        code: PhantomData<Code>,
+        make_child: impl FnOnce(CancellationToken) -> Child,
+        inputs: Inputs,
+    ) -> HandlerTasks<Join, CancellationToken>
+    where
+        App: HasForkConfig<Jobs>,
+        Jobs: ForkOutcomes<Child, Code, Inputs>,
+        App::Spawner:
+            HandlerTaskSpawner<App, Code, Child, Inputs, Outcomes = Jobs::Outcomes, Join = Join>,
+    {
+        HandlerTasks::submit_cancellable(token, |token| {
+            Self::fork_with(app, code, make_child(token), inputs)
+        })
     }
 }
 
@@ -752,6 +872,34 @@ mod tests {
             #[check_params(Nil)]
             ForkConfigProviderComponent: ConfigureFork,
         }
+    }
+
+    #[test]
+    fn empty_admission_builds_the_child_once_and_accepts_a_cancelled_token() {
+        let parent = Parent::default();
+        let token = CancellationToken::new();
+        token.request_cancel();
+
+        let admission = Fork::<Nil>::try_fork(&parent, &token, Nil);
+        assert_eq!(parent.children_built.get(), 1);
+        let group = block_on(admission).unwrap();
+        assert_eq!(parent.children_built.get(), 1);
+        assert_eq!(block_on(group), Nil);
+    }
+
+    #[test]
+    fn cancelling_signals_only_this_groups_fresh_token_before_polling() {
+        let parent = Parent::default();
+        let mut tokens = alloc::vec::Vec::new();
+        let mut start = || Fork::<Nil>::fork_cancellable(&parent, |t| tokens.push(t), Nil);
+        let first = start();
+        let second = start();
+
+        let drain = first.cancel();
+        assert!(tokens[0].is_cancelled());
+        assert!(!tokens[1].is_cancelled());
+        assert_eq!(block_on(second), Nil);
+        assert_eq!(block_on(drain), Nil);
     }
 
     #[test]
