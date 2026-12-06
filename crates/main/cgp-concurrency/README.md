@@ -229,8 +229,8 @@ If you used the original development branch, update these names together.
 | `#[dag(limit = N)]` | `#[graph(limit = N)]` |
 | `hypershell! { Dag[...] }` | `hypershell! { Graph[...] }` |
 
-Import `graph` from the facade’s `hypershell` module. Custom runners keep
-their `Scope` and `run_validated_graph`.
+Import `graph` from the facade’s `hypershell` module. The macro uses the dependency
+name from your Cargo manifest. Custom runners keep their `Scope` and `run_validated_graph`.
 The same scoped binding handles direct and composed calls. This provider
 counts validated runs and delegates scheduling to `RunDependencyGraph`.
 

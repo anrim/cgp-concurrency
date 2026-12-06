@@ -12,8 +12,9 @@
   [Graph lifecycle](DESIGN.md#failure-cancellation-and-drop) · [Provider names](crates/main/cgp-concurrency/README.md#migrating-graph-providers)
 - Define a graph with `#[graph(limit = N)]` and `hypershell!`. Import both from
   `cgp_concurrency::hypershell`. The generated handler uses the same typed edges,
-  runner and cancellation scope as a Rust definition. Replace earlier `#[dag]` and
-  `Dag[...]` declarations with `#[graph]` and `Graph[...]`.
+  runner and cancellation scope as a Rust definition. It resolves renamed Cargo
+  dependencies. Replace earlier `#[dag]` and `Dag[...]` declarations with `#[graph]`
+  and `Graph[...]`.
   [Hypershell graph definitions](DESIGN.md#hypershell-graph-definitions)
 
 ## v0.5.0 — 2026-11-30
