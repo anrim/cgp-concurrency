@@ -26,7 +26,7 @@ impl HasErrorType for App {
 }
 
 #[cgp_impl(new TraceRun)]
-impl GraphRunner for App {
+impl HandlerGraphRunner for App {
     type Scope = TraceRun;
 
     fn run_validated_graph(
@@ -46,7 +46,7 @@ impl GraphScopeBinding<App> for TraceRun {
 }
 
 delegate_and_check_components! {
-    App { GraphRunnerComponent: TraceRun }
+    App { HandlerGraphRunnerComponent: TraceRun }
 }
 
 #[cgp_impl(new CountStart)]
@@ -291,7 +291,7 @@ impl HasErrorType for DrainApp {
     type Error = &'static str;
 }
 
-delegate_and_check_components! { DrainApp { GraphRunnerComponent: RunDependencyGraph } }
+delegate_and_check_components! { DrainApp { HandlerGraphRunnerComponent: RunDependencyGraph } }
 
 type Outcome = Result<(), &'static str>;
 
@@ -364,7 +364,7 @@ fn cancellation_wakes_a_parked_provider_and_drains_only_its_admitted_node() {
     impl HasErrorType for Park {
         type Error = ();
     }
-    impl CanRunGraph for Park {
+    impl CanRunHandlerGraph for Park {
         type Scope = ();
 
         async fn run_validated_graph(&self, graph: &mut ValidatedGraph<'_, ()>) -> Result<(), ()> {
@@ -570,7 +570,7 @@ fn early_provider_success_is_reported_before_reading_outputs() {
     impl HasErrorType for EarlyReturn {
         type Error = ();
     }
-    impl CanRunGraph for EarlyReturn {
+    impl CanRunHandlerGraph for EarlyReturn {
         type Scope = ();
 
         async fn run_validated_graph(&self, graph: &mut ValidatedGraph<'_, ()>) -> Result<(), ()> {

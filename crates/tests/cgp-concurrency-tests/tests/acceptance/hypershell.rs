@@ -4,7 +4,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use cgp::prelude::*;
-use cgp_concurrency::hypershell::{Apply, At, Inputs, Shared, dag, hypershell};
+use cgp_concurrency::hypershell::{Apply, At, Inputs, Shared, graph, hypershell};
 use cgp_concurrency::prelude::*;
 use cgp_handler::CanHandle;
 use futures_lite::future::block_on;
@@ -43,9 +43,9 @@ impl<const N: u8> Handler<Number<N>, ()> for App {
     }
 }
 
-#[dag(limit = 2)]
+#[graph(limit = 2)]
 type FanOut = hypershell! {
-    Dag[
+    Graph[
         Shared<Number<7>>,
         Number<3>,
         Apply<Pair, Inputs[Number<7>, Number<3>]>,
@@ -53,9 +53,9 @@ type FanOut = hypershell! {
     ]
 };
 
-#[dag(limit = 1)]
+#[graph(limit = 1)]
 type Repeat = hypershell! {
-    Dag[
+    Graph[
         Number<7>, Number<3>,
         Apply<Relay, Inputs[Number<7>]>,
         Apply<Relay, Inputs[Number<3>]>,
@@ -63,12 +63,12 @@ type Repeat = hypershell! {
     ]
 };
 
-#[dag(limit = 0)]
-type ZeroLimit = hypershell! { Dag[Number<7>] };
+#[graph(limit = 0)]
+type ZeroLimit = hypershell! { Graph[Number<7>] };
 
 delegate_components! {
     App {
-        GraphRunnerComponent: WithGraphScope<RunDependencyGraph>,
+        HandlerGraphRunnerComponent: WithGraphScope<RunDependencyGraph>,
         HandlerComponent: UseDelegate<new Commands {
             <const N: u8> Number<N>: ReadNumber,
             [Relay, Pair]: ReturnInput,
@@ -86,8 +86,8 @@ fn generated_names_leave_command_and_limit_paths_in_scope() {
         1
     }
 
-    #[dag(limit = graph())]
-    type Single = hypershell! { Dag[Shared<GraphValue0>] };
+    #[graph(limit = graph())]
+    type Single = hypershell! { Graph[Shared<GraphValue0>] };
 
     let app = App::default();
     let value = block_on(Single::handle(&app, PhantomData::<()>, ())).unwrap();

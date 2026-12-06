@@ -5,7 +5,7 @@
 [validate_graph]: crate::HandlerGraph
 [run_graph]: crate::RunDependencyGraph
 [cancel_graph]: crate::GraphRun::cancel
-[graph_stage]: crate::Dag
+[graph_stage]: crate::GraphHandlers
 [hypershell]: crate::hypershell
 
 "]
@@ -38,9 +38,10 @@ pub use fork::{
     SpawnWorkerTasks, TryHandlerTaskSpawner, TryHandlerTaskSpawnerComponent,
 };
 pub use graph::{
-    CanRunGraph, Dag, DefineGraph, GraphError, GraphOutputs, GraphRun, GraphRunError, GraphRunner,
-    GraphRunnerComponent, GraphScope, GraphScopeBinding, HandlerGraph, NestedGraphScope, NodeId,
-    NodeOutput, RunDependencyGraph, SharedNodeOutput, ValidatedGraph, WithGraphScope,
+    CanRunHandlerGraph, DefineGraph, GraphError, GraphHandlers, GraphOutputs, GraphRun,
+    GraphRunError, GraphScope, GraphScopeBinding, HandlerGraph, HandlerGraphRunner,
+    HandlerGraphRunnerComponent, NestedGraphScope, NodeId, NodeOutput, RunDependencyGraph,
+    SharedNodeOutput, ValidatedGraph, WithGraphScope,
 };
 pub use join::JoinHandlers;
 pub use map::BoundedParallel;
@@ -71,12 +72,12 @@ pub mod prelude {
         TaskSpawnerComponent, Unblock, UnblockComponent, UseTaskControl,
     };
     pub use crate::{
-        BoundedParallel, CanRunGraph, CanSpawnCancellableHandlerTasks, CanSpawnHandlerTasks,
-        CanTrySpawnHandlerTasks, Dag, DefineGraph, GraphError, GraphOutputs, GraphRun,
-        GraphRunError, GraphRunner, GraphRunnerComponent, GraphScope, GraphScopeBinding,
-        HandlerGraph, HandlerTaskSpawner, HandlerTaskSpawnerComponent, HandlerTasks, JoinHandlers,
-        NestedGraphScope, NodeId, NodeOutput, RunDependencyGraph, SendHandler, SharedNodeOutput,
-        SpawnLocalTasks, SpawnOnRuntime, SpawnWorkerTasks, TryHandlerTaskSpawner,
+        BoundedParallel, CanRunHandlerGraph, CanSpawnCancellableHandlerTasks, CanSpawnHandlerTasks,
+        CanTrySpawnHandlerTasks, DefineGraph, GraphError, GraphHandlers, GraphOutputs, GraphRun,
+        GraphRunError, GraphScope, GraphScopeBinding, HandlerGraph, HandlerGraphRunner,
+        HandlerGraphRunnerComponent, HandlerTaskSpawner, HandlerTaskSpawnerComponent, HandlerTasks,
+        JoinHandlers, NestedGraphScope, NodeId, NodeOutput, RunDependencyGraph, SendHandler,
+        SharedNodeOutput, SpawnLocalTasks, SpawnOnRuntime, SpawnWorkerTasks, TryHandlerTaskSpawner,
         TryHandlerTaskSpawnerComponent, UseRuntime, ValidatedGraph, WithGraphScope,
         impl_send_handler,
     };
