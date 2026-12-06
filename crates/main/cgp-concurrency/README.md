@@ -321,6 +321,19 @@ For a fixed graph with unit input, import `graph` and `hypershell!` from
 `#[graph(limit = 2)]`. Bind each command to a handler and the graph tag to the generated
 alias. The graph uses the same scoped runner and error handling as `GraphHandlers<Definition>`.
 
+Choose one limit per declaration. It caps active nodes in one run.
+
+- `#[graph(limit = 2)]` evaluates a `usize` expression once per call. Zero returns
+  `GraphError::ZeroLimit` through the application error before any handler starts.
+- `#[graph(limit_from = UseField<Symbol!("endpoint_limit")>)]` reads a
+  `NonZeroUsize` field. Import `cgp::field::impls::UseField` and derive `HasField`.
+- `#[graph(limit_from = UseContext)]` lets the application choose by graph type.
+  Import `cgp::component::UseContext` and implement
+  `HasField<Endpoint, Value = NonZeroUsize>` for the application.
+
+Both selectors use CGP’s `FieldGetter`. The graph reads the selected value once
+during registration. Nested graphs each have their own limit.
+
 The [Hypershell example][hypershell] reads a hostname once. Two commands
 share it and return the hostname and URL in declaration order. Command outputs must
 be `'static`. Use `DefineGraph` when a graph needs to borrow an invocation's input.

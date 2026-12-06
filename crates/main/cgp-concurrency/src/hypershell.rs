@@ -1,6 +1,10 @@
 //! Hypershell syntax for composing application commands with [`GraphHandlers`](crate::GraphHandlers).
 //!
 //! Annotate a `hypershell! { Graph[...] }` type alias with `#[graph(limit = 2)]`.
+//! Alternatively, use `#[graph(limit_from = Provider)]` with a CGP field getter
+//! keyed by the graph alias. Each invocation reads one `NonZeroUsize` before
+//! scheduling. The example below selects a named field on the application.
+//!
 //! Roots receive `()`. `Apply<H, Inputs[A]>` passes A's value to command H.
 //! Multiple inputs form a CGP product in the listed order. Use `Shared<A>` to
 //! pass an `Arc` to every reader. References name earlier registrations. When a

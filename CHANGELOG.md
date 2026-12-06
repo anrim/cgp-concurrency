@@ -14,7 +14,8 @@
   `cgp_concurrency::hypershell`. The generated handler uses the same typed edges,
   runner and cancellation scope as a Rust definition. It resolves renamed Cargo
   dependencies. Replace earlier `#[dag]` and `Dag[...]` declarations with `#[graph]`
-  and `Graph[...]`.
+  and `Graph[...]`. Use `#[graph(limit_from = Provider)]` to read a positive node
+  limit from the application once per invocation.
   [Hypershell graph definitions](DESIGN.md#hypershell-graph-definitions)
 
 ## v0.5.0 — 2026-11-30

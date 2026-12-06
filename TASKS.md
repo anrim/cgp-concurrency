@@ -65,7 +65,12 @@ graph as a handler in a pipe or another graph.
   through the caller’s manifest, including names that need a raw identifier.
   [Macro implementation](crates/macros/cgp-concurrency-macros/src/lib.rs)
   · [Caller using `r#async`](scripts/check-facade-features.sh)
-- [ ] **Set concurrency per graph invocation.** Let the application supply the limit through CGP.
+- [x] **Set concurrency per graph invocation.** Use `#[graph(limit = N)]` for a
+  `usize` expression or `#[graph(limit_from = Provider)]` for a CGP `FieldGetter`
+  keyed by the graph type. The provider supplies a `NonZeroUsize`. Both forms
+  read the limit once per call. Nested graphs have their own limits.
+  [Application field](crates/main/cgp-concurrency/examples/hypershell.rs)
+  · [Limit selection](DESIGN.md#hypershell-graph-definitions)
 
 ## v0.7.0 — Composable concurrency
 

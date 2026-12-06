@@ -220,6 +220,18 @@ type Endpoint = hypershell! {
 };
 ```
 
+Choose one source for the maximum number of active nodes in each invocation.
+
+| Attribute | Limit |
+| --- | --- |
+| `#[graph(limit = 2)]` | A `usize` expression evaluated once per call. Zero fails validation before any node starts. |
+| `#[graph(limit_from = UseField<Symbol!("endpoint_limit")>)]` | A `NonZeroUsize` field on the application. |
+| `#[graph(limit_from = UseContext)]` | The application implements `HasField<Endpoint, Value = NonZeroUsize>` for this graph. |
+
+`limit_from` accepts any CGP `FieldGetter` keyed by the public graph type. The
+definition reads it once during registration. Concurrent invocations have separate
+budgets. Both forms use the same validation and runner as a hand-written graph.
+
 The macro generates a `DefineGraph` implementation and an alias for `GraphHandlers`. Here it registers
 one root, shares its output and connects both readers with `then`. Wire each command
 tag to a handler and the endpoint tag to `Endpoint`. The two readers receive the same
