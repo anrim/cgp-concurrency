@@ -4,7 +4,7 @@ use cgp::field::traits::HasFieldMut;
 use cgp::prelude::*;
 use cgp_concurrency_runtime::CancellationToken;
 
-use super::{GraphRunner, GraphRunnerComponent, ValidatedGraph};
+use super::{HandlerGraphRunner, HandlerGraphRunnerComponent, ValidatedGraph};
 
 /// The cancellation scope of one graph invocation. The application's initial scope is
 /// empty. A scoped runner installs a fresh scope on the context passed to its handlers.
@@ -18,7 +18,7 @@ pub trait GraphScopeBinding<App> {
     fn bind<'a>(app: &'a App, token: &CancellationToken) -> impl Borrow<App> + 'a;
 }
 
-/// A binding that lets a nested [`Dag`](super::Dag) inherit its caller's cancellation.
+/// A binding that lets [`GraphHandlers`](super::GraphHandlers) inherit cancellation from the parent graph.
 /// Each bound context must retain its own token while other runs use the same application.
 pub trait NestedGraphScope<App>: GraphScopeBinding<App> {
     /// Borrows the token installed by [`GraphScopeBinding::bind`], or returns `None`
@@ -60,10 +60,10 @@ pub struct WithGraphScope<Runner, Scope = GraphScope>(PhantomData<(Runner, Scope
 
 #[cgp_impl(WithGraphScope<Runner, Scope>)]
 #[use_type(HasErrorType.Error)]
-impl<App, Runner, Scope> GraphRunner for App
+impl<App, Runner, Scope> HandlerGraphRunner for App
 where
     Scope: NestedGraphScope<App>,
-    Runner: GraphRunner<App>,
+    Runner: HandlerGraphRunner<App>,
 {
     type Scope = Scope;
 

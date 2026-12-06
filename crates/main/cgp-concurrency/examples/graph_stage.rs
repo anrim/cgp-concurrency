@@ -83,8 +83,8 @@ impl Handler<Render, Product![&str, u16]> {
 
 delegate_components! {
     <Host> App<Host> {
-        GraphRunnerComponent: WithGraphScope<RunDependencyGraph>,
-        HandlerComponent: PipeHandlers<Product![Dag<Endpoint<Host>>, FormatEndpoint]>,
+        HandlerGraphRunnerComponent: WithGraphScope<RunDependencyGraph>,
+        HandlerComponent: PipeHandlers<Product![GraphHandlers<Endpoint<Host>>, FormatEndpoint]>,
     }
 }
 
@@ -110,7 +110,7 @@ fn main() -> Result<(), String> {
             );
 
             let mut outer = HandlerGraph::<_, Render>::new();
-            let address = outer.root::<Dag<Endpoint<ReturnInput>>, _>(input.as_str());
+            let address = outer.root::<GraphHandlers<Endpoint<ReturnInput>>, _>(input.as_str());
             let rendered = outer.then::<FormatEndpoint, _>(address);
             assert_eq!(
                 outer

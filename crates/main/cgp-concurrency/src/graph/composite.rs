@@ -4,9 +4,9 @@ use cgp::prelude::*;
 use cgp_concurrency_runtime::CancellationToken;
 use cgp_handler::{Handler, HandlerComponent};
 
-use super::{CanRunGraph, GraphOutputs, GraphRunError, HandlerGraph, NestedGraphScope};
+use super::{CanRunHandlerGraph, GraphOutputs, GraphRunError, HandlerGraph, NestedGraphScope};
 
-/// Registers the graph for one invocation of a [`Dag`] handler.
+/// Registers the graph for one invocation of a [`GraphHandlers`] handler.
 pub trait DefineGraph<App, Code, Input> {
     /// One output handle or a product of handles in the desired result order.
     type Requests: GraphOutputs;
@@ -30,11 +30,11 @@ pub trait DefineGraph<App, Code, Input> {
 /// ```rust
 #[doc = include_str!("../../examples/graph_stage.rs")]
 /// ```
-pub struct Dag<Definition>(PhantomData<Definition>);
+pub struct GraphHandlers<Definition>(PhantomData<Definition>);
 
-#[cgp_impl(Dag<Definition>)]
+#[cgp_impl(GraphHandlers<Definition>)]
 #[use_type(HasErrorType.Error)]
-#[uses(CanRunGraph, CanRaiseError<GraphRunError<Infallible>>)]
+#[uses(CanRunHandlerGraph, CanRaiseError<GraphRunError<Infallible>>)]
 impl<App, Code, Input, Definition> Handler<Code, Input> for App
 where
     App::Scope: NestedGraphScope<App>,
