@@ -1,6 +1,6 @@
-//! Hypershell syntax for composing application commands as a [`Dag`](crate::Dag).
+//! Hypershell syntax for composing application commands with [`GraphHandlers`](crate::GraphHandlers).
 //!
-//! Annotate a `hypershell! { Dag[...] }` type alias with `#[dag(limit = 2)]`.
+//! Annotate a `hypershell! { Graph[...] }` type alias with `#[graph(limit = 2)]`.
 //! Roots receive `()`. `Apply<H, Inputs[A]>` passes A's value to command H.
 //! Multiple inputs form a CGP product in the listed order. Use `Shared<A>` to
 //! pass an `Arc` to every reader. References name earlier registrations. When a
@@ -25,16 +25,16 @@
 //! struct Fetch;
 //! struct Index;
 //! struct Store;
-//! #[dag(limit = 2)]
+//! #[graph(limit = 2)]
 //! type Catalog = hypershell! {
-//!     Dag[Fetch, Apply<Index, Inputs[Fetch]>, Apply<Store, Inputs[Fetch]>]
+//!     Graph[Fetch, Apply<Index, Inputs[Fetch]>, Apply<Store, Inputs[Fetch]>]
 //! };
 //! ```
 
 use core::marker::PhantomData;
 
 use cgp::prelude::*;
-pub use cgp_concurrency_macros::dag;
+pub use cgp_concurrency_macros::graph;
 use cgp_handler::{CanHandle, Handler, HandlerComponent};
 pub use hypershell_macro::hypershell;
 
@@ -44,7 +44,7 @@ pub struct Shared<Node>(PhantomData<Node>);
 pub struct Apply<Command, Sources>(PhantomData<(Command, Sources)>);
 /// Ordered input registrations of an `Apply` command.
 pub struct Inputs<Sources>(PhantomData<Sources>);
-/// Select a registration by its zero-based position in the DAG declaration.
+/// Select a registration by its zero-based position in the graph declaration.
 pub struct At<const N: usize>;
 
 /// Forward a graph node to the application's handler for its Hypershell command.

@@ -24,7 +24,7 @@ impl HasErrorType for App {
     type Error = OnDrop;
 }
 
-delegate_and_check_components! { App { GraphRunnerComponent: RunDependencyGraph } }
+delegate_and_check_components! { App { HandlerGraphRunnerComponent: RunDependencyGraph } }
 
 #[cgp_impl(new AwaitResult)]
 #[use_type(HasErrorType.Error)]
@@ -44,7 +44,7 @@ fn cancellation_during_a_wrapped_runners_cleanup_preserves_the_handler_error() {
         type Error = OnDrop;
     }
 
-    impl CanRunGraph for ParkAfterDrain {
+    impl CanRunHandlerGraph for ParkAfterDrain {
         type Scope = ();
 
         async fn run_validated_graph(
@@ -95,7 +95,7 @@ fn facade_finishes_an_error_drain_after_the_provider_returns() {
         type Error = &'static str;
     }
 
-    impl CanRunGraph for InterruptDrain {
+    impl CanRunHandlerGraph for InterruptDrain {
         type Scope = ();
 
         async fn run_validated_graph(

@@ -200,7 +200,7 @@ impl<'a, E> ValidatedGraph<'a, E> {
 
     pub(super) async fn run(
         &mut self,
-        app: &impl CanRunGraph<Error = E>,
+        app: &impl CanRunHandlerGraph<Error = E>,
     ) -> Result<(), GraphRunError<E>> {
         let cancellation = self.cancellation.clone();
         if cancellation.is_cancelled() {
@@ -231,10 +231,10 @@ impl<'a, E> ValidatedGraph<'a, E> {
 }
 
 /// Drives a validated graph to completion on the caller's task.
-/// Wire [`GraphRunnerComponent`] to [`RunDependencyGraph`] for bounded parallel execution.
-#[cgp_component(GraphRunner)]
+/// Wire [`HandlerGraphRunnerComponent`] to [`RunDependencyGraph`] for bounded parallel execution.
+#[cgp_component(HandlerGraphRunner)]
 #[use_type(HasErrorType.Error)]
-pub trait CanRunGraph: Sized {
+pub trait CanRunHandlerGraph: Sized {
     /// Use `()` for a flat graph or [`GraphScope`](super::GraphScope) to propagate cancellation to nested DAGs.
     type Scope: GraphScopeBinding<Self>;
 
@@ -242,7 +242,7 @@ pub trait CanRunGraph: Sized {
     /// that delegates scheduling can inspect [`ValidatedGraph::handler_error`] afterwards.
     /// The facade returns a recorded handler error ahead of a provider failure or cancellation.
     ///
-    /// A nested [`Dag`](super::Dag) invokes the same provider with its own scoped context
+    /// [`GraphHandlers`](super::GraphHandlers) invokes the same provider with a scoped context
     /// while the parent awaits [`ValidatedGraph::join_next`]. Each invocation has its own
     /// limit. Release any lock needed by a nested run before polling child handlers.
     /// On cancellation the facade drops the pending provider future and drives the
@@ -264,7 +264,7 @@ pub struct RunDependencyGraph;
 
 #[cgp_impl(RunDependencyGraph)]
 #[use_type(HasErrorType.Error)]
-impl GraphRunner {
+impl HandlerGraphRunner {
     type Scope = ();
 
     async fn run_validated_graph(

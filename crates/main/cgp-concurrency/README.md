@@ -149,7 +149,7 @@ ordering edge and checks for `GraphError::Cycle`.
 
 ### Run a handler graph
 
-Wire `GraphRunnerComponent: RunDependencyGraph` on the application. Call
+Wire `HandlerGraphRunnerComponent: RunDependencyGraph` on the application. Call
 `graph.run(&app, limit, outputs).await` with a single output handle, a `product![...]` in
 the desired result order, or `product![]` to wait for completion alone. A successful run
 waits for every registered node. Use `then::<Handler, _>(product![left, right])` to
@@ -181,7 +181,7 @@ Call `output.share()` when several handlers need the same producer's value. Pass
 an `Arc<T>` to the same allocation, even when `T` cannot be cloned. The example builds
 two endpoints from one hostname. [Runnable graph][run_graph]
 
-A custom `GraphRunner` declares `type Scope = ();` to borrow its application. It receives
+A custom `HandlerGraphRunner` declares `type Scope = ();` to borrow its application. It receives
 a `ValidatedGraph` after the facade checks the graph and requested outputs. It can delegate
 to `RunDependencyGraph` or admit ready nodes with `start_next` and poll for a completion
 with `join_next`. Returning success before all nodes complete yields `GraphRunError::Incomplete`
@@ -196,16 +196,16 @@ admitted handlers before returning the first recorded error.
 ### Use a graph as a handler
 
 Implement `DefineGraph<App, Code, Input>` to register nodes for one call and return a limit
-and the handles whose values the next handler needs. Put `Dag<Definition>` in a `PipeHandlers`
+and the handles whose values the next handler needs. Put `GraphHandlers<Definition>` in a `PipeHandlers`
 product or register it with `root` or `then` in another graph. Each call can borrow its input.
 For the default scope binding, derive `Clone` and `HasField` on the context, add a
 `graph_scope: GraphScope` field initialized with `GraphScope::default()`, and wire
-`GraphRunnerComponent: WithGraphScope<RunDependencyGraph>` (or wrap your custom runner).
+`HandlerGraphRunnerComponent: WithGraphScope<RunDependencyGraph>` (or wrap your custom runner).
 The runner and handlers use a per-run context clone. Keep shared services or mutable
 application state behind a reference, `Rc`, or `Arc` as appropriate.
 To use another context layout, wire `WithGraphScope<Runner, Binding>`. Implement
 `GraphScopeBinding::bind` to supply the per-run context and `NestedGraphScope::current_token`
-to read its token. `Dag` creates the one-way child link.
+to read its token. `GraphHandlers` creates the one-way child link.
 
 A nested DAG holds one outer slot and has its own limit. Parent cancellation automatically
 reaches DAGs registered with `root` or `then`, including DAGs inside a pipeline.
@@ -216,12 +216,110 @@ cancellation, and incomplete runs. Child errors pass through directly. The examp
 graph with a caller-supplied hostname in one context and a loopback address in another.
 [Runnable pipeline and nested graph][graph_stage]
 
+#### Migrating graph providers
+
+If you used the original development branch, update these names together.
+
+| Earlier spelling | Public API |
+| --- | --- |
+| `Dag<Definition>` | `GraphHandlers<Definition>` |
+| `GraphRunnerComponent` | `HandlerGraphRunnerComponent` |
+| `GraphRunner` | `HandlerGraphRunner` |
+| `CanRunGraph` | `CanRunHandlerGraph` |
+| `#[dag(limit = N)]` | `#[graph(limit = N)]` |
+| `hypershell! { Dag[...] }` | `hypershell! { Graph[...] }` |
+
+Import `graph` from the facade’s `hypershell` module. Custom runners keep
+their `Scope` and `run_validated_graph`.
+The same scoped binding handles direct and composed calls. This provider
+counts validated runs and delegates scheduling to `RunDependencyGraph`.
+
+```rust
+extern crate cgp_core as cgp;
+
+use std::{cell::Cell, convert::Infallible, rc::Rc};
+use cgp::prelude::*;
+use cgp_concurrency::prelude::*;
+use cgp_handler::Handler;
+
+#[derive(Clone, Default, HasField)]
+struct App {
+    graph_scope: GraphScope,
+    runs: Rc<Cell<usize>>,
+}
+
+impl HasErrorType for App {
+    type Error = String;
+}
+
+impl CanRaiseError<GraphRunError<Infallible>> for App {
+    fn raise_error(error: GraphRunError<Infallible>) -> String {
+        error.to_string()
+    }
+}
+
+struct Echo;
+
+impl DefineGraph<App, (), u16> for Echo {
+    type Requests = NodeOutput<u16>;
+
+    fn register<'g>(
+        _: &'g App,
+        graph: &mut HandlerGraph<'g, App, ()>,
+        input: u16,
+    ) -> (usize, Self::Requests)
+    where
+        u16: 'g,
+    {
+        (1, graph.root::<ReturnInput, _>(input))
+    }
+}
+
+#[cgp_impl(new CountRuns)]
+impl HandlerGraphRunner for App {
+    type Scope = ();
+
+    fn run_validated_graph(
+        &self,
+        graph: &mut ValidatedGraph<'_, String>,
+    ) -> impl Future<Output = Result<(), String>> {
+        self.runs.set(self.runs.get() + 1);
+        RunDependencyGraph::run_validated_graph(self, graph)
+    }
+}
+
+delegate_components! {
+    App {
+        HandlerGraphRunnerComponent: WithGraphScope<CountRuns>,
+    }
+}
+
+futures_lite::future::block_on(async {
+    let app = App::default();
+
+    let invalid = HandlerGraph::<App>::new().run(&app, 0, product![]).await;
+    assert!(matches!(invalid, Err(GraphRunError::Invalid(GraphError::ZeroLimit))));
+    assert_eq!(app.runs.get(), 0);
+
+    let mut graph = HandlerGraph::<App>::new();
+    let (limit, output) = Echo::register(&app, &mut graph, 443);
+    assert_eq!(graph.run(&app, limit, output).await.unwrap(), 443);
+    assert_eq!(app.runs.get(), 1);
+
+    let port = GraphHandlers::<Echo>::handle(&app, PhantomData::<()>, 8443)
+        .await
+        .unwrap();
+    assert_eq!(port, 8443);
+    assert_eq!(app.runs.get(), 2);
+});
+```
+
 ### Declare a graph with Hypershell
 
-For a fixed graph with unit input, import `dag` and `hypershell!` from
-`cgp_concurrency::hypershell`. Annotate a `hypershell! { Dag[...] }` type alias with
-`#[dag(limit = 2)]`. Bind each command to a handler and the graph tag to the generated
-alias. The graph uses the same scoped runner and error handling as `Dag<Definition>`.
+For a fixed graph with unit input, import `graph` and `hypershell!` from
+`cgp_concurrency::hypershell`. Annotate a `hypershell! { Graph[...] }` type alias with
+`#[graph(limit = 2)]`. Bind each command to a handler and the graph tag to the generated
+alias. The graph uses the same scoped runner and error handling as `GraphHandlers<Definition>`.
 
 The [Hypershell example][hypershell] reads a hostname once. Two commands
 share it and return the hostname and URL in declaration order. Command outputs must

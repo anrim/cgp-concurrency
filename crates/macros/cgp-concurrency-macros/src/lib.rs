@@ -10,16 +10,16 @@ use syn::{Error, Expr, ItemType, LitInt, Path, Result, Token, Type, bracketed, p
 
 mod kw {
     syn::custom_keyword!(limit);
-    syn::custom_keyword!(Dag);
+    syn::custom_keyword!(Graph);
     syn::custom_keyword!(Shared);
     syn::custom_keyword!(Apply);
     syn::custom_keyword!(Inputs);
     syn::custom_keyword!(At);
 }
 
-/// Compile a Hypershell DAG type alias into a `Dag<Definition>` handler.
+/// Compile a Hypershell graph type alias into a `GraphHandlers<Definition>` handler.
 #[proc_macro_attribute]
-pub fn dag(args: TokenStream, item: TokenStream) -> TokenStream {
+pub fn graph(args: TokenStream, item: TokenStream) -> TokenStream {
     let Limit(limit) = parse_macro_input!(args as Limit);
     let alias = parse_macro_input!(item as ItemType);
     expand(alias, limit)
@@ -44,7 +44,7 @@ struct Graph {
 
 impl Parse for Graph {
     fn parse(input: ParseStream<'_>) -> Result<Self> {
-        input.parse::<kw::Dag>()?;
+        input.parse::<kw::Graph>()?;
         let body;
         bracketed!(body in input);
         Ok(Self {
@@ -170,7 +170,7 @@ fn expand(mut alias: ItemType, limit: Expr) -> Result<Tokens> {
     let Type::Macro(shell) = &*alias.ty else {
         return Err(Error::new_spanned(
             &alias.ty,
-            "expected hypershell! { Dag[...] }",
+            "expected hypershell! { Graph[...] }",
         ));
     };
     let Graph { body, nodes } = shell.mac.parse_body()?;
@@ -234,7 +234,7 @@ fn expand(mut alias: ItemType, limit: Expr) -> Result<Tokens> {
     }
     let (requests, handles) = selection(&api, terminals);
     let vis = &alias.vis;
-    *alias.ty = syn::parse_quote!(#facade::Dag<#def>);
+    *alias.ty = syn::parse_quote!(#facade::GraphHandlers<#def>);
     Ok(quote! {
         #[doc(hidden)]
         #vis struct #definition<Nodes>(::core::marker::PhantomData<Nodes>);
@@ -281,7 +281,7 @@ mod tests {
             ),
         ] {
             let alias = syn::parse_quote!(
-                type Flow = hypershell! { Dag[#nodes] };
+                type Flow = hypershell! { Graph[#nodes] };
             );
             let error = expand(alias, syn::parse_quote!(2)).unwrap_err();
             assert!(error.to_string().contains(message), "{error}");

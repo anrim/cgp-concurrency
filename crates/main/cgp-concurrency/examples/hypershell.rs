@@ -4,7 +4,7 @@ use core::convert::Infallible;
 use std::sync::Arc;
 
 use cgp::prelude::*;
-use cgp_concurrency::hypershell::{Apply, Inputs, Shared, dag, hypershell};
+use cgp_concurrency::hypershell::{Apply, Inputs, Shared, graph, hypershell};
 use cgp_concurrency::prelude::*;
 use cgp_handler::CanHandle;
 use futures_lite::future::block_on;
@@ -16,9 +16,9 @@ struct FormatUrl;
 type Error = GraphRunError<Infallible>;
 
 // Read once. Both commands receive the same hostname.
-#[dag(limit = 2)]
+#[graph(limit = 2)]
 type Endpoint = hypershell! {
-    Dag[
+    Graph[
         Shared<ReadHost>,
         Apply<KeepHost, Inputs[ReadHost]>,
         Apply<FormatUrl, Inputs[ReadHost]>,
@@ -61,7 +61,7 @@ impl Handler<FormatUrl, Arc<String>> for App {
 
 delegate_components! {
     App {
-        GraphRunnerComponent: WithGraphScope<RunDependencyGraph>,
+        HandlerGraphRunnerComponent: WithGraphScope<RunDependencyGraph>,
         HandlerComponent: UseDelegate<new Commands {
             ReadHost: ReadConfiguredHost,
             KeepHost: ReturnInput,

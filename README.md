@@ -24,7 +24,7 @@ for caller-driven joins, collection maps and dependency graphs.
 | Run different handlers that borrow caller data | `JoinHandlers::join` · [Join typed handlers](crates/main/cgp-concurrency/README.md#join-typed-handlers) |
 | Run one handler over a finite collection | `BoundedParallel::map` · [Run a batch of jobs](#run-a-batch-of-jobs) |
 | Schedule dependencies under one limit | `HandlerGraph::run` · [Run a graph](crates/main/cgp-concurrency/README.md#run-a-handler-graph) |
-| Use a graph as a pipeline stage | `Dag<Definition>` · [Composite DAG handler](DESIGN.md#composite-dag-handler) |
+| Use a graph as a pipeline stage | `GraphHandlers<Definition>` · [Use a graph as a handler](DESIGN.md#use-a-graph-as-a-handler) |
 | Start handlers as independent tasks | `parent.spawn(…)`, then `tasks.await` · [Fork handlers](crates/main/cgp-concurrency/README.md#fork-handlers) |
 | Handle an admission refusal | `parent.try_spawn(…).await?` · [Fallible submission](crates/main/cgp-concurrency/README.md#fallible-submission) |
 | Cancel and drain a group | `parent.spawn_cancellable(…)`, then `tasks.cancel().await` · [Cancellable groups](crates/main/cgp-concurrency/README.md#cancel-and-drain-a-group) |
@@ -54,7 +54,7 @@ Run these from the workspace root.
 | [Graph](crates/main/cgp-concurrency/examples/run_graph.rs) | Run dependencies with a configured provider and collect typed outputs. | `cargo run --locked -p cgp-concurrency --no-default-features --example run_graph` |
 | [Graph cancellation](crates/main/cgp-concurrency/examples/cancel_graph.rs) | Signal a waiting sibling and recover the first handler error. | `cargo run --locked -p cgp-concurrency --no-default-features --example cancel_graph` |
 | [Graph stage](crates/main/cgp-concurrency/examples/graph_stage.rs) | Use the same graph in a handler pipeline and as a nested node. | `cargo run --locked -p cgp-concurrency --no-default-features --example graph_stage` |
-| [Hypershell](crates/main/cgp-concurrency/examples/hypershell.rs) | Declare a graph with `#[dag]`, share a hostname and return two results. | `cargo run --locked -p cgp-concurrency --no-default-features --example hypershell` |
+| [Hypershell](crates/main/cgp-concurrency/examples/hypershell.rs) | Declare a graph with `#[graph]`, share a hostname and return two results. | `cargo run --locked -p cgp-concurrency --no-default-features --example hypershell` |
 | [Unblock](crates/main/cgp-concurrency/examples/unblock.rs) | Offload a file read and preserve its I/O error. | `cargo run --locked -p cgp-concurrency --features smol --example unblock -- Cargo.toml` |
 
 ## Workspace
@@ -62,7 +62,7 @@ Run these from the workspace root.
 | Crate | Provides |
 | --- | --- |
 | [`cgp-concurrency`](crates/main/cgp-concurrency/README.md#handler-traits) | Handler groups, cancellation, joins, bounded maps and dependency graphs |
-| [`cgp-concurrency-macros`](crates/macros/cgp-concurrency-macros) | Compile Hypershell graph definitions through the facade's `#[dag]` attribute |
+| [`cgp-concurrency-macros`](crates/macros/cgp-concurrency-macros) | Compile Hypershell graph definitions through the facade's `#[graph]` attribute |
 | [`cgp-concurrency-runtime`](crates/rtes/cgp-concurrency-runtime/README.md#runtime-consumer-traits) | Runtime selection, spawning, blocking, cancellation, and outcomes |
 | [`cgp-concurrency-tokio`](crates/rtes/cgp-concurrency-tokio) | Local tasks on a `LocalSet`, worker tasks through a `Handle` |
 | [`cgp-concurrency-smol`](crates/rtes/cgp-concurrency-smol) | Local tasks on a `LocalExecutor`, worker tasks on an `Executor` |
