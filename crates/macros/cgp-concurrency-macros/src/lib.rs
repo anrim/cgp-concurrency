@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 
 use proc_macro::TokenStream;
+use proc_macro_crate::{FoundCrate, crate_name};
 use proc_macro2::{Span, TokenStream as Tokens};
 use quote::{format_ident, quote};
 use syn::parse::{Parse, ParseStream};
@@ -22,9 +23,19 @@ mod kw {
 pub fn graph(args: TokenStream, item: TokenStream) -> TokenStream {
     let Limit(limit) = parse_macro_input!(args as Limit);
     let alias = parse_macro_input!(item as ItemType);
-    expand(alias, limit)
+    facade_path()
+        .and_then(|facade| expand(alias, limit, facade))
         .unwrap_or_else(Error::into_compile_error)
         .into()
+}
+
+fn facade_path() -> Result<Path> {
+    match crate_name("cgp-concurrency").map_err(|e| Error::new(Span::call_site(), e))? {
+        // Cargo aliases can be Rust keywords, such as `async`.
+        FoundCrate::Name(name) => syn::parse_str(&format!("::r#{name}")),
+        // Examples and doctests in the facade package import its library by name.
+        FoundCrate::Itself => Ok(syn::parse_quote!(::cgp_concurrency)),
+    }
 }
 
 struct Limit(Expr);
@@ -160,7 +171,7 @@ fn selection(api: &Tokens, items: Vec<(Tokens, Tokens)>) -> (Tokens, Tokens) {
     )
 }
 
-fn expand(mut alias: ItemType, limit: Expr) -> Result<Tokens> {
+fn expand(mut alias: ItemType, limit: Expr, facade: Path) -> Result<Tokens> {
     if !alias.generics.params.is_empty() || alias.generics.where_clause.is_some() {
         return Err(Error::new_spanned(
             &alias.generics,
@@ -177,7 +188,6 @@ fn expand(mut alias: ItemType, limit: Expr) -> Result<Tokens> {
     let shell = &shell.mac.path;
     let definition = format_ident!("__{}GraphDefinition", alias.ident);
     let def = quote!(#shell! { #definition [ #body ] });
-    let facade = quote!(::cgp_concurrency);
     let api = quote!(#facade::__private);
     // Scope helper types to the alias name. Give locals macro hygiene so they
     // cannot capture names in the caller's limit expression.
@@ -283,7 +293,12 @@ mod tests {
             let alias = syn::parse_quote!(
                 type Flow = hypershell! { Graph[#nodes] };
             );
-            let error = expand(alias, syn::parse_quote!(2)).unwrap_err();
+            let error = expand(
+                alias,
+                syn::parse_quote!(2),
+                syn::parse_quote!(::concurrency),
+            )
+            .unwrap_err();
             assert!(error.to_string().contains(message), "{error}");
         }
     }

@@ -65,7 +65,10 @@ Hypershell declarations into the same builder calls.
   select the runner for direct and composed calls.
   [Pipe and nested graph](crates/main/cgp-concurrency/examples/graph_stage.rs)
   · [API migration](crates/main/cgp-concurrency/README.md#migrating-graph-providers)
-- [ ] **Use a Cargo alias with `#[graph]`.** Resolve the facade through the caller’s manifest.
+- [x] **Use a Cargo alias with `#[graph]`.** The macro resolves the facade
+  through the caller’s manifest, including names that need a raw identifier.
+  [Macro implementation](crates/macros/cgp-concurrency-macros/src/lib.rs)
+  · [Caller using `r#async`](scripts/check-facade-features.sh)
 - [ ] **Set concurrency per graph invocation.** Let the application supply the limit through CGP.
 
 ## v0.7.0 — Composable concurrency

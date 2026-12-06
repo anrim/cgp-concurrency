@@ -22,3 +22,25 @@ check '' --no-default-features
 check 'cgp-concurrency-tokio tokio' --no-default-features --features tokio
 check 'cgp-concurrency-smol smol' --no-default-features --features smol
 check 'cgp-concurrency-smol cgp-concurrency-tokio smol tokio' --all-features
+
+# A Cargo alias can be a Rust keyword. Generated paths must accept raw identifiers.
+consumer=$(mktemp -d)
+trap 'rm -rf "$consumer"' EXIT
+cp Cargo.lock "$consumer/"
+cat > "$consumer/Cargo.toml" <<EOF
+[package]
+name = "renamed-facade"
+version = "0.0.0"
+edition = "2024"
+
+[dependencies]
+async = { package = "cgp-concurrency", path = "$PWD/crates/main/cgp-concurrency" }
+cgp-core = "0.8"
+cgp-handler = "0.8"
+futures-lite = "2.6"
+EOF
+mkdir "$consumer/src"
+sed 's/^use cgp_concurrency::/use r#async::/' \
+    crates/main/cgp-concurrency/examples/hypershell.rs > "$consumer/src/main.rs"
+cargo check --offline --manifest-path "$consumer/Cargo.toml" \
+    --target-dir "${CARGO_TARGET_DIR:-target}"
