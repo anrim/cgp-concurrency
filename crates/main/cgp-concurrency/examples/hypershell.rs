@@ -1,8 +1,10 @@
 extern crate cgp_core as cgp;
 
 use core::convert::Infallible;
+use core::num::NonZeroUsize;
 use std::sync::Arc;
 
+use cgp::field::impls::UseField;
 use cgp::prelude::*;
 use cgp_concurrency::hypershell::{Apply, Inputs, Shared, graph, hypershell};
 use cgp_concurrency::prelude::*;
@@ -16,7 +18,7 @@ struct FormatUrl;
 type Error = GraphRunError<Infallible>;
 
 // Read once. Both commands receive the same hostname.
-#[graph(limit = 2)]
+#[graph(limit_from = UseField<Symbol!("endpoint_limit")>)]
 type Endpoint = hypershell! {
     Graph[
         Shared<ReadHost>,
@@ -28,6 +30,7 @@ type Endpoint = hypershell! {
 #[derive(Clone, HasField)]
 struct App {
     graph_scope: GraphScope,
+    endpoint_limit: NonZeroUsize,
     host: &'static str,
 }
 
@@ -74,6 +77,7 @@ delegate_components! {
 fn main() -> Result<(), Error> {
     let app = App {
         graph_scope: GraphScope::default(),
+        endpoint_limit: NonZeroUsize::new(2).unwrap(),
         host: "example.org",
     };
     let product![host, url] = block_on(app.handle(PhantomData::<Endpoint>, ()))?;

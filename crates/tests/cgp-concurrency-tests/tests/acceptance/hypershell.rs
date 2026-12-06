@@ -1,18 +1,30 @@
 use core::cell::Cell;
 use core::convert::Infallible;
+use core::num::NonZeroUsize;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use async_channel::{Receiver, bounded};
+use cgp::component::UseContext;
+use cgp::field::traits::HasField;
 use cgp::prelude::*;
 use cgp_concurrency::hypershell::{Apply, At, Inputs, Shared, graph, hypershell};
 use cgp_concurrency::prelude::*;
 use cgp_handler::CanHandle;
-use futures_lite::future::block_on;
+use futures_lite::future::{block_on, poll_once};
 
 #[derive(Clone, Default, HasField)]
 struct App {
     graph_scope: GraphScope,
     roots: Rc<Cell<usize>>,
+    admission: Option<Admission>,
+}
+
+#[derive(Clone)]
+struct Admission {
+    limit: NonZeroUsize,
+    reads: Rc<Cell<usize>>,
+    gate: Receiver<()>,
 }
 
 impl HasErrorType for App {
@@ -39,6 +51,9 @@ impl<const N: u8> Handler<Number<N>, ()> for App {
         _: (),
     ) -> Result<u8, GraphRunError<Infallible>> {
         self.roots.set(self.roots.get() + 1);
+        if let Some(admission) = &self.admission {
+            admission.gate.recv().await.unwrap();
+        }
         Ok(N)
     }
 }
@@ -66,6 +81,19 @@ type Repeat = hypershell! {
 #[graph(limit = 0)]
 type ZeroLimit = hypershell! { Graph[Number<7>] };
 
+#[graph(limit_from = UseContext)]
+type Configured = hypershell! { Graph[Number<7>, Number<3>] };
+
+impl HasField<Configured> for App {
+    type Value = NonZeroUsize;
+
+    fn get_field(&self, _: PhantomData<Configured>) -> &NonZeroUsize {
+        let admission = self.admission.as_ref().unwrap();
+        admission.reads.set(admission.reads.get() + 1);
+        &admission.limit
+    }
+}
+
 delegate_components! {
     App {
         HandlerGraphRunnerComponent: WithGraphScope<RunDependencyGraph>,
@@ -76,6 +104,28 @@ delegate_components! {
             Repeat: Repeat,
             ZeroLimit: ZeroLimit,
         }>,
+    }
+}
+
+#[test]
+fn the_same_graph_reads_its_limit_once_per_call_and_bounds_ready_roots() {
+    let mut app = App::default();
+    let reads = Rc::new(Cell::new(0));
+    for limit in [1, 2] {
+        let (release, gate) = bounded(2);
+        app.roots.set(0);
+        app.admission = Some(Admission {
+            limit: NonZeroUsize::new(limit).unwrap(),
+            reads: reads.clone(),
+            gate,
+        });
+        let mut run = std::pin::pin!(Configured::handle(&app, PhantomData::<()>, ()));
+        assert!(block_on(poll_once(&mut run)).is_none());
+        assert_eq!(app.roots.get(), limit);
+        release.try_send(()).unwrap();
+        release.try_send(()).unwrap();
+        assert_eq!(block_on(run).unwrap(), product![7, 3]);
+        assert_eq!(reads.replace(0), 1);
     }
 }
 

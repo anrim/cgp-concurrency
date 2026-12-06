@@ -50,6 +50,7 @@ pub use map::BoundedParallel;
 pub mod __private {
     pub use alloc::sync::Arc;
 
+    pub use cgp::field::traits::FieldGetter;
     pub use cgp::prelude::{HasErrorType, Product, product};
     pub use cgp_handler::{CanHandle, Handler};
 }
