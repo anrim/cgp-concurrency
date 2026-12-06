@@ -5,6 +5,7 @@ mod blocking;
 #[cfg(any(feature = "tokio", feature = "smol"))]
 #[path = "../support/blocking.rs"]
 mod blocking_support;
+mod composition;
 #[path = "../support/map_collections.rs"]
 mod fixture;
 mod graph;

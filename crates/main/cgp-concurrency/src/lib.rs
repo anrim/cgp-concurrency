@@ -3,8 +3,10 @@
 // Rustdoc uses the first link definition. The README points to the same examples on disk.
 #![doc = "
 [join]: crate::Join
-[map]: crate::BoundedParallel
+[map]: crate::Map
+[map_limits]: crate::Map#select-limits-per-stage
 [parallel]: crate::ParallelHandlers#select-execution-on-the-context
+[provider_selection]: crate::Map#let-the-application-choose-the-provider
 [forward_spawn]: crate::runtime#forward-spawn-to-the-selected-runtime
 [validate_graph]: crate::HandlerGraph
 [run_graph]: crate::RunDependencyGraph
@@ -50,7 +52,7 @@ pub use graph::{
     SharedNodeOutput, ValidatedGraph, WithGraphScope,
 };
 pub use join::Join;
-pub use map::BoundedParallel;
+pub use map::Map;
 pub use parallel::ParallelHandlers;
 
 /// Identifies the ordered product of handlers an execution provider runs.
@@ -115,11 +117,11 @@ pub mod prelude {
         TaskSpawnerComponent, Unblock, UnblockComponent, UseTaskControl,
     };
     pub use crate::{
-        BoundedParallel, CanRunHandlerGraph, CanSpawnCancellableHandlerTasks, CanSpawnHandlerTasks,
+        CanRunHandlerGraph, CanSpawnCancellableHandlerTasks, CanSpawnHandlerTasks,
         CanTrySpawnHandlerTasks, DefineGraph, ExecutesHandlers, GraphError, GraphHandlers,
         GraphOutputs, GraphRun, GraphRunError, GraphScope, GraphScopeBinding, HandlerGraph,
         HandlerGraphRunner, HandlerGraphRunnerComponent, HandlerTaskSpawner,
-        HandlerTaskSpawnerComponent, HandlerTasks, Join, NestedGraphScope, NodeId, NodeOutput,
+        HandlerTaskSpawnerComponent, HandlerTasks, Join, Map, NestedGraphScope, NodeId, NodeOutput,
         ParallelHandlers, RunDependencyGraph, SendHandler, SharedNodeOutput, SpawnLocalTasks,
         SpawnOnRuntime, SpawnWorkerTasks, TryHandlerTaskSpawner, TryHandlerTaskSpawnerComponent,
         UseRuntime, ValidatedGraph, WithGraphScope, impl_send_handler,

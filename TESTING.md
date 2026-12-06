@@ -26,15 +26,25 @@ Put the caller’s workflow and its expected outcome in one runnable facade exam
 the file with `include_str!` in a rustdoc example so CI tests what callers run.
 [Map doctest](crates/main/cgp-concurrency/src/map.rs) · [Example commands](README.md#run-the-examples)
 
-For bounded map, the acceptance test proves a failed job frees a slot. The example shows
-whether the runner can identify the failed log and keep the other counts. Record local
-results and downstream feedback separately. For performance targets, validate the budget
+For `Map`, the acceptance test proves a failed job frees a slot. The example borrows
+a local log and checks that an error keeps its input position. The
+[facade test](crates/tests/cgp-concurrency-tests/tests/facade.rs) varies the context
+limit and holds a tagged call pending while a direct call fills its own slots.
+
+Record local results and downstream feedback separately. For performance targets, validate the budget
 against the caller’s workload. [Acceptance test](crates/tests/cgp-concurrency-tests/tests/acceptance/map_collections.rs) · [Caller example](crates/main/cgp-concurrency/examples/map.rs)
 
 For a supported CLI, exercise the command as a user, then check its exit status and output
 with `assert_cmd`. [CLI testing](https://docs.rs/assert_cmd/latest/assert_cmd/)
 
 ## Local checks and CI
+
+For composition changes, run the [acceptance tests](crates/tests/cgp-concurrency-tests/tests/acceptance/composition.rs)
+to check how a batch and a graph each report a failed item.
+
+```sh
+cargo test --locked -p cgp-concurrency-tests --all-features --test acceptance composition::
+```
 
 The [parallel tests](crates/tests/cgp-concurrency-tests/tests/parallel.rs) hold
 each branch pending in turn. Both must finish before the map admits another
@@ -76,11 +86,16 @@ On failure, Proptest prints a smaller counterexample and saves the failing seed 
 subsequent runs replay the failure. For a CI failure, copy the seed line from the
 test output into the same file locally.
 
-For a bounded map change, run the portable acceptance suite and example from the workspace root.
+For a `Map` change, run these checks from the workspace root without runtime features.
+The [nested map test](crates/tests/cgp-concurrency-tests/tests/acceptance/map_collections.rs)
+checks independent stage limits and counts lookups across refills.
 
 ```sh
-cargo nextest run --locked -p cgp-concurrency-tests --no-default-features --test acceptance
-cargo run --locked -p cgp-concurrency --example map
+cargo nextest run --locked -p cgp-concurrency-tests --no-default-features --test acceptance --test facade --test map_collections --test parallel
+cargo test --locked -p cgp-concurrency --no-default-features --lib map::
+cargo test --locked -p cgp-concurrency --no-default-features --doc
+cargo run --locked -p cgp-concurrency --no-default-features --example map
+cargo run --locked -p cgp-concurrency --no-default-features --example map_limits
 ```
 
 Nextest runs unit and integration tests in isolated processes. Its timeout bounds a stalled

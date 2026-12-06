@@ -16,7 +16,7 @@ use crate::{ExecutesHandlers, Join};
 /// first error in declaration order. Dropping the default join drops all branches.
 ///
 /// Use [`Join`] for a fixed list of distinct inputs and individual results.
-/// Use [`crate::BoundedParallel`] to apply one handler to each item in a finite iterable.
+/// Use [`crate::Map`] to apply one handler to each item in a finite iterable.
 ///
 /// ```rust
 /// extern crate cgp_core as cgp;

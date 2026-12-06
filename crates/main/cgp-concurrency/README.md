@@ -12,10 +12,10 @@ cargo add --path ../cgp-concurrency/crates/main/cgp-concurrency --features smol
 ```
 
 Enable `smol`, `tokio`, or both for native executors. `Join`, `ParallelHandlers`,
-`BoundedParallel` and dependency graphs work without either feature. The examples use
+`Map` and dependency graphs work without either feature. The examples use
 `cgp-core` for macros and `futures-lite` to drive futures.
 The pipeline and Hypershell examples also import traits or providers from `cgp-handler`.
-The two-root example receives inputs through `async-channel`.
+The two-root and nested map examples receive inputs through `async-channel`.
 
 ```sh
 cargo add cgp-core@0.8 cgp-handler@0.8 futures-lite@2 async-channel@2
@@ -37,7 +37,7 @@ Start with the inputs and the result the next stage needs.
 | Pass each success to the next handler | [`PipeHandlers`][graph_stage] | Final output or the error that stopped the pipe |
 | Give several branches the same input | [`ParallelHandlers`](#run-parallel-branches-in-a-pipe) | After all finish, a product of outputs or the first error in declaration order |
 | Give each handler its own input | [`Join::join`][join] | One `Result` per handler in declaration order |
-| Apply one handler to a finite batch | [`BoundedParallel::map`][map] | One `Result` per item in input order |
+| Apply one handler to a finite batch | [`Map::map`][map] | One `Result` per item in input order |
 | Use a graph as a handler in a pipe or another graph | [`GraphHandlers<Definition>`][graph_checks] | The requested outputs or an application error |
 | Run nodes as their dependencies finish | [`HandlerGraph::run`][run_graph] | Requested outputs in caller order or a graph run error |
 | Start owned jobs and await them later | [`parent.spawn`](#fork-handlers) | A group owner that yields one task outcome per job |
@@ -48,7 +48,7 @@ you want its outcomes. Dropping it requests abort for unfinished jobs.
 
 `PipeHandlers` from `cgp-handler`, `ParallelHandlers` and [`GraphHandlers<Definition>`][graph_stage]
 implement `Handler`. You can nest them, map them over a batch or run them as graph nodes.
-`Join` and `BoundedParallel` implement `AsyncComputer` and keep individual errors.
+`Join` and `Map` implement `AsyncComputer` and keep individual errors.
 Wrap a join or map in `cgp_handler::Promote` to pass all results to the next pipe stage.
 That stage decides which errors to propagate.
 
@@ -57,6 +57,7 @@ That stage decides which errors to propagate.
 | Earlier API | v0.7 |
 | --- | --- |
 | `JoinHandlers<Jobs>` | `Join<Jobs>` in imports, calls and CGP bindings. Keep `::join`. |
+| `BoundedParallel<H, N>` | [`Map<H>`](#map-collections) reads its limit from the context. |
 
 Custom parallel providers implement `ExecutesHandlers<Jobs>` for each ordered job list they support.
 
@@ -158,6 +159,10 @@ input ----+        +--> wait for both --+
 If both branches fail, A's error wins even when B finishes first. Use
 [`Join`](#join-typed-handlers) when the caller needs both errors.
 
+The [provider selection example][provider_selection] maps two checks over
+documents. Each document holds one map slot until both checks finish. A limit
+of two documents allows up to four active checks.
+
 For nested pipes, see `examples/build/README.md`. Two container tests run
 alongside an upload. The next stage checks all three digests before the pipe
 signs and publishes the image.
@@ -182,15 +187,28 @@ forward the original code tag and return results in declaration order.
 
 ### Map collections
 
-Pass a context and a finite iterable to `BoundedParallel::<Branch, LIMIT>::map`.
-Here `ParsePort` handles one string. The map drives up to two handlers
-at once and returns every result in input order, including parse errors.
+The `Map` input combinator applies one handler to every item in a finite iterable.
+Pass a context and the inputs to `Map::<Branch>::map`. By default each invocation
+reads `map_limit` from the context once. The caller polls the handlers, so inputs can
+borrow local data without a runtime feature. Here the map drives up to two `ParsePort`
+calls at once and returns every result in input order, including parse errors.
+Wrapping the map in `Promote` makes it a handler that passes those same results
+to the next stage, including the failed parse.
 
 ```rust
 extern crate cgp_core as cgp;
-use core::num::ParseIntError;
+use core::num::{NonZeroUsize, ParseIntError};
 use cgp::prelude::*;
 use cgp_concurrency::prelude::*;
+
+#[derive(HasField)]
+struct App {
+    map_limit: NonZeroUsize,
+}
+
+impl HasErrorType for App {
+    type Error = ParseIntError;
+}
 
 #[cgp_impl(new ParsePort)]
 #[use_type(HasErrorType.Error = ParseIntError)]
@@ -203,16 +221,63 @@ impl<'a> Handler<(), &'a str> {
 }
 
 futures_lite::future::block_on(async {
-    let app = ErrorOnly::<ParseIntError>::default();
-    let ports = BoundedParallel::<ParsePort, 2>::map(&app, ["80", "invalid", "443"]).await;
+    let app = App { map_limit: NonZeroUsize::new(2).unwrap() };
+    type Ports = Map<ParsePort>;
+    let inputs = ["80", "invalid", "443"];
+    let ports = Ports::map(&app, inputs).await;
     assert!(matches!(ports.as_slice(), [Ok(80), Err(_), Ok(443)]));
+
+    let stage = cgp_handler::Promote::<Ports>::handle(&app, PhantomData::<()>, inputs).await;
+    assert_eq!(stage, Ok(ports));
 });
 ```
 
-The direct `join` and `map` calls use the unit code tag. For a custom code tag or a provider
-chosen by the application, wire `AsyncComputerComponent` and call `compute_async`.
+**Migrating a map.** Import `Map` from the crate root or prelude. Replace
+`BoundedParallel<H, N>` with `Map<H>` in direct calls and `AsyncComputerComponent`
+bindings. The old provider has no alias.
+Move `N` into the context as shown above. For a configurable limit, handle
+`NonZeroUsize::new(n)` returning `None` when reading the configuration. Changing
+the limit leaves the provider type, result order and error handling unchanged.
+
 Dropping a pending map releases its in-flight handler futures and completed results. If a
 handler launches a subprocess, the task runner owns the policy for terminating and reaping it.
+
+#### Choose a limit per stage
+
+Keep `Map<H>` for the default field. When two stages need different limits on
+one context, select a named field with `cgp::field::impls::UseField`. For
+example, `Map<Fetch, UseField<Symbol!("fetch_limit")>>` and
+`Map<Resize, UseField<Symbol!("resize_limit")>>` can read 32 and 4 respectively.
+Both fields hold `NonZeroUsize`. You can also use the same handler with two
+different fields. Direct calls and component bindings honor the same selection.
+
+To let the application decide where the limit lives, define
+`type Stage = Map<Fetch, UseContext>` with `cgp::component::UseContext`.
+Implement `cgp::field::traits::HasField<Stage, Value = NonZeroUsize>` on the
+context. More generally, the selector implements CGP's `FieldGetter` with
+the full stage type as its key. A custom selector needs no `map_limit` field.
+
+Each call has independent slots, even when two calls read the same field.
+The [nested map example][map_limits] allows two batches with up to three readers
+each. A disconnected sensor leaves an error in its original batch position.
+For a shared service quota, acquire a shared permit at the operation that uses it.
+
+#### Who chooses the provider?
+
+Call `Review::map(&limits, documents)` to select the checks at the call site.
+Like `join`, this direct call uses the unit code tag.
+
+To let the application select the checks, bind `AsyncComputerComponent` to
+`Review` on `Limits`. Call `limits.compute_async(PhantomData::<()>, documents)`
+or supply a custom code tag. Rust resolves the binding at compile time.
+
+Both calls read the same fields in the [provider selection example][provider_selection].
+`map_limit` controls how many documents can be active. The checks use `max_bytes`
+and `max_lines` to decide whether each document passes.
+
+```sh
+cargo run --locked -p cgp-concurrency --no-default-features --example provider_selection
+```
 
 ### Validate a handler graph
 
@@ -656,7 +721,7 @@ The `runtime` module re-exports the full `cgp-concurrency-runtime` API.
 | --- | --- | --- |
 | `CanHandle::handle` | `HandlerComponent` | `PipeHandlers<Stages>`, `ParallelHandlers<Jobs>` or `GraphHandlers<Definition>` |
 | `CanRunHandlerGraph::run_validated_graph` | `HandlerGraphRunnerComponent` | `RunDependencyGraph` or a runner wrapped in `WithGraphScope` for nested DAGs |
-| `CanComputeAsync::compute_async` | `AsyncComputerComponent` | `Join<Jobs>` or `BoundedParallel<Branch, LIMIT>` |
+| `CanComputeAsync::compute_async` | `AsyncComputerComponent` | `Join<Jobs>` or `Map<Branch, Limit>` |
 | `CanSpawnHandlerTasks::spawn` | `HandlerTaskSpawnerComponent` | `SpawnLocalTasks<Jobs>` or `SpawnWorkerTasks<Jobs>` |
 | `CanTrySpawnHandlerTasks::try_spawn` | `TryHandlerTaskSpawnerComponent` | Same local or worker provider |
 
@@ -707,7 +772,9 @@ A provider that submits its own tasks can wrap their join future with `HandlerTa
 
 [join]: examples/join.rs
 [map]: examples/map.rs
+[map_limits]: examples/map_limits.rs
 [parallel]: examples/parallel.rs
+[provider_selection]: examples/provider_selection.rs
 [forward_spawn]: ../../rtes/cgp-concurrency-runtime/README.md#forward-spawn-to-the-selected-runtime
 [validate_graph]: examples/validate_graph.rs
 [run_graph]: examples/run_graph.rs

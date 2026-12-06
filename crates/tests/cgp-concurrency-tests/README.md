@@ -10,8 +10,9 @@ cargo nextest run --locked -p cgp-concurrency-tests --all-features
 cargo nextest run --locked -p cgp-concurrency-tests --all-features --test fork_handlers
 ```
 
-The integration targets cover public imports, task ownership, typed joins, forked groups,
-bounded maps, and blocking. Run the portable blocking tests with
+The parallel tests check when a mapped group releases its slot.
+The composition tests run one pipe in a batch and a dependency graph. Other targets cover public imports, task
+ownership, typed joins, forked groups and blocking. Run the portable blocking tests with
 `cargo test --locked -p cgp-concurrency-tests --no-default-features --test blocking`.
 [Testing strategy](../../../TESTING.md) · [Benchmark commands and baselines](benches/README.md)
 

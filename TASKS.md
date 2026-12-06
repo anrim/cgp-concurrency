@@ -108,10 +108,13 @@ one handler to a finite batch under a limit supplied by the application.
 
 ### Apply handlers to finite inputs
 
-- [ ] **Limit each map stage independently.** Replace `BoundedParallel<H, N>`
+- [x] **Limit each map stage independently.** Replace `BoundedParallel<H, N>`
   with `Map<H, Limit>`. Read a positive limit once per invocation. Refill slots
   after success or error and retain every result in input order. Verify that
   nested calls each enforce their own limit.
+  [Provider selection](crates/main/cgp-concurrency/examples/provider_selection.rs)
+  · [Nested limits](crates/main/cgp-concurrency/examples/map_limits.rs)
+  · [Admission tests](crates/tests/cgp-concurrency-tests/tests/acceptance/map_collections.rs)
 - [ ] **Reuse a predicate pipe with borrowed and owned inputs.** Borrow each
   item across an await, move matches and retain errors. Run the same pipe with
   owned inputs on Tokio and Smol workers. Keep the prototype private until

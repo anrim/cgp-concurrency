@@ -44,7 +44,7 @@ the latter needs concurrency machinery. The same rule applies to collection oper
 | Variant dispatch | `cgp-dispatch` (upstream) | Value matching. Propose `MatchHandlers` over the existing matcher. |
 | Group execution | `cgp-concurrency` | `Join`, `parent.spawn`, `HandlerTasks`, local and worker group spawners |
 | Concurrent composition | `cgp-concurrency` | `ParallelHandlers`, `HandlerGraph`, graph runners and `GraphHandlers` |
-| Concurrent input combinators | `cgp-concurrency` | `BoundedParallel` |
+| Concurrent input combinators | `cgp-concurrency` | `Map` in v0.7, followed by `FilterMap` and `Filter` in v0.8 |
 | Sequential input combinators | `cgp-handler` (upstream) | Proposed `Fold`, `Reduce`, `Find`, `Any` and `All` |
 | Graph syntax | `cgp-concurrency-macros` | Expand graph declarations into facade registrations |
 | Task lifecycle | `cgp-concurrency-runtime` | Portable spawn, blocking, cancellation, abort and outcome contracts |
@@ -78,7 +78,7 @@ who drives them and whether the caller needs to own a running task.
 | [Tasks](#tasks-and-ownership) | Who owns running work and observes its termination? | `TaskHandle`, `HandlerTasks`, `CancellationToken`, `TaskOutcome` |
 | [Data flow](#data-flow) | Which handler receives which value? | `PipeHandlers`, `ParallelHandlers`, `GraphHandlers` |
 | [Execution](#execution) | Who drives the jobs? | `Join`, `parent.spawn`, `HandlerGraphRunner` |
-| [Input combinators](#map-finite-collections-in-the-callers-task) | How does one handler apply across a collection? | `BoundedParallel` |
+| [Input combinators](#input-combinators) | How does one handler apply across a collection? | `Map` today, with filters planned for v0.8 |
 
 ### Provider contracts
 
@@ -90,9 +90,12 @@ application error. Choose how to expose individual results at the boundary.
 | --- | --- | --- |
 | Execute in the caller | `Join<Jobs>` | One result per handler, in declaration order |
 | Execute on an executor | `parent.spawn` | An owned `HandlerTasks` group to await later |
-| Transform a finite input | `BoundedParallel<H, N>` | One result per item, in input order |
+| Transform a finite input | `Map<H>` | One result per item, in input order |
 
-Use CGP’s `Promote<Join<Jobs>>` when the next handler needs every result.
+`Join` and `Map` both implement `AsyncComputer`. Use CGP's `Promote` to pass
+all their results to the next handler. For example, `Map<ParallelHandlers<Jobs>>`
+applies a whole group to each item. The map limit counts items. The group
+decides which branch error to return for each item.
 
 ### Tasks and ownership
 
@@ -153,10 +156,13 @@ that choice visible to the caller.
 #### Choosing execution policy
 
 Execution policy can change who polls jobs or how many may run at once.
+For the `Map` input combinator, the application chooses a limit. The caller
+still polls the item handlers. Changing the limit preserves the transformation.
 
 | Family | Application choice | What stays fixed |
 | --- | --- | --- |
 | `ParallelHandlers<Jobs, Select>` | A CGP `TypeProvider` keyed by the stage selects the `AsyncComputer`. The default is `Join<Jobs>`. | Distribute one input, wait for all results and select errors in declaration order. |
+| `Map<H, Limit>` | A CGP `FieldGetter` keyed by the stage reads a positive item limit. The default reads `map_limit`. | Admit a finite batch in the caller and keep every result in input order. |
 | `GraphHandlers<Definition>` | The application binds `HandlerGraphRunnerComponent`. The definition chooses edges, requested outputs and a node limit per invocation. | Validate before scheduling, propagate nested cancellation and return requested outputs in caller order. |
 
 The default parallel join polls every branch. To cap a fixed group, select a
@@ -220,6 +226,52 @@ declared position, whatever the completion order.
 Use `parent.spawn` explicitly when the caller needs to own tasks and handle cancellation,
 panic or runtime failure. Those outcomes need an application decision before
 they can enter a fallible pipe.
+
+#### Scope of concurrency limits
+
+| Policy | What occupies one slot | Who shares the limit |
+| --- | --- | --- |
+| Map stage limit | One active item, including all its nested checks | One map call |
+| Graph definition | One active node, including a nested graph | One graph run |
+| Blocking pool | One queued or running closure | All submissions using the same pool |
+
+#### Choosing a map limit
+
+`Map<H>` reads `map_limit` by default. For independent budgets on the same
+application, select fields by name. The application supplies both numbers as
+`NonZeroUsize` and can change them without changing the pipeline type.
+
+```rust
+use cgp::field::impls::UseField;
+
+type Fetches = Map<Fetch, UseField<Symbol!("fetch_limit")>>;
+type Resizes = Map<Resize, UseField<Symbol!("resize_limit")>>;
+```
+
+For a reusable stage, use `type Fetches = Map<Fetch, UseContext>`. Each application
+implements `HasField<Fetches, Value = NonZeroUsize>` and chooses the field to
+return. The full stage type is the key. Two aliases for the same type share that
+selection. Use distinct field selectors when the same handler needs two limits.
+The code tag still goes to the handler. Direct and delegated calls use the same
+limit lookup.
+
+The [nested example](crates/main/cgp-concurrency/examples/map_limits.rs) groups
+sensor readings by batch. The [admission test](crates/tests/cgp-concurrency-tests/tests/acceptance/map_collections.rs)
+holds every reader pending and observes six starts before releasing them.
+It also checks that refilling slots never reads the limit a second time.
+
+```text
+outer map       two active batches
+                ├── batch A ──► three readers active, one waiting
+                ├── batch B ──► three readers active, one waiting
+                └── batch C     waiting for an outer slot
+```
+
+A limit controls admission within one invocation. Concurrent invocations have
+independent counters even when they read the same field. For a service-wide
+quota, share a permit pool and acquire at the point of resource use. Holding a
+permit while waiting for nested work that needs the same pool can deadlock.
+Queue capacity and retained output memory need their own bounds.
 
 ### Data flow
 
@@ -360,6 +412,70 @@ limit must count each one. See the [runnable graph stage](#use-a-graph-as-a-hand
 
 For the earlier graph names and a custom runner binding, see the
 [provider migration guide](crates/main/cgp-concurrency/README.md#migrating-graph-providers).
+
+### Input combinators
+
+An input combinator applies an ordinary handler across a collection. Its name
+describes what happens to each item. The context supplies any concurrency limit.
+
+#### One handler, many inputs
+
+`Map<H>` applies the same handler to each item of a finite collection. The context
+supplies a [stage limit](#choosing-a-map-limit), defaulting to `map_limit`. With a
+limit of two, either completion frees a slot for the next input. Every result keeps its input position, including errors.
+
+```text
+Map<Check> with two slots
+
+         time ──────────────────────────────────────────────►
+slot A   Check(document 0) ───────────────────► Ok(report 0)
+slot B   Check(document 1) ──► Err(e)
+                                Check(document 2) ──► Ok(report 2)
+
+result   [Ok(report 0), Err(e), Ok(report 2)]
+```
+
+Document 2 can start while document 0 is still pending. The error stays at index 1.
+
+The [provider selection example](crates/main/cgp-concurrency/examples/provider_selection.rs)
+maps a whole parallel group over each document. The types describe the checks.
+The application sets the limit when it constructs the context.
+
+```rust
+type Checks = ParallelHandlers<Product![CheckBytes, CheckLines]>;
+type Review = Map<Checks>;
+
+#[derive(HasField)]
+struct Limits {
+    map_limit: NonZeroUsize,
+    max_bytes: usize,
+    max_lines: usize,
+}
+
+// Inside the caller
+let limits = Limits { map_limit: NonZeroUsize::new(2).unwrap(), max_bytes: 12, max_lines: 1 };
+let reports = Review::map(&limits, documents).await;
+```
+
+Two documents can be active, each with two checks. That means up to four active
+checks. A document holds its slot until both checks finish.
+With a limit of one, documents run in sequence and the two checks on each
+document can still overlap. Each map invocation has its own slots.
+
+#### Adapting a computation to a handler
+
+Reuse CGP for the transitions between stages.
+
+| Need | Use |
+| --- | --- |
+| Pass a value through unchanged | `ReturnInput`, also useful for retaining the original in a fan-out group |
+| Feed one success into another handler | `ComposeHandlers<A, B>` for a pair or `PipeHandlers<Stages>` for a list |
+| Pass every map or join result to an application handler | `Promote<Map<H>>` or `Promote<Join<Jobs>>` |
+| Propagate an async computer's single `Result<T, E>` as the handler result | `TryPromote` when `E` is the context error |
+| Choose one branch, validate or convert a value | See the [proposed upstream adapters](#proposed-upstream-cgp-adapters) |
+
+The [composition tests](crates/tests/cgp-concurrency-tests/tests/acceptance/composition.rs)
+reuse one fallible pipe in a batch and a graph.
 
 ## Dependency graphs
 
@@ -524,9 +640,11 @@ and retained results. A handler panic unwinds through the caller when unwinding 
 
 ### Map finite collections in the caller's task
 
-`BoundedParallel<Branch, LIMIT>` reads one input per free slot. Success or error frees the
-slot immediately. Results accumulate in input order, so the compile-time limit bounds active
-handlers and the result vector grows with the batch. Dropping the map releases unread input.
+Call `Map::<Branch>::map(&app, inputs)` or bind `Map<Branch>` to
+`AsyncComputerComponent`. The [stage selector](#choosing-a-map-limit) reads a positive limit through
+CGP field access. The map reads it once per invocation and pulls inputs only
+when a slot is free. The result vector grows with the batch. Dropping the map
+also drops the iterator and any unread inputs it owns.
 [Map example](crates/main/cgp-concurrency/examples/map.rs)
 
 ### Fork owned tasks

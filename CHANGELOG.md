@@ -5,6 +5,10 @@
 - **Breaking.** Rename `JoinHandlers<Jobs>` to `Join<Jobs>` in imports and CGP
   bindings. [`Join::join`](crates/main/cgp-concurrency/README.md#join-typed-handlers)
   still takes one input per handler and returns every result in declaration order.
+- **Breaking.** Replace `BoundedParallel<H, N>` with [`Map<H>`](crates/main/cgp-concurrency/README.md#map-collections).
+  Move `N` to the context as `map_limit: NonZeroUsize`. Each call reads its
+  limit once. Use [`Map<H, Limit>`](crates/main/cgp-concurrency/README.md#choose-a-limit-per-stage)
+  to select a different limit per stage.
 - Run several branches on one input with [`ParallelHandlers<Jobs>`](crates/main/cgp-concurrency/README.md#run-parallel-branches-in-a-pipe).
   The default `Join` waits for every branch. The pipe receives the ordered outputs
   or stops on the first error in declaration order. See the

@@ -1,5 +1,6 @@
 extern crate cgp_core as cgp;
 
+use core::num::NonZeroUsize;
 use std::cell::{Cell, RefCell};
 
 use async_channel::{Receiver, bounded};
@@ -14,7 +15,9 @@ struct Run;
 
 #[test]
 fn a_map_slot_stays_occupied_until_all_parallel_branches_finish() {
+    #[derive(HasField)]
     struct App {
+        map_limit: NonZeroUsize,
         started: [Cell<usize>; 2],
     }
 
@@ -60,11 +63,12 @@ fn a_map_slot_stays_occupied_until_all_parallel_branches_finish() {
     }
 
     let app = App {
+        map_limit: NonZeroUsize::MIN,
         started: Default::default(),
     };
     let (release_first, first) = bounded(1);
     let (release_second, second) = bounded(1);
-    let mut run = std::pin::pin!(BoundedParallel::<UseContext, 1>::compute_async(
+    let mut run = std::pin::pin!(Map::<UseContext>::compute_async(
         &app,
         PhantomData::<Run>,
         [(0, first), (1, second)],

@@ -1,35 +1,48 @@
 use core::cell::Cell;
 use core::future::Future;
+use core::num::NonZeroUsize;
 use core::pin::Pin;
 use core::task::{Context, Poll};
 
 use async_channel::{Receiver, RecvError, Sender, TryRecvError, bounded};
 use cgp::error::ErrorTypeProviderComponent;
 use cgp::prelude::*;
-use cgp_concurrency::prelude::BoundedParallel;
+use cgp_concurrency::prelude::Map;
 use cgp_concurrency_tests::wake_channel;
 use cgp_handler::{AsyncComputerComponent, CanComputeAsync, Handler, HandlerComponent};
 
-#[derive(Default)]
-pub(super) struct App<const LIMIT: usize> {
+#[derive(HasField)]
+pub(super) struct App {
+    map_limit: NonZeroUsize,
     pulled: Cell<usize>,
     started: Cell<usize>,
     completed: Cell<usize>,
     pub(super) panic_on_close: bool,
 }
 
-impl<const LIMIT: usize> App<LIMIT> {
+impl App {
+    pub(super) fn new(limit: usize) -> Self {
+        Self {
+            map_limit: NonZeroUsize::new(limit).unwrap(),
+            pulled: Cell::new(0),
+            started: Cell::new(0),
+            completed: Cell::new(0),
+            panic_on_close: false,
+        }
+    }
+
     pub(super) fn map_inboxes<T>(
         &self,
         inboxes: impl IntoIterator<Item = Receiver<T>>,
     ) -> impl Future<Output = Vec<Result<T, RecvError>>> {
-        // Count the pull here. A map that reads ahead can still start at most LIMIT handlers.
+        // Count pulls as well as starts to catch reads ahead of the limit.
+        let limit = self.map_limit.get();
         let inputs = inboxes.into_iter().inspect(move |_| {
             let pulled = self.pulled.get() + 1;
             let completed = self.completed.get();
             assert!(
-                pulled - completed <= LIMIT,
-                "pulled input {pulled} with {completed} handlers completed and a limit of {LIMIT}"
+                pulled - completed <= limit,
+                "pulled input {pulled} with {completed} handlers completed and a limit of {limit}"
             );
             self.pulled.set(pulled);
         });
@@ -98,7 +111,7 @@ pub(super) fn assert_inbox_released<T>(sender: &Sender<T>) {
 
 #[cgp_impl(new ReceiveItem)]
 #[use_type(HasErrorType.Error = RecvError)]
-impl<Item, const LIMIT: usize> Handler<ReadInbox, Receiver<Item>> for App<LIMIT> {
+impl<Item> Handler<ReadInbox, Receiver<Item>> for App {
     type Output = Item;
 
     async fn handle(
@@ -123,10 +136,10 @@ impl<Item, const LIMIT: usize> Handler<ReadInbox, Receiver<Item>> for App<LIMIT>
 }
 
 delegate_and_check_components! {
-    <const LIMIT: usize> App<LIMIT> {
+    App {
         ErrorTypeProviderComponent: UseType<RecvError>,
         #[check_params((ReadInbox, [Receiver<&'static str>; 4]))]
-        AsyncComputerComponent: BoundedParallel<ReceiveItem, LIMIT>,
+        AsyncComputerComponent: Map<ReceiveItem>,
     }
 }
 

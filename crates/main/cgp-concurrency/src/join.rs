@@ -20,7 +20,7 @@ use crate::ExecutesHandlers;
 /// An empty product is ready immediately. Dropping the join releases futures and results.
 /// A branch panic unwinds through the caller when unwinding is enabled.
 ///
-/// To apply one handler to a finite iterable with a concurrency limit, use [`crate::BoundedParallel`].
+/// To apply one handler to a finite iterable with a concurrency limit, use [`crate::Map`].
 ///
 /// ## Summarize a borrowed document
 ///

@@ -1,14 +1,26 @@
 use alloc::vec::Vec;
+use core::num::NonZeroUsize;
 
+use cgp::field::impls::UseField;
+use cgp::field::traits::FieldGetter;
 use cgp::prelude::*;
 use cgp_handler::{AsyncComputer, AsyncComputerComponent, Handler};
 use futures_util::stream::{FuturesUnordered, StreamExt};
 
-/// Maps one [`Handler`] over a finite iterable in the caller's task.
+/// An input combinator that applies one [`Handler`] to each item in a finite iterable.
+/// The caller polls the handlers under a limit supplied by the context.
 ///
-/// Wire to [`AsyncComputerComponent`]. Each handler receives the caller's context and
-/// code tag and may borrow local data. The positive compile-time `LIMIT` bounds active
-/// handlers. Success or error frees a slot as soon as the handler finishes.
+/// Call [`Self::map`] directly with the unit code tag, or wire this provider to
+/// [`AsyncComputerComponent`] to pass a custom tag. Each call shares the caller's
+/// context and may borrow local data. No runtime feature is required.
+///
+/// By default, derive `HasField` and supply `map_limit: NonZeroUsize` on the context.
+/// To select a different field, use `Map<H, UseField<Symbol!("fetch_limit")>>`.
+/// The second parameter can be any [`FieldGetter`] keyed by the full map stage.
+/// With `UseContext`, implement `HasField<Stage, Value = NonZeroUsize>` on the application.
+/// Each invocation reads the limit once and runs at most that many handlers at a time.
+/// A success or error frees one slot. When mapping [`ParallelHandlers`](crate::ParallelHandlers),
+/// all branches for an input share its slot until the last branch finishes.
 ///
 /// Results accumulate in input order and use space proportional to the batch size.
 /// Dropping the map releases the iterator, futures, and results. A handler panic
@@ -20,21 +32,28 @@ use futures_util::stream::{FuturesUnordered, StreamExt};
 #[doc = include_str!("../examples/map.rs")]
 /// ```
 ///
-/// ## Zero limit
+/// ## Let the application choose the provider
 ///
-/// Building a map with a zero limit fails at compile time.
+/// The example calls the same map directly and through [`AsyncComputerComponent`].
+/// The binding selects the checks. The context sets the number of active inputs.
 ///
-/// ```compile_fail,E0080
-/// use cgp_concurrency::prelude::{BoundedParallel, ErrorOnly, ReturnInput};
-///
-/// let app = ErrorOnly::<()>::default();
-/// let map = BoundedParallel::<ReturnInput, 0>::map(&app, [42]);
-/// futures_lite::future::block_on(map);
+/// ```rust
+#[doc = include_str!("../examples/provider_selection.rs")]
 /// ```
-pub struct BoundedParallel<Branch, const LIMIT: usize>(PhantomData<Branch>);
+///
+/// ## Select limits per stage
+///
+/// The outer map admits up to two batches. Each inner map admits up to three readers.
+/// The application selects the outer limit by stage and the inner limit by name.
+///
+/// ```rust
+#[doc = include_str!("../examples/map_limits.rs")]
+/// ```
+pub struct Map<Branch, Limit = UseField<Symbol!("map_limit")>>(PhantomData<(Branch, Limit)>);
 
-impl<Branch, const LIMIT: usize> BoundedParallel<Branch, LIMIT> {
-    /// Map this handler directly over the inputs with the unit code tag.
+impl<Branch, Limit> Map<Branch, Limit> {
+    /// Run `Branch` on each input with the unit code tag and collect every result
+    /// in input order.
     pub fn map<App, Inputs>(
         app: &App,
         inputs: Inputs,
@@ -46,21 +65,23 @@ impl<Branch, const LIMIT: usize> BoundedParallel<Branch, LIMIT> {
     }
 }
 
-#[cgp_impl(BoundedParallel<Branch, LIMIT>)]
+#[cgp_impl(Map<Branch, Limit>)]
 #[use_type(HasErrorType.Error)]
 #[use_provider(Branch: Handler<Code, Inputs::Item>)]
-impl<Branch, const LIMIT: usize, Code, Inputs: IntoIterator> AsyncComputer<Code, Inputs> {
+impl<Branch, Limit, Code, Inputs: IntoIterator> AsyncComputer<Code, Inputs>
+where
+    Limit: FieldGetter<Self, Map<Branch, Limit>, Value = NonZeroUsize>,
+{
     type Output = Vec<Result<Branch::Output, Error>>;
 
     async fn compute_async(&self, code: PhantomData<Code>, inputs: Inputs) -> Self::Output {
-        const { assert!(LIMIT > 0, "BoundedParallel requires a positive limit") };
-
+        let limit = Limit::get_field(self, PhantomData).get();
         let mut inputs = inputs.into_iter().fuse();
         let mut in_flight = FuturesUnordered::new();
         let mut results = Vec::new();
 
         loop {
-            for input in inputs.by_ref().take(LIMIT - in_flight.len()) {
+            for input in inputs.by_ref().take(limit - in_flight.len()) {
                 let index = results.len();
                 results.push(None);
                 in_flight.push(async move { (index, Branch::handle(self, code, input).await) });
@@ -85,22 +106,30 @@ mod tests {
     use alloc::vec::Vec;
     use core::convert::Infallible;
     use core::iter::{empty, from_fn, once};
+    use core::num::NonZeroUsize;
 
-    use cgp::error::ErrorOnly;
-    use cgp::prelude::PhantomData;
-    use cgp_handler::{AsyncComputer, ReturnInput};
+    use cgp::prelude::{HasErrorType, HasField};
+    use cgp_handler::ReturnInput;
     use futures_lite::future::{block_on, poll_once};
 
-    use super::BoundedParallel;
+    use super::Map;
+
+    #[derive(HasField)]
+    struct App {
+        map_limit: NonZeroUsize,
+    }
+
+    impl HasErrorType for App {
+        type Error = ();
+    }
+
+    const APP: App = App {
+        map_limit: NonZeroUsize::MIN,
+    };
 
     #[test]
     fn empty_input_finishes_on_the_first_poll() {
-        let app = ErrorOnly::<()>::default();
-        let map = BoundedParallel::<ReturnInput, 2>::compute_async(
-            &app,
-            PhantomData::<()>,
-            empty::<Infallible>(),
-        );
+        let map = Map::<ReturnInput>::map(&APP, empty::<Infallible>());
         assert_eq!(block_on(poll_once(map)), Some(Vec::new()));
     }
 
@@ -109,8 +138,7 @@ mod tests {
         let item = Rc::new(());
         let held = Rc::downgrade(&item);
         let inputs = once(item).inspect(|_| panic!("unpolled map read its input"));
-        let app = ErrorOnly::<()>::default();
-        let map = BoundedParallel::<ReturnInput, 2>::compute_async(&app, PhantomData::<()>, inputs);
+        let map = Map::<ReturnInput>::map(&APP, inputs);
 
         assert!(held.upgrade().is_some());
         drop(map);
@@ -121,8 +149,7 @@ mod tests {
     fn refill_stops_at_the_first_end_of_input() {
         let mut steps = [Some(7), None, Some(9)].into_iter();
         let inputs = from_fn(|| steps.next().flatten());
-        let app = ErrorOnly::<()>::default();
-        let map = BoundedParallel::<ReturnInput, 2>::compute_async(&app, PhantomData::<()>, inputs);
+        let map = Map::<ReturnInput>::map(&APP, inputs);
 
         assert_eq!(block_on(map), [Ok(7)]);
         assert_eq!(steps.next(), Some(Some(9)));

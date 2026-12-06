@@ -26,7 +26,7 @@ compares inputs, error handling and when to keep an owned task group.
 | Start one owned task | `executor.spawn(future)` · [Spawn owned tasks](crates/main/cgp-concurrency/README.md#spawn-owned-tasks) |
 | Run several checks on one input | `ParallelHandlers` · [Parallel branches](crates/main/cgp-concurrency/README.md#run-parallel-branches-in-a-pipe) |
 | Run different handlers that borrow caller data | `Join::join` · [Join typed handlers](crates/main/cgp-concurrency/README.md#join-typed-handlers) |
-| Run one handler over a finite collection | `BoundedParallel::map` · [Run a batch of jobs](#run-a-batch-of-jobs) |
+| Run one handler over a finite collection | `Map::map` · [Run a batch of jobs](#run-a-batch-of-jobs) |
 | Schedule dependencies under one limit | `HandlerGraph::run` · [Run a graph](crates/main/cgp-concurrency/README.md#run-a-handler-graph) |
 | Use a graph as a pipeline stage | `GraphHandlers<Definition>` · [Use a graph as a handler](DESIGN.md#use-a-graph-as-a-handler) |
 | Start handlers as independent tasks | `parent.spawn(…)`, then `tasks.await` · [Fork handlers](crates/main/cgp-concurrency/README.md#fork-handlers) |
@@ -35,14 +35,22 @@ compares inputs, error handling and when to keep an owned task group.
 
 ### Run a batch of jobs
 
-Given a runner with a `RunJob` handler, run two checks at a time.
+By default, give the runner a `map_limit: NonZeroUsize` field with `#[derive(HasField)]`.
+You can [choose a different limit for each stage](crates/main/cgp-concurrency/README.md#choose-a-limit-per-stage).
+Set it to two to run up to two jobs at a time in the caller's task. Neither
+runtime feature is required.
 
 ```rust
+use cgp_concurrency::prelude::Map;
+
 let jobs = ["fmt", "clippy", "test"];
-let reports = BoundedParallel::<RunJob, 2>::map(&runner, jobs).await;
+let reports = Map::<RunJob>::map(&runner, jobs).await;
 ```
 
-If `clippy` fails while `fmt` is pending, `test` can start. The error stays in `reports[1]`. [Map example](crates/main/cgp-concurrency/README.md#map-collections)
+If `clippy` fails while `fmt` is pending, `test` can start. The error stays in `reports[1]`.
+To run several handlers on each item, map a `ParallelHandlers` group as in the
+[provider selection example](crates/main/cgp-concurrency/examples/provider_selection.rs).
+[Map calls and migration](crates/main/cgp-concurrency/README.md#map-collections)
 
 ### Run the examples
 
@@ -50,11 +58,13 @@ Run these from the workspace root.
 
 | Example | What it shows | Command |
 | --- | --- | --- |
+| [Nested map limits](crates/main/cgp-concurrency/examples/map_limits.rs) | Admit two batches with up to three readers each on the same context. | `cargo run --locked -p cgp-concurrency --no-default-features --example map_limits` |
+| [Provider selection](crates/main/cgp-concurrency/examples/provider_selection.rs) | Choose checks directly or through a binding. Both read the limit from the context. | `cargo run --locked -p cgp-concurrency --no-default-features --example provider_selection` |
 | [Parallel execution](crates/main/cgp-concurrency/examples/parallel.rs) | Run one pipe on two contexts. One counts each parallel group before joining it. | `cargo run --locked -p cgp-concurrency --no-default-features --example parallel` |
 | [Spawn](crates/main/cgp-concurrency/examples/spawn.rs) | Cancel and drain a worker. | `cargo run --locked -p cgp-concurrency --features smol --example spawn` |
 | [Join](crates/main/cgp-concurrency/examples/join.rs) | Borrow a title and count words. | `cargo run --locked -p cgp-concurrency --example join` |
 | [Fork](crates/main/cgp-concurrency/examples/fork.rs) | Collect two typed outcomes in declaration order. | `cargo run --locked -p cgp-concurrency --features smol --example fork` |
-| [Map](crates/main/cgp-concurrency/examples/map.rs) | Read two logs at a time and keep each result. | `cargo run --locked -p cgp-concurrency --example map` |
+| [Map](crates/main/cgp-concurrency/examples/map.rs) | Borrow log data, read up to two logs at once and keep results in input order. | `cargo run --locked -p cgp-concurrency --no-default-features --example map` |
 | [Graph validation](crates/main/cgp-concurrency/examples/validate_graph.rs) | Validate dependencies and catch a cycle before starting any handler. | `cargo run --locked -p cgp-concurrency --no-default-features --example validate_graph` |
 | [Graph](crates/main/cgp-concurrency/examples/run_graph.rs) | Run dependencies with a configured provider and collect typed outputs. | `cargo run --locked -p cgp-concurrency --no-default-features --example run_graph` |
 | [Graph cancellation](crates/main/cgp-concurrency/examples/cancel_graph.rs) | Signal a waiting sibling and recover the first handler error. | `cargo run --locked -p cgp-concurrency --no-default-features --example cancel_graph` |
