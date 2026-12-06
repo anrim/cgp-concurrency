@@ -16,12 +16,12 @@ mod outputs;
 mod runner;
 mod scope;
 
-pub use composite::{Dag, DefineGraph};
+pub use composite::{DefineGraph, GraphHandlers};
 pub use outputs::GraphOutputs;
 use outputs::{OutputSlot, ReadValues, Ready, Supplied, VisitNode};
 pub use runner::{
-    CanRunGraph, GraphRun, GraphRunError, GraphRunner, GraphRunnerComponent, RunDependencyGraph,
-    ValidatedGraph,
+    CanRunHandlerGraph, GraphRun, GraphRunError, HandlerGraphRunner, HandlerGraphRunnerComponent,
+    RunDependencyGraph, ValidatedGraph,
 };
 use runner::{Job, Plan, Readiness};
 pub use scope::{GraphScope, GraphScopeBinding, NestedGraphScope, WithGraphScope};
@@ -361,7 +361,7 @@ impl<'a, App: HasErrorType, Code> HandlerGraph<'a, App, Code> {
         outputs: Outputs,
     ) -> GraphRun<impl Future<Output = Result<Outputs::Output, GraphRunError<App::Error>>>>
     where
-        App: CanRunGraph,
+        App: CanRunHandlerGraph,
         Outputs: GraphOutputs,
     {
         let cancellation = self.cancellation_token();
@@ -375,7 +375,7 @@ impl<'a, App: HasErrorType, Code> HandlerGraph<'a, App, Code> {
         outputs: Outputs,
     ) -> Result<Outputs::Output, GraphRunError<App::Error>>
     where
-        App: CanRunGraph,
+        App: CanRunHandlerGraph,
         Outputs: GraphOutputs,
     {
         let (plan, mut reads) = self.plan(limit).map_err(GraphRunError::Invalid)?;

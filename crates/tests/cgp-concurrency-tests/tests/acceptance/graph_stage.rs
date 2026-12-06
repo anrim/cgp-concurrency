@@ -38,7 +38,7 @@ impl CanRaiseError<GraphRunError<Infallible>> for App {
 }
 
 #[cgp_impl(new TraceLimits)]
-impl GraphRunner for App {
+impl HandlerGraphRunner for App {
     type Scope = ();
 
     async fn run_validated_graph(
@@ -53,7 +53,7 @@ impl GraphRunner for App {
     }
 }
 
-delegate_and_check_components! { App { GraphRunnerComponent: WithGraphScope<TraceLimits> } }
+delegate_and_check_components! { App { HandlerGraphRunnerComponent: WithGraphScope<TraceLimits> } }
 
 #[cgp_impl(new Receive)]
 impl<T> Handler<(), Receiver<T>> for App {
@@ -96,7 +96,7 @@ fn nested_dag_holds_one_outer_slot_while_both_children_run() {
     let (b, second) = bounded(1);
     let (c, sibling) = bounded(1);
     let mut outer = HandlerGraph::new();
-    let pair = outer.root::<Dag<ReadPair>, _>((2, [first, second]));
+    let pair = outer.root::<GraphHandlers<ReadPair>, _>((2, [first, second]));
     let last = outer.root::<Receive, _>(sibling);
     let mut run = pin!(outer.run(&app, 1, product![pair, last]));
 
@@ -124,7 +124,7 @@ fn cancelling_a_parent_closes_inner_admission_and_drains_the_active_child() {
     let (unused, queued) = bounded::<u8>(1);
     let mut outer = HandlerGraph::new();
     let source = outer.root::<ReturnInput, _>((1, [first, second]));
-    let pair = outer.then::<Dag<ReadPair>, _>(source);
+    let pair = outer.then::<GraphHandlers<ReadPair>, _>(source);
     let after = outer.root::<Receive, _>(queued);
     outer.order(pair.id(), after.id());
     let mut run = outer.run(&app, 1, pair);
@@ -147,7 +147,7 @@ fn cancelling_a_parent_closes_inner_admission_and_drains_the_active_child() {
 
 #[test]
 fn a_dag_entered_while_its_parent_drains_inherits_cancellation() {
-    type Stage = PipeHandlers<Product![Receive, Dag<ReadPair>]>;
+    type Stage = PipeHandlers<Product![Receive, GraphHandlers<ReadPair>]>;
     let app = App::default();
     let (send_inputs, inputs) = bounded::<Inboxes<u8>>(1);
     let mut graph = HandlerGraph::new();
@@ -188,8 +188,8 @@ fn cancelling_a_child_leaves_parent_and_sibling_tokens_unsignalled() {
     let (last, right_queued) = bounded(1);
     let mut outer = HandlerGraph::new();
     let parent = outer.cancellation_token();
-    outer.root::<Dag<ReadPair>, _>((1, [left_active, left_queued]));
-    outer.root::<Dag<ReadPair>, _>((1, [right_active, right_queued]));
+    outer.root::<GraphHandlers<ReadPair>, _>((1, [left_active, left_queued]));
+    outer.root::<GraphHandlers<ReadPair>, _>((1, [right_active, right_queued]));
     let mut run = outer.run(&app, 2, product![]);
 
     let wake = try_finish(Pin::new(&mut run)).expect_err("both DAGs have an active child");
@@ -216,7 +216,7 @@ fn cancelling_a_child_leaves_parent_and_sibling_tokens_unsignalled() {
 
 #[test]
 fn concurrent_roots_on_one_app_isolate_their_nested_pipeline_stages() {
-    type ReadStage = PipeHandlers<Product![ReturnInput, Dag<ReadPair>]>;
+    type ReadStage = PipeHandlers<Product![ReturnInput, GraphHandlers<ReadPair>]>;
     let app = App::default();
     let start = |inboxes: [Receiver<u8>; 2]| {
         let mut graph = HandlerGraph::new();
@@ -271,7 +271,7 @@ fn a_custom_scope_binding_links_the_dag_to_its_invocation() {
         }
     }
     delegate_and_check_components! {
-        Session { GraphRunnerComponent: WithGraphScope<RunDependencyGraph, SessionScope> }
+        Session { HandlerGraphRunnerComponent: WithGraphScope<RunDependencyGraph, SessionScope> }
     }
 
     struct CaptureToken;
@@ -293,7 +293,7 @@ fn a_custom_scope_binding_links_the_dag_to_its_invocation() {
 
     let mut outer = HandlerGraph::new();
     let parent = outer.cancellation_token();
-    let child = outer.root::<Dag<CaptureToken>, _>(());
+    let child = outer.root::<GraphHandlers<CaptureToken>, _>(());
     let child = block_on(outer.run(&Session(None), 1, child)).unwrap();
     assert!(!child.is_cancelled());
     parent.request_cancel();
@@ -302,7 +302,7 @@ fn a_custom_scope_binding_links_the_dag_to_its_invocation() {
 
 fn read_closed_pair(app: &App, limit: usize) -> AppError {
     let (_, closed) = bounded::<u8>(1);
-    block_on(Dag::<ReadPair>::handle(
+    block_on(GraphHandlers::<ReadPair>::handle(
         app,
         PhantomData,
         (limit, [closed.clone(), closed]),
