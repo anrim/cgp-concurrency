@@ -76,6 +76,12 @@ Run these from the workspace root.
 
 ## Workspace
 
+The table lists the current crates. [v0.8](TASKS.md#v080--graphs-on-workers)
+will add worker graph execution to the existing concurrency crates.
+[v0.9](TASKS.md#v090--input-combinators) will introduce `cgp-handler-extra`
+with branching and validation. The [package plan](DESIGN.md#planned-packages)
+reserves `cgp-workflow` for shared orchestration.
+
 | Crate | Provides |
 | --- | --- |
 | [`cgp-concurrency`](crates/main/cgp-concurrency/README.md#handler-traits) | Handler groups, cancellation, joins, bounded maps and dependency graphs |

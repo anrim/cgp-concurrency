@@ -12,4 +12,5 @@ mod graph;
 mod graph_drop;
 mod graph_stage;
 mod hypershell;
+mod input_combinators;
 mod map_collections;

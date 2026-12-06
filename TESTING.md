@@ -88,7 +88,9 @@ test output into the same file locally.
 
 For a `Map` change, run these checks from the workspace root without runtime features.
 The [nested map test](crates/tests/cgp-concurrency-tests/tests/acceptance/map_collections.rs)
-checks independent stage limits and counts lookups across refills.
+checks independent stage limits and counts lookups across refills. The [predicate prototype](crates/tests/cgp-concurrency-tests/tests/acceptance/input_combinators.rs)
+checks borrowed inputs, a custom code tag and item errors. Repeat it with both
+adapters to exercise the same pipe with owned inputs on workers.
 
 ```sh
 cargo nextest run --locked -p cgp-concurrency-tests --no-default-features --test acceptance --test facade --test map_collections --test parallel
@@ -96,6 +98,12 @@ cargo test --locked -p cgp-concurrency --no-default-features --lib map::
 cargo test --locked -p cgp-concurrency --no-default-features --doc
 cargo run --locked -p cgp-concurrency --no-default-features --example map
 cargo run --locked -p cgp-concurrency --no-default-features --example map_limits
+```
+
+Run the owned predicate cases on both workers.
+
+```sh
+cargo test --locked -p cgp-concurrency-tests --all-features --test acceptance input_combinators
 ```
 
 Nextest runs unit and integration tests in isolated processes. Its timeout bounds a stalled

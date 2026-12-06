@@ -347,7 +347,7 @@ product or register it with `root` or `then` in another graph. Each call can bor
 In v0.7 the graph future is local even when every input is owned. A pipe that awaits
 `GraphHandlers` cannot run directly as a worker job. Drive it in the caller
 or submit an owned invocation to a local executor. Individual nodes can
-submit worker jobs and await their outcomes.
+submit worker jobs and await their outcomes. Whole-graph worker execution is planned for v0.8.
 
 For the default scope binding, derive `Clone` and `HasField` on the context, add a
 `graph_scope: GraphScope` field initialized with `GraphScope::default()`, and wire

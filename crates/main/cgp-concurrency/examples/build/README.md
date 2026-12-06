@@ -68,9 +68,13 @@ The runnable example above uses a local tool provider and one release path. The
 version. A caller could select Debug or Release directly with a typed request.
 
 ```rust
+// Application aliases for existing CGP providers.
+type Predicate<C> = PromoteRef<Promote<PromoteAsync<C>>>;
+type ByPayload = TryPromote<MatchWithValueHandlers<TryPromote<UseContext>>>;
+
 type Workflow = PipeHandlers<Product![
-    Validate<HasSource, MissingSource>,
-    MatchHandlers,
+    Validate<Predicate<HasSource>, MakeMissingSource>,
+    ByPayload,
     Report,
 ]>;
 
@@ -82,22 +86,28 @@ type ReleaseBuild = PipeHandlers<Product![
     ParallelHandlers<Product![ReturnInput, SmokeTest, IntegrationTest, StageIfRequested]>,
     RaiseResult<CheckImage>,
     SignImage,
-    BranchHandlers<ShouldPublish, PublishImage, KeepLocal>,
+    BranchHandlers<Predicate<ShouldPublish>, PublishImage, KeepLocal>,
 ]>;
 ```
 
-These aliases use [proposed adapters](../../../../../DESIGN.md#proposed-upstream-cgp-adapters).
+This sketch uses the [planned validation, branching and error adapters](../../../../../DESIGN.md#general-handler-adapters).
+`Predicate` adapts a pure boolean computer over a borrowed input. `ByPayload`
+uses the [upstream matcher](../../../../../DESIGN.md#dispatch-by-variant) because the two
+requests have distinct types. The application owns the build rules and uses
+`cgp-concurrency` for the parallel checks.
 Wire `BuildRequest` to `Workflow`, then its `DebugRequest` and `ReleaseRequest` payloads
 to the corresponding pipes under one CGP code tag. Both return a common outcome.
-Validation rejects a blank source before calling services. An error skips reporting.
+For a blank source, `MakeMissingSource` builds an error from the rejected request
+before any service runs. Valid requests pass through unchanged. An error skips reporting.
 
 Debug retains symbols and tools. Release uses a minimal image. Only a release with a
 registry destination needs format discovery, staging and publication. Negotiate once
 before building. Keep the original digest with `ReturnInput` and compare each receipt
 against it. A local release can keep its signed artifact without contacting a registry.
 
-Use pure computers for predicates and approval. Raise a typed mismatch with the
-failed check and both digests through `CanRaiseError`. Wrap service errors with the
+Have `CheckImage` return the approved image or a typed mismatch identifying
+the failed check and both digests. `RaiseResult` maps the mismatch into the
+application error through `CanRaiseError`. Wrap service errors with the
 operation and image identity through `CanWrapError`. Configure the builder, checks,
 registry and signer as capabilities. Share clients across requests and keep workspaces
 and temporary signing material with each invocation.
