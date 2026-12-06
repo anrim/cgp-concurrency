@@ -40,7 +40,7 @@ with `assert_cmd`. [CLI testing](https://docs.rs/assert_cmd/latest/assert_cmd/)
 ## Local checks and CI
 
 For composition changes, run the [acceptance tests](crates/tests/cgp-concurrency-tests/tests/acceptance/composition.rs)
-to check how a batch and a graph each report a failed item.
+to check how a batch, graph and local fork each report a failed item.
 
 ```sh
 cargo test --locked -p cgp-concurrency-tests --all-features --test acceptance composition::
@@ -51,11 +51,12 @@ each branch pending in turn. Both must finish before the map admits another
 item, even when the first declared error is already known. A separate test
 records which provider ran and checks error precedence under both explicit
 and context selection. Facade doctests reject reversed joins with matching
-signatures and a custom provider with the wrong output type.
+signatures, a custom provider with the wrong output type and a fork spawner
+configured for the wrong jobs.
 
 ```sh
 cargo test --locked -p cgp-concurrency-tests --no-default-features --test parallel
-cargo test --locked -p cgp-concurrency --no-default-features --doc -- parallel::ParallelHandlers ExecutesHandlers
+cargo test --locked -p cgp-concurrency --no-default-features --doc -- parallel::ParallelHandlers ExecutesHandlers fork::Fork
 ```
 
 For DAG changes, run the graph and Hypershell acceptance tests without a runtime.

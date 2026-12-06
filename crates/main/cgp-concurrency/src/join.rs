@@ -9,6 +9,7 @@ use futures_util::future::{MaybeDone, maybe_done};
 use pin_project_lite::pin_project;
 
 use crate::ExecutesHandlers;
+use crate::runtime::TaskOutcome;
 
 /// Joins a fixed `Product!` of CGP [`Handler`] providers in the caller's future.
 ///
@@ -133,6 +134,7 @@ where
 
 pub(crate) trait HandlerList<App, Code, Inputs> {
     type Output;
+    type TaskOutcomes;
 
     fn branches(
         app: &App,
@@ -143,6 +145,7 @@ pub(crate) trait HandlerList<App, Code, Inputs> {
 
 impl<App, Code> HandlerList<App, Code, Nil> for Nil {
     type Output = Nil;
+    type TaskOutcomes = Nil;
 
     fn branches(_: &App, _: PhantomData<Code>, _: Nil) -> impl BranchList<Output = Nil> {
         Nil
@@ -157,6 +160,7 @@ where
     Tail: HandlerList<App, Code, Inputs>,
 {
     type Output = Cons<Result<Head::Output, App::Error>, Tail::Output>;
+    type TaskOutcomes = Cons<TaskOutcome<Result<Head::Output, App::Error>>, Tail::TaskOutcomes>;
 
     fn branches(
         app: &App,

@@ -128,11 +128,14 @@ one handler to a finite batch under a limit supplied by the application.
 
 ### Submit and manage owned jobs
 
-- [ ] **Choose jobs at the fork call site.** Let the application select a
+- [x] **Choose jobs at the fork call site.** Let the application select a
   spawner and child context per job list. Reuse `ExecutesHandlers<Jobs>` to
-  reject mismatched built-in spawners.
+  reject mismatched job lists. Check each spawner’s ordered outcome types
+  against the handlers, child context, code tag and inputs.
   Await the group after the parent goes out of scope and collect each outcome
   in declaration order.
+  [Ownership tests](crates/tests/cgp-concurrency-tests/tests/acceptance/composition.rs)
+  · [Fork migration](crates/main/cgp-concurrency/README.md#migrating-existing-forks)
 - [ ] **Clean up refused forks and cancel running groups.** On refusal, stop
   submitting, abort accepted children and drain them before returning the
   admission error. For running groups, support fresh or shared cancellation

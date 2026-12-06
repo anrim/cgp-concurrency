@@ -1,4 +1,4 @@
-//! Reuse one pipeline in a batch and a graph with borrowed inputs.
+//! Reuse one pipeline while changing who owns the work and how errors reach the caller.
 
 use core::num::NonZeroUsize;
 use std::cell::Cell;
@@ -88,5 +88,61 @@ fn a_batch_keeps_each_result_while_a_graph_skips_dependents_on_error() {
         let actual = block_on(graph.run(&app, 1, published));
         assert_eq!(app.published.get(), expected.ok().map(|(_, port)| port));
         assert_eq!(actual, expected.map_err(GraphRunError::Handler));
+    }
+}
+
+#[cfg(any(feature = "tokio", feature = "smol"))]
+mod owned {
+    use std::rc::Rc;
+
+    use cgp::component::UseFields;
+    use cgp_concurrency_tests::executors;
+
+    use super::*;
+
+    #[derive(HasField)]
+    struct Parent<R> {
+        runtime: R,
+    }
+
+    delegate_components! {
+        <R> Parent<R> {
+            RuntimeTypeProviderComponent: UseType<R>,
+            RuntimeGetterComponent: UseFields,
+            ForkConfigProviderComponent: Local,
+        }
+    }
+
+    #[cgp_impl(new Local)]
+    impl<R, Jobs> ForkConfigProvider<Jobs> for Parent<R> {
+        type Spawner = SpawnLocalTasks<Jobs>;
+        type Child = App;
+
+        fn fork_child(&self) -> App {
+            App::default()
+        }
+    }
+
+    async fn check(runtime: impl CanSpawnLocalTask) {
+        let tasks = {
+            let parent = Parent { runtime };
+            let inputs = product![Rc::<str>::from("0443"), Rc::<str>::from("invalid")];
+            Fork::<Product![ReadPort, ReadPort]>::fork(&parent, inputs)
+        };
+        let product![valid, invalid] = tasks.await;
+        assert_eq!(valid, TaskOutcome::Completed(Ok((Rc::from("0443"), 443))));
+        assert_eq!(invalid, TaskOutcome::Completed(Err("invalid port")));
+    }
+
+    #[cfg(feature = "tokio")]
+    #[test]
+    fn tokio_pipeline_jobs_outlive_the_parent() {
+        executors::tokio_local(async |runtime| check(runtime).await);
+    }
+
+    #[cfg(feature = "smol")]
+    #[test]
+    fn smol_pipeline_jobs_outlive_the_parent() {
+        executors::smol_local(async |runtime| check(runtime).await);
     }
 }

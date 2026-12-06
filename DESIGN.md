@@ -26,10 +26,10 @@ for changes since v0.6. The [roadmap](TASKS.md#release-roadmap) tracks proposals
 | `GraphHandlers<Definition>` | One request split into dependent nodes | The default runner stops admission on the first observed failure and drains active nodes. |
 | `Join<Jobs>` | One value per job in a typed product | Keep every result in declaration order. |
 | `Map<H>` | A finite iterable for one handler | Keep every result in input order and continue admitting items. |
-| `parent.spawn` | One owned input per submitted task | Await the group for one task outcome per job, including completed handler errors. |
+| `Fork<Jobs>` | One owned input per submitted task | Await the group for one task outcome per job, including completed handler errors. |
 
 The first three implement `Handler` and describe **data flow**. `Join` and
-`parent.spawn` choose **execution** for a list of jobs. `Map` is an **input combinator**
+`Fork` choose **execution** for a list of jobs. `Map` is an **input combinator**
 with its own admission limit. Both `Join` and `Map` implement `AsyncComputer`.
 Use `Promote` to feed their complete results to a handler. A fork gives the
 caller a task owner.
@@ -193,7 +193,7 @@ and any unread inputs it owns. [Map example](crates/main/cgp-concurrency/example
 
 #### One input per handler
 
-`Join` and `parent.spawn` both pair handlers with inputs by position.
+`Join` and `Fork` both pair handlers with inputs by position.
 The input and result types can differ across positions. Choose based on who
 drives the work and how long it can live.
 
@@ -204,7 +204,7 @@ name ──► ReadHost ───► Result<Host, Error> ─┐
                                             ├──► caller receives both results
 text ──► ParsePort ──► Result<Port, Error> ─┘
 
-parent.spawn with ReadHost and ParsePort
+Fork::<Product![ReadHost, ParsePort]>::fork
 
 caller ──► submit owned jobs ──► HandlerTasks ──► await later
              │                                       │
@@ -239,9 +239,12 @@ of the policy key.
 | `ParallelHandlers<Jobs, Select>` | A `TypeProvider` keyed by the full stage selects an `AsyncComputer`. Defaults to `Join<Jobs>`. | The provider can vary admission and polling order. |
 | `Map<H, Limit>` | A `FieldGetter` keyed by the full stage defaults to the `map_limit` field. | The positive item limit. The caller polls the handlers. |
 | `GraphHandlers<Definition>` | Bind `HandlerGraphRunnerComponent` on the context. | The definition registers nodes, edges, requested outputs and a node limit. |
+| `Fork<Jobs>` | `HasForkConfig<Jobs>` selects a spawner per job list. | The child context and the runtime's admission decision. |
 
 Two aliases of the same type share a binding. For different map budgets on
-the same handler, use distinct field selectors.
+the same handler, use distinct field selectors. For different fork spawners
+on the same application, the job lists must differ. Changing the code tag
+alone leaves both lookups unchanged.
 
 The default parallel join polls every branch. To cap a fixed group, select a
 provider that controls admission and preserves the result product, or register
@@ -298,10 +301,11 @@ The full stage type lets one application [select different providers](crates/tes
 for groups with identical code tags, inputs and outputs. Both editors borrow the
 draft and can use non-`Send` futures.
 
-`ParallelHandlers` requires `ExecutesHandlers<Jobs>` for the
+`ParallelHandlers` and `HasForkConfig` require `ExecutesHandlers<Jobs>` for the
 exact ordered product. A stage declaring A then B rejects `Join<Product![B, A]>`
-even if both jobs have the same signature. Rust also checks the parallel result
-types. The marker declares intent. Test a custom provider with same-typed
+even if both jobs have the same signature. Rust checks the ordered result types
+for parallel stages and the corresponding task outcomes for `Fork::fork` and `Fork::fork_with`.
+The marker declares intent. Test a custom provider with same-typed
 jobs that finish in reverse order. It must run the declared jobs, forward the
 tag and return every result in its declared position. Document who owns any
 work left when the caller drops the future.
@@ -366,7 +370,7 @@ Reuse CGP for the transitions between stages.
 | Choose one branch, validate or convert a value | See the [planned handler adapters](#general-handler-adapters) |
 
 The [composition tests](crates/tests/cgp-concurrency-tests/tests/acceptance/composition.rs)
-reuse one fallible pipe in a batch and a graph.
+reuse one fallible pipe in a batch, a graph and an owned fork.
 
 ## Dependency graphs
 
@@ -551,11 +555,11 @@ submit owned work to workers and await it.
 
 The [v0.8 release](TASKS.md#v080--graphs-on-workers) will let an
 application submit a whole graph, including a pipe that contains it, as one
-owned task on Tokio or Smol. Keep the graph topology and business
+owned `Fork` job on Tokio or Smol. Keep the graph topology and business
 handlers reusable across execution choices.
 
 ```text
-caller   spawn --> HandlerTasks ------------------> await outcome
+caller    Fork --> HandlerTasks ------------------> await outcome
             |                                            ^
 worker      +--> Prepare --> Graph --> Report -----------+
 ```
@@ -605,7 +609,7 @@ a distinct dispatch key to avoid calling the pipe recursively.
                   validation and scheduling
 ```
 
-Provider selection determines what the future can carry. Calling `parent.spawn`
+Provider selection determines what the future can carry. Calling `Fork`
 determines who polls it. A runner can choose which ready node to admit, but
 by then the builder has already erased the concrete handler futures.
 
@@ -614,7 +618,7 @@ by then the builder has already erased the concrete handler futures.
 An isolated downstream prototype kept one pipe and one registration body per
 graph. A root shared its output with a nested graph and the final report.
 The local binding accepted an `Rc` containing borrowed text. A private worker
-binding ran owned inputs through the worker spawner on both Tokio and Smol.
+binding ran owned inputs through `Fork::fork_with` on both Tokio and Smol.
 Both paths returned the same reports and handler errors. The compiler accepted
 an owned `Cell<usize>` result and rejected a worker node holding an `Rc` across
 an await.
@@ -635,6 +639,15 @@ readiness and failure handling. Output reclamation, cancellation and generated
 definitions still need acceptance tests. No worker graph provider ships in v0.7.
 
 ### Fork owned tasks
+
+Call `Fork::<Jobs>::fork(&app, inputs)` to choose the job list at the call site.
+Wire `ForkConfigProviderComponent` once across job lists to select a group spawner and
+build the child context. The selected spawner declares `ExecutesHandlers<Jobs>`,
+sharing the [job list check](#selecting-execution-for-a-parallel-group) with
+parallel stages. The default call uses the unit code tag. Pass an explicit tag
+and child to `fork_with` to skip the default child constructor. To bind an
+executor directly, use
+`SpawnLocalTasks::<Jobs>::on(runtime)` or `SpawnWorkerTasks::<Jobs>::on(runtime)`.
 
 Each child owns its input and a clone of the child context, so the group can outlive its
 parent. Local spawning accepts `'static` futures and outputs, including non-`Send` values.
@@ -724,7 +737,10 @@ The [crate map](#where-each-operation-belongs) separates group policy from nativ
 task submission. The facade can re-export either runtime adapter. The adapters
 implement the portable task contracts and have no dependency on the facade.
 
-The application selects local or worker spawners on its parent context.
+The [fork example](crates/main/cgp-concurrency/examples/fork.rs) selects `SpawnWorkerTasks<Jobs>`
+for each job list. This provider borrows the application's runtime through `HasRuntime`
+and submits each child through `CanSpawnTask`. Replace the runtime's spawn provider to
+change admission.
 
 Both adapters expose an `Executor` for owned `Send` tasks and a `LocalExecutor` for
 owned tasks that can hold thread-local state. Their `block_on` drives the selected
@@ -781,7 +797,7 @@ request --> Validate --> ParallelHandlers --> report
 | Sequential composition | `cgp-handler` (upstream) | `PipeHandlers`, `ComposeHandlers`, `ReturnInput`, `Promote`, `TryPromote` |
 | Variant dispatch | `cgp-dispatch` (upstream) | Match by payload or by tagged field |
 | General adapters | `cgp-handler-extra` (planned) | Branching, validation, conversion and error lifting |
-| Group execution | `cgp-concurrency` | `Join`, `parent.spawn`, `HandlerTasks`, local and worker group spawners |
+| Group execution | `cgp-concurrency` | `Join`, `Fork`, `HandlerTasks`, local and worker group spawners |
 | Concurrent composition | `cgp-concurrency` | `ParallelHandlers`, `HandlerGraph`, graph runners and `GraphHandlers` |
 | Concurrent input combinators | `cgp-concurrency` | `Map` in v0.7, followed by `FilterMap` and `Filter` in v0.9 |
 | Sequential input combinators | `cgp-handler-extra` (planned) | `Fold`, `Reduce`, `Find`, `Any` and `All` |

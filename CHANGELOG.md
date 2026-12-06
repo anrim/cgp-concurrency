@@ -18,6 +18,11 @@
 - Nest a parallel group in a graph and publish the result in a pipe. The
   [two-root example](crates/main/cgp-concurrency/examples/graph_checks.rs)
   starts each check as soon as its own inputs are ready.
+- Choose jobs at the call site with [`Fork::<Jobs>::fork`](crates/main/cgp-concurrency/README.md#fork-handlers).
+  The application selects a spawner and child context per job list. Custom
+  spawners implement `ExecutesHandlers<Jobs>`. Rust checks one typed outcome
+  per job. Generic callers can name the product with `ForkOutcomes`. Existing
+  parent methods and both built-in spawners' `::on(runtime)` constructors remain available.
 
 ## v0.6.0 — 2026-12-06
 

@@ -41,8 +41,9 @@ pub use cgp_concurrency_smol as smol;
 #[cfg(feature = "tokio")]
 pub use cgp_concurrency_tokio as tokio;
 pub use fork::{
-    CanSpawnCancellableHandlerTasks, CanSpawnHandlerTasks, CanTrySpawnHandlerTasks, ForkContext,
-    HandlerTaskSpawner, HandlerTaskSpawnerComponent, HandlerTasks, SendHandler, SpawnLocalTasks,
+    CanSpawnCancellableHandlerTasks, CanSpawnHandlerTasks, CanTrySpawnHandlerTasks, Fork,
+    ForkConfigProvider, ForkConfigProviderComponent, ForkContext, ForkOutcomes, HandlerTaskSpawner,
+    HandlerTaskSpawnerComponent, HandlerTasks, HasForkConfig, SendHandler, SpawnLocalTasks,
     SpawnWorkerTasks, TryHandlerTaskSpawner, TryHandlerTaskSpawnerComponent,
 };
 pub use graph::{
@@ -57,14 +58,15 @@ pub use parallel::ParallelHandlers;
 
 /// Identifies the ordered product of handlers an execution provider runs.
 ///
-/// [`ParallelHandlers`] checks this list even when signatures match.
-/// [`Join`] declares its own ordered product.
+/// [`ParallelHandlers`] and [`HasForkConfig`] use this marker to check the job
+/// list even when different handlers accept and return the same types.
+/// [`Join`] and the built-in fork spawners implement it for their own product.
 ///
 /// Implement this trait for each job list your custom provider supports.
 /// The provider may schedule jobs in any order. It must run the declared
 /// handlers and return each result in its declared position.
 ///
-/// A parallel stage also checks the result types. Here the job list matches,
+/// Both operations check the result types. Here the parallel job list matches,
 /// but `ReturnInput` must return the original `u8`. A provider that substitutes
 /// a `bool` cannot run this stage.
 ///
@@ -118,12 +120,13 @@ pub mod prelude {
     };
     pub use crate::{
         CanRunHandlerGraph, CanSpawnCancellableHandlerTasks, CanSpawnHandlerTasks,
-        CanTrySpawnHandlerTasks, DefineGraph, ExecutesHandlers, GraphError, GraphHandlers,
-        GraphOutputs, GraphRun, GraphRunError, GraphScope, GraphScopeBinding, HandlerGraph,
-        HandlerGraphRunner, HandlerGraphRunnerComponent, HandlerTaskSpawner,
-        HandlerTaskSpawnerComponent, HandlerTasks, Join, Map, NestedGraphScope, NodeId, NodeOutput,
-        ParallelHandlers, RunDependencyGraph, SendHandler, SharedNodeOutput, SpawnLocalTasks,
-        SpawnOnRuntime, SpawnWorkerTasks, TryHandlerTaskSpawner, TryHandlerTaskSpawnerComponent,
-        UseRuntime, ValidatedGraph, WithGraphScope, impl_send_handler,
+        CanTrySpawnHandlerTasks, DefineGraph, ExecutesHandlers, Fork, ForkConfigProvider,
+        ForkConfigProviderComponent, ForkOutcomes, GraphError, GraphHandlers, GraphOutputs,
+        GraphRun, GraphRunError, GraphScope, GraphScopeBinding, HandlerGraph, HandlerGraphRunner,
+        HandlerGraphRunnerComponent, HandlerTaskSpawner, HandlerTaskSpawnerComponent, HandlerTasks,
+        HasForkConfig, Join, Map, NestedGraphScope, NodeId, NodeOutput, ParallelHandlers,
+        RunDependencyGraph, SendHandler, SharedNodeOutput, SpawnLocalTasks, SpawnOnRuntime,
+        SpawnWorkerTasks, TryHandlerTaskSpawner, TryHandlerTaskSpawnerComponent, UseRuntime,
+        ValidatedGraph, WithGraphScope, impl_send_handler,
     };
 }

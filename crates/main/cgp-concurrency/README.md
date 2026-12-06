@@ -40,7 +40,7 @@ Start with the inputs and the result the next stage needs.
 | Apply one handler to a finite batch | [`Map::map`][map] | One `Result` per item in input order |
 | Use a graph as a handler in a pipe or another graph | [`GraphHandlers<Definition>`][graph_checks] | The requested outputs or an application error |
 | Run nodes as their dependencies finish | [`HandlerGraph::run`][run_graph] | Requested outputs in caller order or a graph run error |
-| Start owned jobs and await them later | [`parent.spawn`](#fork-handlers) | A group owner that yields one task outcome per job |
+| Start owned jobs and await them later | [`Fork::fork`](#fork-handlers) | A group owner that yields one task outcome per job |
 
 Pipes, parallel branches, joins, maps and graphs run in the caller's task and can
 borrow local data. A fork submits owned tasks to an executor. Keep the group until
@@ -50,7 +50,7 @@ you want its outcomes. Dropping it requests abort for unfinished jobs.
 implement `Handler`. You can nest them, map them over a batch or run them as graph nodes.
 `Join` and `Map` implement `AsyncComputer` and keep individual errors.
 Wrap a join or map in `cgp_handler::Promote` to pass all results to the next pipe stage.
-That stage decides which errors to propagate.
+That stage decides which errors to propagate. `Fork` returns an owned task group.
 
 #### Migrating providers
 
@@ -58,8 +58,11 @@ That stage decides which errors to propagate.
 | --- | --- |
 | `JoinHandlers<Jobs>` | `Join<Jobs>` in imports, calls and CGP bindings. Keep `::join`. |
 | `BoundedParallel<H, N>` | [`Map<H>`](#map-collections) reads its limit from the context. |
+| `SpawnLocalTasks<Jobs>`, `SpawnWorkerTasks<Jobs>` | Keep both aliases and their `::on(runtime)` constructors. |
 
-Custom parallel providers implement `ExecutesHandlers<Jobs>` for each ordered job list they support.
+Custom parallel providers and fork spawners implement `ExecutesHandlers<Jobs>`
+for each ordered job list they support. Import it from the facade or prelude.
+Both built-in spawners and `Join` already declare their jobs.
 
 See also [graph provider names and runner bindings](#migrating-graph-providers).
 
@@ -505,9 +508,150 @@ be `'static`. Use `DefineGraph` when a graph needs to borrow an invocation's inp
 
 ### Fork handlers
 
-Choose `SpawnWorkerTasks::<Jobs>::on(runtime)` for workers or `SpawnLocalTasks::<Jobs>::on(runtime)`
-for local tasks. Each child owns its input and a clone of the child context.
-[Runnable fork](examples/fork.rs)
+Call `Fork::<Jobs>::fork(&app, inputs)` to submit one owned task per handler.
+Wire `ForkConfigProviderComponent` once for all job lists. Its provider selects the
+spawner and builds one child context per group. Each child owns a clone of that context
+and its own input.
+
+The call returns a `HandlerTasks` group immediately after submission. Both `tasks.await`
+and `tasks.join().await` yield one `TaskOutcome<Result<Output, Error>>` per handler in
+declaration order. Use `outcome.into_result()?` to propagate a task failure and keep the
+handler's result. Dropping the group or a pending join requests abort for unfinished children.
+
+Run the two-worker example from the workspace root.
+
+```sh
+cargo run --locked -p cgp-concurrency --features smol --example fork
+```
+
+#### Local handlers
+
+A pipe containing `ParallelHandlers` can be a local fork job. Give it owned input
+and keep the returned group. You can drop the submitting context and await the
+group while its executor is running. If a branch returns an application error,
+the job finishes with `TaskOutcome::Completed(Err(error))`.
+
+A local task can own an `Rc`. Here one application starts two different job lists on
+the same Smol executor. The same wiring works with a Tokio local executor.
+
+```rust
+extern crate cgp_core as cgp;
+# #[cfg(feature = "smol")] {
+use std::rc::Rc;
+use cgp::component::UseFields;
+use cgp::prelude::*;
+use cgp_concurrency::{prelude::*, smol::LocalExecutor};
+
+#[derive(HasField)]
+struct App { runtime: LocalExecutor }
+
+delegate_components! {
+    App {
+        RuntimeTypeProviderComponent: UseType<LocalExecutor>,
+        RuntimeGetterComponent: UseFields,
+        ForkConfigProviderComponent: ConfigureFork,
+    }
+}
+
+#[derive(Clone)]
+struct Child;
+impl HasErrorType for Child { type Error = (); }
+
+#[cgp_impl(new ConfigureFork)]
+impl<Jobs> ForkConfigProvider<Jobs> for App {
+    type Spawner = SpawnLocalTasks<Jobs>;
+    type Child = Child;
+
+    fn fork_child(&self) -> Child { Child }
+}
+
+let app = App { runtime: LocalExecutor::new() };
+let label = Rc::new(String::from("release"));
+let one = Fork::<Product![ReturnInput]>::fork(&app, product![label.clone()]);
+let pair = Fork::<Product![ReturnInput, ReturnInput]>::fork(&app, product![7, true]);
+
+let product![name] = app.runtime.block_on(one);
+assert_eq!(name, TaskOutcome::Completed(Ok(label)));
+let product![number, ready] = app.runtime.block_on(pair);
+assert_eq!(number, TaskOutcome::Completed(Ok(7)));
+assert_eq!(ready, TaskOutcome::Completed(Ok(true)));
+# }
+```
+
+#### Worker handlers
+
+Workers require a `SendHandler` because their futures may move between threads.
+For a composed job, the whole job must implement `SendHandler`. A local fork
+only requires `Handler` and can keep an `Rc` across an await.
+`ReturnInput` already implements it. For a custom handler, `impl_send_handler!`
+forwards the existing method and checks its `Send` bound. Here the application
+copies just the multiplier into the child context.
+
+```rust
+extern crate cgp_core as cgp;
+# #[cfg(feature = "smol")] {
+use cgp::component::UseFields;
+use cgp::prelude::*;
+use cgp_concurrency::{prelude::*, smol::Executor};
+
+#[derive(HasField)]
+struct App { runtime: Executor, factor: u32 }
+
+delegate_components! {
+    App {
+        RuntimeTypeProviderComponent: UseType<Executor>,
+        RuntimeGetterComponent: UseFields,
+        ForkConfigProviderComponent: ConfigureFork,
+    }
+}
+
+#[derive(Clone)]
+struct Child { factor: u32 }
+impl HasErrorType for Child { type Error = (); }
+
+#[cgp_impl(new ConfigureFork)]
+impl<Jobs> ForkConfigProvider<Jobs> for App {
+    type Spawner = SpawnWorkerTasks<Jobs>;
+    type Child = Child;
+
+    fn fork_child(&self) -> Child { Child { factor: self.factor } }
+}
+
+#[cgp_impl(new Multiply)]
+impl Handler<(), u32> for Child {
+    type Output = u32;
+    async fn handle(&self, _: PhantomData<()>, value: u32) -> Result<u32, ()> {
+        Ok(value * self.factor)
+    }
+}
+
+impl_send_handler!((Child, (), u32) for Multiply);
+
+type Jobs = Product![Multiply];
+let app = App { runtime: Executor::new(), factor: 2 };
+let tasks = Fork::<Jobs>::fork(&app, product![3]);
+assert_eq!(app.runtime.block_on(tasks), product![TaskOutcome::Completed(Ok(6))]);
+
+let tasks = Fork::<Jobs>::fork_with(
+    &app, PhantomData::<()>, Child { factor: 5 }, product![3],
+);
+assert_eq!(app.runtime.block_on(tasks), product![TaskOutcome::Completed(Ok(15))]);
+# }
+```
+
+Custom group spawners selected by `HasForkConfig<Jobs>` implement `ExecutesHandlers<Jobs>`
+for the job lists they submit. The built-in spawners already declare their lists.
+
+#### Migrating existing forks
+
+To select jobs at the call site, move the spawner choice and child construction into
+a `ForkConfigProvider` implementation as shown above. Use `fork` for the unit code tag
+and the application's child. Use `fork_with(&app, code, child, inputs)` to supply both
+explicitly and skip `fork_child`.
+
+Existing `HandlerTaskSpawnerComponent` bindings and `parent.spawn(code, child, inputs)`
+calls still work. To bind an executor directly, choose `SpawnLocalTasks::<Jobs>::on(runtime)`
+or `SpawnWorkerTasks::<Jobs>::on(runtime)`. Both constructors work on Tokio and Smol.
 
 ```rust
 extern crate cgp_core as cgp;
@@ -516,53 +660,17 @@ use cgp::prelude::*;
 use cgp_concurrency::{prelude::*, smol::Executor};
 
 #[derive(Clone)]
-struct Build;
-impl HasErrorType for Build { type Error = core::convert::Infallible; }
-
-type Workers = SpawnWorkerTasks<Product![ReturnInput, ReturnInput]>;
-let parent = Workers::on(Executor::new());
-let tasks = parent.spawn(PhantomData::<()>, Build, product!["release", 42_u32]);
-let product![profile, number] = parent.block_on(tasks);
-assert_eq!(profile, TaskOutcome::Completed(Ok("release")));
-assert_eq!(number, TaskOutcome::Completed(Ok(42)));
-# }
-```
-
-`spawn` submits every child before returning. Both `tasks.await` and `tasks.join().await`
-yield one `TaskOutcome<Result<Output, Error>>` per handler in declaration order.
-`outcome.into_result()?` propagates a task failure and returns the handler’s own result.
-Dropping the group or a pending join requests abort for unfinished children.
-
-#### Worker handlers
-
-`SpawnLocalTasks` accepts a `Handler`. Workers require a `SendHandler` because their
-futures may move between threads. `ReturnInput` already implements it. For a custom
-handler, `impl_send_handler!` forwards the existing method and checks its `Send` bound.
-
-```rust
-extern crate cgp_core as cgp;
-use cgp::prelude::*;
-use cgp_concurrency::{SendHandler, impl_send_handler};
-use cgp_handler::{Handler, HandlerComponent, ReturnInput};
-use futures_lite::future::block_on;
-
 struct Child;
 impl HasErrorType for Child { type Error = (); }
 
-#[cgp_impl(new Double)]
-impl Handler<(), u32> for Child {
-    type Output = u32;
-    async fn handle(&self, _: PhantomData<()>, value: u32) -> Result<u32, ()> {
-        Ok(value * 2)
-    }
-}
-
-impl_send_handler!((Child, (), u32) for Double);
-
-let code = PhantomData::<()>;
-assert_eq!(block_on(ReturnInput::handle_send(&Child, code, 3_u32)), Ok(3));
-assert_eq!(block_on(Double::handle_send(&Child, code, 3)), Ok(6));
+struct BuildNumber;
+let parent = SpawnWorkerTasks::<Product![ReturnInput]>::on(Executor::new());
+let tasks = parent.spawn(PhantomData::<BuildNumber>, Child, product![42_u32]);
+assert_eq!(parent.block_on(tasks), product![TaskOutcome::Completed(Ok(42))]);
+# }
 ```
+
+Fallible and cancellable submission still use the parent methods below.
 
 #### Fallible submission
 
@@ -722,8 +830,22 @@ The `runtime` module re-exports the full `cgp-concurrency-runtime` API.
 | `CanHandle::handle` | `HandlerComponent` | `PipeHandlers<Stages>`, `ParallelHandlers<Jobs>` or `GraphHandlers<Definition>` |
 | `CanRunHandlerGraph::run_validated_graph` | `HandlerGraphRunnerComponent` | `RunDependencyGraph` or a runner wrapped in `WithGraphScope` for nested DAGs |
 | `CanComputeAsync::compute_async` | `AsyncComputerComponent` | `Join<Jobs>` or `Map<Branch, Limit>` |
+| `HasForkConfig::fork_child` | `ForkConfigProviderComponent` | Application choice of group spawner and child context |
 | `CanSpawnHandlerTasks::spawn` | `HandlerTaskSpawnerComponent` | `SpawnLocalTasks<Jobs>` or `SpawnWorkerTasks<Jobs>` |
 | `CanTrySpawnHandlerTasks::try_spawn` | `TryHandlerTaskSpawnerComponent` | Same local or worker provider |
+
+For application forks, `HasForkConfig<Jobs>::Spawner` implements `ExecutesHandlers<Jobs>`.
+This ties the selected spawner to the caller's job list even when several lists
+accept identical inputs. Both built-in spawners already declare their jobs.
+For a custom group spawner, implement the marker for the product it submits,
+for example `impl<Jobs> ExecutesHandlers<Jobs> for MySpawner<Jobs> {}`. Implement
+`HandlerTaskSpawner` for immediate submission or `TryHandlerTaskSpawner` for
+fallible admission. Both built-in spawners support both paths.
+
+`Fork` checks one `TaskOutcome<Result<Output, Child::Error>>`
+per handler in declaration order. Generic callers can use
+`<Jobs as ForkOutcomes<Child, Code, Inputs>>::Outcomes` for the expected product.
+The spawner remains responsible for preserving order when two outcomes have the same type.
 
 For parent methods, wiring `spawn` also supplies `CanSpawnCancellableHandlerTasks::spawn_cancellable`.
 To expose `try_spawn`, wire `TryHandlerTaskSpawnerComponent` as well. Forked child contexts, inputs, outputs,
@@ -732,13 +854,15 @@ and errors must be `'static`. Worker tasks also require them and the handler fut
 ### Forward a handler group
 
 A wrapper can forward `spawn` to its inner provider. Reuse its `Join` and `Outcomes` types
-so the caller can await the group after the wrapper goes out of scope.
+so the caller can await the group after the wrapper goes out of scope. Here the wrapper
+also selects the forwarding provider for a single worker job on Smol.
 
 ```rust
 extern crate cgp_core as cgp;
 use cgp::prelude::*;
 use cgp_concurrency::prelude::*;
 
+# #[cfg(feature = "smol")] {
 struct App<P>(P);
 
 #[cgp_impl(new ForwardTasks)]
@@ -756,16 +880,29 @@ where
     }
 }
 
-delegate_components! {
-    <P> App<P> { HandlerTaskSpawnerComponent: ForwardTasks }
+#[derive(Clone)]
+struct Child;
+impl HasErrorType for Child { type Error = (); }
+
+type Jobs = Product![ReturnInput];
+type Parent = cgp_concurrency::ForkContext<cgp_concurrency::smol::Executor, SpawnWorkerTasks<Jobs>>;
+
+impl ExecutesHandlers<Jobs> for ForwardTasks {}
+
+impl HasForkConfig<Jobs> for App<Parent> {
+    type Spawner = ForwardTasks;
+    type Child = Child;
+
+    fn fork_child(&self) -> Child { Child }
 }
 
-fn submit_port<P, Child>(inner: P, child: Child, port: u16) -> HandlerTasks<P::Join>
-where
-    P: CanSpawnHandlerTasks<(), Child, Product![u16]>,
-{
-    App(inner).spawn(PhantomData::<()>, child, product![port])
-}
+let runtime = cgp_concurrency::smol::Executor::new();
+let app = App(SpawnWorkerTasks::<Jobs>::on(runtime));
+let tasks = Fork::<Jobs>::fork(&app, product![443_u16]);
+let App(parent) = app;
+let product![outcome] = parent.block_on(tasks);
+assert_eq!(outcome, TaskOutcome::Completed(Ok(443)));
+# }
 ```
 
 A provider that submits its own tasks can wrap their join future with `HandlerTasks::new(join)`.

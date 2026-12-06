@@ -9,7 +9,8 @@ use cgp_handler::{Computer, Handler, ReturnInput};
 use futures_util::future::{Either, FutureExt, join};
 use pin_project_lite::pin_project;
 
-use crate::join::{BranchList, JoinBranches, TaskBranches, join_branches};
+use crate::ExecutesHandlers;
+use crate::join::{BranchList, HandlerList, JoinBranches, TaskBranches, join_branches};
 use crate::runtime::{
     BlockOnComponent, CanSpawnLocalTask, CanSpawnTask, CancellationToken, HasRuntime,
     HasRuntimeType, LocalTaskSpawnerComponent, RuntimeGetterComponent,
@@ -138,18 +139,155 @@ impl<F: Future, C> Future for HandlerTasks<F, C> {
     }
 }
 
+mod sealed {
+    // Keep HandlerList's join operations out of the public supertraits.
+    pub trait Sealed<Child, Code, Inputs> {}
+
+    impl<Jobs, Child, Code, Inputs> Sealed<Child, Code, Inputs> for Jobs where
+        Jobs: super::HandlerList<Child, Code, Inputs>
+    {
+    }
+}
+
+/// The ordered task outcomes for a product of handlers and their inputs.
+///
+/// The facade derives this sealed trait from the handlers. Each position
+/// contains the handler result inside a [`TaskOutcome`]. Generic callers can
+/// use `Jobs::Outcomes` to constrain a spawner and name the group's result.
+///
+/// ```rust
+/// use cgp_concurrency::prelude::*;
+///
+/// async fn run<App, Jobs, Inputs>(app: &App, inputs: Inputs) -> Jobs::Outcomes
+/// where
+///     App: HasForkConfig<Jobs>,
+///     Jobs: ForkOutcomes<App::Child, (), Inputs>,
+///     App::Spawner: HandlerTaskSpawner<App, (), App::Child, Inputs, Outcomes = Jobs::Outcomes>,
+/// {
+///     Fork::<Jobs>::fork(app, inputs).await
+/// }
+/// ```
+pub trait ForkOutcomes<Child, Code, Inputs>: sealed::Sealed<Child, Code, Inputs> {
+    /// The product returned when the group finishes.
+    type Outcomes;
+}
+
+impl<Jobs, Child, Code, Inputs, Outcomes> ForkOutcomes<Child, Code, Inputs> for Jobs
+where
+    Jobs: HandlerList<Child, Code, Inputs, TaskOutcomes = Outcomes>,
+{
+    type Outcomes = Outcomes;
+}
+
+/// Selects the group spawner and builds the child context for [`Fork::fork`].
+///
+/// Wire [`ForkConfigProviderComponent`] to a [`ForkConfigProvider`] generic over
+/// `Jobs` to reuse the same setup across handler products. The parent need not be cloneable.
+#[cgp_component(ForkConfigProvider)]
+pub trait HasForkConfig<Jobs> {
+    /// A spawner for this job list, typically `SpawnLocalTasks<Jobs>` or `SpawnWorkerTasks<Jobs>`.
+    type Spawner: ExecutesHandlers<Jobs>;
+
+    /// Owned context supplied to the group.
+    type Child;
+
+    /// Builds the context once per group, before submission.
+    fn fork_child(&self) -> Self::Child;
+}
+
 /// Spawns every handler in a product on the local executor. Child state may be non-`Send`.
-pub type SpawnLocalTasks<Handlers> = SpawnHandlers<Handlers, LocalTaskSpawnerComponent>;
+/// Select this provider in [`HasForkConfig`] or call `SpawnLocalTasks::<Jobs>::on(runtime)`.
+pub type SpawnLocalTasks<Handlers> = Fork<Handlers, LocalTaskSpawnerComponent>;
 
 /// Spawns every handler in a product on the worker executor using its [`SendHandler`] impl.
+/// Select this provider in [`HasForkConfig`] or call `SpawnWorkerTasks::<Jobs>::on(runtime)`.
+pub type SpawnWorkerTasks<Handlers> = Fork<Handlers, TaskSpawnerComponent>;
+
+/// Starts a product of owned handler tasks and returns the group immediately.
+///
+/// Use `Fork::<Jobs>::fork(&app, inputs)` with [`HasForkConfig`]. The application
+/// selects a spawner for `Jobs`. Use [`Self::fork_with`] for an explicit code tag and
+/// child context. Await the group for outcomes in declaration order.
+/// Dropping the group requests abort for unfinished children.
+///
+/// To bind an explicit runtime with `on(runtime)`, choose [`SpawnLocalTasks`] or
+/// [`SpawnWorkerTasks`]. Both implement [`HandlerTaskSpawner`].
+///
+/// The spawner must declare the requested jobs and return their [`ForkOutcomes`].
+/// Rust checks the product even when a custom spawner handles submission.
+///
+/// A different job list fails even when it has the same arity.
+///
+/// ```compile_fail,E0277
+/// extern crate cgp_core as cgp;
+/// use cgp::prelude::*;
+/// use cgp_concurrency::prelude::*;
+///
+/// struct App;
+/// type OtherJob = cgp_handler::PipeHandlers<Product![ReturnInput]>;
+///
+/// #[cgp_impl(new Configure)]
+/// impl ForkConfigProvider<Product![ReturnInput]> for App {
+///     type Spawner = SpawnLocalTasks<Product![OtherJob]>;
+///     type Child = ();
+///     fn fork_child(&self) {}
+/// }
+/// ```
 #[cfg_attr(feature = "smol", doc = concat!(
     "\n## Fork and join two Smol worker tasks\n\n```rust\n",
     include_str!("../examples/fork.rs"),
     "```",
 ))]
-pub type SpawnWorkerTasks<Handlers> = SpawnHandlers<Handlers, TaskSpawnerComponent>;
+pub struct Fork<Handlers, Spawner = ()>(PhantomData<(Handlers, Spawner)>);
 
-pub struct SpawnHandlers<Handlers, Spawner>(PhantomData<(Handlers, Spawner)>);
+impl<Jobs, Mode> ExecutesHandlers<Jobs> for Fork<Jobs, Mode> {}
+
+impl<Jobs> Fork<Jobs> {
+    /// Fork with the unit code tag and the application's child context.
+    ///
+    /// A spawner returning only one outcome cannot run two jobs.
+    ///
+    /// ```compile_fail,E0271
+    /// # extern crate cgp_core as cgp;
+    /// # use cgp::prelude::*;
+    /// # use cgp_concurrency::prelude::*;
+    /// type Jobs = Product![ReturnInput, ReturnInput];
+    /// type One = Product![TaskOutcome<Result<u8, ()>>];
+    /// fn submit<A: HasForkConfig<Jobs, Child = ErrorOnly<()>>>(app: &A)
+    /// where
+    ///     A::Spawner: HandlerTaskSpawner<A, (), A::Child, Product![u8, u8], Outcomes = One>,
+    /// {
+    ///     let _tasks = Fork::<Jobs>::fork(app, product![1u8, 2u8]);
+    /// }
+    /// ```
+    pub fn fork<App, Inputs, Join>(app: &App, inputs: Inputs) -> HandlerTasks<Join>
+    where
+        App: HasForkConfig<Jobs>,
+        Jobs: ForkOutcomes<App::Child, (), Inputs>,
+        App::Spawner:
+            HandlerTaskSpawner<App, (), App::Child, Inputs, Outcomes = Jobs::Outcomes, Join = Join>,
+    {
+        Self::fork_with(app, PhantomData, app.fork_child(), inputs)
+    }
+
+    /// Use the application's spawner with an explicit code tag and owned child context.
+    /// The application still selects the spawner through [`HasForkConfig`].
+    /// Supplying the child skips [`HasForkConfig::fork_child`].
+    pub fn fork_with<App, Code, Child, Inputs, Join>(
+        app: &App,
+        code: PhantomData<Code>,
+        child: Child,
+        inputs: Inputs,
+    ) -> HandlerTasks<Join>
+    where
+        App: HasForkConfig<Jobs>,
+        Jobs: ForkOutcomes<Child, Code, Inputs>,
+        App::Spawner:
+            HandlerTaskSpawner<App, Code, Child, Inputs, Outcomes = Jobs::Outcomes, Join = Join>,
+    {
+        App::Spawner::spawn(app, code, child, inputs)
+    }
+}
 
 /// A runtime with its handler group already wired. Call `on(runtime)` on
 /// [`SpawnLocalTasks`] or [`SpawnWorkerTasks`] to construct it.
@@ -168,13 +306,26 @@ delegate_components! {
     }
 }
 
-impl<Handlers, Spawner> SpawnHandlers<Handlers, Spawner> {
-    /// Creates a context that submits this handler group through the selected runtime.
-    pub fn on<R>(runtime: R) -> ForkContext<R, Self> {
-        ForkContext {
+impl<R, Provider> ForkContext<R, Provider> {
+    fn new(runtime: R) -> Self {
+        Self {
             runtime,
             provider: PhantomData,
         }
+    }
+}
+
+impl<Jobs> SpawnLocalTasks<Jobs> {
+    /// Creates a context that submits this group to the runtime's local executor.
+    pub fn on<R>(runtime: R) -> ForkContext<R, Self> {
+        ForkContext::new(runtime)
+    }
+}
+
+impl<Jobs> SpawnWorkerTasks<Jobs> {
+    /// Creates a context that submits this group to the runtime's worker executor.
+    pub fn on<R>(runtime: R) -> ForkContext<R, Self> {
+        ForkContext::new(runtime)
     }
 }
 
@@ -285,7 +436,7 @@ macro_rules! impl_send_handler {
     };
 }
 
-#[cgp_impl(SpawnHandlers<Handlers, Spawner>)]
+#[cgp_impl(Fork<Handlers, Spawner>)]
 #[uses(HasRuntime)]
 #[use_type(HasRuntimeType.Runtime)]
 impl<Handlers, Spawner, Child, Code, Inputs, Outcomes, Tasks>
@@ -308,7 +459,7 @@ where
     }
 }
 
-#[cgp_impl(SpawnHandlers<Handlers, Spawner>)]
+#[cgp_impl(Fork<Handlers, Spawner>)]
 #[uses(HasRuntime)]
 #[use_type(HasRuntimeType.Runtime)]
 impl<Handlers, Spawner, Child, Code, Inputs, Outcomes, Tasks>
@@ -565,36 +716,57 @@ where
 
 #[cfg(test)]
 mod tests {
-    use core::cell::RefCell;
+    use core::cell::{Cell, RefCell};
 
     use cgp::base::types::Nil;
     use cgp::component::UseFields;
     use cgp::prelude::*;
     use futures_lite::future::block_on;
 
-    use super::{HandlerTaskSpawner, SpawnLocalTasks, TryHandlerTaskSpawner};
+    use super::{
+        Fork, ForkConfigProvider, ForkConfigProviderComponent, SpawnLocalTasks,
+        TryHandlerTaskSpawner,
+    };
     use crate::runtime::{CancellationToken, RuntimeGetterComponent, RuntimeTypeProviderComponent};
 
-    #[derive(HasField)]
+    #[derive(Default, HasField)]
     struct Parent {
         runtime: (),
+        children_built: Cell<usize>,
+    }
+
+    #[cgp_impl(new ConfigureFork)]
+    impl ForkConfigProvider<Nil> for Parent {
+        type Spawner = SpawnLocalTasks<Nil>;
+        type Child = ();
+
+        fn fork_child(&self) {
+            self.children_built.set(self.children_built.get() + 1);
+        }
     }
 
     delegate_and_check_components! {
         Parent {
             RuntimeTypeProviderComponent: UseType<()>,
             RuntimeGetterComponent: UseFields,
+            #[check_params(Nil)]
+            ForkConfigProviderComponent: ConfigureFork,
         }
     }
 
     #[test]
     fn empty_fork_releases_the_child_at_submission_without_a_spawner() {
         type Empty = SpawnLocalTasks<Nil>;
-        let parent = Parent { runtime: () };
+        let parent = Parent::default();
         let child = RefCell::new(());
         let code = PhantomData::<()>;
 
-        let group = Empty::spawn(&parent, code, child.borrow_mut(), Nil);
+        let defaults = Fork::<Nil>::fork(&parent, Nil);
+        assert_eq!(parent.children_built.get(), 1);
+        assert_eq!(block_on(defaults), Nil);
+
+        let group = Fork::<Nil>::fork_with(&parent, code, child.borrow_mut(), Nil);
+        assert_eq!(parent.children_built.get(), 1);
         assert!(child.try_borrow_mut().is_ok());
         assert_eq!(block_on(group.join()), Nil);
 
@@ -611,7 +783,7 @@ mod tests {
     #[cfg(all(panic = "unwind", any(feature = "tokio", feature = "smol")))]
     #[test]
     fn empty_fork_remains_joinable_when_child_cleanup_panics() {
-        use core::cell::Cell;
+        use super::HandlerTaskSpawner;
 
         struct PanicOnDrop<'a>(&'a Cell<bool>);
 
@@ -623,7 +795,7 @@ mod tests {
         }
 
         type Empty = SpawnLocalTasks<Nil>;
-        let parent = Parent { runtime: () };
+        let parent = Parent::default();
         let dropped = Cell::new(false);
         let code = PhantomData::<()>;
         let group = Empty::spawn(&parent, code, PanicOnDrop(&dropped), Nil);

@@ -11,10 +11,42 @@ cargo nextest run --locked -p cgp-concurrency-tests --all-features --test fork_h
 ```
 
 The parallel tests check when a mapped group releases its slot.
-The composition tests run one pipe in a batch and a dependency graph. Other targets cover public imports, task
+The composition tests run one pipe in a batch,
+a dependency graph and owned tasks. Other targets cover public imports, task
 ownership, typed joins, forked groups and blocking. Run the portable blocking tests with
 `cargo test --locked -p cgp-concurrency-tests --no-default-features --test blocking`.
 [Testing strategy](../../../TESTING.md) · [Benchmark commands and baselines](benches/README.md)
+
+## Check the `ForkOutcomes` boundary
+
+Generic callers can name `Jobs::Outcomes`. They cannot use that bound to
+construct join branches or name the join result type.
+
+```compile_fail,E0599
+use cgp_concurrency::ForkOutcomes;
+use core::marker::PhantomData;
+
+fn branches<Jobs: ForkOutcomes<App, (), Inputs>, App, Inputs>(app: &App, inputs: Inputs) {
+    let _ = Jobs::branches(app, PhantomData, inputs);
+}
+```
+
+```compile_fail,E0220
+use cgp_concurrency::ForkOutcomes;
+
+fn join_result<Jobs: ForkOutcomes<App, (), Inputs>, App, Inputs>(_: Jobs::Output) {}
+```
+
+Only the facade can derive the outcome product for a job list.
+
+```compile_fail,E0277
+use cgp_concurrency::ForkOutcomes;
+
+struct InventedJobs;
+impl ForkOutcomes<(), (), ()> for InventedJobs {
+    type Outcomes = ();
+}
+```
 
 ## Check the `unblock` bounds
 

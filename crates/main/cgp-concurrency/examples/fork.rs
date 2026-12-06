@@ -2,27 +2,52 @@ extern crate cgp_core as cgp;
 
 use core::convert::Infallible;
 
+use cgp::component::UseFields;
 use cgp::prelude::*;
 use cgp_concurrency::prelude::*;
 use cgp_concurrency::smol::Executor;
 
-// Each worker owns a context clone and uses an infallible handler.
+#[derive(HasField)]
+struct App {
+    runtime: Executor,
+}
+
+delegate_components! {
+    App {
+        RuntimeTypeProviderComponent: UseType<Executor>,
+        RuntimeGetterComponent: UseFields,
+        ForkConfigProviderComponent: ConfigureWorkers,
+    }
+}
+
+// Only the child context needs to be cloneable.
 #[derive(Clone)]
 struct Build;
 impl HasErrorType for Build {
     type Error = Infallible;
 }
 
-type Workers = SpawnWorkerTasks<Product![ReturnInput, ReturnInput]>;
+#[cgp_impl(new ConfigureWorkers)]
+impl<Jobs> ForkConfigProvider<Jobs> for App {
+    type Spawner = SpawnWorkerTasks<Jobs>;
+    type Child = Build;
+
+    fn fork_child(&self) -> Build {
+        Build
+    }
+}
 
 fn main() {
-    let parent = Workers::on(Executor::new());
+    let app = App {
+        runtime: Executor::new(),
+    };
 
-    // Both tasks return their input and can run before the join.
-    let tasks = parent.spawn(PhantomData::<()>, Build, product!["release", 42_u32]);
+    // The application submits both jobs before returning the group.
+    type Jobs = Product![ReturnInput, ReturnInput];
+    let tasks = Fork::<Jobs>::fork(&app, product!["release", 42_u32]);
 
     // Outcomes follow declaration order and contain each handler's Result.
-    let product![profile, number] = parent.block_on(tasks);
+    let product![profile, number] = app.runtime.block_on(tasks);
     assert_eq!(profile, TaskOutcome::Completed(Ok("release")));
     assert_eq!(number, TaskOutcome::Completed(Ok(42)));
     println!("Build profile {profile:?}, build number {number:?}");
