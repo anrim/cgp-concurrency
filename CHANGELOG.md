@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- **Breaking.** Rename `JoinHandlers<Jobs>` to `Join<Jobs>` in imports and CGP
+  bindings. [`Join::join`](crates/main/cgp-concurrency/README.md#join-typed-handlers)
+  still takes one input per handler and returns every result in declaration order.
+- Run several branches on one input with [`ParallelHandlers<Jobs>`](crates/main/cgp-concurrency/README.md#run-parallel-branches-in-a-pipe).
+  The default `Join` waits for every branch. The pipe receives the ordered outputs
+  or stops on the first error in declaration order. See the
+  [container release example](crates/main/cgp-concurrency/examples/build/README.md).
+
 ## v0.6.0 — 2026-12-06
 
 ### Graph Handlers

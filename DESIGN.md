@@ -2,7 +2,15 @@
 
 A CGP handler takes a context, a code tag and a typed input. It returns one output or
 an application error. A whole pipe or dependency graph can implement the same contract,
-so callers can nest them.
+so callers can nest them. Start with [the operation](#choosing-concurrency),
+see [dependency graphs](#dependency-graphs), or look up
+[the owning crate](#where-each-operation-belongs).
+
+[v0.6 Graph Handlers](TASKS.md#v060--graph-handlers) makes a dependency graph
+one handler. [v0.7 Composable concurrency](TASKS.md#v070--composable-concurrency)
+combines handlers in parallel, maps a composition over a batch and forks owned
+jobs. [v0.8 Input combinators](TASKS.md#v080--input-combinators) extends finite
+batches with selection, accumulation, pairing and search.
 
 ## Package boundaries
 
@@ -13,7 +21,7 @@ either of the optional runtime adapters shown by dashed arrows.
 flowchart TB
     app["Application<br/>Domain handlers and provider selection"]
     app --> handlers["cgp-handler<br/>Handler and sequential composition"]
-    app --> facade["cgp-concurrency<br/>Joins, bounded maps and graphs"]
+    app --> facade["cgp-concurrency<br/>Groups, concurrent maps and graphs"]
     facade --> handlers
     facade --> macros["cgp-concurrency-macros<br/>Graph syntax"]
     facade --> runtime["cgp-concurrency-runtime<br/>Portable task lifecycle"]
@@ -26,15 +34,28 @@ flowchart TB
 
 ### Where each operation belongs
 
-- **Data flow.** CGP's `PipeHandlers` forwards successful outputs. The application
-  defines typed inputs, graph edges and requested outputs. Insert an ordinary handler
-  when two stages need different representations. Variant dispatch belongs in `cgp-dispatch`.
-- **Execution.** The concurrency facade drives joins, bounded maps and graph scheduling.
-  Bind execution providers on the context. Keep reusable services there and pass
-  per-invocation values through the handlers.
-- **Ownership.** The portable runtime supplies task owners, cancellation and outcomes.
-  Tokio and Smol implement native execution. A future workflow package could share
-  run history or recovery across applications.
+Choose the crate by what the operation needs to do. A pipe only forwards a value.
+A parallel group must also poll several futures. Both compose handlers, but only
+the latter needs concurrency machinery. The same rule applies to collection operations.
+
+| Responsibility | Owning crate | Operations |
+| --- | --- | --- |
+| Sequential composition | `cgp-handler` (upstream) | `PipeHandlers`, `ComposeHandlers`, `ReturnInput`, `Promote`, `TryPromote`. See the proposed adapters below. |
+| Variant dispatch | `cgp-dispatch` (upstream) | Value matching. Propose `MatchHandlers` over the existing matcher. |
+| Group execution | `cgp-concurrency` | `Join`, `parent.spawn`, `HandlerTasks`, local and worker group spawners |
+| Concurrent composition | `cgp-concurrency` | `ParallelHandlers`, `HandlerGraph`, graph runners and `GraphHandlers` |
+| Concurrent input combinators | `cgp-concurrency` | `BoundedParallel` |
+| Sequential input combinators | `cgp-handler` (upstream) | Proposed `Fold`, `Reduce`, `Find`, `Any` and `All` |
+| Graph syntax | `cgp-concurrency-macros` | Expand graph declarations into facade registrations |
+| Task lifecycle | `cgp-concurrency-runtime` | Portable spawn, blocking, cancellation, abort and outcome contracts |
+| Native execution | `cgp-concurrency-tokio`, `cgp-concurrency-smol` | Executor integration, native submission and task handles |
+
+Applications own domain handlers such as `Approve`, graph definitions, provider
+bindings and limit values. Share services through the context and pass per-run
+artifacts through handler outputs. Keep `Distribute` and `Collect` private to the
+parallel group. None of the proposed operations needs a new crate. A future
+`cgp-workflow` could own shared run history, retries or recovery if applications
+need them.
 
 ### Proposed upstream CGP adapters
 
@@ -49,16 +70,29 @@ Extract a separate handler extension crate only when several callers need it.
 
 ## Choosing concurrency
 
-| Caller needs | Operation | Result |
-| --- | --- | --- |
-| Feed one success into the next stage | `PipeHandlers` | Final output or the first error |
-| Run a fixed list with distinct inputs | `JoinHandlers` | Every result in declaration order |
-| Apply one handler to many inputs | `BoundedParallel` | Every result in input order |
-| Start owned tasks and await them later | `SpawnLocalTasks` or `SpawnWorkerTasks` | One terminal outcome per child |
-| Schedule dependencies under a shared limit | `HandlerGraph` or `GraphHandlers<Definition>` | Requested outputs or a graph error |
+Start with the handler's input and output. Then decide how to connect handlers,
+who drives them and whether the caller needs to own a running task.
 
-The caller polls pipes, joins, maps and the default graph runner. Their handlers may
-borrow data and hold local values across an await. Spawned tasks own their inputs.
+| Concern | Question | Current building blocks |
+| --- | --- | --- |
+| [Tasks](#tasks-and-ownership) | Who owns running work and observes its termination? | `TaskHandle`, `HandlerTasks`, `CancellationToken`, `TaskOutcome` |
+| [Data flow](#data-flow) | Which handler receives which value? | `PipeHandlers`, `ParallelHandlers`, `GraphHandlers` |
+| [Execution](#execution) | Who drives the jobs? | `Join`, `parent.spawn`, `HandlerGraphRunner` |
+| [Input combinators](#map-finite-collections-in-the-callers-task) | How does one handler apply across a collection? | `BoundedParallel` |
+
+### Provider contracts
+
+`PipeHandlers`, `ParallelHandlers` and `GraphHandlers` implement CGP's `Handler`.
+Each can be a stage in another composition. A stage returns one success or
+application error. Choose how to expose individual results at the boundary.
+
+| Role | Provider | What the caller gets |
+| --- | --- | --- |
+| Execute in the caller | `Join<Jobs>` | One result per handler, in declaration order |
+| Execute on an executor | `parent.spawn` | An owned `HandlerTasks` group to await later |
+| Transform a finite input | `BoundedParallel<H, N>` | One result per item, in input order |
+
+Use CGP’s `Promote<Join<Jobs>>` when the next handler needs every result.
 
 ### Tasks and ownership
 
@@ -74,27 +108,108 @@ for polling and gives the caller a handle to the running task.
 | Stop a spawned task and wait for cleanup | Call `abort()` on its handle and await `drain()` |
 | Distinguish a failed check from a task that never returned | Inspect `TaskOutcome<Result<T, E>>` |
 
-Dropping an owned group requests abort. Await cleanup to observe termination. See [cancellation and outcomes](#cancellation-and-outcomes).
+Dropping an owned group requests abort. A cancellation request alone does not
+wait for termination. See [cancellation and outcomes](#cancellation-and-outcomes).
 
-### Choosing execution policy
+### Execution
 
-Use a pipe when each stage needs the previous result. Use a graph when
-different nodes become ready at different times. For example, a smoke test
-can start after a build while a scan also waits for a policy. Register the
-build and policy fetch as independent roots. Share the build output and give
-the scan both inputs. Only the scan waits for the policy.
+#### One input per handler
 
-The graph definition sets the node limit. The application selects a runner
-for both direct and composed calls.
+`Join` and `parent.spawn` both pair handlers with inputs by position.
+The input and result types can differ across positions. Choose based on who
+drives the work and how long it can live.
 
-| Limit | One slot covers | Scope |
-| --- | --- | --- |
-| Finite map | One active input and all its nested work | One map call |
-| Graph | One active node and all its nested work | One graph run |
-| Blocking pool | One queued or running closure | All callers sharing that pool |
+```text
+Join::<Product![ReadHost, ParsePort]>::join
 
-A nested graph holds one outer slot until it returns. Register checks as separate
-nodes when the outer limit must count each check.
+name ──► ReadHost ───► Result<Host, Error> ─┐
+                                            ├──► caller receives both results
+text ──► ParsePort ──► Result<Port, Error> ─┘
+
+parent.spawn with ReadHost and ParsePort
+
+caller ──► submit owned jobs ──► HandlerTasks ──► await later
+             │                                       │
+             ├──► ReadHost(name)  ──► task outcome ──┤
+             └──► ParsePort(text) ──► task outcome ──┘
+```
+
+The caller polls a [join](crates/main/cgp-concurrency/examples/join.rs) and can
+lend data to its handlers. Once all finish, the caller gets a typed product with
+one `Result` per handler in declaration order.
+
+A [fork](crates/main/cgp-concurrency/examples/fork.rs) submits owned tasks to the
+application's executor and returns a group owner. Awaiting it preserves both task
+failures and handler errors. For example, `TaskOutcome::Completed(Err(e))` means
+the task finished and its handler reported `e`. Use `tasks.await` or
+`tasks.join().await` to collect a fork. Calling `Join::join` creates a
+separate computation.
+
+Both operations can run the same handlers when their inputs meet the ownership
+requirements. A context can select a local or worker spawner for a fork. Switching
+a join to a fork also changes lifetimes, cancellation and the result type. Keep
+that choice visible to the caller.
+
+### Data flow
+
+#### One input through a pipe or across branches
+
+A **pipe** feeds each success into the next stage. An error stops the pipe.
+
+```text
+PipeHandlers<Product![Read, Check, Save]>
+
+input ──► Read ──► Check ──► Save ──► result
+```
+
+A **parallel group** gives each branch the same input. This distribution is called
+*fan-out*. The group waits for every branch. On success it collects the outputs
+into a typed product in declaration order. A downstream handler can combine those
+values into one decision (*fan-in*). If branches fail, the first error in declaration
+order wins and the next stage is skipped.
+
+```text
+PipeHandlers<Product![ParallelHandlers<Product![Smoke, Integration]>, Approve]>
+
+         ┌──► Smoke ────────► smoke receipt ─┐
+image ───┤                                   ├──► Approve ──► approved image
+         └──► Integration ──► test receipt ──┘
+```
+
+Fan-out and fan-in describe how values flow. Neither requires spawning tasks.
+Inside [`ParallelHandlers`](crates/main/cgp-concurrency/src/parallel.rs),
+`Distribute` clones once per extra branch and moves the original into the last
+branch. A single branch can consume a non-cloneable input. The selected provider
+returns a product of results. `Collect` turns it into one result containing a
+product of successes, or propagates the first declared error.
+
+Both helpers are private. The application supplies an ordinary handler for
+fan-in. Here `Approve` checks that both receipts identify the same image.
+
+When approval needs to inspect failures too, use `Promote<Join<Jobs>>`
+with one input per job and pass the product of results to a reporting handler.
+
+The [container example](crates/main/cgp-concurrency/examples/build/README.md)
+also stages the image in a third branch.
+
+#### Choosing one branch
+
+Sometimes exactly one branch should receive the input. The proposed
+`BranchHandlers` chooses by a predicate. The proposed `MatchHandlers` chooses
+by the input variant and forwards its payload. The selected branch can itself
+be a pipe, parallel group or graph.
+
+```text
+BranchHandlers
+                       ┌── yes ──► Publish
+image ─► ShouldPublish ┤
+                       └── no ───► KeepLocal
+
+MatchHandlers
+                       ┌── Debug ───► BuildDebug
+request ─► variant tag ┤
+                       └── Release ─► BuildRelease
+```
 
 ## Dependency graphs
 
@@ -153,11 +268,6 @@ A conversion is another handler in the pipe.
 roots succeed, the pipe passes their values to `FormatEndpoint`. Changing the host
 provider lets the same pipe render a supplied hostname or a loopback address.
 
-Graph handlers can borrow the invocation input. Use an owned task when the
-caller needs to submit work now and await its outcome later. The
-[composition roadmap](TASKS.md#v070--composable-concurrency) covers parallel
-branches, finite maps and owned forks.
-
 ### Edges and ownership
 
 - `root` supplies an initial input. `then` consumes one output handle or a product
@@ -197,7 +307,7 @@ incomplete execution if a runner returns success early.
 - **Composition.** `GraphHandlers` forwards handler errors. The application's
   `CanRaiseError<GraphRunError<Infallible>>` translates invalid, cancelled and incomplete runs.
 
-Wire
+A nested DAG holds one outer slot and has its own limit. Wire
 `WithGraphScope<RunDependencyGraph>` and provide a `graph_scope: GraphScope` field
 to bind a child token on a per-invocation context clone. Custom contexts can supply
 `NestedGraphScope`. The scope passes through ordinary pipes. Parent cancellation
@@ -245,13 +355,11 @@ before starting work. [Repeated commands and builder equivalence](crates/tests/c
 
 ## Dependency direction and ownership
 
-The [package diagram](#package-boundaries) shows the dependency direction.
-The facade owns admission, ordering and group cleanup. Each runtime provider
-implements the portable operations for its executor.
+The [crate map](#where-each-operation-belongs) separates group policy from native
+task submission. The facade can re-export either runtime adapter. The adapters
+implement the portable task contracts and have no dependency on the facade.
 
-`SpawnWorkerTasks<Jobs>` implements `HandlerTaskSpawnerComponent` by borrowing the parent's
-runtime through `HasRuntime` and submitting each child through `CanSpawnTask`. Replace the
-runtime’s spawn provider to change admission. [Fork example](crates/main/cgp-concurrency/examples/fork.rs)
+The application selects local or worker spawners on its parent context.
 
 Both adapters expose an `Executor` for owned `Send` tasks and a `LocalExecutor` for
 owned tasks that can hold thread-local state. Their `block_on` drives the selected
@@ -263,13 +371,6 @@ and returns the same abort-on-drop task owner.
 
 Join and map can run non-`Send` futures. Dropping either operation drops its pending futures
 and retained results. A handler panic unwinds through the caller when unwinding is enabled.
-
-### Join a fixed set of handlers
-
-`JoinHandlers<Jobs>` pairs each handler with its input. It polls pending branches and keeps
-each result, including an application error, until all finish. The caller gets a typed product
-in declaration order, so one branch can return a borrowed title and another a word count.
-[Join example](crates/main/cgp-concurrency/examples/join.rs)
 
 ### Map finite collections in the caller's task
 

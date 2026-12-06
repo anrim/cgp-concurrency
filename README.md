@@ -16,12 +16,16 @@ for caller-driven joins, collection maps and dependency graphs.
 
 ## Usage
 
+The [operation guide](crates/main/cgp-concurrency/README.md#choose-a-concurrency-operation)
+compares inputs, error handling and when to keep an owned task group.
+
 | To | Use |
 | --- | --- |
 | Drive a borrowed future from synchronous code | `executor.block_on(future)` · [Block on a future](crates/main/cgp-concurrency/README.md#drive-a-future-from-synchronous-code) |
-| Run a blocking closure within a shared limit | `app.unblock(work)` · [Offload a closure](crates/main/cgp-concurrency/README.md#offload-a-blocking-closure) |
+| Run a blocking closure within a shared limit | `app.unblock(work)` · [Offload a closure](crates/main/cgp-concurrency/README.md#offload-a-blocking-closure) · [Application wiring](crates/tests/cgp-concurrency-tests/tests/blocking/native.rs) |
 | Start one owned task | `executor.spawn(future)` · [Spawn owned tasks](crates/main/cgp-concurrency/README.md#spawn-owned-tasks) |
-| Run different handlers that borrow caller data | `JoinHandlers::join` · [Join typed handlers](crates/main/cgp-concurrency/README.md#join-typed-handlers) |
+| Run several checks on one input | `ParallelHandlers` · [Parallel branches](crates/main/cgp-concurrency/README.md#run-parallel-branches-in-a-pipe) |
+| Run different handlers that borrow caller data | `Join::join` · [Join typed handlers](crates/main/cgp-concurrency/README.md#join-typed-handlers) |
 | Run one handler over a finite collection | `BoundedParallel::map` · [Run a batch of jobs](#run-a-batch-of-jobs) |
 | Schedule dependencies under one limit | `HandlerGraph::run` · [Run a graph](crates/main/cgp-concurrency/README.md#run-a-handler-graph) |
 | Use a graph as a pipeline stage | `GraphHandlers<Definition>` · [Use a graph as a handler](DESIGN.md#use-a-graph-as-a-handler) |
@@ -55,6 +59,7 @@ Run these from the workspace root.
 | [Graph cancellation](crates/main/cgp-concurrency/examples/cancel_graph.rs) | Signal a waiting sibling and recover the first handler error. | `cargo run --locked -p cgp-concurrency --no-default-features --example cancel_graph` |
 | [Graph stage](crates/main/cgp-concurrency/examples/graph_stage.rs) | Use the same graph in a handler pipeline and as a nested node. | `cargo run --locked -p cgp-concurrency --no-default-features --example graph_stage` |
 | [Hypershell](crates/main/cgp-concurrency/examples/hypershell.rs) | Declare a graph with `#[graph]`, share a hostname and return two results. | `cargo run --locked -p cgp-concurrency --no-default-features --example hypershell` |
+| [Container release](crates/main/cgp-concurrency/examples/build/README.md) | Check, sign and publish one image to a local registry. Follow the setup in the guide. | `cargo run --locked -p cgp-concurrency --features smol --example build` |
 | [Unblock](crates/main/cgp-concurrency/examples/unblock.rs) | Offload a file read and preserve its I/O error. | `cargo run --locked -p cgp-concurrency --features smol --example unblock -- Cargo.toml` |
 
 ## Workspace

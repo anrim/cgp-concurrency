@@ -22,8 +22,7 @@ fn main() {
     let (title, body) = draft.split_once('\n').unwrap();
     let editor = Editor::default();
     // ReturnInput keeps the title slice. CountWords reads the body.
-    let summary =
-        JoinHandlers::<Product![ReturnInput, CountWords]>::join(&editor, product![title, body]);
+    let summary = Join::<Product![ReturnInput, CountWords]>::join(&editor, product![title, body]);
     // Drive both handlers in the caller’s task and unpack their ordered results.
     let product![title, words] = futures_lite::future::block_on(summary);
 

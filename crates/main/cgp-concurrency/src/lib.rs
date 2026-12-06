@@ -2,6 +2,9 @@
 #![forbid(unsafe_code)]
 // Rustdoc uses the first link definition. The README points to the same examples on disk.
 #![doc = "
+[join]: crate::Join
+[map]: crate::BoundedParallel
+[forward_spawn]: crate::runtime#forward-spawn-to-the-selected-runtime
 [validate_graph]: crate::HandlerGraph
 [run_graph]: crate::RunDependencyGraph
 [cancel_graph]: crate::GraphRun::cancel
@@ -19,6 +22,7 @@ mod graph;
 pub mod hypershell;
 mod join;
 mod map;
+mod parallel;
 
 pub use cgp_concurrency_runtime::{self as runtime, SpawnOnRuntime, UseRuntime};
 #[cfg(feature = "smol")]
@@ -43,8 +47,9 @@ pub use graph::{
     HandlerGraphRunnerComponent, NestedGraphScope, NodeId, NodeOutput, RunDependencyGraph,
     SharedNodeOutput, ValidatedGraph, WithGraphScope,
 };
-pub use join::JoinHandlers;
+pub use join::Join;
 pub use map::BoundedParallel;
+pub use parallel::ParallelHandlers;
 
 #[doc(hidden)]
 pub mod __private {
@@ -77,9 +82,9 @@ pub mod prelude {
         CanTrySpawnHandlerTasks, DefineGraph, GraphError, GraphHandlers, GraphOutputs, GraphRun,
         GraphRunError, GraphScope, GraphScopeBinding, HandlerGraph, HandlerGraphRunner,
         HandlerGraphRunnerComponent, HandlerTaskSpawner, HandlerTaskSpawnerComponent, HandlerTasks,
-        JoinHandlers, NestedGraphScope, NodeId, NodeOutput, RunDependencyGraph, SendHandler,
-        SharedNodeOutput, SpawnLocalTasks, SpawnOnRuntime, SpawnWorkerTasks, TryHandlerTaskSpawner,
-        TryHandlerTaskSpawnerComponent, UseRuntime, ValidatedGraph, WithGraphScope,
-        impl_send_handler,
+        Join, NestedGraphScope, NodeId, NodeOutput, ParallelHandlers, RunDependencyGraph,
+        SendHandler, SharedNodeOutput, SpawnLocalTasks, SpawnOnRuntime, SpawnWorkerTasks,
+        TryHandlerTaskSpawner, TryHandlerTaskSpawnerComponent, UseRuntime, ValidatedGraph,
+        WithGraphScope, impl_send_handler,
     };
 }

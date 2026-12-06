@@ -33,7 +33,7 @@ use pin_project_lite::pin_project;
 ///
 /// use core::num::ParseIntError;
 /// use cgp::prelude::*;
-/// use cgp_concurrency::prelude::JoinHandlers;
+/// use cgp_concurrency::prelude::Join;
 /// use cgp_handler::{CanHandle, Handler, HandlerComponent, PipeHandlers, Promote, ReturnInput};
 ///
 /// struct App;
@@ -64,7 +64,7 @@ use pin_project_lite::pin_project;
 ///     }
 /// }
 ///
-/// type ReadEndpoint = JoinHandlers<Product![ReturnInput, ParsePort]>;
+/// type ReadEndpoint = Join<Product![ReturnInput, ParsePort]>;
 ///
 /// delegate_and_check_components! {
 ///     App {
@@ -91,16 +91,16 @@ use pin_project_lite::pin_project;
 /// extern crate cgp_core as cgp;
 ///
 /// use cgp::prelude::*;
-/// use cgp_concurrency::prelude::{JoinHandlers, ReturnInput};
+/// use cgp_concurrency::prelude::{Join, ReturnInput};
 ///
 /// async fn surplus_input(app: &impl HasErrorType) {
-///     type One = JoinHandlers<Product![ReturnInput]>;
+///     type One = Join<Product![ReturnInput]>;
 ///     One::join(app, product![42_u8, true]).await;
 /// }
 /// ```
-pub struct JoinHandlers<Handlers>(PhantomData<Handlers>);
+pub struct Join<Handlers>(PhantomData<Handlers>);
 
-impl<Handlers> JoinHandlers<Handlers> {
+impl<Handlers> Join<Handlers> {
     /// Join these handlers directly with the unit code tag.
     pub fn join<App, Inputs>(
         app: &App,
@@ -113,7 +113,7 @@ impl<Handlers> JoinHandlers<Handlers> {
     }
 }
 
-#[cgp_impl(JoinHandlers<Handlers>)]
+#[cgp_impl(Join<Handlers>)]
 impl<Handlers, Code, Inputs, Outputs> AsyncComputer<Code, Inputs>
 where
     Handlers: HandlerList<Self, Code, Inputs, Output = Outputs>,
@@ -290,7 +290,7 @@ mod tests {
     };
     use futures_lite::future::{block_on, poll_once};
 
-    use super::JoinHandlers;
+    use super::Join;
 
     struct App;
 
@@ -304,7 +304,7 @@ mod tests {
     delegate_and_check_components! {
         EmptyApp {
             #[check_params((Read, Nil))]
-            AsyncComputerComponent: JoinHandlers<Nil>,
+            AsyncComputerComponent: Join<Nil>,
         }
     }
 
@@ -316,7 +316,7 @@ mod tests {
 
     #[test]
     fn joins_singleton_product() {
-        type One = JoinHandlers<Product![ReturnInput]>;
+        type One = Join<Product![ReturnInput]>;
         let join = One::compute_async(&App, PhantomData::<Read>, product![42]);
         assert_eq!(block_on(join), product![Ok(42)]);
     }
@@ -337,9 +337,9 @@ mod tests {
 
     fn future_bytes<Handlers, Inputs: Default>() -> usize
     where
-        JoinHandlers<Handlers>: AsyncComputer<App, (), Inputs>,
+        Join<Handlers>: AsyncComputer<App, (), Inputs>,
     {
-        size_of_val(&JoinHandlers::<Handlers>::compute_async(
+        size_of_val(&Join::<Handlers>::compute_async(
             &App,
             PhantomData,
             Inputs::default(),

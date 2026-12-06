@@ -11,8 +11,9 @@ From an application next to this checkout, add the facade with the runtime you u
 cargo add --path ../cgp-concurrency/crates/main/cgp-concurrency --features smol
 ```
 
-Enable `smol`, `tokio`, or both for native executors. Joins, maps and graphs work without
-either feature. The examples use `cgp-core` for macros and `futures-lite` to drive futures.
+Enable `smol`, `tokio`, or both for native executors. `Join`, `ParallelHandlers`,
+`BoundedParallel` and dependency graphs work without either feature. The examples use
+`cgp-core` for macros and `futures-lite` to drive futures.
 The pipeline and Hypershell examples also import traits or providers from `cgp-handler`.
 
 ```sh
@@ -20,6 +21,43 @@ cargo add cgp-core@0.8 cgp-handler@0.8 futures-lite@2
 ```
 
 ## Usage
+
+Use `cgp_concurrency::prelude` for portable operations and provider selection. It
+re-exports common `cgp-handler` traits and component markers alongside the concurrency
+providers. Import runtime-specific providers from `cgp_concurrency::smol` or
+`cgp_concurrency::tokio` with the corresponding feature enabled.
+
+### Choose a concurrency operation
+
+Start with the inputs and the result the next stage needs.
+
+| Work | Operation | What the caller receives |
+| --- | --- | --- |
+| Pass each success to the next handler | [`PipeHandlers`][graph_stage] | Final output or the error that stopped the pipe |
+| Give several branches the same input | [`ParallelHandlers`](#run-parallel-branches-in-a-pipe) | After all finish, a product of outputs or the first error in declaration order |
+| Give each handler its own input | [`Join::join`][join] | One `Result` per handler in declaration order |
+| Apply one handler to a finite batch | [`BoundedParallel::map`][map] | One `Result` per item in input order |
+| Use a graph as a handler in a pipe or another graph | [`GraphHandlers<Definition>`][graph_stage] | The requested outputs or an application error |
+| Run nodes as their dependencies finish | [`HandlerGraph::run`][run_graph] | Requested outputs in caller order or a graph run error |
+| Start owned jobs and await them later | [`parent.spawn`](#fork-handlers) | A group owner that yields one task outcome per job |
+
+Pipes, parallel branches, joins, maps and graphs run in the caller's task and can
+borrow local data. A fork submits owned tasks to an executor. Keep the group until
+you want its outcomes. Dropping it requests abort for unfinished jobs.
+
+`PipeHandlers` from `cgp-handler`, `ParallelHandlers` and [`GraphHandlers<Definition>`][graph_stage]
+implement `Handler`. You can nest them, map them over a batch or run them as graph nodes.
+`Join` and `BoundedParallel` implement `AsyncComputer` and keep individual errors.
+Wrap a join or map in `cgp_handler::Promote` to pass all results to the next pipe stage.
+That stage decides which errors to propagate.
+
+#### Migrating providers
+
+| Earlier API | v0.7 |
+| --- | --- |
+| `JoinHandlers<Jobs>` | `Join<Jobs>` in imports, calls and CGP bindings. Keep `::join`. |
+
+See also [graph provider names and runner bindings](#migrating-graph-providers).
 
 ### Drive a future from synchronous code
 
@@ -64,17 +102,19 @@ cancellation. The closure and result must be `Send + 'static`.
 Pool clones share one limit on queued and running closures. Each closure releases its slot
 at exit, even if the caller has dropped the owner. Cancellation can prevent startup.
 Once the closure starts, `owner.cancel().await` waits for its outcome. For offload alone, use
-`TokioBlockingPool::new(handle, slots)` or `SmolBlockingPool::new(slots)`. [File reader](examples/unblock.rs)
+`TokioBlockingPool::new(handle, slots)` or `SmolBlockingPool::new(slots)`.
+Run the file reader from the workspace root with
+`cargo run --locked -p cgp-concurrency --features smol --example unblock -- Cargo.toml`.
 
 **Custom wiring.** Select `BlockingProvider` for either component. The driver uses
 `HasRuntime`. Offload reads a shared `blocking_limit: BlockingLimit` field exposed by
 `#[derive(HasField)]`. Tokio also reads its blocking handle from the selected runtime.
 If the runtime already implements the operation, select `UseRuntime` to forward it.
-Fork contexts forward both operations when available. [Application wiring](../../tests/cgp-concurrency-tests/tests/blocking/native.rs)
+Fork contexts forward both operations when available.
 
 ### Join typed handlers
 
-`JoinHandlers` polls the handlers in the caller's task. Inputs can borrow local data,
+`Join` polls the handlers in the caller's task. Inputs can borrow local data,
 and the join returns each handler's `Result` in declaration order. This works with both
 runtime features disabled.
 
@@ -83,7 +123,7 @@ extern crate cgp_core as cgp;
 use cgp::prelude::*;
 use cgp_concurrency::prelude::*;
 
-type Endpoint = JoinHandlers<Product![ReturnInput, ReturnInput]>;
+type Endpoint = Join<Product![ReturnInput, ReturnInput]>;
 
 futures_lite::future::block_on(async {
     let name = String::from("server");
@@ -97,8 +137,27 @@ futures_lite::future::block_on(async {
 
 The handler and input products must have the same length. Dropping a pending join drops its
 branch futures and retained results. To feed the results into another handler, use
-`Promote<JoinHandlers<Jobs>>` in a `PipeHandlers` pipeline. The `JoinHandlers` type documentation
+`Promote<Join<Jobs>>` in a `PipeHandlers` pipeline. The `Join` type documentation
 includes a complete example with a fallible branch.
+
+### Run parallel branches in a pipe
+
+Use `ParallelHandlers<Product![A, B]>` when two branches need the same input.
+Either branch can be a pipe. The stage clones the input for A and moves the
+original into B. By default the caller polls both. No runtime is required.
+
+```text
+          +--> A --+                    +--> (a, b) --> next stage
+input ----+        +--> wait for both --+
+          +--> B --+                    +--> error ---> stop the pipe
+```
+
+If both branches fail, A's error wins even when B finishes first. Use
+[`Join`](#join-typed-handlers) when the caller needs both errors.
+
+For nested pipes, see `examples/build/README.md`. Two container tests run
+alongside an upload. The next stage checks all three digests before the pipe
+signs and publishes the image.
 
 ### Map collections
 
@@ -465,7 +524,7 @@ Both operations submit immediately and return a handle implementing `TaskHandle<
 Await it for its `TaskOutcome<T>`, or call `drain().await` to wait through a mutable borrow.
 
 If your application stores a spawn adapter as its runtime, wire `LocalTaskSpawnerComponent`
-or `TaskSpawnerComponent` to `UseRuntime` to spawn through the application. [Checked wiring example](../../rtes/cgp-concurrency-runtime/README.md#forward-spawn-to-the-selected-runtime)
+or `TaskSpawnerComponent` to `UseRuntime` to spawn through the application. [Checked wiring example][forward_spawn]
 
 ```rust
 use cgp_concurrency::prelude::*;
@@ -554,12 +613,14 @@ The `runtime` module re-exports the full `cgp-concurrency-runtime` API.
 
 | Operation | Component | Provider |
 | --- | --- | --- |
-| `CanComputeAsync::compute_async` | `AsyncComputerComponent` | `JoinHandlers<Jobs>` or `BoundedParallel<Branch, LIMIT>` |
+| `CanHandle::handle` | `HandlerComponent` | `PipeHandlers<Stages>`, `ParallelHandlers<Jobs>` or `GraphHandlers<Definition>` |
+| `CanRunHandlerGraph::run_validated_graph` | `HandlerGraphRunnerComponent` | `RunDependencyGraph` or a runner wrapped in `WithGraphScope` for nested DAGs |
+| `CanComputeAsync::compute_async` | `AsyncComputerComponent` | `Join<Jobs>` or `BoundedParallel<Branch, LIMIT>` |
 | `CanSpawnHandlerTasks::spawn` | `HandlerTaskSpawnerComponent` | `SpawnLocalTasks<Jobs>` or `SpawnWorkerTasks<Jobs>` |
 | `CanTrySpawnHandlerTasks::try_spawn` | `TryHandlerTaskSpawnerComponent` | Same local or worker provider |
 
-Wiring `spawn` also supplies `CanSpawnCancellableHandlerTasks::spawn_cancellable`. To expose
-both submission paths, wire both spawner components. Forked child contexts, inputs, outputs,
+For parent methods, wiring `spawn` also supplies `CanSpawnCancellableHandlerTasks::spawn_cancellable`.
+To expose `try_spawn`, wire `TryHandlerTaskSpawnerComponent` as well. Forked child contexts, inputs, outputs,
 and errors must be `'static`. Worker tasks also require them and the handler future to be `Send`.
 
 ### Forward a handler group
@@ -603,6 +664,9 @@ where
 
 A provider that submits its own tasks can wrap their join future with `HandlerTasks::new(join)`.
 
+[join]: examples/join.rs
+[map]: examples/map.rs
+[forward_spawn]: ../../rtes/cgp-concurrency-runtime/README.md#forward-spawn-to-the-selected-runtime
 [validate_graph]: examples/validate_graph.rs
 [run_graph]: examples/run_graph.rs
 [cancel_graph]: examples/cancel_graph.rs

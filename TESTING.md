@@ -36,6 +36,12 @@ with `assert_cmd`. [CLI testing](https://docs.rs/assert_cmd/latest/assert_cmd/)
 
 ## Local checks and CI
 
+Run the parallel branch tests through the facade.
+
+```sh
+cargo test --locked -p cgp-concurrency-tests --no-default-features --test parallel
+```
+
 For DAG changes, run the graph and Hypershell acceptance tests without a runtime.
 The facade doctests run the [graph examples](README.md#run-the-examples) and
 check rejected types and repeated moves.
