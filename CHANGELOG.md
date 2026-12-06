@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.6.0 — 2026-12-06
 
 - Register typed dependencies in `HandlerGraph`. Move one output or a product into
   `then`, share a value with `share()`, or order nodes by ID. The facade validates the
