@@ -100,9 +100,11 @@ one handler to a finite batch under a limit supplied by the application.
   · [Job list checks](crates/main/cgp-concurrency/src/parallel.rs)
   · [Result type check](crates/main/cgp-concurrency/src/lib.rs)
   · [Ordering tests](crates/tests/cgp-concurrency-tests/tests/parallel.rs)
-- [ ] **Start graph checks as their inputs become ready.** Nest a parallel
+- [x] **Start graph checks as their inputs become ready.** Nest a parallel
   group in `GraphHandlers` and use the graph in a pipe. Smoke starts before
   the policy arrives, the scan uses the same build and approval waits for both.
+  [Two-root graph](crates/main/cgp-concurrency/examples/graph_checks.rs)
+  · [When to use a graph](DESIGN.md#when-a-graph-adds-something)
 
 ### Apply handlers to finite inputs
 

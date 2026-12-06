@@ -11,6 +11,9 @@
   [container release example](crates/main/cgp-concurrency/examples/build/README.md).
 - Select parallel execution per stage with [`ParallelHandlers<Jobs, UseContext>`](crates/main/cgp-concurrency/README.md#choose-how-parallel-branches-run).
   Custom providers declare their ordered jobs with `ExecutesHandlers<Jobs>`.
+- Nest a parallel group in a graph and publish the result in a pipe. The
+  [two-root example](crates/main/cgp-concurrency/examples/graph_checks.rs)
+  starts each check as soon as its own inputs are ready.
 
 ## v0.6.0 — 2026-12-06
 

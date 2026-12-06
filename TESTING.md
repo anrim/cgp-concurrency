@@ -50,7 +50,8 @@ cargo test --locked -p cgp-concurrency --no-default-features --doc -- parallel::
 
 For DAG changes, run the graph and Hypershell acceptance tests without a runtime.
 The facade doctests run the [graph examples](README.md#run-the-examples) and
-check rejected types and repeated moves.
+check rejected types and repeated moves. The [two-root example](crates/main/cgp-concurrency/examples/graph_checks.rs)
+checks that each branch starts when its own inputs are ready and approval waits for both.
 
 ```sh
 cargo nextest run --locked -p cgp-concurrency-tests --no-default-features --test acceptance -E 'test(/^graph|^hypershell/)'

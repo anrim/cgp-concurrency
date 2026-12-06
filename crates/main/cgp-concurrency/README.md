@@ -15,9 +15,10 @@ Enable `smol`, `tokio`, or both for native executors. `Join`, `ParallelHandlers`
 `BoundedParallel` and dependency graphs work without either feature. The examples use
 `cgp-core` for macros and `futures-lite` to drive futures.
 The pipeline and Hypershell examples also import traits or providers from `cgp-handler`.
+The two-root example receives inputs through `async-channel`.
 
 ```sh
-cargo add cgp-core@0.8 cgp-handler@0.8 futures-lite@2
+cargo add cgp-core@0.8 cgp-handler@0.8 futures-lite@2 async-channel@2
 ```
 
 ## Usage
@@ -37,7 +38,7 @@ Start with the inputs and the result the next stage needs.
 | Give several branches the same input | [`ParallelHandlers`](#run-parallel-branches-in-a-pipe) | After all finish, a product of outputs or the first error in declaration order |
 | Give each handler its own input | [`Join::join`][join] | One `Result` per handler in declaration order |
 | Apply one handler to a finite batch | [`BoundedParallel::map`][map] | One `Result` per item in input order |
-| Use a graph as a handler in a pipe or another graph | [`GraphHandlers<Definition>`][graph_stage] | The requested outputs or an application error |
+| Use a graph as a handler in a pipe or another graph | [`GraphHandlers<Definition>`][graph_checks] | The requested outputs or an application error |
 | Run nodes as their dependencies finish | [`HandlerGraph::run`][run_graph] | Requested outputs in caller order or a graph run error |
 | Start owned jobs and await them later | [`parent.spawn`](#fork-handlers) | A group owner that yields one task outcome per job |
 
@@ -277,6 +278,12 @@ admitted handlers before returning the first recorded error.
 Implement `DefineGraph<App, Code, Input>` to register nodes for one call and return a limit
 and the handles whose values the next handler needs. Put `GraphHandlers<Definition>` in a `PipeHandlers`
 product or register it with `root` or `then` in another graph. Each call can borrow its input.
+
+In v0.7 the graph future is local even when every input is owned. A pipe that awaits
+`GraphHandlers` cannot run directly as a worker job. Drive it in the caller
+or submit an owned invocation to a local executor. Individual nodes can
+submit worker jobs and await their outcomes.
+
 For the default scope binding, derive `Clone` and `HasField` on the context, add a
 `graph_scope: GraphScope` field initialized with `GraphScope::default()`, and wire
 `HandlerGraphRunnerComponent: WithGraphScope<RunDependencyGraph>` (or wrap your custom runner).
@@ -290,10 +297,24 @@ A nested DAG holds one outer slot and has its own limit. Parent cancellation aut
 reaches DAGs registered with `root` or `then`, including DAGs inside a pipeline.
 Each descendant closes admission and finishes its active handlers. A child can cancel its
 own subtree. Concurrent top-level runs on the same application remain independent.
+An active node can still start work inside a pipe or map. Pass the cancellation
+token to that work if it needs to stop too.
 The application implements `CanRaiseError<GraphRunError<Infallible>>` for invalid graphs,
 cancellation, and incomplete runs. Child errors pass through directly. The example wires the same endpoint
 graph with a caller-supplied hostname in one context and a loopback address in another.
 [Runnable pipeline and nested graph][graph_stage]
+
+The [two-root example][graph_checks] shows when a graph helps. Smoke can
+start while the policy is still loading. Scan needs both the policy and the
+same image. Only approval can pass the image to the next pipe stage.
+
+```text
+source --> Build --+--> Smoke --------+
+                   |                  +--> Approve --> Publish
+                   +--> Scan ---------+
+                         ^
+policy --> FetchPolicy --+
+```
 
 #### Migrating graph providers
 
@@ -692,4 +713,5 @@ A provider that submits its own tasks can wrap their join future with `HandlerTa
 [run_graph]: examples/run_graph.rs
 [cancel_graph]: examples/cancel_graph.rs
 [graph_stage]: examples/graph_stage.rs
+[graph_checks]: examples/graph_checks.rs
 [hypershell]: examples/hypershell.rs

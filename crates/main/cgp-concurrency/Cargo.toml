@@ -46,6 +46,7 @@ hypershell-macro = "0.1.0"
 pin-project-lite = "0.2"
 
 [dev-dependencies]
+async-channel = "2.5"
 futures-lite = "2.6"
 tempfile = { version = "3", default-features = false }
 

@@ -10,6 +10,7 @@
 [run_graph]: crate::RunDependencyGraph
 [cancel_graph]: crate::GraphRun::cancel
 [graph_stage]: crate::GraphHandlers
+[graph_checks]: crate::GraphHandlers#start-each-check-when-its-inputs-are-ready
 [hypershell]: crate::hypershell
 
 "]

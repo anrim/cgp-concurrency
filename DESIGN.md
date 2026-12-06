@@ -3,7 +3,7 @@
 A CGP handler takes a context, a code tag and a typed input. It returns one output or
 an application error. A whole pipe or dependency graph can implement the same contract,
 so callers can nest them. Start with [the operation](#choosing-concurrency),
-see [dependency graphs](#dependency-graphs), or look up
+compare [a pipe with a graph](#when-a-graph-adds-something), or look up
 [the owning crate](#where-each-operation-belongs).
 
 [v0.6 Graph Handlers](TASKS.md#v060--graph-handlers) makes a dependency graph
@@ -281,6 +281,85 @@ MatchHandlers
 request ─► variant tag ┤
                        └── Release ─► BuildRelease
 ```
+
+#### When a graph adds something
+
+A single root followed by independent branches that meet at one stage is easy
+to express as a pipe containing a parallel group. Build once, run both checks,
+then approve. Use that composition when both checks need only the image.
+
+```text
+PipeHandlers<Product![Build, ParallelHandlers<Product![Smoke, Scan]>, Approve]>
+
+                 ┌──► Smoke ──┐
+input ──► Build ─┤            ├──► Approve
+                 └──► Scan ───┘
+```
+
+Now suppose `Scan` needs a policy fetched independently of the build. We want
+the fetch to overlap the build. A slow fetch should leave `Smoke` free to start
+as soon as there is a slot. This graph has two roots.
+
+```text
+source ──► Build ──────┬──► Smoke ──────────────────┐
+                       │                            ├──► Approve
+                       └────────────────┐           │
+                                        ├──► Scan ──┘
+policy ─────► FetchPolicy ──────────────┘
+```
+
+| When this finishes | What becomes eligible to run |
+| --- | --- |
+| `Build` | `Smoke` immediately. Also `Scan` if the policy is ready. |
+| `FetchPolicy` | `Scan` once the image is ready, even if `Smoke` is still running. |
+| Both checks | `Approve` with the two receipts. |
+
+Putting `Build` and `FetchPolicy` in one parallel group makes the next stage
+wait for both. Putting the fetch after `Build` loses their overlap. Duplicating
+`Build` would risk checking different images. Explicit edges let both checks
+read the same build with `share()` and wait only for their own prerequisites.
+The default runner starts eligible nodes as slots become available.
+
+The [two-root example](crates/main/cgp-concurrency/examples/graph_checks.rs)
+sets the limit to two. It releases the policy once smoke starts and holds the
+smoke result until the scan passes. Approval checks that both receipts refer
+to the same image before the pipe publishes it.
+
+The graph also supports ordering without passing a value, registration that
+varies per call, validation before work starts, a limit across the graph's nodes
+and selection of which outputs to return. The [scheduling and failure rules](#validation-and-scheduling)
+matter even for a simple diamond. A parallel group waits for all branches and
+selects errors by declaration order. The default graph runner stops admitting
+work on the first observed error and drains admitted nodes.
+
+#### How the graph becomes one handler
+
+The three composition providers implement the same `Handler` contract.
+`PipeHandlers` connects stages in sequence. `ParallelHandlers` sends one input
+to every branch. The graph adapter represents a whole dependency graph, which
+can have several roots. Each root receives an input at registration.
+
+| Part | Role in the example |
+| --- | --- |
+| `DefineGraph::register` | Split the request into source and pending policy, register the dependencies, choose a limit and request the approval output. |
+| `HandlerGraph` | Build and validate the typed graph. Call `run` directly when the caller owns the graph. |
+| `HandlerGraphRunnerComponent` | Select the scheduling provider on the context. The default algorithm is `RunDependencyGraph`. |
+| `GraphHandlers<Definition>` | Build a fresh graph for one handler call, run it with the application's provider and return the requested values or an application error. |
+
+The smoke node runs a parallel group so it can pass the image along with the
+test result. The release pipe takes the graph's approval and publishes the image.
+
+```rust
+type Smoke = ParallelHandlers<Product![ReturnInput, SmokeTest]>;
+type Release = PipeHandlers<Product![GraphHandlers<Checks>, Publish]>;
+```
+
+Each handler registered as a node occupies one slot until it returns. Its internal
+checks can overlap. Register those checks as separate nodes if the graph's
+limit must count each one. See the [runnable graph stage](#use-a-graph-as-a-handler).
+
+For the earlier graph names and a custom runner binding, see the
+[provider migration guide](crates/main/cgp-concurrency/README.md#migrating-graph-providers).
 
 ## Dependency graphs
 
