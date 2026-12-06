@@ -50,6 +50,7 @@ Run these from the workspace root.
 
 | Example | What it shows | Command |
 | --- | --- | --- |
+| [Parallel execution](crates/main/cgp-concurrency/examples/parallel.rs) | Run one pipe on two contexts. One counts each parallel group before joining it. | `cargo run --locked -p cgp-concurrency --no-default-features --example parallel` |
 | [Spawn](crates/main/cgp-concurrency/examples/spawn.rs) | Cancel and drain a worker. | `cargo run --locked -p cgp-concurrency --features smol --example spawn` |
 | [Join](crates/main/cgp-concurrency/examples/join.rs) | Borrow a title and count words. | `cargo run --locked -p cgp-concurrency --example join` |
 | [Fork](crates/main/cgp-concurrency/examples/fork.rs) | Collect two typed outcomes in declaration order. | `cargo run --locked -p cgp-concurrency --features smol --example fork` |

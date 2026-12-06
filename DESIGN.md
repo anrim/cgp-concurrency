@@ -150,6 +150,77 @@ requirements. A context can select a local or worker spawner for a fork. Switchi
 a join to a fork also changes lifetimes, cancellation and the result type. Keep
 that choice visible to the caller.
 
+#### Choosing execution policy
+
+Execution policy can change who polls jobs or how many may run at once.
+
+| Family | Application choice | What stays fixed |
+| --- | --- | --- |
+| `ParallelHandlers<Jobs, Select>` | A CGP `TypeProvider` keyed by the stage selects the `AsyncComputer`. The default is `Join<Jobs>`. | Distribute one input, wait for all results and select errors in declaration order. |
+| `GraphHandlers<Definition>` | The application binds `HandlerGraphRunnerComponent`. The definition chooses edges, requested outputs and a node limit per invocation. | Validate before scheduling, propagate nested cancellation and return requested outputs in caller order. |
+
+The default parallel join polls every branch. To cap a fixed group, select a
+provider that controls admission and preserves the result product, or register
+the branches as graph nodes under one node limit. The graph has its own failure
+rules. Several graph definitions can choose different limits and share a runner.
+
+#### Selecting execution for a parallel group
+
+A parallel stage owns [input distribution and result collection](#one-input-through-a-pipe-or-across-branches).
+The application can replace the provider between those steps.
+
+```text
+ParallelHandlers<Product![A, B], Select>
+
+input
+  | Distribute
+  v
+(input, input)
+  | selected provider (Join by default)
+  v
+(Result<AOut, E>, Result<BOut, E>)
+  | Collect
+  v
+Result<(AOut, BOut), E>
+```
+
+Parentheses stand for typed products. If B fails first and A fails later,
+the provider returns `(Err(a), Err(b))` and the stage returns `Err(a)`.
+
+The selector uses CGP's `TypeProvider`. Its default, `UseType<Join<Jobs>>`,
+requires no context binding. Set `Select` to `UseContext` to look up the provider
+on the application. The [parallel example](crates/main/cgp-concurrency/examples/parallel.rs)
+uses the same pipe on two editors.
+
+```rust
+type Summary = ParallelHandlers<Jobs, UseContext>;
+type Pipeline = PipeHandlers<Product![Summary, DisplaySummary]>;
+
+impl HasType<Summary> for Editor {
+    type Type = Join<Jobs>;
+}
+
+impl HasType<Summary> for MeteredEditor {
+    type Type = CountSummaries;
+}
+
+impl ExecutesHandlers<Jobs> for CountSummaries {}
+```
+
+The full stage type lets one application [select different providers](crates/tests/cgp-concurrency-tests/tests/parallel.rs)
+for groups with identical code tags, inputs and outputs. Both editors borrow the
+draft and can use non-`Send` futures.
+
+`ParallelHandlers` requires `ExecutesHandlers<Jobs>` for the
+exact ordered product. A stage declaring A then B rejects `Join<Product![B, A]>`
+even if both jobs have the same signature. Rust also checks the parallel result
+types. A custom provider must forward the code tag and put each result in its
+declared position, whatever the completion order.
+
+Use `parent.spawn` explicitly when the caller needs to own tasks and handle cancellation,
+panic or runtime failure. Those outcomes need an application decision before
+they can enter a fallible pipe.
+
 ### Data flow
 
 #### One input through a pipe or across branches

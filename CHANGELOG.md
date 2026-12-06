@@ -9,6 +9,8 @@
   The default `Join` waits for every branch. The pipe receives the ordered outputs
   or stops on the first error in declaration order. See the
   [container release example](crates/main/cgp-concurrency/examples/build/README.md).
+- Select parallel execution per stage with [`ParallelHandlers<Jobs, UseContext>`](crates/main/cgp-concurrency/README.md#choose-how-parallel-branches-run).
+  Custom providers declare their ordered jobs with `ExecutesHandlers<Jobs>`.
 
 ## v0.6.0 — 2026-12-06
 

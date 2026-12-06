@@ -57,6 +57,8 @@ That stage decides which errors to propagate.
 | --- | --- |
 | `JoinHandlers<Jobs>` | `Join<Jobs>` in imports, calls and CGP bindings. Keep `::join`. |
 
+Custom parallel providers implement `ExecutesHandlers<Jobs>` for each ordered job list they support.
+
 See also [graph provider names and runner bindings](#migrating-graph-providers).
 
 ### Drive a future from synchronous code
@@ -158,6 +160,24 @@ If both branches fail, A's error wins even when B finishes first. Use
 For nested pipes, see `examples/build/README.md`. Two container tests run
 alongside an upload. The next stage checks all three digests before the pipe
 signs and publishes the image.
+
+#### Choose how parallel branches run
+
+| Select the provider | Stage |
+| --- | --- |
+| Use the default join | `ParallelHandlers<Jobs>` |
+| Name a provider in the pipe | `ParallelHandlers<Jobs, UseType<Provider>>` |
+| Let each application choose | `ParallelHandlers<Jobs, UseContext>` |
+
+For context selection, import `cgp::component::UseContext` and implement
+`cgp::types::HasType<Stage>` on each context, using the full stage type as
+the key. The [parallel example][parallel] runs one borrowed pipe on two editors.
+One selects `Join<Jobs>`. The other counts each group before delegating to it.
+
+Rust checks the provider's ordered job list and result types. A stage declaring
+A then B rejects a join for B then A, even if the signatures match. A custom
+provider implements `AsyncComputer` and `ExecutesHandlers<Jobs>`. It must
+forward the original code tag and return results in declaration order.
 
 ### Map collections
 
@@ -666,6 +686,7 @@ A provider that submits its own tasks can wrap their join future with `HandlerTa
 
 [join]: examples/join.rs
 [map]: examples/map.rs
+[parallel]: examples/parallel.rs
 [forward_spawn]: ../../rtes/cgp-concurrency-runtime/README.md#forward-spawn-to-the-selected-runtime
 [validate_graph]: examples/validate_graph.rs
 [run_graph]: examples/run_graph.rs

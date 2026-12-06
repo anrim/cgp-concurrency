@@ -1,10 +1,11 @@
 extern crate cgp_core as cgp;
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
 use async_channel::{Receiver, bounded};
 use cgp::component::UseContext;
 use cgp::prelude::*;
+use cgp::types::TypeProviderComponent;
 use cgp_concurrency::prelude::*;
 use cgp_handler::PipeHandlers;
 use futures_lite::future::{block_on, poll_once};
@@ -125,4 +126,81 @@ fn only_extra_branches_clone_and_the_last_receives_the_original() {
     .unwrap();
     assert_eq!(clones.get(), 2);
     assert!(!first.original && !second.original && last.original);
+}
+
+#[test]
+fn context_selects_by_job_list_even_when_tag_inputs_and_outputs_match() {
+    #[derive(Debug, PartialEq)]
+    enum Call {
+        Custom,
+        Job(u8),
+    }
+
+    #[derive(Default)]
+    struct Context {
+        calls: RefCell<Vec<Call>>,
+    }
+
+    impl HasErrorType for Context {
+        type Error = u8;
+    }
+
+    struct Check<const ID: u8>;
+
+    #[cgp_impl(Check<ID>)]
+    impl<const ID: u8> Handler<Run, ()> for Context {
+        type Output = ();
+
+        async fn handle(&self, _: PhantomData<Run>, _: ()) -> Result<(), u8> {
+            self.calls.borrow_mut().push(Call::Job(ID));
+            Err(ID)
+        }
+    }
+
+    type Forward = Product![Check<1>, Check<2>];
+    type Reversed = Product![Check<2>, Check<1>];
+    type Joined = ParallelHandlers<Forward, UseContext>;
+    type SecondFirst = ParallelHandlers<Reversed, UseContext>;
+
+    impl ExecutesHandlers<Reversed> for RunSecondFirst {}
+
+    // Run the second declared check first, but keep each result in its declared slot.
+    #[cgp_impl(new RunSecondFirst)]
+    impl AsyncComputer<Run, Product![(), ()]> for Context {
+        type Output = Product![Result<(), u8>, Result<(), u8>];
+
+        async fn compute_async(
+            &self,
+            code: PhantomData<Run>,
+            product![first, second]: Product![(), ()],
+        ) -> Self::Output {
+            self.calls.borrow_mut().push(Call::Custom);
+            let second = Check::<1>::handle(self, code, second).await;
+            let first = Check::<2>::handle(self, code, first).await;
+            product![first, second]
+        }
+    }
+
+    delegate_components! {
+        Context {
+            open TypeProviderComponent;
+            @TypeProviderComponent.Joined: UseType<Join<Forward>>,
+            @TypeProviderComponent.SecondFirst: UseType<RunSecondFirst>,
+        }
+    }
+
+    let app = Context::default();
+    let tag = PhantomData::<Run>;
+    assert_eq!(block_on(Joined::handle(&app, tag, ())).unwrap_err(), 1);
+    // The default join is free to poll either job first.
+    assert!(!app.calls.take().contains(&Call::Custom));
+
+    // Check 1 fails first. Check 2 owns the first declared result slot.
+    assert_eq!(block_on(SecondFirst::handle(&app, tag, ())).unwrap_err(), 2);
+    assert_eq!(app.calls.take(), [Call::Custom, Call::Job(1), Call::Job(2)]);
+
+    // The same provider can be selected directly for the same declared jobs.
+    type Explicit = ParallelHandlers<Reversed, UseType<RunSecondFirst>>;
+    assert_eq!(block_on(Explicit::handle(&app, tag, ())).unwrap_err(), 2);
+    assert_eq!(app.calls.take(), [Call::Custom, Call::Job(1), Call::Job(2)]);
 }

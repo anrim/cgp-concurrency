@@ -36,10 +36,16 @@ with `assert_cmd`. [CLI testing](https://docs.rs/assert_cmd/latest/assert_cmd/)
 
 ## Local checks and CI
 
-Run the parallel branch tests through the facade.
+The [parallel tests](crates/tests/cgp-concurrency-tests/tests/parallel.rs) hold
+each branch pending in turn. Both must finish before the map admits another
+item, even when the first declared error is already known. A separate test
+records which provider ran and checks error precedence under both explicit
+and context selection. Facade doctests reject reversed joins with matching
+signatures and a custom provider with the wrong output type.
 
 ```sh
 cargo test --locked -p cgp-concurrency-tests --no-default-features --test parallel
+cargo test --locked -p cgp-concurrency --no-default-features --doc -- parallel::ParallelHandlers ExecutesHandlers
 ```
 
 For DAG changes, run the graph and Hypershell acceptance tests without a runtime.

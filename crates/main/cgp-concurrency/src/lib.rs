@@ -4,6 +4,7 @@
 #![doc = "
 [join]: crate::Join
 [map]: crate::BoundedParallel
+[parallel]: crate::ParallelHandlers#select-execution-on-the-context
 [forward_spawn]: crate::runtime#forward-spawn-to-the-selected-runtime
 [validate_graph]: crate::HandlerGraph
 [run_graph]: crate::RunDependencyGraph
@@ -51,6 +52,41 @@ pub use join::Join;
 pub use map::BoundedParallel;
 pub use parallel::ParallelHandlers;
 
+/// Identifies the ordered product of handlers an execution provider runs.
+///
+/// [`ParallelHandlers`] checks this list even when signatures match.
+/// [`Join`] declares its own ordered product.
+///
+/// Implement this trait for each job list your custom provider supports.
+/// The provider may schedule jobs in any order. It must run the declared
+/// handlers and return each result in its declared position.
+///
+/// A parallel stage also checks the result types. Here the job list matches,
+/// but `ReturnInput` must return the original `u8`. A provider that substitutes
+/// a `bool` cannot run this stage.
+///
+/// ```compile_fail,E0277
+/// # extern crate cgp_core as cgp;
+/// # use cgp::prelude::*;
+/// # use cgp_concurrency::prelude::*;
+/// type Jobs = Product![ReturnInput];
+/// impl ExecutesHandlers<Jobs> for WrongOutput {}
+///
+/// #[cgp_impl(new WrongOutput)]
+/// impl AsyncComputer<(), Product![u8]> for ErrorOnly<()> {
+///     type Output = Product![Result<bool, ()>];
+///
+///     async fn compute_async(&self, _: PhantomData<()>, _: Product![u8]) -> Self::Output {
+///         product![Ok(true)]
+///     }
+/// }
+///
+/// type Stage = ParallelHandlers<Jobs, UseType<WrongOutput>>;
+/// fn require_stage<H: Handler<ErrorOnly<()>, (), u8>>() {}
+/// require_stage::<Stage>();
+/// ```
+pub trait ExecutesHandlers<Jobs> {}
+
 #[doc(hidden)]
 pub mod __private {
     pub use alloc::sync::Arc;
@@ -79,12 +115,12 @@ pub mod prelude {
     };
     pub use crate::{
         BoundedParallel, CanRunHandlerGraph, CanSpawnCancellableHandlerTasks, CanSpawnHandlerTasks,
-        CanTrySpawnHandlerTasks, DefineGraph, GraphError, GraphHandlers, GraphOutputs, GraphRun,
-        GraphRunError, GraphScope, GraphScopeBinding, HandlerGraph, HandlerGraphRunner,
-        HandlerGraphRunnerComponent, HandlerTaskSpawner, HandlerTaskSpawnerComponent, HandlerTasks,
-        Join, NestedGraphScope, NodeId, NodeOutput, ParallelHandlers, RunDependencyGraph,
-        SendHandler, SharedNodeOutput, SpawnLocalTasks, SpawnOnRuntime, SpawnWorkerTasks,
-        TryHandlerTaskSpawner, TryHandlerTaskSpawnerComponent, UseRuntime, ValidatedGraph,
-        WithGraphScope, impl_send_handler,
+        CanTrySpawnHandlerTasks, DefineGraph, ExecutesHandlers, GraphError, GraphHandlers,
+        GraphOutputs, GraphRun, GraphRunError, GraphScope, GraphScopeBinding, HandlerGraph,
+        HandlerGraphRunner, HandlerGraphRunnerComponent, HandlerTaskSpawner,
+        HandlerTaskSpawnerComponent, HandlerTasks, Join, NestedGraphScope, NodeId, NodeOutput,
+        ParallelHandlers, RunDependencyGraph, SendHandler, SharedNodeOutput, SpawnLocalTasks,
+        SpawnOnRuntime, SpawnWorkerTasks, TryHandlerTaskSpawner, TryHandlerTaskSpawnerComponent,
+        UseRuntime, ValidatedGraph, WithGraphScope, impl_send_handler,
     };
 }

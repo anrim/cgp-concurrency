@@ -8,6 +8,8 @@ use cgp_handler::{AsyncComputer, AsyncComputerComponent, Handler};
 use futures_util::future::{MaybeDone, maybe_done};
 use pin_project_lite::pin_project;
 
+use crate::ExecutesHandlers;
+
 /// Joins a fixed `Product!` of CGP [`Handler`] providers in the caller's future.
 ///
 /// Wire to [`AsyncComputerComponent`] and pass one input per handler. All branches share
@@ -17,6 +19,8 @@ use pin_project_lite::pin_project;
 /// After all finish, the join returns one product in declaration order, including errors.
 /// An empty product is ready immediately. Dropping the join releases futures and results.
 /// A branch panic unwinds through the caller when unwinding is enabled.
+///
+/// To apply one handler to a finite iterable with a concurrency limit, use [`crate::BoundedParallel`].
 ///
 /// ## Summarize a borrowed document
 ///
@@ -100,6 +104,8 @@ use pin_project_lite::pin_project;
 /// ```
 pub struct Join<Handlers>(PhantomData<Handlers>);
 
+impl<Jobs> ExecutesHandlers<Jobs> for Join<Jobs> {}
+
 impl<Handlers> Join<Handlers> {
     /// Join these handlers directly with the unit code tag.
     pub fn join<App, Inputs>(
@@ -125,7 +131,7 @@ where
     }
 }
 
-trait HandlerList<App, Code, Inputs> {
+pub(crate) trait HandlerList<App, Code, Inputs> {
     type Output;
 
     fn branches(

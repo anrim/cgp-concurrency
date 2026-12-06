@@ -92,10 +92,14 @@ one handler to a finite batch under a limit supplied by the application.
   use it to drive `ParallelHandlers` in a pipe. Wait for every branch. Pass
   ordered successes to the next stage or stop on the first declared error.
   [Container release](crates/main/cgp-concurrency/examples/build/README.md)
-- [ ] **Select parallel execution by stage.** Run the same borrowed pipe on
+- [x] **Select parallel execution by stage.** Run the same borrowed pipe on
   two applications. Keep the default join and forward the original code tag.
   Check the ordered jobs and result types for explicit and context bindings.
   A custom provider may run B first and still report A's error first.
+  [Two contexts, one pipe](crates/main/cgp-concurrency/examples/parallel.rs)
+  · [Job list checks](crates/main/cgp-concurrency/src/parallel.rs)
+  · [Result type check](crates/main/cgp-concurrency/src/lib.rs)
+  · [Ordering tests](crates/tests/cgp-concurrency-tests/tests/parallel.rs)
 - [ ] **Start graph checks as their inputs become ready.** Nest a parallel
   group in `GraphHandlers` and use the graph in a pipe. Smoke starts before
   the policy arrives, the scan uses the same build and approval waits for both.

@@ -1,18 +1,22 @@
 use cgp::base::types::{Cons, Nil};
 use cgp::prelude::*;
+use cgp::types::TypeProvider;
 use cgp_handler::{AsyncComputer, Handler, HandlerComponent};
 
-use crate::Join;
+use crate::join::HandlerList;
+use crate::{ExecutesHandlers, Join};
 
 /// Run a product of handlers on the same input as one fallible pipeline stage.
 ///
-/// The caller polls all branches together, without spawning. Each branch gets a
+/// By default [`Join`] polls all branches in the caller. Each branch gets a
 /// clone of the input except the last, which takes the original. A single branch
 /// can therefore consume a non-cloneable input. Use a cheap handle for large data.
 ///
-/// Wait for every branch, then return a product of successes in declaration
-/// order, or the first error in that order. Dropping the future drops all branches.
-/// Use [`Join`] for distinct inputs or access to individual errors.
+/// The stage waits for every branch and returns the ordered successes or the
+/// first error in declaration order. Dropping the default join drops all branches.
+///
+/// Use [`Join`] for a fixed list of distinct inputs and individual results.
+/// Use [`crate::BoundedParallel`] to apply one handler to each item in a finite iterable.
 ///
 /// ```rust
 /// extern crate cgp_core as cgp;
@@ -28,19 +32,74 @@ use crate::Join;
 /// ).unwrap();
 /// assert_eq!((a, b), ("image", "image"));
 /// ```
-pub struct ParallelHandlers<Jobs>(PhantomData<Jobs>);
+///
+/// ## Select execution on the context
+///
+/// For `type Stage = ParallelHandlers<Jobs, UseContext>`, implement
+/// [`HasType<Stage>`](cgp::types::HasType) on the context. Its associated type
+/// selects an [`AsyncComputer`] for this job list. More generally, `Select` is
+/// a [`TypeProvider`] keyed by the complete stage type.
+///
+/// The provider implements [`ExecutesHandlers`] for the exact job list. It
+/// receives the original code tag and returns every result in declaration
+/// order. The stage distributes the input and collects the results.
+///
+/// ```rust
+#[doc = include_str!("../examples/parallel.rs")]
+/// ```
+///
+/// ## Check the selected job list
+///
+/// Both jobs return their input. Reversing them preserves the result types,
+/// but the join no longer runs the declared job list. Rust rejects it.
+///
+/// ```compile_fail,E0277
+/// # extern crate cgp_core as cgp;
+/// # use cgp::prelude::*;
+/// # use cgp_concurrency::prelude::*;
+/// type A = ReturnInput;
+/// type B = cgp_handler::PipeHandlers<Product![ReturnInput]>;
+/// type Stage = ParallelHandlers<Product![A, B], UseType<Join<Product![B, A]>>>;
+/// fn require_stage<H: Handler<ErrorOnly<()>, (), u8>>() {}
+/// require_stage::<Stage>();
+/// ```
+///
+/// A context binding must preserve the same order.
+///
+/// ```compile_fail,E0277
+/// # extern crate cgp_core as cgp;
+/// # use cgp::component::UseContext;
+/// # use cgp::prelude::*;
+/// # use cgp::types::HasType;
+/// # use cgp_concurrency::prelude::*;
+/// type A = ReturnInput;
+/// type B = cgp_handler::PipeHandlers<Product![ReturnInput]>;
+/// type Stage = ParallelHandlers<Product![A, B], UseContext>;
+/// struct App;
+/// impl HasErrorType for App { type Error = (); }
+/// impl HasType<Stage> for App {
+///     type Type = Join<Product![B, A]>;
+/// }
+/// fn require_stage<H: Handler<App, (), u8>>() {}
+/// require_stage::<Stage>();
+/// ```
+pub struct ParallelHandlers<Jobs, Select = UseType<Join<Jobs>>>(PhantomData<(Jobs, Select)>);
 
-#[cgp_impl(ParallelHandlers<Jobs>)]
+#[cgp_impl(ParallelHandlers<Jobs, Select>)]
 #[use_type(HasErrorType.Error)]
-impl<Code, Input, Jobs: Distribute<Input>, Results: Collect<Error, Output = Outputs>, Outputs>
-    Handler<Code, Input>
+impl<Code, Input, Jobs, Select, Results, Outputs> Handler<Code, Input>
 where
-    Join<Jobs>: AsyncComputer<Self, Code, Jobs::Inputs, Output = Results>,
+    Jobs: Distribute<Input>,
+    Jobs: HandlerList<Self, Code, Jobs::Inputs, Output = Results>,
+    Select: TypeProvider<Self, ParallelHandlers<Jobs, Select>>,
+    Select::Type:
+        ExecutesHandlers<Jobs> + AsyncComputer<Self, Code, Jobs::Inputs, Output = Results>,
+    Results: Collect<Error, Output = Outputs>,
 {
     type Output = Outputs;
 
     async fn handle(&self, code: PhantomData<Code>, input: Input) -> Result<Outputs, Error> {
-        Join::<Jobs>::compute_async(self, code, Jobs::distribute(input))
+        Select::Type::compute_async(self, code, Jobs::distribute(input))
             .await
             .collect_results()
     }
