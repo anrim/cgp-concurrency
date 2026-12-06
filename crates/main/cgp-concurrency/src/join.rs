@@ -8,6 +8,9 @@ use cgp_handler::{AsyncComputer, AsyncComputerComponent, Handler};
 use futures_util::future::{MaybeDone, maybe_done};
 use pin_project_lite::pin_project;
 
+use crate::ExecutesHandlers;
+use crate::runtime::TaskOutcome;
+
 /// Joins a fixed `Product!` of CGP [`Handler`] providers in the caller's future.
 ///
 /// Wire to [`AsyncComputerComponent`] and pass one input per handler. All branches share
@@ -17,6 +20,8 @@ use pin_project_lite::pin_project;
 /// After all finish, the join returns one product in declaration order, including errors.
 /// An empty product is ready immediately. Dropping the join releases futures and results.
 /// A branch panic unwinds through the caller when unwinding is enabled.
+///
+/// To apply one handler to a finite iterable with a concurrency limit, use [`crate::Map`].
 ///
 /// ## Summarize a borrowed document
 ///
@@ -33,7 +38,7 @@ use pin_project_lite::pin_project;
 ///
 /// use core::num::ParseIntError;
 /// use cgp::prelude::*;
-/// use cgp_concurrency::prelude::JoinHandlers;
+/// use cgp_concurrency::prelude::Join;
 /// use cgp_handler::{CanHandle, Handler, HandlerComponent, PipeHandlers, Promote, ReturnInput};
 ///
 /// struct App;
@@ -64,7 +69,7 @@ use pin_project_lite::pin_project;
 ///     }
 /// }
 ///
-/// type ReadEndpoint = JoinHandlers<Product![ReturnInput, ParsePort]>;
+/// type ReadEndpoint = Join<Product![ReturnInput, ParsePort]>;
 ///
 /// delegate_and_check_components! {
 ///     App {
@@ -91,16 +96,18 @@ use pin_project_lite::pin_project;
 /// extern crate cgp_core as cgp;
 ///
 /// use cgp::prelude::*;
-/// use cgp_concurrency::prelude::{JoinHandlers, ReturnInput};
+/// use cgp_concurrency::prelude::{Join, ReturnInput};
 ///
 /// async fn surplus_input(app: &impl HasErrorType) {
-///     type One = JoinHandlers<Product![ReturnInput]>;
+///     type One = Join<Product![ReturnInput]>;
 ///     One::join(app, product![42_u8, true]).await;
 /// }
 /// ```
-pub struct JoinHandlers<Handlers>(PhantomData<Handlers>);
+pub struct Join<Handlers>(PhantomData<Handlers>);
 
-impl<Handlers> JoinHandlers<Handlers> {
+impl<Jobs> ExecutesHandlers<Jobs> for Join<Jobs> {}
+
+impl<Handlers> Join<Handlers> {
     /// Join these handlers directly with the unit code tag.
     pub fn join<App, Inputs>(
         app: &App,
@@ -113,7 +120,7 @@ impl<Handlers> JoinHandlers<Handlers> {
     }
 }
 
-#[cgp_impl(JoinHandlers<Handlers>)]
+#[cgp_impl(Join<Handlers>)]
 impl<Handlers, Code, Inputs, Outputs> AsyncComputer<Code, Inputs>
 where
     Handlers: HandlerList<Self, Code, Inputs, Output = Outputs>,
@@ -125,8 +132,9 @@ where
     }
 }
 
-trait HandlerList<App, Code, Inputs> {
+pub(crate) trait HandlerList<App, Code, Inputs> {
     type Output;
+    type TaskOutcomes;
 
     fn branches(
         app: &App,
@@ -137,6 +145,7 @@ trait HandlerList<App, Code, Inputs> {
 
 impl<App, Code> HandlerList<App, Code, Nil> for Nil {
     type Output = Nil;
+    type TaskOutcomes = Nil;
 
     fn branches(_: &App, _: PhantomData<Code>, _: Nil) -> impl BranchList<Output = Nil> {
         Nil
@@ -151,6 +160,7 @@ where
     Tail: HandlerList<App, Code, Inputs>,
 {
     type Output = Cons<Result<Head::Output, App::Error>, Tail::Output>;
+    type TaskOutcomes = Cons<TaskOutcome<Result<Head::Output, App::Error>>, Tail::TaskOutcomes>;
 
     fn branches(
         app: &App,
@@ -290,7 +300,7 @@ mod tests {
     };
     use futures_lite::future::{block_on, poll_once};
 
-    use super::JoinHandlers;
+    use super::Join;
 
     struct App;
 
@@ -304,7 +314,7 @@ mod tests {
     delegate_and_check_components! {
         EmptyApp {
             #[check_params((Read, Nil))]
-            AsyncComputerComponent: JoinHandlers<Nil>,
+            AsyncComputerComponent: Join<Nil>,
         }
     }
 
@@ -316,7 +326,7 @@ mod tests {
 
     #[test]
     fn joins_singleton_product() {
-        type One = JoinHandlers<Product![ReturnInput]>;
+        type One = Join<Product![ReturnInput]>;
         let join = One::compute_async(&App, PhantomData::<Read>, product![42]);
         assert_eq!(block_on(join), product![Ok(42)]);
     }
@@ -337,9 +347,9 @@ mod tests {
 
     fn future_bytes<Handlers, Inputs: Default>() -> usize
     where
-        JoinHandlers<Handlers>: AsyncComputer<App, (), Inputs>,
+        Join<Handlers>: AsyncComputer<App, (), Inputs>,
     {
-        size_of_val(&JoinHandlers::<Handlers>::compute_async(
+        size_of_val(&Join::<Handlers>::compute_async(
             &App,
             PhantomData,
             Inputs::default(),

@@ -1,0 +1,97 @@
+extern crate cgp_core as cgp;
+
+use core::num::NonZeroUsize;
+
+use cgp::prelude::*;
+use cgp_concurrency::prelude::*;
+use futures_lite::future::block_on;
+
+#[derive(HasField)]
+struct Limits {
+    map_limit: NonZeroUsize,
+    max_bytes: usize,
+    max_lines: usize,
+}
+
+impl HasErrorType for Limits {
+    type Error = &'static str;
+}
+
+// Rust checks each implicit field's name and type when the handler is used.
+#[cgp_impl(new CheckBytes)]
+#[use_type(HasErrorType.Error = &'static str)]
+impl Handler<(), &str> {
+    type Output = usize;
+
+    async fn handle(
+        &self,
+        _: PhantomData<()>,
+        text: &str,
+        #[implicit] max_bytes: usize,
+    ) -> Result<usize, Error> {
+        let bytes = text.len();
+        (bytes <= max_bytes)
+            .then_some(bytes)
+            .ok_or("too many bytes")
+    }
+}
+
+#[cgp_impl(new CheckLines)]
+#[use_type(HasErrorType.Error = &'static str)]
+impl Handler<(), &str> {
+    type Output = usize;
+
+    async fn handle(
+        &self,
+        _: PhantomData<()>,
+        text: &str,
+        #[implicit] max_lines: usize,
+    ) -> Result<usize, Error> {
+        let lines = text.lines().count();
+        (lines <= max_lines)
+            .then_some(lines)
+            .ok_or("too many lines")
+    }
+}
+
+// Each map slot holds one document. Two slots can drive up to four checks.
+type Checks = ParallelHandlers<Product![CheckBytes, CheckLines]>;
+type Review = Map<Checks>;
+
+// The binding chooses the checks. Each context supplies its own map limit.
+delegate_and_check_components! {
+    Limits {
+        #[check_params(((), [&'static str; 3]))]
+        AsyncComputerComponent: Review,
+    }
+}
+
+fn main() {
+    let limits = Limits {
+        map_limit: NonZeroUsize::new(2).unwrap(),
+        max_bytes: 12,
+        max_lines: 1,
+    };
+    let documents = ["draft", "first\nsecond", "a longer draft"];
+
+    // Only the direct caller needs to name Review.
+    let direct = block_on(Review::map(&limits, documents));
+    let delegated = block_on(limits.compute_async(PhantomData::<()>, documents));
+    assert_eq!(
+        direct,
+        [
+            Ok(product![5, 1]),
+            Err("too many lines"),
+            Err("too many bytes")
+        ]
+    );
+    assert_eq!(delegated, direct);
+    for (text, result) in documents.into_iter().zip(delegated) {
+        match result {
+            Ok(product![bytes, lines]) => {
+                println!("{text:?} passed (bytes = {bytes}, lines = {lines})")
+            }
+            Err(reason) => println!("{text:?} failed ({reason})"),
+        }
+    }
+}

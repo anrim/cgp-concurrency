@@ -26,9 +26,12 @@ Put the caller’s workflow and its expected outcome in one runnable facade exam
 the file with `include_str!` in a rustdoc example so CI tests what callers run.
 [Map doctest](crates/main/cgp-concurrency/src/map.rs) · [Example commands](README.md#run-the-examples)
 
-For bounded map, the acceptance test proves a failed job frees a slot. The example shows
-whether the runner can identify the failed log and keep the other counts. Record local
-results and downstream feedback separately. For performance targets, validate the budget
+For `Map`, the acceptance test proves a failed job frees a slot. The example borrows
+a local log and checks that an error keeps its input position. The
+[facade test](crates/tests/cgp-concurrency-tests/tests/facade.rs) varies the context
+limit and holds a tagged call pending while a direct call fills its own slots.
+
+Record local results and downstream feedback separately. For performance targets, validate the budget
 against the caller’s workload. [Acceptance test](crates/tests/cgp-concurrency-tests/tests/acceptance/map_collections.rs) · [Caller example](crates/main/cgp-concurrency/examples/map.rs)
 
 For a supported CLI, exercise the command as a user, then check its exit status and output
@@ -36,9 +39,30 @@ with `assert_cmd`. [CLI testing](https://docs.rs/assert_cmd/latest/assert_cmd/)
 
 ## Local checks and CI
 
+For composition changes, run the [acceptance tests](crates/tests/cgp-concurrency-tests/tests/acceptance/composition.rs)
+to check how a batch, graph and local fork each report a failed item.
+
+```sh
+cargo test --locked -p cgp-concurrency-tests --all-features --test acceptance composition::
+```
+
+The [parallel tests](crates/tests/cgp-concurrency-tests/tests/parallel.rs) hold
+each branch pending in turn. Both must finish before the map admits another
+item, even when the first declared error is already known. A separate test
+records which provider ran and checks error precedence under both explicit
+and context selection. Facade doctests reject reversed joins with matching
+signatures, a custom provider with the wrong output type and a fork spawner
+configured for the wrong jobs.
+
+```sh
+cargo test --locked -p cgp-concurrency-tests --no-default-features --test parallel
+cargo test --locked -p cgp-concurrency --no-default-features --doc -- parallel::ParallelHandlers ExecutesHandlers fork::Fork
+```
+
 For DAG changes, run the graph and Hypershell acceptance tests without a runtime.
 The facade doctests run the [graph examples](README.md#run-the-examples) and
-check rejected types and repeated moves.
+check rejected types and repeated moves. The [two-root example](crates/main/cgp-concurrency/examples/graph_checks.rs)
+checks that each branch starts when its own inputs are ready and approval waits for both.
 
 ```sh
 cargo nextest run --locked -p cgp-concurrency-tests --no-default-features --test acceptance -E 'test(/^graph|^hypershell/)'
@@ -63,11 +87,39 @@ On failure, Proptest prints a smaller counterexample and saves the failing seed 
 subsequent runs replay the failure. For a CI failure, copy the seed line from the
 test output into the same file locally.
 
-For a bounded map change, run the portable acceptance suite and example from the workspace root.
+For a `Map` change, run these checks from the workspace root without runtime features.
+The [nested map test](crates/tests/cgp-concurrency-tests/tests/acceptance/map_collections.rs)
+checks independent stage limits and counts lookups across refills. The [predicate prototype](crates/tests/cgp-concurrency-tests/tests/acceptance/input_combinators.rs)
+checks borrowed inputs, a custom code tag and item errors. Repeat it with both
+adapters to exercise the same pipe with owned inputs on workers.
 
 ```sh
-cargo nextest run --locked -p cgp-concurrency-tests --no-default-features --test acceptance
-cargo run --locked -p cgp-concurrency --example map
+cargo nextest run --locked -p cgp-concurrency-tests --no-default-features --test acceptance --test facade --test map_collections --test parallel
+cargo test --locked -p cgp-concurrency --no-default-features --lib map::
+cargo test --locked -p cgp-concurrency --no-default-features --doc
+cargo run --locked -p cgp-concurrency --no-default-features --example map
+cargo run --locked -p cgp-concurrency --no-default-features --example map_limits
+```
+
+Run the owned predicate cases on both workers.
+
+```sh
+cargo test --locked -p cgp-concurrency-tests --all-features --test acceptance input_combinators
+```
+
+For `Fork`, check empty admission and fresh tokens without a runtime. On both
+adapters, the [admission tests](crates/tests/cgp-concurrency-tests/tests/fork_handlers/admission.rs)
+exercise partial refusal and interrupted rollback. The
+[cancellation tests](crates/tests/cgp-concurrency-tests/tests/fork_handlers/cancellation.rs)
+hold one group pending while another drains after a shared request. The facade doctests
+exercise the [application example](crates/main/cgp-concurrency/examples/fork.rs) and the
+[explicit executor example](crates/main/cgp-concurrency/README.md#migrating-existing-forks).
+
+```sh
+cargo test --locked -p cgp-concurrency --no-default-features --lib fork::
+cargo nextest run --locked -p cgp-concurrency-tests --all-features --test fork_handlers
+cargo test --locked -p cgp-concurrency --all-features --doc
+cargo run --locked -p cgp-concurrency --features smol --example fork
 ```
 
 Nextest runs unit and integration tests in isolated processes. Its timeout bounds a stalled

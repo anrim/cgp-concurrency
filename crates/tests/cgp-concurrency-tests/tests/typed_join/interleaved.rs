@@ -4,7 +4,7 @@ use core::pin::pin;
 
 use async_channel::{Receiver, bounded};
 use cgp::prelude::*;
-use cgp_concurrency::JoinHandlers;
+use cgp_concurrency::Join;
 use cgp_handler::{AsyncComputerComponent, CanComputeAsync, Handler, HandlerComponent};
 
 struct Lookup;
@@ -38,7 +38,7 @@ type Inputs<'a> = Product![Reply<'a, u64>, Reply<'a, u16>, Reply<'a, &'a str>];
 delegate_and_check_components! {
     Lookup {
         #[check_params(((), Inputs<'static>))]
-        AsyncComputerComponent: JoinHandlers<Product![AwaitReply, AwaitReply, AwaitReply]>,
+        AsyncComputerComponent: Join<Product![AwaitReply, AwaitReply, AwaitReply]>,
     }
 }
 

@@ -7,7 +7,7 @@ use crate::fixture::{App, assert_inbox_released, prefilled_inbox};
 
 #[test]
 fn refills_after_error_and_success_while_first_item_is_pending() {
-    let app = App::<2>::default();
+    let app = App::new(2);
     let (first, first_inbox) = bounded(1);
     let (second, second_inbox) = bounded(1);
     let (third, third_inbox) = bounded(1);
@@ -34,4 +34,84 @@ fn refills_after_error_and_success_while_first_item_is_pending() {
         results,
         [Ok("first"), Err(RecvError), Ok("third"), Ok("fourth")]
     );
+}
+
+#[test]
+fn nested_maps_read_each_stage_limit_once_per_invocation() {
+    use core::cell::Cell;
+    use core::num::NonZeroUsize;
+
+    use async_channel::Receiver;
+    use cgp::component::UseContext;
+    use cgp::field::traits::HasField;
+    use cgp::prelude::*;
+    use cgp_concurrency::prelude::*;
+    use cgp_handler::Promote;
+
+    use crate::fixture::try_finish;
+
+    type Items = Map<Read, UseContext>;
+    type Batches = Map<Promote<Items>, UseContext>;
+
+    struct Limits {
+        batches: NonZeroUsize,
+        items: NonZeroUsize,
+        batch_reads: Cell<usize>,
+        item_reads: Cell<usize>,
+        release: Receiver<()>,
+    }
+
+    impl HasField<Batches> for Limits {
+        type Value = NonZeroUsize;
+
+        fn get_field(&self, _: PhantomData<Batches>) -> &NonZeroUsize {
+            self.batch_reads.set(self.batch_reads.get() + 1);
+            &self.batches
+        }
+    }
+
+    impl HasField<Items> for Limits {
+        type Value = NonZeroUsize;
+
+        fn get_field(&self, _: PhantomData<Items>) -> &NonZeroUsize {
+            self.item_reads.set(self.item_reads.get() + 1);
+            &self.items
+        }
+    }
+
+    impl HasErrorType for Limits {
+        type Error = ();
+    }
+
+    #[cgp_impl(new Read)]
+    impl Handler<(), &Cell<usize>> for Limits {
+        type Output = ();
+
+        async fn handle(&self, _: PhantomData<()>, started: &Cell<usize>) -> Result<(), ()> {
+            started.set(started.get() + 1);
+            let _ = self.release.recv().await;
+            Ok(())
+        }
+    }
+
+    let (release, wait) = bounded(1);
+    let app = Limits {
+        batches: NonZeroUsize::new(2).unwrap(),
+        items: NonZeroUsize::new(3).unwrap(),
+        batch_reads: Cell::new(0),
+        item_reads: Cell::new(0),
+        release: wait,
+    };
+    let started = [const { Cell::new(0) }; 3];
+    let batches = started.each_ref().map(|count| [count; 4]);
+    let mut run = pin!(Batches::map(&app, batches));
+
+    let wake = try_finish(run.as_mut()).unwrap_err();
+    assert_eq!(started.each_ref().map(Cell::get), [3, 3, 0]);
+    assert_eq!((app.batch_reads.get(), app.item_reads.get()), (1, 2));
+
+    wake.assert_triggered_by(|| assert!(release.close()));
+    assert!(try_finish(run).is_ok());
+    assert_eq!(started.each_ref().map(Cell::get), [4, 4, 4]);
+    assert_eq!((app.batch_reads.get(), app.item_reads.get()), (1, 3));
 }

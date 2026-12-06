@@ -11,7 +11,7 @@ use fixture::{App, assert_inbox_released, prefilled_inbox};
 
 #[test]
 fn pending_singleton_wakes_and_returns_one_result_with_capacity_to_spare() {
-    let app = App::<2>::default();
+    let app = App::new(2);
     let (sender, inbox) = bounded(1);
     let mut map = pin!(app.map_inboxes([inbox]));
     let wake = app.expect_pending(map.as_mut(), 1, 0);
@@ -38,7 +38,7 @@ fn three_pending_items_preserve_their_results_in_every_completion_order() {
                     Err(RecvError)
                 }
             });
-            let app = App::<3>::default();
+            let app = App::new(3);
             let (senders, inputs): (Vec<_>, Vec<_>) = (0..3).map(|_| bounded(1)).unzip();
             let mut map = pin!(app.map_inboxes(inputs));
 
@@ -60,7 +60,7 @@ fn three_pending_items_preserve_their_results_in_every_completion_order() {
 
 #[test]
 fn serial_map_returns_a_mutable_borrow_after_an_error() {
-    let app = App::<1>::default();
+    let app = App::new(1);
     let mut local = String::from("borrowed");
     let (first, first_inbox) = bounded(1);
     let (_, borrowed_inbox) = prefilled_inbox(local.as_mut_str());
@@ -82,7 +82,7 @@ fn serial_map_returns_a_mutable_borrow_after_an_error() {
 fn dropping_map_releases_retained_results_and_unfinished_inputs() {
     struct OpaqueOutput;
 
-    let app = App::<2>::default();
+    let app = App::new(2);
     let result = Rc::new(OpaqueOutput);
     let retained = Rc::downgrade(&result);
     let (ready, ready_inbox) = prefilled_inbox(result);
@@ -120,7 +120,7 @@ fn handler_panic_reaches_the_caller_and_releases_map_resources_on_drop() {
 
     use fixture::{InboxPanic, try_finish};
 
-    let mut app = App::<2>::default();
+    let mut app = App::new(2);
     app.panic_on_close = true;
     let output = Rc::new(());
     let retained = Rc::downgrade(&output);

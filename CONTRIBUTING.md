@@ -4,7 +4,7 @@
 
 1. Define the caller’s expected outcome, owning crate, and acceptance criteria in
    [TASKS.md](TASKS.md). Record stable contracts in [DESIGN.md](DESIGN.md). Add a crate only
-   for a new public boundary.
+   for a new public boundary. Include a [forward compatibility review](#forward-compatibility-review).
 2. Fetch `origin` and start a short-lived `feat/<description>` or `fix/<description>` branch
    from `origin/main`. Use `docs/` or `chore/` for other changes.
 3. Work through the checklist in order, one commit per task. Use an imperative subject and
@@ -16,6 +16,28 @@
    and push with `--force-with-lease`.
 5. Resolve review comments and wait for CI on the reviewed commit to pass. Use a merge
    commit to preserve the task history, then delete the branch.
+
+## Forward compatibility review
+
+Before settling a public API, read the **next two roadmap features**. Revisit the
+review before opening the PR. For each feature, sketch one caller using the
+proposed API and identify what would force that caller to change.
+
+- Trace the input, output, code tag and errors across the composition. Check
+  borrowing, ownership and the exact operation that needs `Send`.
+- Identify who chooses execution, what each limit counts and how nested calls,
+  queued results, cancellation and drop affect the caller.
+- Try the uncertain boundary with a small compiling example or focused test.
+  Reuse existing CGP components where they fit. Keep speculative providers private.
+- Record stable contracts and extension points in [DESIGN.md](DESIGN.md). Link
+  evidence and deferred decisions from [TASKS.md](TASKS.md). Summarize any
+  remaining compatibility risk in the PR. Leave implementation of later features
+  with their roadmap tasks.
+
+The composable concurrency review traces [one graph across local and worker bindings](DESIGN.md#what-the-prototype-established)
+and checks how [independent packages compose](DESIGN.md#planned-packages).
+It also exercises a [borrowed predicate](DESIGN.md#borrowing-errors-and-worker-boundaries)
+and distinguishes [queue capacity from retained results](DESIGN.md#extending-beyond-finite-batches).
 
 ## Verification and validation
 

@@ -7,7 +7,7 @@ use cgp_concurrency_tests::{executors, join_notification};
 use cgp_handler::{Handler, HandlerComponent};
 use futures_lite::future;
 
-use super::{Parent, ReadPair, Rejected, join_after_pending};
+use super::{Parent, Rejected, join_after_pending};
 
 #[derive(Clone, HasField)]
 struct Child {
@@ -24,12 +24,12 @@ type Cleanup<T> = (Receiver<()>, Result<T, Rejected>);
 
 #[cgp_impl(new FinishOnCancel)]
 #[use_type(HasErrorType.Error = Rejected)]
-impl<T> Handler<ReadPair, Cleanup<T>> {
+impl<T> Handler<(), Cleanup<T>> {
     type Output = T;
 
     async fn handle(
         &self,
-        _: PhantomData<ReadPair>,
+        _: PhantomData<()>,
         input: Cleanup<T>,
         #[implicit] cancel: &CancellationToken,
         #[implicit] waiting: &Sender<()>,
@@ -46,7 +46,7 @@ impl<T> Handler<ReadPair, Cleanup<T>> {
     }
 }
 
-impl_send_handler!([T: Send] (Child, ReadPair, Cleanup<T>) for FinishOnCancel);
+impl_send_handler!([T: Send] (Child, (), Cleanup<T>) for FinishOnCancel);
 
 type Jobs = Product![FinishOnCancel, FinishOnCancel];
 type Local = SpawnLocalTasks<Jobs>;
@@ -55,73 +55,50 @@ type Inputs<T> = Product![Cleanup<T>, Cleanup<T>];
 type Outcome<T> = TaskOutcome<Result<T, Rejected>>;
 type Outcomes<T> = Product![Outcome<T>, Outcome<T>];
 
-delegate_and_check_components! {
-    #[check_trait(CheckLocalCleanup)]
-    <R: CanSpawnLocalTask> Parent<R, Local> {
-        #[check_params((ReadPair, Child, Inputs<u8>))]
-        HandlerTaskSpawnerComponent: Local,
-    }
-}
-
-delegate_and_check_components! {
-    #[check_trait(CheckWorkerCleanup)]
-    <R: CanSpawnTask> Parent<R, Workers> {
-        #[check_params((ReadPair, Child, Inputs<u8>))]
-        HandlerTaskSpawnerComponent: Workers,
-    }
-}
-
-async fn wait_for_cleanup_start<T>(
-    parent: impl CanSpawnHandlerTasks<ReadPair, Child, Inputs<T>, Outcomes = Outcomes<T>>,
-    inputs: Inputs<T>,
-    cancel_wait: bool,
-) -> (impl Future<Output = Outcomes<T>> + 'static, Receiver<()>) {
-    let (waiting, started) = bounded(2);
-    let (cleaning, cleaning_up) = bounded(2);
-    let (publish, request) = bounded(1);
-    let tasks = parent.spawn_cancellable(
-        PhantomData,
-        move |cancel| {
-            publish.try_send(cancel.clone()).unwrap();
-            Child {
-                cancel,
-                waiting,
-                cleaning,
-            }
-        },
-        inputs,
-    );
-    // An owned group survives its parent even when the caller knows only the consumer trait.
-    drop(parent);
-    for _ in 0..2 {
-        started.recv().await.unwrap();
-    }
-
-    let drain = if cancel_wait {
-        tasks.cancel()
-    } else {
-        request.try_recv().unwrap().request_cancel();
-        tasks.join()
-    };
-    // Both children must enter cleanup while the returned drain is still unpolled.
-    for _ in 0..2 {
-        cleaning_up.recv().await.unwrap();
-    }
-    (drain, cleaning_up)
-}
-
-async fn cancel_and_drain<Spawner, R>(runtime: R)
+async fn shared_groups_drain_independently<Spawner, R>(runtime: R)
 where
-    Parent<R, Spawner>: CanSpawnHandlerTasks<ReadPair, Child, Inputs<u8>, Outcomes = Outcomes<u8>>,
+    Parent<R, Spawner>: HasForkConfig<Jobs, Spawner = Spawner>,
+    Spawner: HandlerTaskSpawner<Parent<R, Spawner>, (), Child, Inputs<u8>, Outcomes = Outcomes<u8>>,
 {
-    let (finish_first, first) = bounded(1);
-    let (finish_second, second) = bounded(1);
-    let inputs = product![(first, Ok(7)), (second, Err(Rejected(17)))];
     let parent = Parent {
         runtime,
         branches: PhantomData::<Spawner>,
     };
-    let (drain, cleaning_up) = wait_for_cleanup_start(parent, inputs, true).await;
+    let shared = CancellationToken::new();
+    let (waiting, started) = bounded(4);
+    let (cleaning, cleaning_up) = bounded(4);
+    let start = |inputs| {
+        Fork::<Jobs>::fork_cancellable_with(
+            &parent,
+            shared.clone(),
+            PhantomData::<()>,
+            |cancel| Child {
+                cancel,
+                waiting: waiting.clone(),
+                cleaning: cleaning.clone(),
+            },
+            inputs,
+        )
+    };
+    let (finish_first, first) = bounded(1);
+    let (finish_second, second) = bounded(1);
+    let (release_peer, peer_gate) = bounded(2);
+    let tasks = start(product![(first, Ok(7)), (second, Err(Rejected(17)))]);
+    let peer = start(product![(peer_gate.clone(), Ok(8)), (peer_gate, Ok(9))]);
+    let mut peer = pin!(peer);
+    drop(parent);
+    drop(waiting);
+    drop(cleaning);
+    for _ in 0..4 {
+        started.recv().await.unwrap();
+    }
+
+    // One request reaches both groups before either join is polled.
+    let drain = tasks.join();
+    shared.request_cancel();
+    for _ in 0..4 {
+        cleaning_up.recv().await.unwrap();
+    }
     finish_second.try_send(()).unwrap();
     finish_second.closed().await;
     assert_eq!(
@@ -131,7 +108,14 @@ where
             TaskOutcome::Completed(Err(Rejected(17)))
         ]
     );
-    // Only the child contexts owned senders. Joining must wait for the last one to drop.
+    // The first group drained while both children in the other group were still gated.
+    assert!(future::poll_once(peer.as_mut()).await.is_none());
+    release_peer.try_send(()).unwrap();
+    release_peer.try_send(()).unwrap();
+    assert_eq!(
+        peer.await,
+        product![TaskOutcome::Completed(Ok(8)), TaskOutcome::Completed(Ok(9))]
+    );
     assert!(cleaning_up.is_closed());
 }
 
@@ -144,10 +128,16 @@ impl Drop for Retained {
     }
 }
 
-async fn drop_pending_wait<Spawner, R>(runtime: R, cancel_wait: bool)
+async fn drop_pending_wait<Spawner, R>(runtime: R)
 where
-    Parent<R, Spawner>:
-        CanSpawnHandlerTasks<ReadPair, Child, Inputs<Retained>, Outcomes = Outcomes<Retained>>,
+    Parent<R, Spawner>: HasForkConfig<Jobs, Spawner = Spawner>,
+    Spawner: HandlerTaskSpawner<
+            Parent<R, Spawner>,
+            (),
+            Child,
+            Inputs<Retained>,
+            Outcomes = Outcomes<Retained>,
+        >,
 {
     let (finish_first, first) = bounded(1);
     let (finish_second, second) = bounded(1);
@@ -157,7 +147,28 @@ where
         runtime,
         branches: PhantomData::<Spawner>,
     };
-    let (drain, cleaning_up) = wait_for_cleanup_start(parent, inputs, cancel_wait).await;
+    let (waiting, started) = bounded(2);
+    let (cleaning, cleaning_up) = bounded(2);
+    let tasks = Fork::<Jobs>::fork_cancellable(
+        &parent,
+        |cancel| Child {
+            cancel,
+            waiting,
+            cleaning,
+        },
+        inputs,
+    );
+    // The group owns its children and can outlive the application.
+    drop(parent);
+    for _ in 0..2 {
+        started.recv().await.unwrap();
+    }
+
+    let drain = tasks.cancel();
+    // Both children must enter cleanup before the first poll of the drain.
+    for _ in 0..2 {
+        cleaning_up.recv().await.unwrap();
+    }
     {
         let mut drain = pin!(drain);
         // Only the first child can finish and wake this join. Repoll to retain its result.
@@ -178,63 +189,55 @@ where
 #[cfg(feature = "tokio")]
 #[test]
 fn tokio_local() {
-    executors::tokio_local(async |runtime| cancel_and_drain::<Local, _>(runtime).await);
+    executors::tokio_local(async |runtime| {
+        shared_groups_drain_independently::<Local, _>(runtime).await
+    });
 }
 
 #[cfg(feature = "tokio")]
 #[test]
 fn tokio_worker() {
-    executors::tokio_worker(async |runtime| cancel_and_drain::<Workers, _>(runtime).await);
+    executors::tokio_worker(async |runtime| {
+        shared_groups_drain_independently::<Workers, _>(runtime).await
+    });
 }
 
 #[cfg(feature = "smol")]
 #[test]
 fn smol_local() {
-    executors::smol_local(async |runtime| cancel_and_drain::<Local, _>(runtime).await);
+    executors::smol_local(async |runtime| {
+        shared_groups_drain_independently::<Local, _>(runtime).await
+    });
 }
 
 #[cfg(feature = "smol")]
 #[test]
 fn smol_worker() {
-    executors::smol_worker(async |runtime| cancel_and_drain::<Workers, _>(runtime).await);
+    executors::smol_worker(async |runtime| {
+        shared_groups_drain_independently::<Workers, _>(runtime).await
+    });
 }
 
 #[cfg(feature = "tokio")]
 #[test]
 fn tokio_local_drops_pending_wait() {
-    for cancel_wait in [false, true] {
-        executors::tokio_local(async |runtime| {
-            drop_pending_wait::<Local, _>(runtime, cancel_wait).await
-        });
-    }
+    executors::tokio_local(async |runtime| drop_pending_wait::<Local, _>(runtime).await);
 }
 
 #[cfg(feature = "tokio")]
 #[test]
 fn tokio_worker_drops_pending_wait() {
-    for cancel_wait in [false, true] {
-        executors::tokio_worker(async |runtime| {
-            drop_pending_wait::<Workers, _>(runtime, cancel_wait).await
-        });
-    }
+    executors::tokio_worker(async |runtime| drop_pending_wait::<Workers, _>(runtime).await);
 }
 
 #[cfg(feature = "smol")]
 #[test]
 fn smol_local_drops_pending_wait() {
-    for cancel_wait in [false, true] {
-        executors::smol_local(async |runtime| {
-            drop_pending_wait::<Local, _>(runtime, cancel_wait).await
-        });
-    }
+    executors::smol_local(async |runtime| drop_pending_wait::<Local, _>(runtime).await);
 }
 
 #[cfg(feature = "smol")]
 #[test]
 fn smol_worker_drops_pending_wait() {
-    for cancel_wait in [false, true] {
-        executors::smol_worker(async |runtime| {
-            drop_pending_wait::<Workers, _>(runtime, cancel_wait).await
-        });
-    }
+    executors::smol_worker(async |runtime| drop_pending_wait::<Workers, _>(runtime).await);
 }

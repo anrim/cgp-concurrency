@@ -30,6 +30,15 @@ pub trait DefineGraph<App, Code, Input> {
 /// ```rust
 #[doc = include_str!("../../examples/graph_stage.rs")]
 /// ```
+///
+/// ## Start each check when its inputs are ready
+///
+/// The smoke test can start before the policy arrives. The scan can use that
+/// policy while smoke is still pending. Approval needs both receipts.
+///
+/// ```rust
+#[doc = include_str!("../../examples/graph_checks.rs")]
+/// ```
 pub struct GraphHandlers<Definition>(PhantomData<Definition>);
 
 #[cgp_impl(GraphHandlers<Definition>)]

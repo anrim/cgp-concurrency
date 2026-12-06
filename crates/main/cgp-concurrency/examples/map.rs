@@ -1,12 +1,20 @@
 extern crate cgp_core as cgp;
 
+use core::num::NonZeroUsize;
 use std::io::ErrorKind;
 
 use cgp::prelude::*;
 use cgp_concurrency::prelude::*;
 use futures_lite::io::{AsyncRead, AsyncReadExt};
 
-type Runner = ErrorOnly<ErrorKind>;
+#[derive(HasField)]
+struct Runner {
+    map_limit: NonZeroUsize,
+}
+
+impl HasErrorType for Runner {
+    type Error = ErrorKind;
+}
 
 #[cgp_impl(new CountLogLines)]
 impl<R: AsyncRead + Unpin> Handler<(), R> for Runner {
@@ -20,11 +28,14 @@ impl<R: AsyncRead + Unpin> Handler<(), R> for Runner {
 }
 
 fn main() {
-    // Invalid UTF-8 makes the middle read fail.
-    let logs: [&[u8]; 3] = [b"build\ncheck\n", b"\xff", b"done\n"];
-    let runner = Runner::default();
+    let build_log = String::from("build\ncheck\n");
+    // Borrow the local log alongside a malformed log and a final valid one.
+    let logs: [&[u8]; 3] = [build_log.as_bytes(), b"\xff", b"done\n"];
+    let runner = Runner {
+        map_limit: NonZeroUsize::new(2).unwrap(),
+    };
     // The caller drives up to two reads at a time.
-    let batch = BoundedParallel::<CountLogLines, 2>::map(&runner, logs);
+    let batch = Map::<CountLogLines>::map(&runner, logs);
     let counts = futures_lite::future::block_on(batch);
 
     // The error keeps its input slot, as do both successful counts.

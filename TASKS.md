@@ -6,8 +6,8 @@ example when checking it off. Keep open questions with the task and settled cont
 
 ## Release roadmap
 
-Graph Handlers lets a dependency graph act as one stage in a pipe. Composable
-concurrency extends the same handler interface to parallel branches, maps and forks.
+The current release composes handlers and lets applications choose execution.
+The next two releases extend that composition to worker graphs and input combinators.
 
 | Release | Caller outcome |
 | --- | --- |
@@ -16,16 +16,18 @@ concurrency extends the same handler interface to parallel branches, maps and fo
 | [v0.3 Fork handlers](#v030--fork-handlers) | Spawn a group of owned tasks and join it later. |
 | [v0.4 Map collections](#v040--map-collections) | Bound concurrent calls over a finite input and preserve result order. |
 | [v0.5 Run blocking work](#v050--run-blocking-work) | Drive a future from synchronous code or offload a blocking operation. |
-| **[v0.6 Graph Handlers](#v060--graph-handlers) · current** | Run a typed graph directly or compose it as `GraphHandlers`. |
-| [v0.7 Composable concurrency](#v070--composable-concurrency) | Combine pipes, parallel branches, bounded maps and owned forks through a consistent facade. |
-| [v0.8 Input combinators](#v080--input-combinators) | Transform, select, combine and search finite inputs with ordinary handlers. |
-| [v0.9 Bounded stages](#v090--connect-handler-stages) | Connect long-running stages with backpressure and shutdown. |
-| [v0.10 Stream mapping](#v0100--map-streams) | Bound active handlers and buffered results together. |
-| [v0.11 Stream merging and routing](#v0110--merge-and-route-streams) | Merge ready inputs fairly and route items to bounded outputs. |
-| [v0.12 Worker pools](#v0120--distribute-jobs-across-workers) | Balance jobs by capacity or preserve order by key. |
+| [v0.6 Graph Handlers](#v060--graph-handlers) | Run a typed graph directly or compose it as `GraphHandlers`. |
+| **[v0.7 Composable concurrency](#v070--composable-concurrency) · current** | Compose parallel branches, map a stage over a batch and fork owned jobs. |
+| [v0.8 Graphs on workers](#v080--graphs-on-workers) · next | Run an owned graph or enclosing pipe as one worker job on Tokio or Smol. |
+| [v0.9 Input combinators](#v090--input-combinators) | Branch, validate, filter, accumulate and search using ordinary handlers. |
+| [v0.10 Bounded stages](#v0100--connect-handler-stages) | Bound queued work per connection and stop producers when full. |
+| [v0.11 Stream mapping](#v0110--map-streams) | Bound active handlers and retained results through delivery. |
+| [v0.12 Stream merging and routing](#v0120--merge-and-route-streams) | Merge ready inputs fairly and route items to bounded outputs. |
+| [v0.13 Worker pools](#v0130--distribute-jobs-across-workers) | Balance jobs by capacity or preserve order by key. |
 
-The [independent backlog](#independent-work-by-package) tracks other package
-proposals and optional extensions.
+The [package plan](DESIGN.md#planned-packages) separates handler extensions,
+concurrency and workflow orchestration. The [independent backlog](#independent-work-by-package)
+tracks additional adapters, application examples and workflow orchestration.
 
 ## v0.6.0 — Graph Handlers
 
@@ -78,45 +80,199 @@ Hypershell declarations into the same builder calls.
 
 ## v0.7.0 — Composable concurrency
 
-Compose typed handlers and let the application choose how they run. Keep each
-change together with its facade example, documentation and regression coverage.
+Compose a workflow once and let the application choose how to run it. Keep
+borrowing, result order and task ownership visible. Use `Join` to poll jobs in
+the caller or `Fork` to submit owned jobs. The `Map` input combinator applies
+one handler to a finite batch under a limit supplied by the application.
+[Provider contracts](DESIGN.md#provider-contracts)
+· [Migration guide](crates/main/cgp-concurrency/README.md#migrating-providers)
 
-- [ ] **Run parallel checks as one pipe stage.** Join all branches and forward
-  ordered outputs or the first error in declaration order.
-- [ ] **Select parallel execution.** Let the context choose a runner for a stage
-  while keeping the same pipe and result order.
-- [ ] **Map borrowed inputs with per-stage limits.** Replace `BoundedParallel`
-  with `Map`. Resolve a positive limit once per call and retain input order.
-- [ ] **Fork composed jobs.** Choose the job list at the call site and reuse
-  the application's spawner. Reject incompatible configurations at compile time.
-- [ ] **Handle refused submissions and cancel groups.** Drain accepted children
-  on refusal. Allow independent groups to share a cancellation signal.
-- [ ] **Combine a graph, a pipe and parallel checks.** Show two independent
-  roots feeding checks with different prerequisites and one approval step.
-- [ ] **Carry borrowed predicates into owned pipelines.** Verify that the same
-  composition supports local borrowing and owned worker inputs on both runtimes.
+### Compose pipes, parallel branches and graphs
 
-## v0.8.0 — Input combinators
+- [x] **Run several checks on one input.** Rename `JoinHandlers` to `Join` and
+  use it to drive `ParallelHandlers` in a pipe. Wait for every branch. Pass
+  ordered successes to the next stage or stop on the first declared error.
+  [Container release](crates/main/cgp-concurrency/examples/build/README.md)
+- [x] **Select parallel execution by stage.** Run the same borrowed pipe on
+  two applications. Keep the default join and forward the original code tag.
+  Check the ordered jobs and result types for explicit and context bindings.
+  A custom provider may run B first and still report A's error first.
+  [Two contexts, one pipe](crates/main/cgp-concurrency/examples/parallel.rs)
+  · [Job list checks](crates/main/cgp-concurrency/src/parallel.rs)
+  · [Result type check](crates/main/cgp-concurrency/src/lib.rs)
+  · [Ordering tests](crates/tests/cgp-concurrency-tests/tests/parallel.rs)
+- [x] **Start graph checks as their inputs become ready.** Nest a parallel
+  group in `GraphHandlers` and use the graph in a pipe. Smoke starts before
+  the policy arrives, the scan uses the same build and approval waits for both.
+  [Two-root graph](crates/main/cgp-concurrency/examples/graph_checks.rs)
+  · [When to use a graph](DESIGN.md#when-a-graph-adds-something)
 
-- [ ] **Select transformed results.** Build `FilterMap` on finite mapping.
-  Skip absent values and preserve errors and selected results in input order.
-- [ ] **Keep matching inputs.** Use borrowed predicates in `Filter` and move
-  matching values downstream without cloning.
-- [ ] **Evaluate further finite operations.** Separate ordered decisions from
-  independent work. Keep generic sequential adapters with CGP where possible.
+### Apply handlers to finite inputs
 
-## v0.9.0 — Connect handler stages
+- [x] **Limit each map stage independently.** Replace `BoundedParallel<H, N>`
+  with `Map<H, Limit>`. Read a positive limit once per invocation. Refill slots
+  after success or error and retain every result in input order. Verify that
+  nested calls each enforce their own limit.
+  [Provider selection](crates/main/cgp-concurrency/examples/provider_selection.rs)
+  · [Nested limits](crates/main/cgp-concurrency/examples/map_limits.rs)
+  · [Admission tests](crates/tests/cgp-concurrency-tests/tests/acceptance/map_collections.rs)
+- [x] **Check composition across packages and workers.** Document how an
+  application can combine independent packages through CGP handlers. Exercise
+  a private predicate pipe for v0.9. Borrow each item across an await, move
+  matches and retain errors. Run the same pipe with owned inputs on Tokio
+  and Smol workers.
+  [Worker graph review](DESIGN.md#what-the-prototype-established)
+  · [Package plan](DESIGN.md#planned-packages)
+  · [Predicate tests](crates/tests/cgp-concurrency-tests/tests/acceptance/input_combinators.rs)
+  · [Input combinators](#v090--input-combinators)
+
+### Submit and manage owned jobs
+
+- [x] **Choose jobs at the fork call site.** Let the application select a
+  spawner and child context per job list. Reuse `ExecutesHandlers<Jobs>` to
+  reject mismatched job lists. Check each spawner’s ordered outcome types
+  against the handlers, child context, code tag and inputs.
+  Await the group after the parent goes out of scope and collect each outcome
+  in declaration order.
+  [Ownership tests](crates/tests/cgp-concurrency-tests/tests/acceptance/composition.rs)
+  · [Fork migration](crates/main/cgp-concurrency/README.md#migrating-existing-forks)
+- [x] **Clean up refused forks and cancel running groups.** On refusal, stop
+  submitting, abort accepted children and drain them before returning the
+  admission error. For running groups, support fresh or shared cancellation
+  tokens and let each owner drain independently.
+  [Admission tests](crates/tests/cgp-concurrency-tests/tests/fork_handlers/admission.rs)
+  · [Cancellation tests](crates/tests/cgp-concurrency-tests/tests/fork_handlers/cancellation.rs)
+  · [Fork example](crates/main/cgp-concurrency/examples/fork.rs)
+
+## v0.8.0 — Graphs on workers
+
+Run [a graph on a worker](DESIGN.md#graphs-on-workers) while preserving local
+APIs. Keep graph storage and scheduling in `cgp-concurrency`. The
+[prototype](DESIGN.md#what-the-prototype-established) ran the same pipe
+with local and worker bindings selected before registration.
+
+- [ ] **Register the same graph locally and for workers.** Add an opt-in path
+  for shared registration. Use one downstream definition with a shared root,
+  a nested graph and an owned `Send` result that lacks `Sync`. Keep borrowed
+  local inputs and custom runners working. Reject a worker node holding
+  `Rc` across an await. Document how a local definition opts in.
+- [ ] **Fork a graph as one owned job.** Bind the graph stage on two contexts
+  and run the same pipe locally and on Tokio and Smol workers. Drop the
+  submitting context before joining. Reuse validation and scheduling. Compare
+  readiness, limits, output order and errors with local execution. Include a
+  runnable example and a compiler check for the complete worker future.
+- [ ] **Stop a running worker graph and release its outputs.** Connect a
+  cooperative request to the graph scope. Verify nested admission stops,
+  active nodes drain and an already recorded failure survives. Drop a group
+  during a drain. Check that retained handles cannot keep unused results alive
+  after success, failure, cancellation or drop.
+- [ ] **Use the same Hypershell declaration on either path.** Update
+  [generated registration](crates/macros/cgp-concurrency-macros/src/lib.rs)
+  to support the worker binding. Preserve existing local aliases, command
+  tags and stage limit keys. Compare both paths against hand-written edges.
+
+## v0.9.0 — Input combinators
+
+Use the same borrowed predicate to choose a branch, validate an input, filter a
+batch or search in order. Introduce `cgp-handler-extra` with the first sequential
+adapter. Keep concurrent admission in `cgp-concurrency` and preserve its public
+imports. See the [package plan](DESIGN.md#planned-packages) and
+[illustrated operations](DESIGN.md#finite-collection-combinators).
+
+Show each operation in a runnable, runtime-free example. Check ordering,
+ownership and errors. Use [per-stage limits](DESIGN.md#choosing-a-map-limit)
+for independent work. Keep open streams and backpressure in later releases.
+
+### Branch and validate
+
+- [ ] **Choose a branch without a runtime.** Introduce
+  `crates/main/cgp-handler-extra` with `BranchHandlers<P, Yes, No>`. Use the
+  [borrowed predicate](DESIGN.md#choosing-one-branch) across an await, then
+  move a non-cloneable input into the selected branch. Forward the tag and
+  require a common output type. Test both choices, a selected handler failure
+  and a predicate error that starts neither branch. Check in CI that the new
+  crate builds independently and pulls in no executor. Include it in
+  documentation, archive and release checks.
+- [ ] **Validate an input before starting work.** Compose `Validate<P, MakeError>`
+  from `BranchHandlers`, upstream `ReturnInput` and a rejecting branch. Only
+  rejection calls `MakeError` with the original tag and input. Raise its source
+  error through `CanRaiseError`. Verify that success preserves a non-cloneable
+  input, rejection retains request details and predicate errors pass through.
+- [ ] **Compose the two packages in a downstream application.** Extend the
+  [composition tests](crates/tests/cgp-concurrency-tests/tests/acceptance/composition.rs)
+  with validation before `ParallelHandlers` in a pipe. Show the imports and context bindings.
+  Adapt a pure boolean computer. Verify that rejection starts no jobs and
+  a valid shared input reaches both branches with the original code tag.
+  Use the same validation stage before a context-selected graph, locally
+  with borrowed input and on a worker with owned input. Keep the
+  `impl_send_handler!` check in the downstream application.
+  Verify that the facade and its examples still build without the new crate.
+
+### Select results from finite inputs
+
+Expose `FilterMap` and `Filter` through the `cgp-concurrency` facade and prelude.
+Both accept the same optional limit selector as `Map`. Keep `map_limit` as the
+default. Resolve the limit once against the public stage before delegating.
+Use the [predicate prototype](crates/tests/cgp-concurrency-tests/tests/acceptance/input_combinators.rs)
+as the acceptance test. Replace its private adapters as the public providers land.
+
+- [ ] **Select transformed results with `FilterMap<H>`.** Extract the polling
+  loop from [`Map`](crates/main/cgp-concurrency/src/map.rs) into a
+  [private helper](DESIGN.md#shared-execution-for-finite-inputs) in this task.
+  Keep the existing map tests for admission, drop and borrowing. Exercise
+  direct and tagged calls. Bind a limit by the public filter stage and verify
+  one lookup per call. Complete items out of order, refill after skips, omit
+  only `Ok(None)` and retain errors in relative input order.
+- [ ] **Keep matching inputs with `Filter<P>`.** Reuse the private filtering
+  loop with a `HandlerRef` predicate. Bind only the public filter's limit and
+  verify one lookup. Adapt ordinary borrowed handlers with `PromoteRef`
+  and forward the code tag. Demonstrate a non-cloneable input moving
+  through unchanged on a match, release on rejection while an earlier item
+  is pending and a retained predicate error. Pass results into a pipe. Check the owned
+  pipe with `impl_send_handler!` on both workers and keep local borrowing. Compare all
+  three [batch operations](DESIGN.md#finite-collection-combinators) in the facade guide.
+
+### Accumulate and search in order
+
+Implement sequential operations in `cgp-handler-extra`. Propose reusable
+providers to upstream `cgp-handler`.
+
+- [ ] **Accumulate with `Fold` and `Reduce`.** Fold reports into a summary.
+  Supply a seed per call for `Fold`. Start `Reduce` with the first item.
+  On empty input, return the seed or `None`, respectively. Check that a
+  singleton reduction needs no call, a non-associative operation follows
+  input order and an error stops consumption.
+- [ ] **Search with `Find`, `Any` and `All`.** Reuse ordered evaluation of the
+  borrowed predicate. Move out the first match for `Find`. Check empty inputs,
+  no match, each decisive answer and an earlier predicate error. Verify later
+  items remain unread.
+
+### Compose existing operations
+
+- [ ] **Pair and expand inputs.** Show `Zip` with `Iterator::zip`, including
+  empty and unequal inputs and how to reject truncation. Show `FlatMap` with
+  `Map` followed by a handler that flattens successful batches. Cover an empty
+  batch, out-of-order completions and errors retained in input order.
+- [ ] **Group decisions and report effects.** Show `Partition` by mapping a
+  predicate once per non-cloneable item and collecting both groups in order.
+  Show `ForEach` by mapping a unit-returning handler within the context limit.
+  In both examples, report failures by original position and complete the
+  remaining work.
+
+## v0.10.0 — Connect handler stages
 
 Choose capacity per connection independently of map admission limits. Test
 backpressure with a full queue and a failed consumer. Decide which outcome wins
-when cancellation races failure.
+when cancellation races failure. See [the finite batch boundary](DESIGN.md#extending-beyond-finite-batches).
 
 Keep stage coordination in the facade. Follow the [runtime ownership rules](DESIGN.md#dependency-direction-and-ownership)
 for any portable channel operations. Exercise blocking and wakeups with controlled stages.
 
-- [ ] **Connect two handlers with bounded capacity.** Forward typed values once, in order.
-  With capacity one, hold the consumer, observe a pending send, then free the slot and
-  verify progress. On normal input closure, drain accepted items and finish both stages.
+- [ ] **Connect two handlers with bounded capacity.** Read a positive capacity
+  per connection. Forward typed values once, in order. With capacity one,
+  hold the consumer and count queued items, pending sends and upstream reads.
+  Prove intake pauses without accumulating waiting producers. Free one slot
+  and verify progress. Drain accepted items on normal input closure.
 - [ ] **Stop on downstream closure or stage failure.** Close the consumer while a send
   waits. Fail each stage in turn while its peer waits. Wake the peer, finish cleanup
   and preserve the originating error even if closing the channel also reports an error.
@@ -124,33 +280,41 @@ for any portable channel operations. Exercise blocking and wakeups with controll
   an empty one. Wake blocked sends and receives and let the caller await termination
   of every stage. Specify the outcome when cancellation races a stage error.
 
-## v0.10.0 — Map streams
+## v0.11.0 — Map streams
 
-Keep finite maps stable. Reuse private admission logic where it accounts for
-buffered output as well as active work. Keep completion-order delivery explicit
-when documenting the stream provider.
+Keep finite maps stable. Apply the [stream admission rule](DESIGN.md#extending-beyond-finite-batches)
+from intake through delivery. Use controlled futures and count upstream reads.
 
-- [ ] **Map a Rust `Stream` with bounded admission.** Run ordinary handlers. Complete
-  the second call first and yield it through `StreamExt::next` while input stays open.
-  Pause the consumer and verify that active calls plus buffered results stay within
-  one limit. Drain at end of input. Decide and test whether a handler error is an item,
-  as in finite maps, or ends the stream.
-- [ ] **Cancel or drop a running map.** With a pending call and a buffered result,
-  verify that both paths stop intake and reclaim pending handlers. Let callers await
-  explicit cleanup. Specify whether cancellation delivers or discards buffered results.
+- [ ] **Map a Rust `Stream` in completion order.** Read a positive per-stage
+  limit from the context. Count active calls and undelivered results together.
+  Hold the first call pending and deliver the second via `StreamExt::next`
+  while input stays open. Drain at end of input. Specify and test whether a
+  handler error is an item or ends the stream. Count retained errors either way.
+- [ ] **Propagate backpressure across a bounded connection.** Pause delivery
+  with the map full. Finish work and prove intake stays paused. Fill the
+  upstream queue and block its producer. Deliver one result and show that
+  exactly one new input can enter the map. Check both limits independently.
+- [ ] **Cancel or drop a running map.** With both limits full, a pending call
+  and a retained result, stop intake, wake blocked peers and release all
+  reservations. Let callers await explicit cleanup. Specify whether
+  cancellation delivers or discards buffered results.
 
-## v0.11.0 — Merge and route streams
+## v0.12.0 — Merge and route streams
+
+Carry forward the [buffer limits](DESIGN.md#extending-beyond-finite-batches).
+Count items held by the merger or router as well as items in each queue.
+Pause a downstream consumer and verify upstream reads stay bounded.
 
 - [ ] **Merge ready inputs fairly.** Poll a fixed set round-robin and preserve order
   within each stream. Wake on any ready input. Test a newly ready input alongside an
   always-ready one and serve it within one rotation. Drain closing inputs and end
   when none remain, including an initially empty set.
-- [ ] **Route items to bounded outputs.** Reuse the [bounded channels](#v090--connect-handler-stages).
+- [ ] **Route items to bounded outputs.** Reuse the [bounded channels](#v0100--connect-handler-stages).
   Fill one destination and verify that the router holds one item and pauses intake while other outputs
   drain. Free a slot and verify ordered delivery exactly once. Repeat with destination
   closure and report the failure to the caller.
 
-## v0.12.0 — Distribute jobs across workers
+## v0.13.0 — Distribute jobs across workers
 
 Both policies share bounded queues, transfer ownership on enqueue and use the same
 shutdown path. Implement capacity-based dispatch first, then add keyed selection.
@@ -175,44 +339,75 @@ setup after the fork refactor. Preserve explicit token sharing.
 
 ### General handler adapters
 
-Prefer the [upstream CGP packages](DESIGN.md#proposed-upstream-cgp-adapters). Extract
-`cgp-handler-extended` only if independent callers need shared adapters before adoption.
+Extend `cgp-handler-extra` after [branching and validation](#branch-and-validate).
+Keep these adapters usable without concurrency. Track potential upstream homes
+in the [design](DESIGN.md#general-handler-adapters).
 
-- [ ] **Conversions in `cgp-handler`.** Propose `ConvertTo` and `TryConvertTo` using Rust
-  conversions. Show how `RaiseResult` lifts fallible computers through `CanRaiseError`.
-- [ ] **Gates in `cgp-handler`.** Propose `BranchHandlers`, `RaiseError` and `Validate`.
-  Borrow for the predicate and move once into a branch with a common output type.
-- [ ] **Routing in `cgp-dispatch`.** Propose `MatchHandlers` over the existing value
-  matcher. Dispatch by payload type and preserve the code tag and selected result.
+- [ ] **Convert a pipeline value.** Use Rust conversions in `ConvertTo<T>` and
+  `TryConvertTo<T>`. Reuse [CGP promotion](DESIGN.md#adapting-a-computation-to-a-handler)
+  when the error already matches. Exercise `RaiseResult` with a distinct source
+  error. Verify that success reaches the next stage and conversion failure
+  preserves the cause and stops the pipe.
+- [ ] **Dispatch a variant.** Demonstrate the [upstream matcher aliases](DESIGN.md#dispatch-by-variant)
+  in a downstream example. Route distinct payloads by type and two variants of
+  the same type by field. Preserve the code tag, run only the selected handler
+  and propagate its error. Add a public adapter only for a remaining caller need.
 
 ### Build application
 
-If the container example grows, implement these application features in dependency order.
+These optional extensions follow the [proposed build workflow](crates/main/cgp-concurrency/examples/build/README.md#proposed-application-extensions).
+Keep them in the application. Preserve the runnable local release path at each step.
 
-- [ ] **Isolate runs.** Share clients and the blocking pool. Give each invocation its own
-  workspace, candidate and temporary keys. Retain artifacts through the last tool call.
-- [ ] **Configure services and errors.** Bind build, check, registry and signing capabilities
-  to local or in-memory providers. Use CGP error raising and wrapping to preserve the
-  operation, digest and cause.
-- [ ] **Approve the original image.** Carry its digest through `ReturnInput`. Compare every
-  receipt with it in `CheckImage`. Raise mismatches with both digests. Only approval
-  produces the input required by signing.
-- [ ] **Select Debug or Release.** Validate the source and dispatch `BuildRequest` directly.
-  Smoke-test both packaged images through `HasImage`. Debug includes symbols and tools.
-  Release uses a stripped binary and minimal runtime.
-- [ ] **Support local signing.** Return usable local artifacts when the registry repository
-  is omitted. For publication, overlap staging with checks, require the staged receipt,
-  verify the published tag and signature, and explain what survives failure.
-- [ ] **Negotiate formats for registry builds.** Select the first compatible builder
-  preference before building once. Report both sets on mismatch. Local builds use their
-  local format.
-- [ ] **Map mixed requests.** Use `Map` and return one outcome per request in order.
+- [ ] **Separate the release pipeline from its image handlers.** Keep the composition
+  of named handlers visible in the [entry point](crates/main/cgp-concurrency/examples/build/main.rs).
+  Move image records and handlers into application modules. Preserve the tool provider,
+  command and release behavior. Link the modules from the [build guide](crates/main/cgp-concurrency/examples/build/README.md).
+  Run the approval test and compile the Docker preview test.
+- [ ] **Isolate concurrent runs.** Run two releases sharing clients and the blocking
+  pool. Verify distinct workspaces, candidates and temporary keys. Keep each run's
+  artifacts alive through its last tool call, even if the caller drops the run.
+- [ ] **Replace image building and checks.** Bind the builder and check handlers to
+  local or in-memory providers. Run both checks against one in-memory build without
+  Docker. Keep the existing local preview working.
+- [ ] **Replace registry and signing operations.** Supply local and in-memory providers
+  for the remaining operations. Exercise the full release without external tools.
+  Record which digest was staged, signed and published.
+- [ ] **Preserve service failures.** Use CGP error raising and wrapping. Inject a failure
+  before an image exists and another after staging. Report the operation, original
+  cause and digest when available.
+- [ ] **Approve the original image.** Carry its digest through `ReturnInput`. In
+  `CheckImage`, reject even unanimous receipts for a different image. Identify the
+  failed check and both digests. Only approval produces the input required by signing.
+- [ ] **Package and smoke-test a Debug image.** Include symbols and tools. Reuse the
+  `HasImage` smoke test for Debug and for the stripped, minimal Release image.
+- [ ] **Dispatch a typed build request.** Reject a blank source before calling services.
+  Route `BuildRequest` to Debug or Release and return a common outcome. Exercise both
+  variants and verify that a failed build skips reporting.
+- [ ] **Keep a signed release locally.** Omit the registry repository. Skip registry
+  calls and verify the returned artifact and signature remain usable after run cleanup.
+  With a repository, preserve concurrent staging and checks, require the staged receipt
+  and verify the published tag and signature. Document what survives failure.
+- [ ] **Negotiate registry formats.** Select the first compatible builder preference
+  before building once. On mismatch, report both sets and skip the build. Local builds
+  use their local format without registry discovery.
+- [ ] **Map mixed requests.** Use `Map` for Debug, local Release and published
+  Release requests. Include a failure and verify one outcome per request in input order.
   Explain the batch limit and parallelism within each release.
 
 ### Workflow orchestration
 
-Consider a separate `cgp-workflow` package when applications
-share requirements for run history, retries, progress reporting or checkpoint recovery.
+Introduce `crates/main/cgp-workflow` when applications share a concrete need
+across attempts or runs. Schedule its first release with a caller and tests.
+Keep domain decisions and storage bindings in the application.
+
+- [ ] **Observe a run.** Report start, progress and one terminal outcome per
+  run. Exercise overlapping runs and verify their histories stay separate.
+- [ ] **Retry a failed operation.** Let the application classify failures and
+  set an attempt limit. Verify success after a retry, immediate propagation
+  of a permanent error and cancellation before the next attempt.
+- [ ] **Resume from a checkpoint.** Use application-provided storage. Interrupt
+  a run after one completed step, restore its result and continue. Specify
+  when an interrupted effect may run again and how callers prevent duplicates.
 
 ## v0.1.0 — Spawn owned tasks
 

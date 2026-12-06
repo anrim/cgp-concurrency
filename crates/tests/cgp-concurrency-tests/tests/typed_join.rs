@@ -1,4 +1,4 @@
-//! `JoinHandlers` polls borrowed handler futures inside the caller's task.
+//! `Join` polls borrowed handler futures inside the caller's task.
 //! Opening a gate wakes that task so its next poll can advance the ready handler.
 
 extern crate cgp_core as cgp;
@@ -14,7 +14,7 @@ use std::rc::Rc;
 use async_channel::{Receiver, bounded};
 use cgp::error::ErrorTypeProviderComponent;
 use cgp::prelude::*;
-use cgp_concurrency::prelude::JoinHandlers;
+use cgp_concurrency::prelude::Join;
 use cgp_handler::{
     AsyncComputer, AsyncComputerComponent, CanComputeAsync, Handler, HandlerComponent, Promote,
 };
@@ -73,7 +73,7 @@ delegate_and_check_components! {
     App {
         ErrorTypeProviderComponent: UseType<InvalidRecord>,
         #[check_params((ReadPair, Product![LabelInput<'static>, RecordInput]))]
-        AsyncComputerComponent: JoinHandlers<Product![Promote<ReadLabel>, RejectRecord]>,
+        AsyncComputerComponent: Join<Product![Promote<ReadLabel>, RejectRecord]>,
     }
 }
 

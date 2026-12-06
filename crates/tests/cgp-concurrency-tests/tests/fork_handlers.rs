@@ -121,6 +121,37 @@ type Outcomes<T> = Product![
     TaskOutcome<Result<bool, Rejected>>
 ];
 
+#[cgp_impl(new ConfigureFork)]
+impl<R, Existing, Mode, Group> ForkConfigProvider<Group> for Parent<R, Fork<Existing, Mode>> {
+    type Spawner = Fork<Group, Mode>;
+    type Child = Child<Cell<u32>>;
+
+    fn fork_child(&self) -> Self::Child {
+        Child {
+            value: Cell::new(23),
+        }
+    }
+}
+
+#[cgp_impl(new ReadChild)]
+impl Handler<(), ()> for Child<Cell<u32>> {
+    type Output = u32;
+
+    fn handle(&self, _: PhantomData<()>, _: ()) -> impl Future<Output = Result<u32, Rejected>> {
+        core::future::ready(Ok(self.value.get()))
+    }
+}
+
+impl_send_handler!((Child<Cell<u32>>, (), ()) for ReadChild);
+
+delegate_and_check_components! {
+    #[check_trait(CheckForkConfig)]
+    <R, Existing, Mode> Parent<R, Fork<Existing, Mode>> {
+        #[check_params(Jobs)]
+        ForkConfigProviderComponent: ConfigureFork,
+    }
+}
+
 delegate_and_check_components! {
     #[check_trait(CheckLocalFork)]
     <R: CanSpawnLocalTask> Parent<R, Local> {
@@ -192,12 +223,13 @@ impl PairGates {
     }
 }
 
-async fn reverse_completion<T, P>(parent: &P, value: T, local: bool) -> T
+async fn reverse_completion<T: Clone, P>(parent: &P, value: T, local: bool) -> T
 where
-    P: CanSpawnHandlerTasks<ReadPair, Child<T>, Inputs, Outcomes = Outcomes<T>>,
+    P: HasForkConfig<Jobs>,
+    P::Spawner: HandlerTaskSpawner<P, ReadPair, Child<T>, Inputs, Outcomes = Outcomes<T>>,
 {
     let (gates, inputs) = PairGates::inputs();
-    let tasks = parent.spawn(PhantomData, Child { value }, inputs);
+    let tasks = Fork::<Jobs>::fork_with(parent, PhantomData::<ReadPair>, Child { value }, inputs);
     gates.join(tasks, local).await
 }
 
@@ -254,9 +286,18 @@ where
     assert_eq!(second, TaskOutcome::Completed(Err(Rejected(17))));
 }
 
-async fn drop_pending<P, Spawner>(parent: &P)
+type PendingJobs = Product![RejectRecord, RejectRecord];
+
+async fn drop_pending<P>(parent: &P)
 where
-    Spawner: HandlerTaskSpawner<P, ReadPair, Child<Sender<()>>, Product![Record, Record]>,
+    P: HasForkConfig<PendingJobs>,
+    P::Spawner: HandlerTaskSpawner<
+            P,
+            ReadPair,
+            Child<Sender<()>>,
+            Product![Record, Record],
+            Outcomes = Outcomes<bool>,
+        >,
 {
     for join_first in [false, true] {
         let (value, contexts) = bounded::<()>(1);
@@ -267,7 +308,14 @@ where
             release: blocked,
         };
         let records = product![(gate.clone(), Cell::new(1)), (gate, Cell::new(2))];
-        let tasks = Spawner::spawn(parent, PhantomData, Child { value }, records);
+        let shared = CancellationToken::new();
+        let tasks = Fork::<PendingJobs>::fork_cancellable_with(
+            parent,
+            shared.clone(),
+            PhantomData::<ReadPair>,
+            |_| Child { value },
+            records,
+        );
         for _ in 0..2 {
             started.recv().await.unwrap();
         }
@@ -283,6 +331,7 @@ where
         // The executor reclaims both aborted children while their gate stays shut.
         release.closed().await;
         assert!(contexts.recv().await.is_err());
+        assert!(!shared.is_cancelled());
     }
 }
 
@@ -292,15 +341,19 @@ async fn local(runtime: impl CanSpawnLocalTask) {
         branches: PhantomData::<Local>,
     };
     let value = Rc::new(42);
+    let defaults =
+        Fork::<Product![ReadChild, ReturnInput]>::fork(&parent, product![(), value.clone()]);
     let returned = reverse_completion(&parent, value.clone(), true).await;
     assert!(Rc::ptr_eq(&returned, &value));
     child_panic_preserves_sibling(&parent, value).await;
     panic::check::<_, SpawnLocalTasks<panic::Jobs>>(&parent).await;
-    type Pending = SpawnLocalTasks<Product![RejectRecord, RejectRecord]>;
-    drop_pending::<_, Pending>(&parent).await;
+    drop_pending(&parent).await;
 
     type One = SpawnLocalTasks<Product![ReturnInput]>;
     let parent = One::on(parent.runtime);
+    let product![number, local] = defaults.await;
+    assert_eq!(number, TaskOutcome::Completed(Ok(23)));
+    assert_eq!(local, TaskOutcome::Completed(Ok(Rc::new(42))));
     let one = parent
         .try_spawn(
             &CancellationToken::new(),
@@ -319,31 +372,20 @@ async fn worker(runtime: impl CanSpawnTask) {
         runtime,
         branches: PhantomData::<Workers>,
     };
+    let defaults =
+        Fork::<Product![ReadChild]>::try_fork(&parent, &CancellationToken::new(), product![()])
+            .await
+            .unwrap();
     assert_eq!(
         reverse_completion(&parent, Cell::new(42), false)
             .await
             .get(),
         42
     );
+    assert_eq!(defaults.await, product![TaskOutcome::Completed(Ok(23))]);
     child_panic_preserves_sibling(&parent, Cell::new(42)).await;
     panic::check::<_, SpawnWorkerTasks<panic::Jobs>>(&parent).await;
-    type Pending = SpawnWorkerTasks<Product![RejectRecord, RejectRecord]>;
-    drop_pending::<_, Pending>(&parent).await;
-
-    // ReturnInput needs neither a Sync child context nor a Send code tag.
-    type One = SpawnWorkerTasks<Product![ReturnInput]>;
-    let one = One::spawn(
-        &parent,
-        PhantomData::<Rc<()>>,
-        Child {
-            value: Cell::new(0),
-        },
-        product![Cell::new(7)],
-    );
-    assert_eq!(
-        one.await,
-        product![TaskOutcome::Completed(Ok(Cell::new(7)))]
-    );
+    drop_pending(&parent).await;
 
     // Move both groups out of the parent. The workers ignore cooperative requests.
     let (start, _started) = bounded(4);
@@ -364,7 +406,8 @@ async fn worker(runtime: impl CanSpawnTask) {
     };
     let cancelled = spawn();
     let joined = spawn();
-    drop(parent);
+
+    let runtime = parent.runtime;
     let (cancelled, joined) = thread::spawn(move || {
         let drain = cancelled.cancel();
         for _ in 0..4 {
@@ -382,6 +425,20 @@ async fn worker(runtime: impl CanSpawnTask) {
         assert_eq!(token.is_cancelled(), requested);
         assert_eq!(second, TaskOutcome::Completed(Err(Rejected(7))));
     }
+
+    // ReturnInput needs neither a Sync child context nor a Send code tag.
+    type One = SpawnWorkerTasks<Product![ReturnInput]>;
+    let one = One::on(runtime).spawn(
+        PhantomData::<Rc<()>>,
+        Child {
+            value: Cell::new(0),
+        },
+        product![Cell::new(7)],
+    );
+    assert_eq!(
+        one.await,
+        product![TaskOutcome::Completed(Ok(Cell::new(7)))]
+    );
 }
 
 #[cfg(feature = "tokio")]

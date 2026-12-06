@@ -10,10 +10,43 @@ cargo nextest run --locked -p cgp-concurrency-tests --all-features
 cargo nextest run --locked -p cgp-concurrency-tests --all-features --test fork_handlers
 ```
 
-The integration targets cover public imports, task ownership, typed joins, forked groups,
-bounded maps, and blocking. Run the portable blocking tests with
+The parallel tests check when a mapped group releases its slot.
+The composition tests run one pipe in a batch,
+a dependency graph and owned tasks. Other targets cover public imports, task
+ownership, typed joins, forked groups and blocking. Run the portable blocking tests with
 `cargo test --locked -p cgp-concurrency-tests --no-default-features --test blocking`.
 [Testing strategy](../../../TESTING.md) · [Benchmark commands and baselines](benches/README.md)
+
+## Check the `ForkOutcomes` boundary
+
+Generic callers can name `Jobs::Outcomes`. They cannot use that bound to
+construct join branches or name the join result type.
+
+```compile_fail,E0599
+use cgp_concurrency::ForkOutcomes;
+use core::marker::PhantomData;
+
+fn branches<Jobs: ForkOutcomes<App, (), Inputs>, App, Inputs>(app: &App, inputs: Inputs) {
+    let _ = Jobs::branches(app, PhantomData, inputs);
+}
+```
+
+```compile_fail,E0220
+use cgp_concurrency::ForkOutcomes;
+
+fn join_result<Jobs: ForkOutcomes<App, (), Inputs>, App, Inputs>(_: Jobs::Output) {}
+```
+
+Only the facade can derive the outcome product for a job list.
+
+```compile_fail,E0277
+use cgp_concurrency::ForkOutcomes;
+
+struct InventedJobs;
+impl ForkOutcomes<(), (), ()> for InventedJobs {
+    type Outcomes = ();
+}
+```
 
 ## Check the `unblock` bounds
 
@@ -71,7 +104,7 @@ pending until the test sends the value.
 extern crate cgp_core as cgp;
 use async_channel::{bounded, Receiver};
 use cgp::prelude::*;
-use cgp_concurrency::JoinHandlers;
+use cgp_concurrency::Join;
 use cgp_handler::{AsyncComputerComponent, CanComputeAsync, Handler, HandlerComponent};
 
 struct App;
@@ -90,7 +123,7 @@ impl Handler<(), Receiver<u32>> for App {
 delegate_and_check_components! {
     App {
         #[check_params(((), Product![Receiver<u32>]))]
-        AsyncComputerComponent: JoinHandlers<Product![ReadValue]>,
+        AsyncComputerComponent: Join<Product![ReadValue]>,
     }
 }
 
