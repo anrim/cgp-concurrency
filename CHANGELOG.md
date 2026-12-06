@@ -2,21 +2,38 @@
 
 ## v0.6.0 — 2026-12-06
 
-- Register typed dependencies in `HandlerGraph`. Move one output or a product into
-  `then`, share a value with `share()`, or order nodes by ID. The facade validates the
-  whole graph before calling the configured runner. [Run a graph](crates/main/cgp-concurrency/examples/run_graph.rs)
-- Compose `GraphHandlers<Definition>` with ordinary handlers and nested graphs.
-  Select the runner through `HandlerGraphRunnerComponent`. The default runner
-  limits active nodes and drains admitted work on failure. Call `run.cancel().await` to
-  signal descendants and wait for cleanup. Dropping a run releases graph-owned work.
-  [Graph lifecycle](DESIGN.md#failure-cancellation-and-drop) · [Provider names](crates/main/cgp-concurrency/README.md#migrating-graph-providers)
-- Define a graph with `#[graph(limit = N)]` and `hypershell!`. Import both from
-  `cgp_concurrency::hypershell`. The generated handler uses the same typed edges,
-  runner and cancellation scope as a Rust definition. It resolves renamed Cargo
-  dependencies. Replace earlier `#[dag]` and `Dag[...]` declarations with `#[graph]`
-  and `Graph[...]`. Use `#[graph(limit_from = Provider)]` to read a positive node
-  limit from the application once per invocation.
-  [Hypershell graph definitions](DESIGN.md#hypershell-graph-definitions)
+### Graph Handlers
+
+Run a typed dependency graph directly or use it as one stage in `PipeHandlers`.
+Each node can start as soon as its own prerequisites finish and a slot is free.
+Graphs can borrow caller data and run without a Tokio or Smol adapter.
+
+- **Connect handlers.** Build a `HandlerGraph` with `root` and `then`. Move one
+  output or an ordered product into the next handler, use `share()` for multiple
+  readers, or use `order` to wait without passing a value.
+  [Run a graph](crates/main/cgp-concurrency/examples/run_graph.rs)
+- **Validate before starting work.** Rust checks input types and ownership.
+  Before any handler starts, the graph rejects cycles, unknown nodes, references
+  to another graph and a zero limit.
+  [Validation example](crates/main/cgp-concurrency/examples/validate_graph.rs)
+- **Compose and configure graphs.** Use `GraphHandlers<Definition>` in a pipe or
+  as a nested node. Select the runner through `HandlerGraphRunnerComponent`.
+  Each invocation has its own concurrency limit. A nested graph occupies one
+  slot in its parent. [Pipeline example](crates/main/cgp-concurrency/examples/graph_stage.rs)
+- **Declare graphs in Hypershell.** Use `#[graph]` with `hypershell! { Graph[...] }`.
+  Set `limit = N` or use `limit_from = Provider` to read a positive limit from
+  the application once per run. The macro supports renamed Cargo dependencies.
+  [Hypershell example](crates/main/cgp-concurrency/examples/hypershell.rs)
+- **Handle failure and cancellation.** On the first error, the default runner
+  starts no further nodes, waits for active handlers and returns that error.
+  Use `run.cancel().await` to request cancellation and wait for cleanup. Graph
+  scopes propagate cancellation to nested runs. Dropping the run releases
+  graph-owned futures and values. [Cancellation example](crates/main/cgp-concurrency/examples/cancel_graph.rs)
+
+**For users of the development branch.** Replace `Dag<Definition>` with
+`GraphHandlers<Definition>`, `#[dag]` with `#[graph]` and `Dag[...]` with
+`Graph[...]`. The [migration guide](crates/main/cgp-concurrency/README.md#migrating-graph-providers)
+lists the corresponding CGP runner and component names.
 
 ## v0.5.0 — 2026-11-30
 
