@@ -1,32 +1,45 @@
 # Changelog
 
-## Unreleased
+## v0.7.0 — 2026-12-06
 
-- **Breaking.** Rename `JoinHandlers<Jobs>` to `Join<Jobs>` in imports and CGP
-  bindings. [`Join::join`](crates/main/cgp-concurrency/README.md#join-typed-handlers)
+### Composable concurrency
+
+Compose a pipe once and let each application choose how its parallel stages run.
+Use `ParallelHandlers` for several checks on one input, `Map` for a finite batch
+and `Fork` for owned jobs that the caller can await later.
+
+### Breaking changes
+
+- Rename `JoinHandlers<Jobs>` to `Join<Jobs>` in imports and CGP bindings.
+  [`Join::join`](crates/main/cgp-concurrency/README.md#join-typed-handlers)
   still takes one input per handler and returns every result in declaration order.
-- **Breaking.** Replace `BoundedParallel<H, N>` with [`Map<H>`](crates/main/cgp-concurrency/README.md#map-collections).
-  Move `N` to the context as `map_limit: NonZeroUsize`. Each call reads its
-  limit once. Use [`Map<H, Limit>`](crates/main/cgp-concurrency/README.md#choose-a-limit-per-stage)
+- Replace `BoundedParallel<H, N>` with [`Map<H>`](crates/main/cgp-concurrency/README.md#map-collections).
+  Move `N` into the context as `map_limit: NonZeroUsize`. Each invocation
+  reads its limit once and retains results in input order. Use
+  [`Map<H, Limit>`](crates/main/cgp-concurrency/README.md#choose-a-limit-per-stage)
   to select a different limit per stage.
+
+### Parallel stages and owned jobs
+
 - Run several branches on one input with [`ParallelHandlers<Jobs>`](crates/main/cgp-concurrency/README.md#run-parallel-branches-in-a-pipe).
   The default `Join` waits for every branch. The pipe receives the ordered outputs
-  or stops on the first error in declaration order. See the
-  [container release example](crates/main/cgp-concurrency/examples/build/README.md).
-- Select parallel execution per stage with [`ParallelHandlers<Jobs, UseContext>`](crates/main/cgp-concurrency/README.md#choose-how-parallel-branches-run).
-  Custom providers declare their ordered jobs with `ExecutesHandlers<Jobs>`.
-- Nest a parallel group in a graph and publish the result in a pipe. The
-  [two-root example](crates/main/cgp-concurrency/examples/graph_checks.rs)
+  or stops on the first error in declaration order.
+  [Container release example](crates/main/cgp-concurrency/examples/build/README.md)
+- Let the application [select execution per stage](crates/main/cgp-concurrency/README.md#choose-how-parallel-branches-run)
+  with `ParallelHandlers<Jobs, UseContext>`. For branches with different
+  dependencies, the [two-root graph](crates/main/cgp-concurrency/examples/graph_checks.rs)
   starts each check as soon as its own inputs are ready.
 - Choose jobs at the call site with [`Fork::<Jobs>::fork`](crates/main/cgp-concurrency/README.md#fork-handlers).
-  The application selects a spawner and child context per job list. Custom
-  spawners implement `ExecutesHandlers<Jobs>`. Rust checks one typed outcome
-  per job for immediate and fallible submission. Generic callers can name
-  the product with `ForkOutcomes`. Existing parent methods and both built-in
-  spawners' `::on(runtime)` constructors remain available.
+  The application selects a spawner and child context per job list. Existing
+  parent methods and both built-in spawners' `::on(runtime)` constructors remain available.
 - Use [`try_fork`](crates/main/cgp-concurrency/README.md#fallible-submission) for
-  fallible admission, `fork_cancellable` for a fresh token or
-  `fork_cancellable_with` to share cancellation across groups.
+  fallible admission. On refusal the built-in spawners abort and drain accepted
+  children. Use `fork_cancellable` for a fresh token or `fork_cancellable_with`
+  to share cancellation across groups.
+- Custom parallel providers and fork spawners declare their ordered jobs with
+  `ExecutesHandlers<Jobs>`. Rust checks the result type at each position.
+  Generic callers can name the fork outcome product with
+  [`ForkOutcomes`](crates/main/cgp-concurrency/README.md#handler-traits).
 
 ## v0.6.0 — 2026-12-06
 
