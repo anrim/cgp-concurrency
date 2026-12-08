@@ -403,6 +403,10 @@ existing handlers.
   Trimming dense `Map` results saved between 16 bytes and nearly 1 MiB in
   the two partially filled cases without lowering peak usage. Leave that
   choice to the caller.
+- [x] Reduce temporary allocations in the composition examples. On Rust
+  1.89.0 and 1.100.1, expanding borrowed logs directly removed a vector
+  per log. Counting completed decisions reduced the partition peak from
+  8 to 7 MiB at 131,072 inputs.
 
 ### Branch and validate
 

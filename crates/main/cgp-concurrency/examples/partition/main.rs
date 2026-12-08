@@ -44,10 +44,19 @@ where
 {
     // Map borrows each item once and returns one decision per input, in order.
     let decisions = Map::<P>::map(app, &items).await;
+    // Size each group from the completed decisions without running the predicate again.
+    let (mut matches, mut others, mut failures) = (0, 0, 0);
+    for decision in &decisions {
+        match decision {
+            Ok(true) => matches += 1,
+            Ok(false) => others += 1,
+            Err(_) => failures += 1,
+        }
+    }
     let mut groups = Groups {
-        matches: Vec::new(),
-        others: Vec::new(),
-        failures: Vec::new(),
+        matches: Vec::with_capacity(matches),
+        others: Vec::with_capacity(others),
+        failures: Vec::with_capacity(failures),
     };
     // The borrows have ended. Move each original item into its group.
     for (index, (item, decision)) in items.into_iter().zip(decisions).enumerate() {

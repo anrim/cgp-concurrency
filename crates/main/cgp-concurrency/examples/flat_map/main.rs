@@ -19,38 +19,41 @@ impl HasErrorType for App {
     type Error = &'static str;
 }
 
-// Each read supplies one log or one error. Lines borrow the original text.
-#[cgp_impl(new ReadLines)]
+// Keep the borrowed log intact until its lines can go straight into the output.
+#[cgp_impl(new ReadLog)]
 impl<'a, Read: Future<Output = Result<&'a str, &'static str>>> Handler<(), Read> for App {
-    type Output = Vec<&'a str>;
+    type Output = &'a str;
 
     async fn handle(&self, _: PhantomData<()>, read: Read) -> Result<Self::Output, &'static str> {
-        Ok(read.await?.lines().collect())
+        read.await
     }
 }
 
-#[cgp_impl(new Flatten)]
-impl<T> Handler<(), Vec<Result<Vec<T>, &'static str>>> for App {
-    type Output = Vec<Result<T, &'static str>>;
+type Entries<'a> = Vec<Result<&'a str, &'static str>>;
+
+#[cgp_impl(new ExpandLines)]
+impl<'a> Handler<(), Entries<'a>> for App {
+    type Output = Entries<'a>;
 
     async fn handle(
         &self,
         _: PhantomData<()>,
-        batches: Vec<Result<Vec<T>, &'static str>>,
+        logs: Entries<'a>,
     ) -> Result<Self::Output, &'static str> {
-        let mut items = Vec::new();
-        for batch in batches {
-            match batch {
-                Ok(values) => items.extend(values.into_iter().map(Ok)),
-                Err(error) => items.push(Err(error)),
+        let mut lines = Vec::new();
+        for log in logs {
+            match log {
+                Ok(text) => lines.extend(text.lines().map(Ok)),
+                Err(error) => lines.push(Err(error)),
             }
         }
-        Ok(items)
+        lines.shrink_to_fit();
+        Ok(lines)
     }
 }
 
-// Promote passes the entire ordered result vector to Flatten, including errors.
-type Logs = ComposeHandlers<Promote<Map<ReadLines>>, Flatten>;
+// Promote passes the entire ordered result vector to ExpandLines, including errors.
+type Logs = ComposeHandlers<Promote<Map<ReadLog>>, ExpandLines>;
 
 fn main() {
     let app = App {

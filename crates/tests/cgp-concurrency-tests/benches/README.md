@@ -44,9 +44,14 @@ Compare the same row across revisions.
 | Fold / Reduce | 537.85 / 529.45 |
 | Find last / Any last / All match | 446.49 / 445.94 / 437.59 |
 | Zip | 18.01 |
-| FlatMap | 15.97 |
-| Partition | 26.63 |
+| FlatMap | 17.95 |
+| Partition | 26.29 |
 | ForEach with one / all sends failing | 21.17 / 17.85 |
+
+Run the same commands at `b1fd1f11238f` to measure the original examples.
+At 131,072 inputs, FlatMap went from 15.97 to 17.95 million logs/s. Partition went from 26.63 to 26.29 million inputs/s.
+Its 95% intervals overlapped (26.27–27.01 and 25.71–26.88). The extra count
+pass saved heap space with no clear throughput change in this run.
 
 ### Should Map shrink every result?
 
@@ -87,13 +92,22 @@ own collections can of course allocate.
 | FilterMap keeping one | 131,091 | 2,099,232 | 16 |
 | Filter keeping one | 131,091 | 2,099,808 | 16 |
 | Zip formatting one endpoint per pair | 262,162 | 4,196,616 | 4,194,304 |
-| FlatMap expanding three lines per log | 262,180 | 18,524,864 | 12,582,912 |
-| Partition matching every third input | 131,122 | 8,388,608 | 3,145,728 |
+| FlatMap expanding three lines per log | 131,109 | 15,728,640 | 9,437,184 |
+| Partition matching every third input | 131,093 | 7,340,032 | 2,097,152 |
 | ForEach with one failed send | 131,091 | 3,148,096 | 96 |
 | ForEach with every send failing | 131,106 | 6,291,456 | 3,145,728 |
 
-- **FlatMap** allocates a vector of lines for each log before flattening the batch.
-- **Partition** grows each group as it consumes the completed decisions.
+Run the heap command at `b1fd1f11238f` for the original examples.
+
+- **FlatMap** used to allocate a line vector per log. Peak use was
+  18,524,864 bytes and the result retained 12,582,912. Reserving the entire
+  output while those vectors were live raised the peak to 20 MiB. Expanding
+  borrowed logs straight into one vector removes those allocations. This
+  moves line splitting to the final pass after all reads finish. Shrinking
+  the finished vector releases spare output capacity.
+- **Partition** peaked at 8 MiB and retained 3 MiB. Counting completed
+  decisions takes one extra pass and sizes the groups without repeating any
+  predicate calls. Peak use fell to 7 MiB and the groups retained 2 MiB.
 - **Zip** creates one owned string per pair. Almost all peak bytes belong
   to the returned endpoints. **ForEach** holds the ordered send results while
   building the indexed failure report. A small report can still have a large peak.

@@ -376,19 +376,20 @@ The shorter iterator determines how many pairs reach the handler.
 If every item needs a partner, compare the lengths before starting work.
 The example does this for two `ExactSizeIterator` inputs.
 
-For [FlatMap][flat_map], let each read return a batch of log
-lines. `ComposeHandlers<Promote<Map<ReadLines>>, Flatten>` waits for the whole
-map and passes its ordered results to `Flatten`. The handler emits each line
-in order, skips empty batches and keeps each read error between the surrounding
-batches. Carry the original index alongside each input if you need it after
-expansion.
+For [FlatMap][flat_map], let each read return a borrowed log.
+`ComposeHandlers<Promote<Map<ReadLog>>, ExpandLines>` waits for the whole map
+and passes its ordered results to `ExpandLines`. The handler writes lines
+directly into the output, saving a temporary vector per log. Empty logs
+contribute nothing. Each read error keeps its place between logs. Carry the
+original index alongside each input if you need it after expansion.
 
 ### Group decisions and report effects
 
 For [Partition][partition], run a borrowing predicate once
-per item with `Map`. Keep the input vector until the checks finish. Zip its
-owned items with the ordered decisions and move each successful item into
-the matching or nonmatching group. Both groups keep their input order.
+per item with `Map`. Keep the input vector until the checks finish. Count the
+decisions to reserve space for each group. Zip the owned items with the
+ordered decisions and move each successful item into the matching or
+nonmatching group. Both groups keep their input order.
 
 For [ForEach][for_each], map a handler that returns
 `Result<(), E>`. The example sends notifications to inboxes. Each pending

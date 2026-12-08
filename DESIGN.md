@@ -1302,7 +1302,7 @@ operations directly.
 | Operation | Composition |
 | --- | --- |
 | `Zip` | Feed `Iterator::zip` into a handler. Check lengths first if truncation would lose work. |
-| `FlatMap` | Follow `Map` with a handler that flattens successful batches in order and retains errors between batches. |
+| `FlatMap` | Follow `Map` with a handler that expands each borrowed log into lines in order and retains errors between logs. |
 | `Partition` | Map each item to its decision, then collect two ordered groups and report failures by input position. |
 | `ForEach` | Map a unit-returning handler and report failures by input position. |
 

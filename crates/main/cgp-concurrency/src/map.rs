@@ -71,9 +71,9 @@ use crate::{HasAsyncExecutor, Keep};
 /// ## Flatten successful batches
 ///
 /// [`Promote`](cgp_handler::Promote) passes the completed map to the next
-/// handler as one success. That handler expands each successful batch in
-/// order. An empty batch contributes nothing and each failed read contributes
-/// one error between the surrounding batches.
+/// handler as one success. That handler splits each borrowed log directly
+/// into the output. An empty log contributes nothing and each failed read
+/// contributes one error between the surrounding logs.
 ///
 /// ```rust
 #[doc = include_str!("../examples/flat_map/main.rs")]
