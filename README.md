@@ -24,7 +24,7 @@ and requests abort for unfinished tasks if you drop it.
 | If you need to | Use |
 | --- | --- |
 | Chain handlers or adapt a computation | Upstream `cgp-handler` provides `ComposeHandlers`, `PipeHandlers` and `Promote`. |
-| Make a decision on one item, accumulate or search in order | [`cgp-handler-extra`](crates/main/cgp-handler-extra/README.md) extends those handlers with `Keep`, `Fold`, `Reduce`, `Find`, `Any` and `All`. These are candidates for upstream CGP. |
+| Select or route one item, accumulate or search in order | [`cgp-handler-extra`](crates/main/cgp-handler-extra/README.md) extends those handlers with `Keep`, `BranchHandlers`, `Fold`, `Reduce`, `Find`, `Any` and `All`. These are candidates for upstream CGP. |
 | Run several calls concurrently and control their execution | [`cgp-concurrency`](crates/main/cgp-concurrency/README.md) provides `Map`, `FilterMap`, `Filter`, `ParallelHandlers`, task groups and graphs. |
 
 For example, `Keep<P>` owns one item, lends it to a predicate and returns
@@ -93,6 +93,7 @@ compares inputs, error handling and when to keep an owned task group.
 | Drive a borrowed future from synchronous code | `executor.block_on(future)` · [Block on a future](crates/main/cgp-concurrency/README.md#drive-a-future-from-synchronous-code) |
 | Run a blocking closure within a shared limit | `app.unblock(work)` · [Offload a closure](crates/main/cgp-concurrency/README.md#offload-a-blocking-closure) · [Application wiring](crates/tests/cgp-concurrency-tests/tests/blocking/native.rs) |
 | Start one owned task | `executor.spawn(future)` · [Spawn owned tasks](crates/main/cgp-concurrency/README.md#spawn-owned-tasks) |
+| Choose one handler for an input | [`BranchHandlers<P, Yes, No>`](#choose-one-branch) from `cgp-handler-extra` |
 | Run several checks on one input | `ParallelHandlers` · [Parallel branches](crates/main/cgp-concurrency/README.md#run-parallel-branches-in-a-pipe) |
 | Give different handlers one input each | `Join::join` · [Join typed handlers](crates/main/cgp-concurrency/README.md#join-typed-handlers) |
 | Keep matching inputs and predicate errors | `Filter::filter` · [Compare batch operations](crates/main/cgp-concurrency/README.md#choose-a-batch-operation) |
@@ -125,6 +126,17 @@ If `clippy` fails while `fmt` is pending, `test` can start. The error stays in `
 To run several handlers on each item, map a `ParallelHandlers` group as in the
 [provider selection example](crates/main/cgp-concurrency/examples/provider_selection.rs).
 [Map calls and limits](crates/main/cgp-concurrency/README.md#map-collections)
+
+## Choose one branch
+
+In the [document example](crates/main/cgp-handler-extra/examples/branch.rs),
+`BranchHandlers<PromoteRef<Ready>, Publish, Review>` lends one document to
+`Ready`. Each row shows a separate call under the `Submit` tag.
+
+![Ready borrows the Report and returns true, so Publish takes it. Notes goes to Review on false. A missing title returns an error and neither branch runs.](docs/branch.svg)
+
+The selected handler takes ownership and returns its result directly. Both
+handlers must agree on the output type. Neither needs to clone the document.
 
 ## Collection combinators at a glance
 
@@ -179,6 +191,7 @@ Run these from the workspace root.
 
 | Example | What it shows | Command |
 | --- | --- | --- |
+| [Choose a branch](crates/main/cgp-handler-extra/examples/branch.rs) | Move each document to publication or review after one borrowed check. | `cargo run --locked -p cgp-handler-extra --example branch` |
 | [Ordered search](crates/main/cgp-handler-extra/examples/search.rs) | Reuse a document predicate with `Find`, `Any` and `All`, then resume the iterator after a match. | `cargo run --locked -p cgp-handler-extra --example search` |
 | [Fold and Reduce](crates/main/cgp-handler-extra/examples/accumulate.rs) | Subtract charges in order using a supplied balance or the first amount. | `cargo run --locked -p cgp-handler-extra --example accumulate` |
 | [Publish summary](crates/tests/cgp-concurrency-tests/examples/publish_summary.rs) | Filter documents and count matches and errors under one command tag. | `cargo run --locked -p cgp-concurrency-tests --no-default-features --example publish_summary` |
@@ -212,8 +225,8 @@ Run these from the workspace root.
 [v0.9 Combinators](TASKS.md#v090--combinators) covers finite collections,
 branching and validation. `FilterMap` and `Filter` share execution with `Map`.
 `Fold`, `Reduce`, `Find`, `Any` and `All` run sequentially in the calling task.
-[Branching and validation](TASKS.md#branch-and-validate) are planned next,
-followed by a [publishing example](TASKS.md#review-a-site-for-publication).
+[`BranchHandlers`](#choose-one-branch) routes a single input. [Validation](TASKS.md#validate-before-starting-work)
+and a [publishing example](TASKS.md#review-a-site-for-publication) are planned next.
 [v0.10 Bounded streams](TASKS.md#v0100--bounded-streams) will connect stages
 and map open streams with limits on queued work and undelivered results.
 The [package plan](DESIGN.md#planned-packages)

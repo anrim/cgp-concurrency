@@ -5,9 +5,11 @@
 extern crate cgp_core as cgp;
 
 mod accumulate;
+mod branch;
 mod keep;
 mod search;
 
 pub use accumulate::{Fold, Reduce};
+pub use branch::BranchHandlers;
 pub use keep::Keep;
 pub use search::{All, Any, Find};

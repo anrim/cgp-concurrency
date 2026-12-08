@@ -1022,7 +1022,7 @@ results to the fold. Each step increments the count of matches or errors.
 | --- | --- | --- |
 | Sequential composition | `cgp-handler` (upstream) | `PipeHandlers`, `ComposeHandlers`, `ReturnInput`, `Promote`, `TryPromote` |
 | Variant dispatch | `cgp-dispatch` (upstream) | Match by payload or by tagged field |
-| General adapters | `cgp-handler-extra` | `Keep`. Branching and validation planned for v0.9. Conversion and error lifting remain proposals. |
+| General adapters | `cgp-handler-extra` | `Keep` and `BranchHandlers`. Validation is planned for v0.9. Conversion and error lifting remain proposals. |
 | Group execution | `cgp-concurrency` | `Join`, `Fork`, `HandlerTasks`, local and worker group spawners |
 | Concurrent composition | `cgp-concurrency` | `ParallelHandlers`, `HandlerGraph`, graph runners and `GraphHandlers` |
 | Concurrent combinators | `cgp-concurrency` | `Map`, `FilterMap` and `Filter` |
@@ -1052,9 +1052,9 @@ branch execution and cleanup.
 
 ### General handler adapters
 
-[Branching and validation](TASKS.md#branch-and-validate) are planned for
-`cgp-handler-extra` in v0.9. They apply to a single value in a pipe and
-share the borrowed predicate contract with the [collection combinators](#finite-collection-combinators).
+[`BranchHandlers`](crates/main/cgp-handler-extra/src/branch.rs) and the planned
+[validation adapter](TASKS.md#validate-before-starting-work) apply to a single
+value and share the borrowed predicate contract with the [collection combinators](#finite-collection-combinators).
 The [publishing pipeline](TASKS.md#review-a-site-for-publication) will select
 a revision, validate it and send it to one renderer. Keep conversions and
 fold initialization local until a caller needs a reusable adapter.
@@ -1072,8 +1072,22 @@ P(&input) +-- false --> No(input)          P(&input) +-- false --> raise(MakeErr
           +-- error --> Err(e)                       +-- error --> Err(e)
 ```
 
-Both branches accept the same input by move and return the same output type.
-Only the selected branch runs. A predicate error skips both. Validation uses
+In the [document example](crates/main/cgp-handler-extra/examples/branch.rs),
+`Ready` borrows the document once. Only `Publish` or `Review` takes ownership.
+Both handle the same input and return the same output type under the original
+tag. A predicate error skips both. The selected branch's result passes through
+unchanged, including an error. There is no fallback or executor binding.
+
+A [stream map](TASKS.md#map-streams) can select a handler per item and
+count the call until it delivers the result. A [router](TASKS.md#v0110--merge-and-route-streams)
+can await the chosen send before reading again. The caller owns admission
+and cancellation. Dropping a call during the predicate releases the input.
+After dispatch, recovery depends on the selected handler.
+
+Check `Send` on the complete future. The [branch tests](crates/main/cgp-handler-extra/tests/branch.rs)
+use a non-`Send` tag that selects providers without entering their futures.
+
+The planned validation adapter uses
 `ReturnInput` for success. On rejection, a synchronous `Computer` named
 `MakeError` consumes the input and produces a source error. The rejecting
 handler raises it through `CanRaiseError`. This preserves request details

@@ -61,6 +61,18 @@ fn main() {
 }
 ```
 
+## Choose one branch
+
+`BranchHandlers<P, Yes, No>` awaits a boolean `HandlerRef` predicate once.
+Use `PromoteRef` to adapt a handler on `&T`. The predicate can borrow across
+an await. A true result moves the original `T` into `Yes`. A false result
+moves it into `No`. Both branches must produce the same output type.
+A predicate error skips both branches. A branch error ends the call.
+
+For example, `BranchHandlers<PromoteRef<Ready>, Publish, Review>` publishes
+an approved document and sends a draft for review. If the title is missing,
+`Ready` returns an error and neither collection changes.
+
 ## Accumulate in order
 
 | Provider | Input | Step input and output | Empty input |
@@ -100,6 +112,7 @@ item. Passing an owned iterator releases its remaining inputs when it drops.
 Run these from the workspace root.
 
 ```sh
+cargo run --locked -p cgp-handler-extra --example branch
 cargo run --locked -p cgp-handler-extra --example accumulate
 cargo run --locked -p cgp-handler-extra --example search
 ```

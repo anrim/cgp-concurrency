@@ -5,7 +5,7 @@ use core::num::NonZeroUsize;
 use cgp::prelude::*;
 use cgp_concurrency::prelude::*;
 use cgp_handler::{PromoteRef, ReturnInput};
-use cgp_handler_extra::{All, Any, Find, Fold, Reduce};
+use cgp_handler_extra::{All, Any, BranchHandlers, Find, Fold, Reduce};
 
 mod examples;
 
@@ -48,6 +48,15 @@ impl Handler<(), &u64> for App {
 }
 
 type Predicate = PromoteRef<Multiple>;
+
+#[cgp_impl(new Zero)]
+impl Handler<(), u64> for App {
+    type Output = u64;
+
+    async fn handle(&self, _: PhantomData<()>, _: u64) -> Result<u64, ()> {
+        Ok(0)
+    }
+}
 
 pub fn run(m: &mut impl Measure, n: usize) {
     batches(m, n as u64);
@@ -132,5 +141,18 @@ fn sequential(m: &mut impl Measure, n: u64) {
         "All match",
         || All::<Predicate>::handle(&app, tag, inputs()),
         |v| assert_eq!(v, Ok(true)),
+    );
+    app.stride = 2;
+    type EvenOrZero = BranchHandlers<Predicate, ReturnInput, Zero>;
+    m.run(
+        "BranchHandlers",
+        || async {
+            let mut total = 0;
+            for item in inputs() {
+                total += EvenOrZero::handle(&app, tag, item).await.unwrap();
+            }
+            total
+        },
+        |total| assert_eq!(total, (n / 2) * (n / 2 + 1)),
     );
 }
