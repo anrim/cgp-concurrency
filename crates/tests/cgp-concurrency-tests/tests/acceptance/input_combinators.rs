@@ -1,11 +1,11 @@
-//! Run the predicate pipe locally or as one owned worker job. In both cases
-//! InlineExecution polls the items inside the pipe. See executor for per-item tasks.
+//! Check bounded admission, item ownership and the whole predicate pipe.
+//! The executor tests cover spawning a separate task per item.
 
 use core::num::NonZeroUsize;
 
 use cgp::prelude::*;
 use cgp_concurrency::prelude::*;
-use cgp_handler::{HandlerRef, PipeHandlers, Promote, PromoteRef};
+use cgp_handler::{PipeHandlers, Promote, PromoteRef};
 use futures_lite::future::{block_on, yield_now};
 
 #[derive(Clone, HasField)]
@@ -43,19 +43,26 @@ impl<T: AsRef<str>> Handler<Publish, &Document<T>> for App {
     }
 }
 
-struct Keep<P>(PhantomData<P>);
+// Keep the input transferable so only the predicate's temporary state needs
+// local execution. The Filter doctest checks the corresponding worker rejection.
+#[cgp_impl(new LocalMinimum)]
+impl<App: HasErrorType> Handler<(), &u8> for App {
+    type Output = bool;
 
-#[cgp_impl(Keep<P>)]
-#[use_type(HasErrorType.Error)]
-impl<P, Code, T> Handler<Code, T>
-where
-    P: HandlerRef<Self, Code, T, Output = bool>,
-{
-    type Output = Option<T>;
-
-    async fn handle(&self, code: PhantomData<Code>, item: T) -> Result<Option<T>, Error> {
-        Ok(P::handle_ref(self, code, &item).await?.then_some(item))
+    async fn handle(&self, _: PhantomData<()>, item: &u8) -> Result<bool, App::Error> {
+        let minimum = std::rc::Rc::new(1);
+        yield_now().await;
+        Ok(*item >= *minimum)
     }
+}
+
+#[test]
+fn filter_allows_an_inline_predicate_to_hold_rc_across_await() {
+    let app = App {
+        map_limit: NonZeroUsize::MIN,
+    };
+    let run = Filter::<PromoteRef<LocalMinimum>>::filter(&app, [0, 1]);
+    assert_eq!(block_on(run), [Ok(1)]);
 }
 
 #[cgp_impl(new Titles)]
@@ -74,7 +81,7 @@ impl<T> Handler<Publish, Vec<Result<Document<T>, &'static str>>> for App {
     }
 }
 
-type Decisions = FilterMap<Keep<PromoteRef<Publishable>>>;
+type Decisions = Filter<PromoteRef<Publishable>>;
 type Review = PipeHandlers<Product![Promote<Decisions>, Titles]>;
 
 #[test]
@@ -126,4 +133,128 @@ mod workers {
     fn smol_runs_the_owned_pipe() {
         executors::smol_worker(async |runtime| check(runtime).await);
     }
+}
+
+#[test]
+fn filter_reads_the_public_stage_limit_once_and_obeys_it_across_refills() {
+    use core::cell::Cell;
+    use core::pin::pin;
+
+    use async_channel::{Receiver, bounded};
+    use cgp::component::UseContext;
+    use cgp::field::traits::HasField;
+
+    use crate::fixture::try_finish;
+
+    struct Limits {
+        limit: NonZeroUsize,
+        lookups: Cell<usize>,
+    }
+    type Stage = Filter<PromoteRef<Wait>, UseContext>;
+
+    delegate_components! {
+        Limits {
+            AsyncExecutorComponent: InlineExecution,
+            AsyncComputerComponent: Stage,
+        }
+    }
+
+    impl HasErrorType for Limits {
+        type Error = ();
+    }
+
+    impl HasField<Stage> for Limits {
+        type Value = NonZeroUsize;
+
+        fn get_field(&self, _: PhantomData<Stage>) -> &NonZeroUsize {
+            self.lookups.set(self.lookups.get() + 1);
+            &self.limit
+        }
+    }
+
+    #[cgp_impl(new Wait)]
+    impl Handler<Publish, &Receiver<()>> for Limits {
+        type Output = bool;
+
+        async fn handle(&self, _: PhantomData<Publish>, gate: &Receiver<()>) -> Result<bool, ()> {
+            let _ = gate.recv().await;
+            Ok(false)
+        }
+    }
+
+    for slots in [1, 2] {
+        let app = Limits {
+            limit: NonZeroUsize::new(slots).unwrap(),
+            lookups: Cell::new(0),
+        };
+        let (release, gate) = bounded(1);
+        let reads = Cell::new(0);
+        let inputs = (0..4).map(|_| {
+            reads.set(reads.get() + 1);
+            gate.clone()
+        });
+        let mut run = pin!(app.compute_async(PhantomData::<Publish>, inputs));
+        assert_eq!((app.lookups.get(), reads.get()), (0, 0));
+        let wake = try_finish(run.as_mut()).unwrap_err();
+        assert_eq!((app.lookups.get(), reads.get()), (1, slots));
+
+        wake.assert_triggered_by(|| release.try_send(()).unwrap());
+        let wake = try_finish(run.as_mut()).unwrap_err();
+        assert_eq!((app.lookups.get(), reads.get()), (1, slots + 1));
+
+        wake.assert_triggered_by(|| assert!(release.close()));
+        assert!(block_on(run).is_empty());
+        assert_eq!((app.lookups.get(), reads.get()), (1, 4));
+    }
+}
+
+#[test]
+fn filter_releases_rejections_and_failures_before_the_first_match_finishes() {
+    use core::pin::pin;
+    use std::rc::Rc;
+
+    use async_channel::{Receiver, bounded};
+
+    use crate::fixture::{prefilled_inbox, try_finish};
+
+    #[derive(Debug)]
+    struct Item {
+        decision: Receiver<Result<bool, &'static str>>,
+        identity: Rc<()>,
+    }
+
+    #[cgp_impl(new Decide)]
+    impl Handler<(), &Item> for App {
+        type Output = bool;
+
+        async fn handle(&self, _: PhantomData<()>, item: &Item) -> Result<bool, &'static str> {
+            item.decision.recv().await.unwrap()
+        }
+    }
+
+    let (release, first) = bounded(1);
+    let (_, reject) = prefilled_inbox(Ok(false));
+    let (_, fail) = prefilled_inbox(Err("invalid"));
+    let (_, last) = prefilled_inbox(Ok(true));
+    let items = [first, reject, fail, last].map(|decision| Item {
+        decision,
+        identity: Rc::new(()),
+    });
+    let [first, rejected, failed, last] =
+        items.each_ref().map(|item| Rc::downgrade(&item.identity));
+    let app = App {
+        map_limit: NonZeroUsize::new(2).unwrap(),
+    };
+    let mut run = pin!(Filter::<PromoteRef<Decide>>::filter(&app, items));
+    let wake = try_finish(run.as_mut()).unwrap_err();
+    assert!(rejected.upgrade().is_none());
+    assert!(failed.upgrade().is_none());
+
+    wake.assert_triggered_by(|| release.try_send(Ok(true)).unwrap());
+    let results = block_on(run);
+    let [Ok(a), Err("invalid"), Ok(b)] = results.as_slice() else {
+        panic!("expected the predicate error between the original matches");
+    };
+    assert!(Rc::ptr_eq(&a.identity, &first.upgrade().unwrap()));
+    assert!(Rc::ptr_eq(&b.identity, &last.upgrade().unwrap()));
 }

@@ -241,6 +241,7 @@ dependencies = [
  "cgp-concurrency-tokio",
  "cgp-core",
  "cgp-handler",
+ "cgp-handler-extra",
  "futures-lite",
  "futures-util",
  "hypershell-macro",
@@ -291,6 +292,7 @@ dependencies = [
  "cgp-concurrency",
  "cgp-core",
  "cgp-handler",
+ "cgp-handler-extra",
  "cpu-time",
  "criterion",
  "futures-lite",
@@ -354,6 +356,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e6fcace02fd8c13ec825f9d0e426c007758999583576987719188de107db88d9"
 dependencies = [
  "cgp-core",
+]
+
+[[package]]
+name = "cgp-handler-extra"
+version = "0.8.0"
+dependencies = [
+ "cgp-core",
+ "cgp-handler",
+ "futures-lite",
 ]
 
 [[package]]

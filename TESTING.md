@@ -140,9 +140,9 @@ On failure, Proptest prints a smaller counterexample and saves the failing seed 
 subsequent runs replay the failure. For a CI failure, copy the seed line from the
 test output into the same file locally.
 
-For `Map` and `FilterMap`, run these checks from the workspace root without runtime features.
+For `Map`, `FilterMap` and `Filter`, run these checks from the workspace root without runtime features.
 The [nested map test](crates/tests/cgp-concurrency-tests/tests/acceptance/map_collections.rs)
-checks independent stage limits and counts lookups across refills. The [predicate prototype](crates/tests/cgp-concurrency-tests/tests/acceptance/input_combinators.rs)
+checks independent stage limits and counts lookups across refills. The [predicate pipe](crates/tests/cgp-concurrency-tests/tests/acceptance/input_combinators.rs)
 checks borrowed inputs, a custom code tag and item errors. Repeat it with both
 adapters to run the whole pipe as one owned task with `InlineExecution` inside it.
 The executor wiring tests above exercise a separate worker task per map item.
@@ -154,12 +154,16 @@ cargo test --locked -p cgp-concurrency --no-default-features --doc
 cargo run --locked -p cgp-concurrency --no-default-features --example map
 cargo run --locked -p cgp-concurrency --no-default-features --example map_limits
 cargo run --locked -p cgp-concurrency --no-default-features --example filter_map
+cargo run --locked -p cgp-concurrency --no-default-features --example filter
 ```
 
-Run the focused `FilterMap` cases and the owned predicate pipe on both runtimes.
+Run both filters and the owned predicate pipe on both runtimes. Inspect the
+`Filter` compile-fail diagnostic to confirm the worker check rejects the `Rc`
+held across the predicate's await.
 
 ```sh
-cargo test --locked -p cgp-concurrency-tests --all-features --test acceptance -- filter_map input_combinators
+cargo test --locked -p cgp-concurrency-tests --all-features --test acceptance -- filter input_combinators
+cargo +1.89.0 test --locked -p cgp-concurrency --no-default-features --doc -- map::Filter --show-output
 ```
 
 For `Fork`, check empty admission and fresh tokens without a runtime. On both
@@ -193,6 +197,27 @@ For dependency updates, check compatibility with the CGP target and minimum Rust
 `cargo update --dry-run` shows updates within manifest requirements. Cargo-edit’s
 `cargo upgrade --dry-run --incompatible allow` shows possible requirement changes.
 Verify any cross-target support claim by checking the dependency chain on that target.
+
+### Handler extension checks
+
+The [Keep doctest](crates/main/cgp-handler-extra/README.md#keep-one-item)
+selects one owned item using only CGP. The [worker tests](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/combinators.rs)
+register `cgp_handler_extra::Keep` and submit items through the facade's
+`Filter` on Tokio and Smol. This requires both crates to use the same type.
+
+```sh
+cargo test --locked -p cgp-handler-extra
+cargo test --locked -p cgp-concurrency-tests --all-features --test acceptance -- filters_overlap_on_distinct_worker_threads
+bash scripts/check-facade-features.sh
+cargo package --locked --workspace --exclude cgp-concurrency-tests
+```
+
+The feature script builds each library and its examples separately. It checks
+that the handler extensions have no dependency on the facade or its
+runtime crates, even through examples and tests. The facade uses the
+extensions for `Keep`. CI builds the publishable archives together so
+Cargo verifies the facade against the packaged extensions. It also runs
+workspace doctests and warning-free documentation checks.
 
 ## Tracing results to requirements
 

@@ -2,7 +2,7 @@
 use core::num::NonZeroUsize;
 
 use cgp::field::traits::HasField;
-use cgp_handler::Promote;
+use cgp_handler::{HandlerRef, HandlerRefComponent, Promote, PromoteRef};
 
 use super::*;
 
@@ -189,6 +189,18 @@ fn smol_runs_wired_combinators() {
     });
 }
 
+impl<R> App<R> {
+    fn accept(&self, value: u8) -> Result<bool, String> {
+        self.meet();
+        match value {
+            0 => panic!("selection failed"),
+            1 => Ok(false),
+            3 => Err("invalid item".into()),
+            _ => Ok(true),
+        }
+    }
+}
+
 // The tag selects this operation, but only the input and context survive dispatch.
 #[cgp_impl(new Select)]
 impl<R, T: core::ops::Deref<Target = u8>> Handler<LocalTag, T> for App<R> {
@@ -205,13 +217,7 @@ impl<R, T: core::ops::Deref<Target = u8>> Handler<LocalTag, T> for App<R> {
     ) -> impl Future<Output = Result<Option<T>, String>> {
         async move {
             futures_lite::future::yield_now().await;
-            self.meet();
-            match *item {
-                0 => panic!("selection failed"),
-                1 => Ok(None),
-                3 => Err("invalid item".into()),
-                _ => Ok(Some(item)),
-            }
+            Ok(self.accept(*item)?.then_some(item))
         }
     }
 }
@@ -220,13 +226,86 @@ impl_send_handler!([R: Send + Sync] (Worker<R>, LocalTag, Arc<u8>) for Select);
 
 type Selected = FilterMap<Select, cgp::field::impls::UseField<Batch>>;
 
+// Implement HandlerRef directly so the tag selects the predicate without
+// being captured by an async adapter.
+#[cgp_impl(new Accept)]
+impl<R, T: core::ops::Deref<Target = u8>> HandlerRef<LocalTag, T> for App<R> {
+    type Output = bool;
+
+    #[expect(
+        clippy::manual_async_fn,
+        reason = "Keep the non-Send tag out of the future"
+    )]
+    fn handle_ref(
+        &self,
+        _: PhantomData<LocalTag>,
+        item: &T,
+    ) -> impl Future<Output = Result<bool, String>> {
+        async move {
+            futures_lite::future::yield_now().await;
+            self.accept(**item)
+        }
+    }
+}
+
+// Register the extension directly. Filter must dispatch this same type on both runtimes.
+impl_send_handler!([R: Send + Sync] (Worker<R>, LocalTag, Arc<u8>) for cgp_handler_extra::Keep<Accept>);
+
+type Matches = Filter<Accept, cgp::field::impls::UseField<Batch>>;
+
 #[test]
-fn filter_map_overlaps_on_distinct_worker_threads() {
+fn worker_filter_can_own_a_non_sync_item_when_the_predicate_ends_its_borrow() {
+    use core::cell::Cell;
+
+    #[cgp_impl(new Nonzero)]
+    impl<R> HandlerRef<(), Cell<u8>> for App<R> {
+        type Output = bool;
+
+        fn handle_ref(
+            &self,
+            _: PhantomData<()>,
+            item: &Cell<u8>,
+        ) -> impl Future<Output = Result<bool, String>> {
+            // Only the copied byte enters the future. Holding &Cell here would require Sync.
+            let value = item.get();
+            async move {
+                futures_lite::future::yield_now().await;
+                Ok(value != 0)
+            }
+        }
+    }
+
+    impl_send_handler!([R: Send + Sync] (Worker<R>, (), Cell<u8>) for Keep<Nonzero>);
+
     fn check<R: CanSpawnTask + Send + Sync + 'static>(runtime: Arc<R>) {
+        type Stage = Filter<Nonzero, cgp::field::impls::UseField<Batch>>;
+        let worker = Worker::new(runtime);
+        let matches = block_on(Stage::filter(&worker, [Cell::new(0), Cell::new(1)]));
+        assert_eq!(matches, [Ok(Cell::new(1))]);
+    }
+
+    #[cfg(feature = "tokio")]
+    check(parallel::tokio_pool());
+    #[cfg(feature = "smol")]
+    parallel::with_smol(check);
+}
+
+#[test]
+fn filters_overlap_on_distinct_worker_threads() {
+    fn check<R: CanSpawnTask + Send + Sync + 'static>(runtime: Arc<R>) {
+        let tag = PhantomData::<LocalTag>;
+        let items = || [Arc::new(1), Arc::new(2)];
+        parallel::overlap(runtime.clone(), |app| {
+            assert_eq!(
+                block_on_send(Selected::compute_async(app, tag, items())),
+                [Ok(Arc::new(2))]
+            );
+        });
         parallel::overlap(runtime, |app| {
-            let selected =
-                Selected::compute_async(app, PhantomData::<LocalTag>, [Arc::new(1), Arc::new(2)]);
-            assert_eq!(block_on_send(selected), [Ok(Arc::new(2))]);
+            assert_eq!(
+                block_on_send(Matches::compute_async(app, tag, items())),
+                [Ok(Arc::new(2))]
+            );
         });
     }
 
@@ -237,7 +316,7 @@ fn filter_map_overlaps_on_distinct_worker_threads() {
 }
 
 #[test]
-fn filter_map_preserves_a_non_send_tag_across_worker_bindings() {
+fn filters_preserve_a_non_send_tag_across_worker_bindings() {
     fn check<R: CanSpawnTask + Send + Sync + 'static>(runtime: Arc<R>) {
         let worker = Worker::new(runtime);
         let tag = PhantomData::<LocalTag>;
@@ -246,14 +325,29 @@ fn filter_map_preserves_a_non_send_tag_across_worker_bindings() {
         let borrowed = block_on_send(Selected::compute_async(&inline, tag, items.each_ref()));
         assert_eq!(borrowed, [Ok(&2), Err("invalid item".into()), Ok(&4)]);
 
-        // Drive the inline batch inside an actual worker job with the same tag.
+        assert_eq!(
+            block_on_send(Matches::compute_async(&inline, tag, items.each_ref())),
+            borrowed
+        );
+
+        // Drive both inline batches inside a worker with the same dispatch-only tag.
         let job = worker.spawn_task(async move {
-            Selected::compute_async(&inline, PhantomData::<LocalTag>, items.map(Arc::new)).await
+            let selected =
+                Selected::compute_async(&inline, PhantomData::<LocalTag>, items.map(Arc::new))
+                    .await;
+            let matches =
+                Matches::compute_async(&inline, PhantomData::<LocalTag>, items.map(Arc::new)).await;
+            assert_eq!(selected, matches);
+            matches
         });
         let selected = block_on_send(Selected::compute_async(&worker, tag, items.map(Arc::new)));
         assert_eq!(
             selected,
             [Ok(Arc::new(2)), Err("invalid item".into()), Ok(Arc::new(4))]
+        );
+        assert_eq!(
+            block_on_send(Matches::compute_async(&worker, tag, items.map(Arc::new))),
+            selected
         );
         assert_eq!(block_on(job), TaskOutcome::Completed(selected));
     }
@@ -265,15 +359,20 @@ fn filter_map_preserves_a_non_send_tag_across_worker_bindings() {
 }
 
 #[test]
-fn filter_map_keeps_worker_panics_in_order_with_handler_errors() {
+fn filters_keep_worker_panics_in_order_with_handler_errors() {
     fn check<R: CanSpawnTask + Send + Sync + 'static>(runtime: Arc<R>) {
         let worker = Worker::new(runtime);
-        let mixed =
-            Selected::compute_async(&worker, PhantomData::<LocalTag>, [3, 1, 0, 4].map(Arc::new));
+        let tag = PhantomData::<LocalTag>;
+        let items = || [3, 1, 0, 4].map(Arc::new);
         let panic = TaskFailure::Panicked(Some("selection failed".into())).to_string();
+        let expected = [Err("invalid item".into()), Err(panic), Ok(Arc::new(4))];
         assert_eq!(
-            block_on_send(mixed),
-            [Err("invalid item".into()), Err(panic), Ok(Arc::new(4))]
+            block_on_send(Selected::compute_async(&worker, tag, items())),
+            expected
+        );
+        assert_eq!(
+            block_on_send(Matches::compute_async(&worker, tag, items())),
+            expected
         );
     }
 
@@ -284,14 +383,27 @@ fn filter_map_keeps_worker_panics_in_order_with_handler_errors() {
 }
 
 #[test]
-fn dropping_worker_filter_map_aborts_pending_work_and_stops_intake() {
+fn dropping_worker_filters_aborts_pending_work_and_stops_intake() {
+    fn check<R: CanSpawnTask + Send + Sync + 'static>(runtime: Arc<R>) {
+        let worker = Worker::new(runtime);
+        block_on(drop_filter::<SerialFilterMap, _>(
+            &worker,
+            Placement::Worker,
+        ));
+        block_on(drop_filter::<SerialFilter, _>(&worker, Placement::Worker));
+    }
+
     #[cfg(feature = "tokio")]
-    block_on(drop_filter(
-        &Worker::new(parallel::tokio_pool()),
-        Placement::Worker,
-    ));
+    check(parallel::tokio_pool());
     #[cfg(feature = "smol")]
-    parallel::with_smol(|pool| block_on(drop_filter(&Worker::new(pool), Placement::Worker)));
+    parallel::with_smol(check);
+}
+
+pub(super) async fn local_predicate<R: CanSpawnLocalTask + 'static>(app: &App<std::rc::Rc<R>>) {
+    use crate::input_combinators::LocalMinimum;
+
+    type Minimum = Filter<PromoteRef<LocalMinimum>, cgp::field::impls::UseField<Batch>>;
+    assert_eq!(Minimum::filter(app, [0, 1]).await, [Ok(1)]);
 }
 
 pub(super) async fn local_filter<R: CanSpawnLocalTask + 'static>(app: &App<std::rc::Rc<R>>) {
@@ -299,37 +411,43 @@ pub(super) async fn local_filter<R: CanSpawnLocalTask + 'static>(app: &App<std::
 
     let items = [1, 2, 3, 4].map(Rc::new);
     let kept = items[1].clone();
-    let selected = Selected::compute_async(app, PhantomData::<LocalTag>, items).await;
+    let selected = Selected::compute_async(app, PhantomData::<LocalTag>, items.clone()).await;
+    let matches = Matches::compute_async(app, PhantomData::<LocalTag>, items).await;
     assert_eq!(
         selected,
         [Ok(kept.clone()), Err("invalid item".into()), Ok(Rc::new(4))]
     );
     assert!(Rc::ptr_eq(selected[0].as_ref().unwrap(), &kept));
-    drop_filter(app, Placement::Local).await;
+    assert_eq!(matches, selected);
+    assert!(Rc::ptr_eq(matches[0].as_ref().unwrap(), &kept));
+}
+
+pub(super) async fn drop_local_filters<R: CanSpawnLocalTask + 'static>(app: &App<std::rc::Rc<R>>) {
+    drop_filter::<SerialFilterMap, _>(app, Placement::Local).await;
+    drop_filter::<SerialFilter, _>(app, Placement::Local).await;
 }
 
 type Tracked = (Node, Sender<()>);
-type OneAtATime = FilterMap<Hold, cgp::field::impls::UseField<Serial>>;
+#[cgp_impl(new Wait)]
+impl<R> Handler<(), &Tracked> for App<R> {
+    type Output = bool;
 
-#[cgp_impl(new Hold)]
-impl<R> Handler<(), Tracked> for App<R> {
-    type Output = Option<Sender<()>>;
-
-    async fn handle(
-        &self,
-        _: PhantomData<()>,
-        (node, value): Tracked,
-    ) -> Result<Self::Output, String> {
-        Check::handle(self, PhantomData, node).await?;
-        Ok(Some(value))
+    async fn handle(&self, _: PhantomData<()>, item: &Tracked) -> Result<bool, String> {
+        Check::handle(self, PhantomData, item.0.clone()).await?;
+        Ok(true)
     }
 }
 
-impl_send_handler!([R: Send + Sync] (Worker<R>, (), Tracked) for Hold);
+impl_send_handler!([R: Send + Sync] (Worker<R>, (), Tracked) for Keep<PromoteRef<Wait>>);
+type SerialFilter = Filter<PromoteRef<Wait>, cgp::field::impls::UseField<Serial>>;
+
+type SerialFilterMap = FilterMap<Keep<PromoteRef<Wait>>, cgp::field::impls::UseField<Serial>>;
 
 #[test]
-fn dropping_inline_filter_map_releases_the_batch() {
-    block_on(drop_filter(&App::<()>::default(), Placement::Inline));
+fn dropping_inline_filters_releases_the_batch() {
+    let app = App::<()>::default();
+    block_on(drop_filter::<SerialFilterMap, _>(&app, Placement::Inline));
+    block_on(drop_filter::<SerialFilter, _>(&app, Placement::Inline));
 }
 
 enum Placement {
@@ -338,9 +456,9 @@ enum Placement {
     Worker,
 }
 
-async fn drop_filter<R>(app: &App<R>, placement: Placement)
+async fn drop_filter<Stage, R>(app: &App<R>, placement: Placement)
 where
-    OneAtATime: AsyncComputer<App<R>, (), Box<dyn Iterator<Item = Tracked>>>,
+    Stage: AsyncComputer<App<R>, (), Box<dyn Iterator<Item = Tracked>>>,
 {
     use std::rc::Rc;
 
@@ -356,8 +474,9 @@ where
     let inputs = items
         .into_iter()
         .inspect(move |_| count.set(count.get() + 1));
-    let mut batch = Box::pin(OneAtATime::filter_map(
+    let mut batch = Box::pin(Stage::compute_async(
         app,
+        PhantomData,
         Box::new(inputs) as Box<dyn Iterator<Item = Tracked>>,
     ));
     assert!(poll_once(&mut batch).await.is_none());

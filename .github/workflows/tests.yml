@@ -62,6 +62,7 @@ jobs:
       - name: Install pinned toolchain
         run: rustup toolchain install
       - run: bash scripts/check-facade-features.sh
+      - run: cargo package --locked --workspace --exclude cgp-concurrency-tests
 
   test:
     name: Test (nextest)

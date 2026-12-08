@@ -4,7 +4,7 @@ Describe what callers can do after this change. Link the relevant task in `TASKS
 
 ## Boundary and risk
 
-- Owner: portable task contract / concurrency policy / Tokio / Smol
+- Owner: general handler extension / portable task contract / concurrency policy / Tokio / Smol
 - Main lifecycle, ordering, capacity, or compatibility risk:
 - Explicitly out of scope:
 

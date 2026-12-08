@@ -11,7 +11,10 @@ pre-release suffixes in prose.
 
 - Put portable task-lifecycle components in `crates/rtes/cgp-concurrency-runtime`.
   Reuse runtime selection from the published CGP `cgp-runtime` dependency.
-- Put provider-neutral handler combinators and policies in this repository.
+- Put reusable extensions to upstream CGP handlers in `cgp-handler-extra`. Keep this
+  crate usable without concurrency. Consider general providers for upstream `cgp-handler`.
+- Put concurrent branch scheduling, limits, result ordering and task cleanup in
+  `cgp-concurrency`. The facade can depend on `cgp-handler-extra` and re-export shared adapters.
 - Put Tokio and Smol mechanics only in their provider crates.
 - Keep the facade source `no_std`; provider crates may require `std`. Do not claim cross-target
   support until the CGP dependency chain and a bare-metal target check both pass.

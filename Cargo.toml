@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
     "crates/main/cgp-concurrency",
+    "crates/main/cgp-handler-extra",
     "crates/macros/cgp-concurrency-macros",
     "crates/rtes/cgp-concurrency-runtime",
     "crates/rtes/cgp-concurrency-smol",
@@ -23,6 +24,7 @@ categories = ["asynchronous", "concurrency", "rust-patterns"]
 [workspace.dependencies]
 cgp-core = "0.8.0"
 cgp-handler = "0.8.0"
+cgp-handler-extra = { version = "0.8.0", path = "crates/main/cgp-handler-extra" }
 cgp-runtime = "0.8.0"
 
 cgp-concurrency = { version = "0.8.0", path = "./crates/main/cgp-concurrency", default-features = false }

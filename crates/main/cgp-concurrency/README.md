@@ -6,6 +6,9 @@ branches to run inline, in local tasks or on workers. Tokio and Smol each
 provide both kinds of task spawner. You can also fork a whole pipeline or
 offload blocking work.
 
+The facade re-exports `Keep` from `cgp-handler-extra`. It selects one
+item without an executor binding. Use `Filter` to apply it to a batch.
+
 ## Installation
 
 From an application next to this checkout, add the facade with the runtime you use.
@@ -15,9 +18,9 @@ cargo add --path ../cgp-concurrency/crates/main/cgp-concurrency --features smol
 ```
 
 Enable `smol`, `tokio`, or both for native executors. `Join`, `ParallelHandlers`,
-`Map`, `FilterMap` and dependency graphs work without either feature. The examples use
+`Map`, `FilterMap`, `Filter` and dependency graphs work without either feature. The examples use
 `cgp-core` for macros and `futures-lite` to drive futures.
-The pipeline and Hypershell examples also import traits or providers from `cgp-handler`.
+Several examples import traits or providers such as `PromoteRef` from `cgp-handler`.
 The two-root and nested map examples receive inputs through `async-channel`.
 
 ```sh
@@ -42,12 +45,13 @@ Start with the inputs and the result the next stage needs.
 | Give each handler its own input | [`Join::join`][join] | One `Result` per handler in declaration order |
 | Apply one handler to a finite batch | [`Map::map`][map] | One `Result` per item in input order |
 | Select transformed values from a batch | [`FilterMap::filter_map`][filter_map] | Selected values and every error in relative input order |
+| Keep matching inputs | [`Filter::filter`][filter] | Original matches and every predicate error in relative input order |
 | Use a graph as a handler in a pipe or another graph | [`GraphHandlers<Definition>`][graph_checks] | The requested outputs or an application error |
 | Run nodes as their dependencies finish | [`HandlerGraph::run`][run_graph] | Requested outputs in caller order or a graph run error |
 | Start owned jobs and await them later | [`Fork::fork`](#fork-handlers) | A group owner that yields one task outcome per job |
 
 **Execution is selected through CGP wiring.** Bind `AsyncExecutorComponent` on
-the application. The same `Join`, `Map`, `FilterMap`, default `ParallelHandlers` and graph
+the application. The same `Join`, `Map`, `FilterMap`, `Filter`, default `ParallelHandlers` and graph
 types use that provider, including when they appear inside a pipe.
 
 | Binding | Branch execution |
@@ -92,7 +96,7 @@ execution. You can also [fork the whole pipe](#run-a-whole-pipeline-as-one-task)
 
 `PipeHandlers` from `cgp-handler`, `ParallelHandlers` and [`GraphHandlers<Definition>`][graph_stage]
 implement `Handler`. You can nest them, map them over a batch or run them as graph nodes.
-`Join`, `Map` and `FilterMap` implement `AsyncComputer` and keep individual errors.
+`Join`, `Map`, `FilterMap` and `Filter` implement `AsyncComputer` and keep individual errors.
 Wrap any of them in `cgp_handler::Promote` to pass all results to the next pipe stage.
 That stage decides which errors to propagate. `Fork` returns an owned task group.
 
@@ -312,6 +316,17 @@ and `max_lines` to decide whether each document passes.
 cargo run --locked -p cgp-concurrency --no-default-features --example provider_selection
 ```
 
+### Choose a batch operation
+
+All three operations keep errors in relative input order. Choose by what the
+next stage needs from a successful call.
+
+| Operation | What the application supplies | What a success contributes |
+| --- | --- | --- |
+| [`Map<H>`][map] | A handler that consumes `T` and returns `U` | One `Ok(U)` at the original position |
+| [`FilterMap<H>`][filter_map] | A handler that consumes `T` and returns `Option<U>` | `Ok(U)` for `Some`, no entry for `None` |
+| [`Filter<P>`][filter] | A predicate that borrows `T` and returns `bool` | The original `Ok(T)` for a match, no entry otherwise |
+
 ### Select results with FilterMap
 
 Use `FilterMap<H>` when a successful handler can skip an input. In the
@@ -329,6 +344,37 @@ tasks. The limit bounds active calls. Storage can grow with the input count.
 
 ```sh
 cargo run --locked -p cgp-concurrency --no-default-features --example filter_map
+```
+
+### Keep matching inputs with Filter
+
+In the [document example][filter], `Ready` borrows each document. A published
+document is skipped, a missing title produces an error and an unpublished
+document with a title moves into the output. The document needs no `Clone`.
+
+Supply a boolean `cgp_handler::HandlerRef` directly. For an ordinary handler
+on `&Document`, adapt it with `cgp_handler::PromoteRef` and call
+`Filter::<PromoteRef<Ready>>::filter(&app, docs)`. Bind `AsyncComputerComponent`
+to forward a custom tag to every predicate. Each batch reads `map_limit` once
+on first poll. With `UseContext`, supply only the field keyed by
+`Filter<PromoteRef<Ready>, UseContext>`.
+
+Import `Keep` from `cgp_concurrency` or its prelude. Both re-export the
+same adapter from `cgp-handler-extra`. It owns the document while the
+predicate borrows it.
+Rejection or failure releases it even if an earlier call is pending. Dropping
+the batch follows the same cleanup rules as `Map`. Inline predicates can borrow
+caller data. Local tasks can hold an owned `Rc` across an await.
+
+For workers, check the owned operation with `impl_send_handler!`. For the
+example's unit tag and a document with a static title, the declaration is
+`impl_send_handler!((App, (), Document<'static>) for Keep<PromoteRef<Ready>>);`.
+This checks the entire item future, including the predicate's borrow. To
+submit items, also [wire worker execution](#choose-a-concurrency-operation). For a non-`Send` tag, implement `HandlerRef`
+directly and leave the marker out of the future. `PromoteRef` captures it.
+
+```sh
+cargo run --locked -p cgp-concurrency --no-default-features --example filter
 ```
 
 ### Validate a handler graph
@@ -1052,7 +1098,7 @@ The `runtime` module re-exports the full `cgp-concurrency-runtime` API.
 | `CanHandle::handle` | `HandlerComponent` | `PipeHandlers<Stages>`, `ParallelHandlers<Jobs>` or `GraphHandlers<Definition>` |
 | `HasAsyncExecutor::Executor` | `AsyncExecutorComponent` | `InlineExecution`, `LocalExecution` or `WorkerExecution` |
 | `CanRunHandlerGraph::run_validated_graph` | `HandlerGraphRunnerComponent` | `RunDependencyGraph` or a runner wrapped in `WithGraphScope` for nested DAGs |
-| `CanComputeAsync::compute_async` | `AsyncComputerComponent` | `Join<Jobs>`, `Map<Branch, Limit>` or `FilterMap<Branch, Limit>` |
+| `CanComputeAsync::compute_async` | `AsyncComputerComponent` | `Join<Jobs>`, `Map<Branch, Limit>`, `FilterMap<Branch, Limit>` or `Filter<P, Limit>` |
 | `HasForkConfig::fork_child` | `ForkConfigProviderComponent` | Application choice of group spawner and child context |
 | `CanSpawnHandlerTasks::spawn` | `HandlerTaskSpawnerComponent` | `SpawnLocalTasks<Jobs>` or `SpawnWorkerTasks<Jobs>` |
 | `CanTrySpawnHandlerTasks::try_spawn` | `TryHandlerTaskSpawnerComponent` | Same local or worker provider |
@@ -1131,6 +1177,7 @@ assert_eq!(outcome, TaskOutcome::Completed(Ok(443)));
 A provider that submits its own tasks can wrap their join future with `HandlerTasks::new(join)`.
 
 [join]: examples/join.rs
+[filter]: examples/filter.rs
 [filter_map]: examples/filter_map.rs
 [map]: examples/map.rs
 [map_limits]: examples/map_limits.rs

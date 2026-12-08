@@ -117,7 +117,7 @@ compiler supports it, revisit which forwarding implementations we can remove.
 Keep checking providers such as `ReturnInput` separately. Its worker path
 constructs a different future that carries only the result.
 
-A code tag selects an implementation by type. `Join`, `Map`, `FilterMap` and
+A code tag selects an implementation by type. `Join`, `Map`, `FilterMap`, `Filter` and
 `ParallelHandlers` construct `PhantomData<Code>` when dispatching, so the tag
 alone imposes no `Send` bound, even when a worker runs the entire group
 with inline branches. Check the complete composition when moving it. A wrapper
@@ -167,11 +167,12 @@ those tasks release their resources.
 | `Join<Jobs>` | One value per job in a typed product | Keep every result in declaration order. |
 | `Map<H>` | A finite iterable for one handler | Keep every result in input order and continue admitting items. |
 | `FilterMap<H>` | A finite iterable for one handler | Keep errors and selected values in relative input order. Skip only `Ok(None)`. |
+| `Filter<P>` | A finite iterable and a predicate that borrows each item | Keep original matches and predicate errors in relative input order. |
 | `Fork<Jobs>` | One owned input per submitted task | Await the group for one task outcome per job, including completed handler errors. |
 
 Pipes, parallel groups and graphs implement `Handler` and describe **data flow**.
-`Join` collects a fixed list of results. `Map` and `FilterMap` admit items up to
-their limits. All three use the application’s executor and implement `AsyncComputer`. Use
+`Join` collects a fixed list of results. `Map`, `FilterMap` and `Filter` admit items
+up to their limits. All four use the application’s executor and implement `AsyncComputer`. Use
 `Promote` to feed their complete results to a handler. A fork gives the caller
 a task owner.
 
@@ -482,7 +483,7 @@ work left when the caller drops the future.
 
 #### Choosing a map limit
 
-`Map<H>` and `FilterMap<H>` read `map_limit` by default. For independent budgets on the same
+`Map<H>`, `FilterMap<H>` and `Filter<P>` read `map_limit` by default. For independent budgets on the same
 application, select fields by name. The application supplies both numbers as
 `NonZeroUsize` and can change them without changing the pipeline type.
 
@@ -954,7 +955,10 @@ those optional dependencies.
 flowchart TB
     app["Application<br/>Domain handlers and provider selection"]
     app --> handlers["cgp-handler<br/>Handler and sequential composition"]
-    app --> facade["cgp-concurrency<br/>Groups, concurrent maps and graphs"]
+    app --> extra["cgp-handler-extra<br/>General CGP handler extensions"]
+    extra --> handlers
+    app --> facade["cgp-concurrency<br/>Groups, bounded batches and graphs"]
+    facade -->|uses and re-exports Keep| extra
     facade --> handlers
     facade --> macros["cgp-concurrency-macros<br/>Graph syntax"]
     facade --> runtime["cgp-concurrency-runtime<br/>Portable task lifecycle"]
@@ -984,11 +988,28 @@ and returns the same abort-on-drop task owner.
 
 ### Planned packages
 
-Introduce `cgp-handler-extra` with the single-item predicate adapter.
-General handlers should work with upstream CGP alone. The concurrency
-facade will depend on these extensions and re-export `Keep` for worker
-bindings. A future `cgp-workflow` can use both packages for shared
-[orchestration](TASKS.md#workflow-orchestration).
+Use upstream `cgp-handler` first. If a reusable provider only needs CGP
+contracts and makes sense without a scheduler, put it in `cgp-handler-extra`.
+Exercise it with real callers before proposing it to upstream `cgp-handler`.
+
+The dependency runs from `cgp-concurrency` to `cgp-handler-extra`.
+Keep task submission, limits, cancellation and worker checks in the facade
+and its runtime crates. Applications can use the extensions without pulling
+in the facade. When submitting a general handler to a worker, check the
+concrete future at submission.
+
+For example, [`Keep<P>`](crates/main/cgp-handler-extra/src/keep.rs) can make a
+decision on one owned item anywhere a handler is accepted. The facade
+re-exports it and uses it inside [`Filter<P>`](crates/main/cgp-concurrency/src/map.rs).
+Only the batch needs an executor binding, a limit and ordered result storage.
+This distinction also applies to inline batches, which poll several calls
+in the calling task.
+
+Keep graph execution in the facade and generated registration in
+`cgp-concurrency-macros`. Introduce `cgp-workflow` with the first shared
+[orchestration requirement](TASKS.md#workflow-orchestration). A workflow
+can use both packages. Applications choose which effects are safe to repeat
+and where progress persists.
 
 ### Where each operation belongs
 
@@ -996,11 +1017,11 @@ bindings. A future `cgp-workflow` can use both packages for shared
 | --- | --- | --- |
 | Sequential composition | `cgp-handler` (upstream) | `PipeHandlers`, `ComposeHandlers`, `ReturnInput`, `Promote`, `TryPromote` |
 | Variant dispatch | `cgp-dispatch` (upstream) | Match by payload or by tagged field |
-| General adapters | `cgp-handler-extra` | Branching and validation planned for v0.9. Conversion and error lifting remain proposals. |
+| General adapters | `cgp-handler-extra` | `Keep`. Branching and validation planned for v0.9. Conversion and error lifting remain proposals. |
 | Group execution | `cgp-concurrency` | `Join`, `Fork`, `HandlerTasks`, local and worker group spawners |
 | Concurrent composition | `cgp-concurrency` | `ParallelHandlers`, `HandlerGraph`, graph runners and `GraphHandlers` |
-| Concurrent combinators | `cgp-concurrency` | `Map`, `FilterMap` and the planned `Filter` |
-| Sequential combinators | `cgp-handler-extra` (planned) | `Fold`, `Reduce`, `Find`, `Any` and `All` |
+| Concurrent combinators | `cgp-concurrency` | `Map`, `FilterMap` and `Filter` |
+| Sequential combinators | `cgp-handler-extra` | Planned: `Fold`, `Reduce`, `Find`, `Any` and `All` |
 | Orchestration | `cgp-workflow` (planned) | Run history, progress, retries and checkpoint recovery |
 | Graph syntax | `cgp-concurrency-macros` | Expand graph declarations into facade registrations |
 | Task lifecycle | `cgp-concurrency-runtime` | Portable spawn, blocking, cancellation, abort and outcome contracts |
@@ -1008,9 +1029,21 @@ bindings. A future `cgp-workflow` can use both packages for shared
 
 Applications own domain handlers such as `Approve`, graph definitions, provider
 bindings and limit values. Share services through the context and pass per-run
-artifacts through handler outputs. Keep `Distribute` and `Collect` private to the
-parallel group. A graph describes dependencies within one run. Replaying or
-resuming that graph belongs to workflow policy.
+artifacts through handler outputs. A graph describes dependencies within one
+run. Replaying or resuming that graph belongs to workflow policy.
+
+**Why keep `ParallelHandlers` in the facade?** Its [implementation](crates/main/cgp-concurrency/src/parallel.rs)
+distributes an input and collects an ordered product. Those two operations
+could be useful upstream. The public stage also defaults to `Join<Jobs>`
+and checks the exact job list through `ExecutesHandlers<Jobs>` and the
+facade's handler list. Even a [custom execution provider](crates/tests/cgp-concurrency-tests/tests/parallel.rs)
+must preserve that list. Matching output types alone cannot detect swapped
+jobs with the same signature.
+
+Keep distribution and collection private for now. A future general adapter
+would need a caller outside the join API and a way to preserve job identity
+using CGP contracts alone. The facade would still own the default join,
+branch execution and cleanup.
 
 ### General handler adapters
 
@@ -1089,9 +1122,9 @@ directly when the error already matches. Propose reusable adapters upstream.
 
 ## Finite collection combinators
 
-[`FilterMap`](crates/main/cgp-concurrency/examples/filter_map.rs) shares admission
-and ordering with `Map`. The [v0.9 plan](TASKS.md#v090--combinators) extends
-these rules to `Filter`.
+[`FilterMap`](crates/main/cgp-concurrency/examples/filter_map.rs) and
+[`Filter`](crates/main/cgp-concurrency/examples/filter.rs) share admission
+and ordering with `Map`.
 Accumulation and search consume inputs sequentially. All use the application
 error `E`.
 
@@ -1099,7 +1132,7 @@ error `E`.
 | --- | --- | --- |
 | `Map<H>` | Transform each `T` into a `U` | `Vec<Result<U, E>>`. Keep a report or error for every document. |
 | `FilterMap<H>` | Consume each `T` and return `Option<U>` | `Vec<Result<U, E>>`. Emit selected reports and all errors. Omit only successful `None` values. |
-| `Filter<P>` (planned) | Borrow each `T` and decide whether to keep it | `Vec<Result<T, E>>`. Move matching documents through unchanged. Keep predicate errors. |
+| `Filter<P>` | Borrow each `T` and decide whether to keep it | `Vec<Result<T, E>>`. Move matching documents through unchanged. Keep predicate errors. |
 
 On successful inputs the shapes look like this. The [planned fold](#combining-inputs-searching-and-running-effects) adds its
 items to a running total starting at zero.
@@ -1123,14 +1156,14 @@ Filtering preserves relative order. Carry an input ID in the value or error when
 the caller needs the original position. Use `Map` for a result at every position.
 
 Call `FilterMap::<H>::filter_map(&app, items)` with the unit code tag.
-The planned `Filter::<P>::filter(&app, items)` follows the same convention.
+`Filter::<P>::filter(&app, items)` follows the same convention.
 Bind either provider to `AsyncComputerComponent` to let the application select it
 and forward a custom tag. Use `Promote` to pass the result vector to the next
 handler in a pipe.
 
 ### Shared execution for finite inputs
 
-`Map` and `FilterMap` share a [private polling loop](crates/main/cgp-concurrency/src/map.rs).
+All three stages share a [private polling loop](crates/main/cgp-concurrency/src/map.rs).
 Each public combinator reads its limit once using its own stage type as the key.
 It passes the resolved limit and inputs to the shared implementation. The executor
 carries the code tag as a type parameter and constructs its marker at dispatch. This keeps
@@ -1140,9 +1173,9 @@ CGP’s `Promote` captures the marker in its handler future. The
 [worker test](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/combinators.rs)
 calls `compute_async` directly inside the job for a non-`Send` tag.
 
-For the planned `Filter`, a single binding to
-`HasField<Filter<P, UseContext>, Value = NonZeroUsize>` must suffice. Calling an inner public map or filter could require a
-second binding or silently apply the default budget.
+For `Filter<P, UseContext>`, one binding to
+`HasField<Filter<P, UseContext>, Value = NonZeroUsize>` supplies the limit.
+The private loop needs no additional binding.
 
 ```text
 Public stage       Item operation              Shared execution
@@ -1181,7 +1214,7 @@ For `Filter`, `Find`, `Any` and `All`, supply a predicate implementing
 await. Once it returns, the combinator can move that item, even if the item
 itself contains local references. Forward the original code tag.
 
-When `Filter` lands, the facade will expose `Keep<P>` as its item handler.
+The facade re-exports `cgp_handler_extra::Keep` as the item handler for `Filter<P>`.
 It owns one `T`, lends it to `P`, then returns `Result<Option<T>, E>`.
 This gives downstream applications a public type for the worker check.
 For example, a worker context can declare
@@ -1190,17 +1223,20 @@ when `Ready` handles `&Document`. The compiler checks the complete future,
 including the borrow across an await. A shared reference held across an await
 can require `T: Sync`. Leave that check to the concrete operation.
 
-A Rust 1.89 prototype submitted this adapter per item through `Map` on Tokio
-and Smol. Both moved non-cloneable documents through the predicate. Holding
-an `Rc` across the await failed the worker check. The `Filter` task will
-exercise this contract against the public adapter.
+The [executor tests](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/combinators.rs)
+check `Keep<P>` on Tokio and Smol. A worker can own a `Cell<u8>` when the
+predicate copies the byte before constructing its future. Only the byte
+enters the predicate future. A predicate holding an `Rc` across an await
+works inline and in local tasks. The [worker check](crates/main/cgp-concurrency/src/map.rs)
+rejects that future. For a non-`Send` command tag, implement `HandlerRef` directly
+and construct a future that leaves the marker behind. CGP’s `PromoteRef` captures it.
 
 Accumulation and ordered search run in the calling task. A local caller
 can hold an `Rc` across an await. A worker can run the same sequence when
 the enclosing job meets its submission bounds.
 
-The [executable prototype](crates/tests/cgp-concurrency-tests/tests/acceptance/input_combinators.rs)
-runs a private `Keep<P>` inside `FilterMap` and passes the ordered results to
+The [predicate pipe](crates/tests/cgp-concurrency-tests/tests/acceptance/input_combinators.rs)
+runs `Filter<PromoteRef<Publishable>>` and passes the ordered results to
 a title extractor. It checks borrowing, tag forwarding and worker compatibility.
 
 ```text
@@ -1212,11 +1248,10 @@ pipe receives   Ok(first)              Err(error)    Ok(last)
 The same pipe runs with borrowed documents in the caller and owned documents
 on both worker adapters. Here the worker owns the entire pipe and `InlineExecution`
 polls the items inside that task. The [combinator tests](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/combinators.rs)
-wire `WorkerExecution` to submit each item separately. The prototype’s
+wire `WorkerExecution` to submit each item separately. The pipe’s
 `impl_send_handler!` checks the complete pipe for
 the concrete child, tag and input. The outer outcome reports task termination,
 the handler result reports pipeline failure and the vector retains item errors.
-Repeat that check when `Filter` replaces the private adapter.
 
 ### Combining inputs, searching and running effects
 

@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Added [`cgp-handler-extra`](crates/main/cgp-handler-extra/README.md) for
+  reusable extensions to upstream CGP handlers. Its `Keep<P>` adapter selects
+  one owned item without any executor binding. The concurrency facade now
+  depends on this crate and re-exports `Keep` at the root and in its prelude.
+- Added [`Filter<P, Limit>`](crates/main/cgp-concurrency/examples/filter.rs)
+  to the facade and prelude. Borrow each input for a predicate,
+  move matches into the result and retain errors in order. Use the same executor
+  and limit options as `Map`, keyed by `Filter` for stage-specific limits.
+  Adapt ordinary borrowed handlers with `PromoteRef`. For workers, check the
+  owned `Keep<P>` handler with `impl_send_handler!`.
 - Added [`FilterMap<H, Limit>`](crates/main/cgp-concurrency/examples/filter_map.rs)
   to the facade and prelude. Keep selected values and all item errors in input
   order. Only `Ok(None)` is skipped. Bind `AsyncExecutorComponent` as for `Map`

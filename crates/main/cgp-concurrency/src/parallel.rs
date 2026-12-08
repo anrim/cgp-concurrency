@@ -8,6 +8,10 @@ use crate::{ExecutesHandlers, Join};
 
 /// Run a product of handlers on the same input as one fallible pipeline stage.
 ///
+/// This stage implements [`Handler`] and delegates group execution to a
+/// provider for the exact job list. Use it in a pipe when several handlers
+/// can work on the same input concurrently.
+///
 /// By default [`Join`] uses the [application executor](crate::AsyncExecutorComponent)
 /// to poll inline or spawn local or worker tasks. Each branch gets a
 /// clone of the input except the last, which takes the original. A single branch

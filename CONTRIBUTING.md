@@ -60,7 +60,8 @@ compatibility, tests, benchmark builds, and documentation.
    update `Cargo.lock`, and move the `Unreleased` entries under `vX.Y.Z — YYYY-MM-DD`.
    Remove the empty heading.
 3. Push the release branch and open a draft PR against `main`. Build each publishable crate
-   from its archive and check the generated docs. Mark the PR ready for review and merge
+   from its archive and check the generated docs. Include the
+   [handler package](TESTING.md#handler-extension-checks). Mark the PR ready for review and merge
    after approval and passing CI on the final PR head.
 4. Wait for CI to pass on the release PR’s **merge commit** on `main`. Set `pr` to that PR’s
    number and `tag` to its `vX.Y.Z` version. Create and verify the signed tag on that SHA.
@@ -74,8 +75,10 @@ compatibility, tests, benchmark builds, and documentation.
      git push origin "refs/tags/$tag"
    ```
 
-5. Check out the signed tag with `git switch --detach "$tag"`. Publish the portable runtime
-   and `cgp-concurrency-macros`, then the runtime providers, then the facade. Wait for
-   dependencies to appear in the registry before publishing their consumers.
+5. Check out the signed tag with `git switch --detach "$tag"`. Publish
+   `cgp-handler-extra`, the portable runtime and `cgp-concurrency-macros`
+   before the facade. Publish the runtime providers after the portable runtime.
+   Publish the facade last. Wait for dependencies to appear in the registry
+   before publishing their consumers.
    Use the dated changelog as the release notes and
    verify the published crates and docs. Ship corrections in a new release.

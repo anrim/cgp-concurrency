@@ -260,58 +260,50 @@ Change existing handlers in the task that needs the change. Revisit
 
 ### Select results from finite inputs
 
-Expose `FilterMap` and `Filter` through the `cgp-concurrency` facade and prelude.
-Both accept the same optional [limit selector](DESIGN.md#choosing-a-map-limit)
-as `Map`. Keep `map_limit` as the default. Resolve the limit once against the
-public stage before delegating.
-Use the [predicate prototype](crates/tests/cgp-concurrency-tests/tests/acceptance/input_combinators.rs)
-as the acceptance test. Replace its private adapters as the public providers land.
+The facade and prelude expose both filters. Each uses the same optional
+[limit selector](DESIGN.md#choosing-a-map-limit) as `Map`, defaults to
+`map_limit` and reads the public stage's limit once on first poll.
 
-For each filter, compare the same tagged call under all three providers. Borrow
-inline, hold an owned `Rc` across an await in a local task and transfer owned
-items to workers. Reuse the [executor tests](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/combinators.rs)
-to prove two items overlap on distinct threads on Tokio and Smol with two slots.
-With one slot, hold the first item and count iterator reads. Drop the batch
-with work pending and verify that intake stops, unfinished work is cancelled
-and retained values are reclaimed. Check how a worker panic reaches its item
-position alongside predicate or handler errors.
-
-Keep the v0.8 command tag contract. When the operation returns a transferable
-future, a non-`Send` tag alone must still work for per-item workers and for
-inline items inside a worker job. Construct the marker at dispatch. Include
-a handler that uses the tag only to select the operation.
+The [executor tests](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/combinators.rs)
+compare both filters under the same tag. They borrow inline, hold owned
+[`Rc` inputs in local tasks](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/local.rs)
+and transfer owned inputs to workers. With two slots, they observe overlap
+on distinct threads. With one slot, they count reads, hold a call pending
+and drop the batch. They check cancellation and release of retained and
+unread values. Worker panics keep their place alongside handler errors.
+A non-`Send` tag selects the operation for per-item workers and for inline
+items inside a worker job.
 
 - [x] **Select transformed results with `FilterMap<H>`.** The [facade](crates/main/cgp-concurrency/src/map.rs)
   shares one private loop with `Map`. On Rust 1.89 the runtime-free
   [port reader](crates/main/cgp-concurrency/examples/filter_map.rs) skipped
   comments and blank lines and kept the parse error between two valid ports.
-  The following `cgp-concurrency-tests` cases passed in the `acceptance` target
-  with both runtimes enabled. [Local commands](TESTING.md#local-checks-and-ci)
-  - The [`map_collections::filter_map` tests](crates/tests/cgp-concurrency-tests/tests/acceptance/map_collections.rs)
-    check tagged dispatch, one lookup per call and refill after a skip.
-    Two errors finish in reverse order and appear in input order. Direct calls
-    drain an all-skipped batch and preserve a selected `Some(None)` as `Ok(None)`.
-  - [`executor::combinators`](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/combinators.rs)
-    checks borrowed inputs, non-`Send` tags, distinct worker threads, panic placement,
-    one-slot intake and cleanup. [`executor::local`](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/local.rs)
-    holds an owned `Rc` across an await, observes a local task starting while
-    the batch stays unpolled and checks cancellation on drop.
+  The [`map_collections::filter_map` tests](crates/tests/cgp-concurrency-tests/tests/acceptance/map_collections.rs)
+  check tagged dispatch, one lookup per call and refill after a skip.
+  Two errors finish in reverse order and appear in input order. Direct calls
+  drain an all-skipped batch and preserve a selected `Some(None)` as `Ok(None)`.
+- [x] **Keep matching inputs with `Filter<P>`.** The [facade guide](crates/main/cgp-concurrency/README.md#choose-a-batch-operation)
+  compares all three operations. The runtime-free [document example](crates/main/cgp-concurrency/examples/filter.rs)
+  uses `PromoteRef` to borrow each document and moves matches through unchanged.
+  On Rust 1.89 the example passed without a runtime and the focused
+  `cgp-concurrency-tests` acceptance cases passed on Tokio and Smol. [Run the checks](TESTING.md#local-checks-and-ci).
   - [`input_combinators`](crates/tests/cgp-concurrency-tests/tests/acceptance/input_combinators.rs)
-    runs the predicate pipe with a private `Keep<P>` inline and as one worker job.
-- [ ] **Keep matching inputs with `Filter<P>`.** Introduce `cgp-handler-extra` for
-  reusable CGP handlers. Re-export its owned item operation
-  [`Keep<P>`](DESIGN.md#borrowing-errors-and-worker-boundaries) through the facade
-  and prelude. Verify standalone use and the dependency direction. Check it
-  with `impl_send_handler!` in a downstream application.
-  Show a passing worker predicate. Verify a predicate holding an `Rc` across
-  an await works inline and in local tasks and fails under worker wiring.
-  Reuse the shared loop. Bind only the public filter's limit and
-  verify one lookup. Adapt ordinary borrowed handlers with `PromoteRef`
-  and forward the code tag. Demonstrate a non-cloneable input moving
-  through unchanged on a match, release on rejection while an earlier item
-  is pending and a retained predicate error. Keep the prototype's whole-pipe
-  worker check alongside per-item execution. Compare all
-  three [batch operations](DESIGN.md#finite-collection-combinators) in the facade guide.
+    filters non-cloneable documents and runs the tagged pipe as one worker job.
+    With only the public filter bound, one and two slots
+    each admit exactly one replacement after rejection and read the limit
+    once. A separate test observes rejected and failed inputs drop while the
+    first call waits. The original matches surround the retained error.
+  - [`executor::combinators`](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/combinators.rs)
+    checks public `Keep<P>` with `impl_send_handler!` and submits individual
+    items on Tokio and Smol. A worker filters owned `Cell<u8>` inputs without
+    requiring `Sync`. A predicate holding an `Rc` across an await
+    passes inline and locally. The [`Filter` compile-fail test](crates/main/cgp-concurrency/src/map.rs)
+    rejects that predicate at the worker boundary because its future lacks `Send`.
+  - The [standalone adapter](crates/main/cgp-handler-extra/README.md#keep-one-item)
+    selects one owned item using only CGP. The facade re-exports the same
+    type for worker bindings. The [dependency check](scripts/check-facade-features.sh)
+    and [archive checks](TESTING.md#handler-extension-checks) enforce the
+    [crate boundary](DESIGN.md#where-each-operation-belongs).
 
 ### Accumulate and search in order
 

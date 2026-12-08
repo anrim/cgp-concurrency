@@ -1,3 +1,5 @@
+//! Bounded maps and filters share admission, ordered collection and task cleanup.
+
 use alloc::vec::Vec;
 use core::borrow::Borrow;
 use core::num::NonZeroUsize;
@@ -5,11 +7,11 @@ use core::num::NonZeroUsize;
 use cgp::field::impls::UseField;
 use cgp::field::traits::FieldGetter;
 use cgp::prelude::*;
-use cgp_handler::{AsyncComputer, AsyncComputerComponent, Handler};
+use cgp_handler::{AsyncComputer, AsyncComputerComponent, Handler, HandlerRef};
 use futures_util::stream::{FuturesUnordered, StreamExt};
 
-use crate::HasAsyncExecutor;
 use crate::executor::{BindBranches, StartBranch};
+use crate::{HasAsyncExecutor, Keep};
 
 /// An input combinator that applies one [`Handler`] to each item in a finite iterable.
 /// The application selects an [executor](crate::AsyncExecutorComponent) and an admission limit.
@@ -156,6 +158,101 @@ where
         async move {
             let limit = *Limit::get_field(self, PhantomData);
             run_batch::<_, Code, Branch, _, _>(self, inputs, limit, core::convert::identity).await
+        }
+    }
+}
+
+/// Keep the original items accepted by a borrowing predicate and retain every error.
+///
+/// `P` implements [`HandlerRef`] with a boolean output. For a [`Handler`] taking
+/// `&T`, use [`PromoteRef`](cgp_handler::PromoteRef). The predicate can borrow
+/// across an await. A match moves the original item into the result without
+/// cloning it. Rejected and failed items are released when the predicate finishes.
+///
+/// Call [`Self::filter`] for the unit tag or bind [`AsyncComputerComponent`] for
+/// tagged calls. As with [`Map`] and [`FilterMap`], choose an executor and supply
+/// `map_limit` or a [`FieldGetter`] keyed by the full `Filter<P, Limit>` stage.
+/// Each call reads the limit once on first poll. The facade re-exports
+/// [`Keep<P>`] from `cgp-handler-extra` as the handler for one item.
+///
+/// Output preserves relative input order. Storage can grow with the input count.
+/// Dropping the batch releases the iterator, retained results and inline futures
+/// and requests abort for outstanding tasks. Task failures become item errors.
+///
+/// ```rust
+#[doc = include_str!("../examples/filter.rs")]
+///
+/// // The example runs inline. Separately check the item future for a worker
+/// // that owns a document with a static title.
+/// impl_send_handler!((App, (), Document<'static>) for cgp_concurrency::Keep<PromoteRef<Ready>>);
+/// ```
+///
+/// For [worker execution](crate::WorkerExecution), use
+/// [`impl_send_handler!`](crate::impl_send_handler) on `Keep<P>` for the
+/// application's context, tag and owned input. Rust checks the whole future,
+/// including any borrow held across an await. A predicate that holds an `Rc`
+/// across an await can run inline or locally, but fails this worker check.
+///
+/// ```compile_fail
+/// extern crate cgp_core as cgp;
+/// use cgp::prelude::*;
+/// use cgp_concurrency::prelude::*;
+/// use cgp_handler::PromoteRef;
+/// use std::rc::Rc;
+///
+/// struct App;
+/// impl HasErrorType for App { type Error = (); }
+///
+/// #[cgp_impl(new Ready)]
+/// impl Handler<(), &u8> for App {
+///     type Output = bool;
+///     async fn handle(&self, _: PhantomData<()>, item: &u8) -> Result<bool, ()> {
+///         let minimum = Rc::new(1);
+///         futures_lite::future::yield_now().await;
+///         Ok(*item >= *minimum)
+///     }
+/// }
+///
+/// impl_send_handler!((App, (), u8) for Keep<PromoteRef<Ready>>);
+/// ```
+pub struct Filter<P, Limit = UseField<Symbol!("map_limit")>>(PhantomData<(P, Limit)>);
+
+impl<P, Limit> Filter<P, Limit> {
+    /// Keep matches and predicate errors in input order using the unit code tag.
+    pub fn filter<App, Inputs>(
+        app: &App,
+        inputs: Inputs,
+    ) -> impl Future<Output = <Self as AsyncComputer<App, (), Inputs>>::Output>
+    where
+        Self: AsyncComputer<App, (), Inputs>,
+    {
+        Self::compute_async(app, PhantomData, inputs)
+    }
+}
+
+#[cgp_impl(Filter<P, Limit>)]
+#[use_type(HasErrorType.Error)]
+impl<P, Limit, Code, Inputs: IntoIterator> AsyncComputer<Code, Inputs>
+where
+    Self: HasAsyncExecutor,
+    P: HandlerRef<Self, Code, Inputs::Item, Output = bool>,
+    Self::Executor: BindBranches<Self> + StartBranch<Self, Code, Keep<P>, Inputs::Item>,
+    Limit: FieldGetter<Self, Filter<P, Limit>, Value = NonZeroUsize>,
+{
+    type Output = Vec<Result<Inputs::Item, Error>>;
+
+    #[expect(
+        clippy::manual_async_fn,
+        reason = "An async fn captures the command tag and would require Code: Send"
+    )]
+    fn compute_async(
+        &self,
+        _: PhantomData<Code>,
+        inputs: Inputs,
+    ) -> impl Future<Output = Self::Output> {
+        async move {
+            let limit = *Limit::get_field(self, PhantomData);
+            run_batch::<_, Code, Keep<P>, _, _>(self, inputs, limit, core::convert::identity).await
         }
     }
 }
