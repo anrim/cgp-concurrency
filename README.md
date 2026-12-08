@@ -15,6 +15,10 @@ parallel. Tokio and Smol support both spawning modes.
 Each join, map or graph owns the work it starts. It waits for its branches
 and requests abort for unfinished tasks if you drop it.
 
+[See the collection combinators](#collection-combinators-at-a-glance) ·
+[Choose how branches run](#choose-how-branches-run) ·
+[Run the examples](#run-the-examples)
+
 ## Which crate should I use?
 
 | If you need to | Use |
@@ -122,7 +126,54 @@ To run several handlers on each item, map a `ParallelHandlers` group as in the
 [provider selection example](crates/main/cgp-concurrency/examples/provider_selection.rs).
 [Map calls and limits](crates/main/cgp-concurrency/README.md#map-collections)
 
-### Run the examples
+## Collection combinators at a glance
+
+Read each row from left to right. The diagrams show input order. Concurrent
+calls can finish in a different order.
+
+### Transform or select
+
+These [batch operations](crates/main/cgp-concurrency/README.md#choose-a-batch-operation)
+use the same executor and concurrency limit. In this example, each handler
+reports an error for a negative number. A crossed-out item was checked and
+skipped. Each other output is an `Ok` value or an `Err`.
+
+![For 1, 2, −1 and 4, Map doubles to 2, 4, Err and 8. Filter keeps 2, Err and 4. FilterMap doubles the even values to 4 and 8 with Err between them.](docs/batch.svg)
+
+`Filter` lends each item to its predicate and keeps the original on a match.
+`FilterMap` can change the output type. It skips only `Ok(None)`.
+
+### Accumulate
+
+[Fold and Reduce](crates/main/cgp-handler-extra/README.md#accumulate-in-order)
+await one step at a time in the calling task. Both rows add the same inputs
+`[2, 3, 4]`. On empty input, `Fold` returns the seed and `Reduce` returns
+`Ok(None)`. Either stops at the first error.
+
+![Fold starts at 10 and adds 2, 3 and 4 to reach 19. Reduce starts at 2 and adds 3 and 4 to reach Some(9).](docs/accumulate.svg)
+
+### Search
+
+[Find, Any and All](crates/main/cgp-handler-extra/README.md#search-in-order)
+test whether each number is even. Gold marks the deciding item. Dashed
+items remain unread. A predicate error also stops the search immediately.
+
+![Find returns 6 and Any returns true at the first even number, leaving 8 unread. All returns false at 3, leaving both 6 and 8 unread.](docs/search.svg)
+
+### Combine operations
+
+These [four examples](crates/main/cgp-concurrency/README.md#pair-inputs-and-expand-batches)
+compose iterators and handlers with `Map`. Zip stops at the shorter input.
+FlatMap expands successful batches and preserves errors. Partition keeps
+each group in input order. ForEach attempts every delivery. Both Partition
+and ForEach report failures by the original zero-based index.
+
+![Zip pairs a with 1 and b with 2. FlatMap emits a, b and an error. Partition separates even and odd values. ForEach reports that the second delivery failed at index 1.](docs/compose.svg)
+
+See the [throughput and heap measurements](crates/tests/cgp-concurrency-tests/benches/README.md#finite-combinators)
+for these operations at four batch sizes.
+
+## Run the examples
 
 Run these from the workspace root.
 
