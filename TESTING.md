@@ -232,6 +232,12 @@ branch owns it. The fixture requires a `Send` future with a non-`Send` tag.
 The [example](crates/main/cgp-handler-extra/examples/branch.rs) routes one
 document at a time.
 
+The [validation test](crates/main/cgp-handler-extra/tests/validate.rs) records
+the calls in a tagged pipe. Only acceptance starts processing. Only rejection
+builds a source error. A failed predicate returns its own error. The
+[article example](crates/main/cgp-handler-extra/examples/validate.rs) retries
+with the original rejected article and checks the missing-limit error.
+
 The [accumulation tests](crates/main/cgp-handler-extra/tests/accumulate.rs)
 cover the seed, first item, order, pending steps and unread input after failure.
 The [downstream tests](crates/tests/cgp-concurrency-tests/tests/acceptance/accumulate.rs)
@@ -251,6 +257,7 @@ cargo test --locked -p cgp-handler-extra
 cargo test --locked -p cgp-concurrency-tests --all-features --test acceptance -- accumulate input_combinators::search filters_overlap_on_distinct_worker_threads
 cargo run --locked -p cgp-handler-extra --example search
 cargo run --locked -p cgp-handler-extra --example branch
+cargo run --locked -p cgp-handler-extra --example validate
 cargo run --locked -p cgp-concurrency-tests --no-default-features --example publish_summary
 bash scripts/check-facade-features.sh
 cargo package --locked --workspace --exclude cgp-concurrency-tests

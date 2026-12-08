@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Added [`Validate<P, MakeError>`](crates/main/cgp-handler-extra/examples/validate.rs)
+  to `cgp-handler-extra`. A borrowed predicate accepts the original input or
+  rejects it before the next handler runs. Supply a tagged `Computer` to
+  consume rejected inputs and implement `CanRaiseError` for its source error.
+  Predicate errors pass through unchanged. No executor binding is required.
 - Added [`BranchHandlers<P, Yes, No>`](crates/main/cgp-handler-extra/examples/branch.rs)
   to `cgp-handler-extra`. Supply a borrowed boolean predicate and two handlers
   with a common output. The selected handler takes the original input under

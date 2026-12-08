@@ -73,6 +73,24 @@ For example, `BranchHandlers<PromoteRef<Ready>, Publish, Review>` publishes
 an approved document and sends a draft for review. If the title is missing,
 `Ready` returns an error and neither collection changes.
 
+## Validate before starting work
+
+Use `Validate<P, MakeError>` as a stage in `PipeHandlers`. Supply the same
+borrowed predicate as for `BranchHandlers`. The original code tag selects
+both the predicate and the synchronous `Computer` that builds a rejection.
+Implement `CanRaiseError<Source>` on the context for the computer's output.
+
+| Predicate result | What happens to the input | Pipe outcome |
+| --- | --- | --- |
+| `Ok(true)` | Moves to the next stage unchanged | Continue |
+| `Ok(false)` | Moves into `MakeError` | Stop with the raised error |
+| `Err(e)` | Drops without calling `MakeError` | Stop with `e` |
+
+The `validate` example keeps an oversized article in the rejection so the
+caller can retry without cloning it. A missing size limit is a predicate
+error. If you need the input back in that case too, keep ownership outside
+the call and validate a reference or a shared owner.
+
 ## Accumulate in order
 
 | Provider | Input | Step input and output | Empty input |
@@ -113,6 +131,7 @@ Run these from the workspace root.
 
 ```sh
 cargo run --locked -p cgp-handler-extra --example branch
+cargo run --locked -p cgp-handler-extra --example validate
 cargo run --locked -p cgp-handler-extra --example accumulate
 cargo run --locked -p cgp-handler-extra --example search
 ```

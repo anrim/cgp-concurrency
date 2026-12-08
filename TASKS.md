@@ -434,12 +434,20 @@ with a runnable example and test it through the package's public API.
 
 #### Validate before starting work
 
-- [ ] **Validate an input before starting work.** Compose `Validate<P, MakeError>`
-  from `BranchHandlers`, upstream `ReturnInput` and a rejecting branch. Only
-  rejection calls `MakeError` with the original tag and input. Raise its source
-  error through `CanRaiseError`. Verify that success preserves a non-cloneable
-  input, rejection retains request details and predicate errors pass through.
-  Show that either error stops the next handler in a pipe.
+- [x] **Validate an input before starting work.** [`Validate<P, MakeError>`](crates/main/cgp-handler-extra/src/validate.rs)
+  composes `BranchHandlers`, upstream `ReturnInput` and a private rejecting
+  handler. Only rejection calls the tagged `MakeError` computer and raises
+  its source error through `CanRaiseError`.
+  - In the `cgp-handler-extra` target `validate`,
+    [`only_accepted_requests_reach_the_next_handler`](crates/main/cgp-handler-extra/tests/validate.rs)
+    passed on Rust 1.89. The pipe preserved a non-cloneable request on
+    success and its details on rejection. A predicate error passed through
+    unchanged. Both errors skipped processing.
+  - The [example and doctest](crates/main/cgp-handler-extra/examples/validate.rs)
+    recovered an oversized article, retried successfully and reported a
+    missing limit separately. See the [verification commands](TESTING.md#handler-extension-checks)
+    and [ownership review](DESIGN.md#validating-before-a-pipe-continues).
+    Stream cancellation policy remains with the [publishing review](#review-a-site-for-publication).
 - [ ] **Compose the two packages in a downstream application.** Extend the
   [composition tests](crates/tests/cgp-concurrency-tests/tests/acceptance/composition.rs)
   with validation before `ParallelHandlers` in a pipe. Show the imports and context bindings.
