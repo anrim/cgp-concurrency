@@ -60,3 +60,27 @@ fn main() {
     assert_eq!(select(Draft("")), Err("missing title"));
 }
 ```
+
+## Accumulate in order
+
+| Provider | Input | Step input and output | Empty input |
+| --- | --- | --- | --- |
+| `Fold<H>` | `(seed, items)` | `H` takes `(A, T)` and returns the next `A` | `Ok(seed)` |
+| `Reduce<H>` | `items` | `H` takes `(T, T)` and returns the next `T` | `Ok(None)` |
+
+Use ordinary Rust pairs for the inputs.
+Each step consumes its arguments. The next item stays unread until the step
+succeeds. An error stops the operation and becomes the caller's error.
+Dropping the future releases its iterator and pending step.
+
+`Reduce` starts with the first item. A singleton returns `Ok(Some(item))`
+without invoking the handler. For subtraction, reducing `[20, 5, 3]` gives
+`Some(12)` because the steps compute `(20 - 5) - 3`.
+
+## Examples
+
+Run these from the workspace root.
+
+```sh
+cargo run --locked -p cgp-handler-extra --example accumulate
+```

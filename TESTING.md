@@ -205,9 +205,18 @@ selects one owned item using only CGP. The [worker tests](crates/tests/cgp-concu
 register `cgp_handler_extra::Keep` and submit items through the facade's
 `Filter` on Tokio and Smol. This requires both crates to use the same type.
 
+The [accumulation tests](crates/main/cgp-handler-extra/tests/accumulate.rs)
+cover the seed, first item, order, pending steps and unread input after failure.
+The [downstream tests](crates/tests/cgp-concurrency-tests/tests/acceptance/accumulate.rs)
+check borrowed names, release of owned inputs on drop, local `Rc` values and
+whole worker jobs on Tokio and Smol.
+The [publishing pipe](crates/tests/cgp-concurrency-tests/examples/publish_summary.rs)
+must report two matches and one error. A draft contributes neither.
+
 ```sh
 cargo test --locked -p cgp-handler-extra
-cargo test --locked -p cgp-concurrency-tests --all-features --test acceptance -- filters_overlap_on_distinct_worker_threads
+cargo test --locked -p cgp-concurrency-tests --all-features --test acceptance -- accumulate filters_overlap_on_distinct_worker_threads
+cargo run --locked -p cgp-concurrency-tests --no-default-features --example publish_summary
 bash scripts/check-facade-features.sh
 cargo package --locked --workspace --exclude cgp-concurrency-tests
 ```

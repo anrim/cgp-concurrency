@@ -3,6 +3,10 @@
 Downstream tests exercise the facade on Tokio and Smol. Shared executor and wake fixtures
 live in `src/`. Keep scenario-specific gates and handlers beside their tests.
 
+The [publishing example](examples/publish_summary.rs) combines bounded filtering from
+`cgp-concurrency` with accumulation from `cgp-handler-extra` in one tagged pipe.
+[Run the example and accumulation checks](../../../TESTING.md#handler-extension-checks).
+
 ## Run the integration tests
 
 ```sh

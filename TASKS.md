@@ -312,16 +312,21 @@ Run these steps in the calling task. Test borrowed data inline and an owned
 to check the same sequence as a worker job on Tokio and Smol. Keep the
 [handler extensions](DESIGN.md#planned-packages) usable without the facade.
 
-- [ ] **Accumulate with `Fold` and `Reduce`.** Add both sequential handlers
-  to `cgp-handler-extra`.
-  In a downstream example, fold the ordered results of `Filter` into a summary
-  that counts matches and errors. Forward the code tag across both stages.
-  Exercise the [handler inputs](DESIGN.md#combining-inputs-searching-and-running-effects)
-  in a pipe. Pass `(seed, items)` to `Fold` and `items` to `Reduce`. Each step
-  consumes `(accumulator, item)`. Start `Reduce` with the first item.
-  On empty input, return the seed or `None`, respectively. Check that a
-  singleton reduction needs no call, a non-associative operation follows
-  input order and an error stops consumption.
+- [x] **Accumulate with `Fold` and `Reduce`.** The
+  [`cgp-handler-extra` package](crates/main/cgp-handler-extra/README.md)
+  provides both as ordinary tagged handlers. The [ledger example](crates/main/cgp-handler-extra/examples/accumulate.rs)
+  uses a supplied seed for `Fold` and pipes amounts into `Reduce`.
+  - The [`accumulate` tests](crates/main/cgp-handler-extra/tests/accumulate.rs)
+    passed on Rust 1.89. They check empty and singleton inputs and the exact
+    accumulator and item at each step. Pending steps leave later inputs unread,
+    including when the caller drops a reduction or a step returns an error.
+  - The [downstream `acceptance::accumulate` cases](crates/tests/cgp-concurrency-tests/tests/acceptance/accumulate.rs)
+    borrow inline, hold an owned `Rc` across an await locally and check both
+    whole jobs with `impl_send_handler!` on Tokio and Smol. Dropping a pending
+    fold releases the owned accumulator, current item and unread tail.
+  - The [publishing pipe](crates/tests/cgp-concurrency-tests/examples/publish_summary.rs)
+    forwarded `Publish` through `Filter` and `Fold` without a runtime. It
+    paired the seed with ordered results and counted two matches and one error.
 - [ ] **Search with `Find`, `Any` and `All`.** Reuse ordered evaluation of the
   borrowed predicate. Move out the first match for `Find`. Check empty inputs,
   no match, each decisive answer and an earlier predicate error. Verify later
@@ -385,7 +390,7 @@ with a runnable example and test it through the package's public API.
 
 - [ ] **Combine the public handlers in one runnable example.** Add a
   runtime-free example in `cgp-concurrency-tests` alongside the
-  planned publishing summary example.
+  [small publishing example](crates/tests/cgp-concurrency-tests/examples/publish_summary.rs).
   Run `Map` over sections with an outer limit of two. Within each section, use
   `FilterMap` with a limit of three articles and `Find` to search each
   article's revisions newest first. Skip articles with no approved revision.
@@ -527,7 +532,7 @@ Propose reusable extensions to upstream `cgp-handler` once callers establish the
 #### Initialize a fold
 
 - [ ] **Evaluate a shared seed adapter if callers repeat the same setup.**
-  Compare the planned summary initializer
+  Compare the [summary initializer](crates/tests/cgp-concurrency-tests/examples/publish_summary.rs)
   with the [site report](#review-a-site-for-publication). Prefer a local handler
   that pairs a fresh seed with the inputs when initialization depends on the
   application. Any shared adapter should preserve the tag, accept owned inputs

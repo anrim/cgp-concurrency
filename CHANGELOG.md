@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Added `Fold<H>` and `Reduce<H>` to `cgp-handler-extra`. Both await tagged
+  steps in order and stop reading at the first step error. Import the package
+  directly and provide a handler for the accumulator and item pair.
+  No executor binding is required.
+  The [publishing example](crates/tests/cgp-concurrency-tests/examples/publish_summary.rs)
+  combines `Filter` and `Fold` to count matches and predicate errors.
 - Added [`cgp-handler-extra`](crates/main/cgp-handler-extra/README.md) for
   reusable extensions to upstream CGP handlers. Its `Keep<P>` adapter selects
   one owned item without any executor binding. The concurrency facade now

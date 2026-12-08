@@ -32,7 +32,7 @@ if [[ -n "$forbidden" ]]; then
     echo "cgp-handler-extra unexpectedly depends on $forbidden" >&2
     exit 1
 fi
-cargo build --locked -p cgp-handler-extra --no-default-features --lib
+cargo build --locked -p cgp-handler-extra --no-default-features --lib --examples
 cargo build --locked -p cgp-concurrency --all-features --lib --examples
 
 # A Cargo alias can be a Rust keyword. Generated paths must accept raw identifiers.

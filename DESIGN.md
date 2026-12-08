@@ -1011,6 +1011,11 @@ Keep graph execution in the facade and generated registration in
 can use both packages. Applications choose which effects are safe to repeat
 and where progress persists.
 
+The [publishing example](crates/tests/cgp-concurrency-tests/examples/publish_summary.rs)
+imports `Filter` from `cgp-concurrency` and `Fold` from `cgp-handler-extra`.
+It filters a batch of documents, then passes an empty summary and the ordered
+results to the fold. Each step increments the count of matches or errors.
+
 ### Where each operation belongs
 
 | Responsibility | Current or planned home | Operations |
@@ -1021,7 +1026,7 @@ and where progress persists.
 | Group execution | `cgp-concurrency` | `Join`, `Fork`, `HandlerTasks`, local and worker group spawners |
 | Concurrent composition | `cgp-concurrency` | `ParallelHandlers`, `HandlerGraph`, graph runners and `GraphHandlers` |
 | Concurrent combinators | `cgp-concurrency` | `Map`, `FilterMap` and `Filter` |
-| Sequential combinators | `cgp-handler-extra` | Planned: `Fold`, `Reduce`, `Find`, `Any` and `All` |
+| Sequential combinators | `cgp-handler-extra` | `Fold` and `Reduce`. Ordered search with `Find`, `Any` and `All` is planned. |
 | Orchestration | `cgp-workflow` (planned) | Run history, progress, retries and checkpoint recovery |
 | Graph syntax | `cgp-concurrency-macros` | Expand graph declarations into facade registrations |
 | Task lifecycle | `cgp-concurrency-runtime` | Portable spawn, blocking, cancellation, abort and outcome contracts |
@@ -1134,7 +1139,7 @@ error `E`.
 | `FilterMap<H>` | Consume each `T` and return `Option<U>` | `Vec<Result<U, E>>`. Emit selected reports and all errors. Omit only successful `None` values. |
 | `Filter<P>` | Borrow each `T` and decide whether to keep it | `Vec<Result<T, E>>`. Move matching documents through unchanged. Keep predicate errors. |
 
-On successful inputs the shapes look like this. The [planned fold](#combining-inputs-searching-and-running-effects) adds its
+On successful inputs the shapes look like this. The [fold](#combining-inputs-searching-and-running-effects) adds its
 items to a running total starting at zero.
 
 ```text
@@ -1255,8 +1260,13 @@ the handler result reports pipeline failure and the vector retains item errors.
 
 ### Combining inputs, searching and running effects
 
-The planned [sequential providers](TASKS.md#accumulate-and-search-in-order) in
-`cgp-handler-extra` implement `Handler` and forward the original code tag.
+[`Fold` and `Reduce`](crates/main/cgp-handler-extra/examples/accumulate.rs)
+implement `Handler` in `cgp-handler-extra`. Each awaits one step before reading
+the next item and constructs the original command marker at dispatch. A tag
+can be non-`Send` when the step future leaves the marker behind. The
+[downstream job tests](crates/tests/cgp-concurrency-tests/tests/acceptance/accumulate.rs)
+check transfer of the whole operation. [Ordered search](TASKS.md#accumulate-and-search-in-order)
+will use the same calling convention.
 For an iterable `I` of items `T`, use ordinary Rust pairs for the seed and
 step arguments so a preceding pipe stage can construct them directly.
 
@@ -1264,10 +1274,12 @@ step arguments so a preceding pipe stage can construct them directly.
 | --- | --- | --- | --- |
 | `Fold<H>` | `(A, I)` | Combine `(A, T)` into the next `A` | `Result<A, E>`. Return the seed on empty input. |
 | `Reduce<H>` | `I` | Start with the first item and combine each `(T, T)` into the next `T` | `Result<Option<T>, E>`. Return `None` on empty input. |
-| `Find<P>` | `I` | Borrow each item until a match | `Result<Option<T>, E>`. Move out the first match or return `None`. |
-| `Any<P>`, `All<P>` | `I` | Borrow each item until the answer is known | `Result<bool, E>`. On empty input return false for `Any` and true for `All`. |
+| `Find<P>` (planned) | `I` | Borrow each item until a match | `Result<Option<T>, E>`. Move out the first match or return `None`. |
+| `Any<P>`, `All<P>` (planned) | `I` | Borrow each item until the answer is known | `Result<bool, E>`. On empty input return false for `Any` and true for `All`. |
 
-Each provider stops reading at the first step error.
+Each provider stops reading at the first step error. A borrowed iterator
+keeps its unread tail. Dropping an owned sequence releases the current step
+and iterator. A seed or running accumulator can itself retain earlier values.
 For example, after a promoted filter an application handler can pair the
 ordered results with an empty summary. `Fold<Count>` then calls `Count` on
 `(Summary, Result<Document, E>)`. An item error can increment the summary.
