@@ -59,6 +59,7 @@ compares inputs, error handling and when to keep an owned task group.
 | Start one owned task | `executor.spawn(future)` · [Spawn owned tasks](crates/main/cgp-concurrency/README.md#spawn-owned-tasks) |
 | Run several checks on one input | `ParallelHandlers` · [Parallel branches](crates/main/cgp-concurrency/README.md#run-parallel-branches-in-a-pipe) |
 | Give different handlers one input each | `Join::join` · [Join typed handlers](crates/main/cgp-concurrency/README.md#join-typed-handlers) |
+| Keep selected values and every error | `FilterMap::filter_map` · [Select results](crates/main/cgp-concurrency/README.md#select-results-with-filtermap) |
 | Run one handler over a finite collection | `Map::map` · [Run a batch of jobs](#run-a-batch-of-jobs) |
 | Schedule dependencies under one limit | `HandlerGraph::run` · [Run a graph](crates/main/cgp-concurrency/README.md#run-a-handler-graph) |
 | Run independent nodes on worker threads | `AsyncExecutorComponent: WorkerExecution` · [Parallel nodes](DESIGN.md#graphs-on-workers) |
@@ -99,6 +100,7 @@ Run these from the workspace root.
 | [Join](crates/main/cgp-concurrency/examples/join.rs) | Borrow a title and count words. | `cargo run --locked -p cgp-concurrency --example join` |
 | [Fork a pipeline](crates/main/cgp-concurrency/examples/fork_pipeline.rs) | Run the same pipe directly, in a local task and in a worker task with inline checks. | `cargo run --locked -p cgp-concurrency --features tokio,smol --example fork_pipeline` |
 | [Fork](crates/main/cgp-concurrency/examples/fork.rs) | Join build workers, stop two groups with one token and reject late work. | `cargo run --locked -p cgp-concurrency --features smol --example fork` |
+| [FilterMap](crates/main/cgp-concurrency/examples/filter_map.rs) | Parse ports, skip comments and keep errors in order. | `cargo run --locked -p cgp-concurrency --no-default-features --example filter_map` |
 | [Map](crates/main/cgp-concurrency/examples/map.rs) | Borrow log data, read up to two logs at once and keep results in input order. | `cargo run --locked -p cgp-concurrency --no-default-features --example map` |
 | [Graph validation](crates/main/cgp-concurrency/examples/validate_graph.rs) | Validate dependencies and catch a cycle before starting any handler. | `cargo run --locked -p cgp-concurrency --no-default-features --example validate_graph` |
 | [Graph](crates/main/cgp-concurrency/examples/run_graph.rs) | Run dependencies with a configured provider and collect typed outputs. | `cargo run --locked -p cgp-concurrency --no-default-features --example run_graph` |
@@ -114,7 +116,7 @@ Run these from the workspace root.
 ## Workspace
 
 [v0.9 Combinators](TASKS.md#v090--combinators) covers finite collections,
-branching and validation. Concurrent filters will share execution with `Map`.
+branching and validation. `FilterMap` shares execution with `Map`. The planned `Filter` will reuse it.
 Sequential accumulation and search will live in `cgp-handler-extra`.
 [Branching and validation](TASKS.md#branch-and-validate) are planned next,
 followed by a [publishing example](TASKS.md#review-a-site-for-publication).

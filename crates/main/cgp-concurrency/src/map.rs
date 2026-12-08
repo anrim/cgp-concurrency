@@ -92,32 +92,119 @@ where
         inputs: Inputs,
     ) -> impl Future<Output = Self::Output> {
         async move {
-            let limit = Limit::get_field(self, PhantomData).get();
-            let bound = Self::Executor::bind(self);
-            let mut inputs = inputs.into_iter().fuse();
-            let mut in_flight = FuturesUnordered::new();
-            let mut results = Vec::new();
-
-            loop {
-                for input in inputs.by_ref().take(limit - in_flight.len()) {
-                    let index = results.len();
-                    results.push(None);
-                    let work = Self::Executor::start(bound.borrow(), input);
-                    in_flight.push(async move { (index, work.await) });
-                }
-
-                let Some((index, result)) = in_flight.next().await else {
-                    break;
-                };
-                results[index] = Some(result);
-            }
-
-            results
-                .into_iter()
-                .map(|slot| slot.expect("every admitted handler has finished"))
-                .collect()
+            let limit = *Limit::get_field(self, PhantomData);
+            run_batch::<_, Code, Branch, _, _>(self, inputs, limit, Some).await
         }
     }
+}
+
+/// Apply a [handler](Handler) to each input and collect selected values and all errors.
+///
+/// A handler returning `Result<Option<T>, E>` contributes `Ok(value)` for
+/// `Ok(Some(value))` and `Err(error)` for a failure. Only `Ok(None)` disappears.
+/// Results keep their relative input order. Carry an identifier if you need
+/// the original position.
+///
+/// Call [`Self::filter_map`] for the unit tag or bind [`AsyncComputerComponent`]
+/// for a custom tag. As with [`Map`], bind an [executor](crate::AsyncExecutorComponent)
+/// and supply a positive `map_limit`. A custom [`FieldGetter`] receives the full
+/// `FilterMap<Branch, Limit>` stage as its key, once on first poll.
+///
+/// Each completion frees a slot, including a skip. The batch retains space
+/// proportional to the number of inputs. Dropping it releases stored results,
+/// unread inputs and inline futures and requests abort for outstanding tasks.
+/// Spawned task failures become item errors.
+///
+/// ```rust
+#[doc = include_str!("../examples/filter_map.rs")]
+/// ```
+pub struct FilterMap<Branch, Limit = UseField<Symbol!("map_limit")>>(PhantomData<(Branch, Limit)>);
+
+impl<Branch, Limit> FilterMap<Branch, Limit> {
+    /// Select values with the unit code tag and keep errors in input order.
+    pub fn filter_map<App, Inputs>(
+        app: &App,
+        inputs: Inputs,
+    ) -> impl Future<Output = <Self as AsyncComputer<App, (), Inputs>>::Output>
+    where
+        Self: AsyncComputer<App, (), Inputs>,
+    {
+        Self::compute_async(app, PhantomData, inputs)
+    }
+}
+
+#[cgp_impl(FilterMap<Branch, Limit>)]
+#[use_type(HasErrorType.Error)]
+impl<Branch, Limit, Code, Inputs: IntoIterator, T> AsyncComputer<Code, Inputs>
+where
+    Self: HasAsyncExecutor,
+    Self::Executor: BindBranches<Self> + StartBranch<Self, Code, Branch, Inputs::Item>,
+    Branch: Handler<Self, Code, Inputs::Item, Output = Option<T>>,
+    Limit: FieldGetter<Self, FilterMap<Branch, Limit>, Value = NonZeroUsize>,
+{
+    type Output = Vec<Result<T, Error>>;
+
+    #[expect(
+        clippy::manual_async_fn,
+        reason = "An async fn captures the command tag and would require Code: Send"
+    )]
+    fn compute_async(
+        &self,
+        _: PhantomData<Code>,
+        inputs: Inputs,
+    ) -> impl Future<Output = Self::Output> {
+        async move {
+            let limit = *Limit::get_field(self, PhantomData);
+            run_batch::<_, Code, Branch, _, _>(self, inputs, limit, core::convert::identity).await
+        }
+    }
+}
+
+async fn run_batch<App, Code, Branch, Inputs, T>(
+    app: &App,
+    inputs: Inputs,
+    limit: NonZeroUsize,
+    select: impl Fn(Branch::Output) -> Option<T>,
+) -> Vec<Result<T, App::Error>>
+where
+    App: HasAsyncExecutor + HasErrorType,
+    Inputs: IntoIterator,
+    Branch: Handler<App, Code, Inputs::Item>,
+    App::Executor: BindBranches<App> + StartBranch<App, Code, Branch, Inputs::Item>,
+{
+    let bound = App::Executor::bind(app);
+    let mut inputs = inputs.into_iter().fuse();
+    let mut in_flight = FuturesUnordered::new();
+    let mut results = Vec::new();
+    let mut skipped = false;
+
+    loop {
+        for input in inputs.by_ref().take(limit.get() - in_flight.len()) {
+            let index = results.len();
+            results.push(None);
+            let work = App::Executor::start(bound.borrow(), input);
+            in_flight.push(async move { (index, work.await) });
+        }
+
+        let Some((index, result)) = in_flight.next().await else {
+            break;
+        };
+        let selected = result.map(&select).transpose();
+        skipped |= selected.is_none();
+        results[index] = selected;
+    }
+
+    // Only skips leave empty slots. Compact them in order and release excess
+    // capacity so a small selection need not retain the whole batch allocation.
+    if skipped {
+        results.retain(Option::is_some);
+        results.shrink_to_fit();
+    }
+    // The exact length lets collect reuse the buffer for compatible layouts.
+    results
+        .into_iter()
+        .map(|slot| slot.expect("every remaining slot has a result"))
+        .collect()
 }
 
 #[cfg(test)]

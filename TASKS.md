@@ -281,13 +281,23 @@ future, a non-`Send` tag alone must still work for per-item workers and for
 inline items inside a worker job. Construct the marker at dispatch. Include
 a handler that uses the tag only to select the operation.
 
-- [ ] **Select transformed results with `FilterMap<H>`.** Extract the polling
-  loop from [`Map`](crates/main/cgp-concurrency/src/map.rs) into a
-  [private helper](DESIGN.md#shared-execution-for-finite-inputs) in this task.
-  Keep the existing map tests for admission, drop and borrowing. Exercise
-  direct and tagged calls. Bind a limit by the public filter stage and verify
-  one lookup per call. Complete items out of order, refill after skips, omit
-  only `Ok(None)` and retain errors in relative input order.
+- [x] **Select transformed results with `FilterMap<H>`.** The [facade](crates/main/cgp-concurrency/src/map.rs)
+  shares one private loop with `Map`. On Rust 1.89 the runtime-free
+  [port reader](crates/main/cgp-concurrency/examples/filter_map.rs) skipped
+  comments and blank lines and kept the parse error between two valid ports.
+  The following `cgp-concurrency-tests` cases passed in the `acceptance` target
+  with both runtimes enabled. [Local commands](TESTING.md#local-checks-and-ci)
+  - The [`map_collections::filter_map` tests](crates/tests/cgp-concurrency-tests/tests/acceptance/map_collections.rs)
+    check tagged dispatch, one lookup per call and refill after a skip.
+    Two errors finish in reverse order and appear in input order. Direct calls
+    drain an all-skipped batch and preserve a selected `Some(None)` as `Ok(None)`.
+  - [`executor::combinators`](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/combinators.rs)
+    checks borrowed inputs, non-`Send` tags, distinct worker threads, panic placement,
+    one-slot intake and cleanup. [`executor::local`](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/local.rs)
+    holds an owned `Rc` across an await, observes a local task starting while
+    the batch stays unpolled and checks cancellation on drop.
+  - [`input_combinators`](crates/tests/cgp-concurrency-tests/tests/acceptance/input_combinators.rs)
+    runs the predicate pipe with a private `Keep<P>` inline and as one worker job.
 - [ ] **Keep matching inputs with `Filter<P>`.** Introduce `cgp-handler-extra` for
   reusable CGP handlers. Re-export its owned item operation
   [`Keep<P>`](DESIGN.md#borrowing-errors-and-worker-boundaries) through the facade

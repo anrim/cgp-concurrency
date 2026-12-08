@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Added [`FilterMap<H, Limit>`](crates/main/cgp-concurrency/examples/filter_map.rs)
+  to the facade and prelude. Keep selected values and all item errors in input
+  order. Only `Ok(None)` is skipped. Bind `AsyncExecutorComponent` as for `Map`
+  and supply `map_limit` or a selector keyed by the full `FilterMap` stage.
+  Call `filter_map` directly or bind `AsyncComputerComponent` for tagged calls.
+
 ## v0.8.0 — 2026-12-07
 
 ### Graphs on workers

@@ -140,7 +140,7 @@ On failure, Proptest prints a smaller counterexample and saves the failing seed 
 subsequent runs replay the failure. For a CI failure, copy the seed line from the
 test output into the same file locally.
 
-For a `Map` change, run these checks from the workspace root without runtime features.
+For `Map` and `FilterMap`, run these checks from the workspace root without runtime features.
 The [nested map test](crates/tests/cgp-concurrency-tests/tests/acceptance/map_collections.rs)
 checks independent stage limits and counts lookups across refills. The [predicate prototype](crates/tests/cgp-concurrency-tests/tests/acceptance/input_combinators.rs)
 checks borrowed inputs, a custom code tag and item errors. Repeat it with both
@@ -153,12 +153,13 @@ cargo test --locked -p cgp-concurrency --no-default-features --lib map::
 cargo test --locked -p cgp-concurrency --no-default-features --doc
 cargo run --locked -p cgp-concurrency --no-default-features --example map
 cargo run --locked -p cgp-concurrency --no-default-features --example map_limits
+cargo run --locked -p cgp-concurrency --no-default-features --example filter_map
 ```
 
-Run the owned predicate cases on both workers.
+Run the focused `FilterMap` cases and the owned predicate pipe on both runtimes.
 
 ```sh
-cargo test --locked -p cgp-concurrency-tests --all-features --test acceptance input_combinators
+cargo test --locked -p cgp-concurrency-tests --all-features --test acceptance -- filter_map input_combinators
 ```
 
 For `Fork`, check empty admission and fresh tokens without a runtime. On both

@@ -92,13 +92,31 @@ async fn nested<R: CanSpawnLocalTask + 'static>(app: &Local<R>, cancel: bool) {
     assert!(events.recv().await.is_err());
 }
 
-async fn check<R: CanSpawnLocalTask + 'static>(runtime: Rc<R>) {
-    let app = Local {
+fn local_app<R>(runtime: Rc<R>) -> Local<R> {
+    Local {
         runtime,
         graph_scope: GraphScope::default(),
         runs: Arc::default(),
         arrivals: None,
-    };
+    }
+}
+
+#[test]
+fn filter_map_keeps_owned_rc_values_and_cancels_local_tasks() {
+    #[cfg(feature = "tokio")]
+    {
+        let runtime = Rc::new(cgp_concurrency::tokio::LocalExecutor::new().unwrap());
+        runtime.block_on(combinators::local_filter(&local_app(runtime.clone())));
+    }
+    #[cfg(feature = "smol")]
+    {
+        let runtime = Rc::new(cgp_concurrency::smol::LocalExecutor::new());
+        runtime.block_on(combinators::local_filter(&local_app(runtime.clone())));
+    }
+}
+
+async fn check<R: CanSpawnLocalTask + 'static>(runtime: Rc<R>) {
+    let app = local_app(runtime);
     for (limit, fail) in CASES {
         let (send, events) = unbounded();
         let run = Pipeline::handle(&app, PhantomData, (limit, send));

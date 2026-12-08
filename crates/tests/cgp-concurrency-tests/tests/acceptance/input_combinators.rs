@@ -58,24 +58,24 @@ where
     }
 }
 
-#[cgp_impl(new Selected)]
-impl<T> Handler<Publish, Vec<Result<Option<T>, &'static str>>> for App {
+#[cgp_impl(new Titles)]
+impl<T> Handler<Publish, Vec<Result<Document<T>, &'static str>>> for App {
     type Output = Vec<Result<T, &'static str>>;
 
     async fn handle(
         &self,
         _: PhantomData<Publish>,
-        decisions: Vec<Result<Option<T>, &'static str>>,
+        selected: Vec<Result<Document<T>, &'static str>>,
     ) -> Result<Self::Output, &'static str> {
-        Ok(decisions
+        Ok(selected
             .into_iter()
-            .filter_map(Result::transpose)
+            .map(|item| item.map(|doc| doc.0))
             .collect())
     }
 }
 
-type Decisions = Map<Keep<PromoteRef<Publishable>>>;
-type Review = PipeHandlers<Product![Promote<Decisions>, Selected]>;
+type Decisions = FilterMap<Keep<PromoteRef<Publishable>>>;
+type Review = PipeHandlers<Product![Promote<Decisions>, Titles]>;
 
 #[test]
 fn borrowed_predicate_moves_matches_and_keeps_errors_in_the_pipe() {
@@ -85,14 +85,7 @@ fn borrowed_predicate_moves_matches_and_keeps_errors_in_the_pipe() {
     };
     let docs = titles.split(',').map(Document);
     let selected = block_on(Review::handle(&app, PhantomData::<Publish>, docs)).unwrap();
-    assert_eq!(
-        selected,
-        [
-            Ok(Document("first")),
-            Err("missing title"),
-            Ok(Document("last"))
-        ]
-    );
+    assert_eq!(selected, [Ok("first"), Err("missing title"), Ok("last")]);
 }
 
 #[cfg(any(feature = "tokio", feature = "smol"))]
@@ -118,10 +111,7 @@ mod workers {
             .await;
         assert_eq!(
             outcome,
-            TaskOutcome::Completed(Ok(vec![
-                Err("missing title"),
-                Ok(Document("last".to_owned()))
-            ]))
+            TaskOutcome::Completed(Ok(vec![Err("missing title"), Ok("last".to_owned())]))
         );
     }
 

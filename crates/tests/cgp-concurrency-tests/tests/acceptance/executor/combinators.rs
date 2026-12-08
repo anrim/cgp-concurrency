@@ -188,3 +188,209 @@ fn smol_runs_wired_combinators() {
         block_on(abort(Worker::new(pool), true));
     });
 }
+
+// The tag selects this operation, but only the input and context survive dispatch.
+#[cgp_impl(new Select)]
+impl<R, T: core::ops::Deref<Target = u8>> Handler<LocalTag, T> for App<R> {
+    type Output = Option<T>;
+
+    #[expect(
+        clippy::manual_async_fn,
+        reason = "Keep the non-Send tag out of the future"
+    )]
+    fn handle(
+        &self,
+        _: PhantomData<LocalTag>,
+        item: T,
+    ) -> impl Future<Output = Result<Option<T>, String>> {
+        async move {
+            futures_lite::future::yield_now().await;
+            self.meet();
+            match *item {
+                0 => panic!("selection failed"),
+                1 => Ok(None),
+                3 => Err("invalid item".into()),
+                _ => Ok(Some(item)),
+            }
+        }
+    }
+}
+
+impl_send_handler!([R: Send + Sync] (Worker<R>, LocalTag, Arc<u8>) for Select);
+
+type Selected = FilterMap<Select, cgp::field::impls::UseField<Batch>>;
+
+#[test]
+fn filter_map_overlaps_on_distinct_worker_threads() {
+    fn check<R: CanSpawnTask + Send + Sync + 'static>(runtime: Arc<R>) {
+        parallel::overlap(runtime, |app| {
+            let selected =
+                Selected::compute_async(app, PhantomData::<LocalTag>, [Arc::new(1), Arc::new(2)]);
+            assert_eq!(block_on_send(selected), [Ok(Arc::new(2))]);
+        });
+    }
+
+    #[cfg(feature = "tokio")]
+    check(parallel::tokio_pool());
+    #[cfg(feature = "smol")]
+    parallel::with_smol(check);
+}
+
+#[test]
+fn filter_map_preserves_a_non_send_tag_across_worker_bindings() {
+    fn check<R: CanSpawnTask + Send + Sync + 'static>(runtime: Arc<R>) {
+        let worker = Worker::new(runtime);
+        let tag = PhantomData::<LocalTag>;
+        let items = [1, 2, 3, 4];
+        let inline = App::<()>::default();
+        let borrowed = block_on_send(Selected::compute_async(&inline, tag, items.each_ref()));
+        assert_eq!(borrowed, [Ok(&2), Err("invalid item".into()), Ok(&4)]);
+
+        // Drive the inline batch inside an actual worker job with the same tag.
+        let job = worker.spawn_task(async move {
+            Selected::compute_async(&inline, PhantomData::<LocalTag>, items.map(Arc::new)).await
+        });
+        let selected = block_on_send(Selected::compute_async(&worker, tag, items.map(Arc::new)));
+        assert_eq!(
+            selected,
+            [Ok(Arc::new(2)), Err("invalid item".into()), Ok(Arc::new(4))]
+        );
+        assert_eq!(block_on(job), TaskOutcome::Completed(selected));
+    }
+
+    #[cfg(feature = "tokio")]
+    check(parallel::tokio_pool());
+    #[cfg(feature = "smol")]
+    parallel::with_smol(check);
+}
+
+#[test]
+fn filter_map_keeps_worker_panics_in_order_with_handler_errors() {
+    fn check<R: CanSpawnTask + Send + Sync + 'static>(runtime: Arc<R>) {
+        let worker = Worker::new(runtime);
+        let mixed =
+            Selected::compute_async(&worker, PhantomData::<LocalTag>, [3, 1, 0, 4].map(Arc::new));
+        let panic = TaskFailure::Panicked(Some("selection failed".into())).to_string();
+        assert_eq!(
+            block_on_send(mixed),
+            [Err("invalid item".into()), Err(panic), Ok(Arc::new(4))]
+        );
+    }
+
+    #[cfg(feature = "tokio")]
+    check(parallel::tokio_pool());
+    #[cfg(feature = "smol")]
+    parallel::with_smol(check);
+}
+
+#[test]
+fn dropping_worker_filter_map_aborts_pending_work_and_stops_intake() {
+    #[cfg(feature = "tokio")]
+    block_on(drop_filter(
+        &Worker::new(parallel::tokio_pool()),
+        Placement::Worker,
+    ));
+    #[cfg(feature = "smol")]
+    parallel::with_smol(|pool| block_on(drop_filter(&Worker::new(pool), Placement::Worker)));
+}
+
+pub(super) async fn local_filter<R: CanSpawnLocalTask + 'static>(app: &App<std::rc::Rc<R>>) {
+    use std::rc::Rc;
+
+    let items = [1, 2, 3, 4].map(Rc::new);
+    let kept = items[1].clone();
+    let selected = Selected::compute_async(app, PhantomData::<LocalTag>, items).await;
+    assert_eq!(
+        selected,
+        [Ok(kept.clone()), Err("invalid item".into()), Ok(Rc::new(4))]
+    );
+    assert!(Rc::ptr_eq(selected[0].as_ref().unwrap(), &kept));
+    drop_filter(app, Placement::Local).await;
+}
+
+type Tracked = (Node, Sender<()>);
+type OneAtATime = FilterMap<Hold, cgp::field::impls::UseField<Serial>>;
+
+#[cgp_impl(new Hold)]
+impl<R> Handler<(), Tracked> for App<R> {
+    type Output = Option<Sender<()>>;
+
+    async fn handle(
+        &self,
+        _: PhantomData<()>,
+        (node, value): Tracked,
+    ) -> Result<Self::Output, String> {
+        Check::handle(self, PhantomData, node).await?;
+        Ok(Some(value))
+    }
+}
+
+impl_send_handler!([R: Send + Sync] (Worker<R>, (), Tracked) for Hold);
+
+#[test]
+fn dropping_inline_filter_map_releases_the_batch() {
+    block_on(drop_filter(&App::<()>::default(), Placement::Inline));
+}
+
+enum Placement {
+    Inline,
+    Local,
+    Worker,
+}
+
+async fn drop_filter<R>(app: &App<R>, placement: Placement)
+where
+    OneAtATime: AsyncComputer<App<R>, (), Box<dyn Iterator<Item = Tracked>>>,
+{
+    use std::rc::Rc;
+
+    use futures_lite::future::{or, poll_once};
+
+    let (send, events) = unbounded();
+    let (mark, released) = bounded(1);
+    let items = ['a', 'b', 'c'].map(|name| ((name, send.clone()), mark.clone()));
+    drop(mark);
+    drop(send);
+    let reads = Rc::new(core::cell::Cell::new(0));
+    let count = reads.clone();
+    let inputs = items
+        .into_iter()
+        .inspect(move |_| count.set(count.get() + 1));
+    let mut batch = Box::pin(OneAtATime::filter_map(
+        app,
+        Box::new(inputs) as Box<dyn Iterator<Item = Tracked>>,
+    ));
+    assert!(poll_once(&mut batch).await.is_none());
+    // An inline call has started. A local task can start only after we yield,
+    // while the batch remains unpolled. A worker can race the first poll.
+    match placement {
+        Placement::Inline => assert!(!events.is_empty()),
+        Placement::Local => assert!(events.is_empty()),
+        Placement::Worker => {}
+    }
+    let worker = matches!(placement, Placement::Worker);
+    let (name, first) = start(&events, worker).await;
+    assert_eq!((name, reads.get()), ('a', 1));
+    first.try_send(Ok(())).unwrap();
+
+    let gate = or(
+        async {
+            (&mut batch).await;
+            panic!("the second item is still gated")
+        },
+        async {
+            finish(&events, 'a').await;
+            let (name, gate) = start(&events, worker).await;
+            assert_eq!((name, reads.get()), ('b', 2));
+            gate
+        },
+    )
+    .await;
+    // One retained result, one gated call and one unread input.
+    assert_eq!(released.sender_count(), 3);
+    drop(batch);
+    gate.closed().await;
+    assert!(events.recv().await.is_err());
+    assert_eq!(reads.get(), 2);
+    assert!(released.recv().await.is_err());
+}

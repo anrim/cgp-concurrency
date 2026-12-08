@@ -3,6 +3,7 @@
 // Rustdoc uses the first link definition. The README points to the same examples on disk.
 #![doc = "
 [join]: crate::Join
+[filter_map]: crate::FilterMap
 [map]: crate::Map
 [map_limits]: crate::Map#select-limits-per-stage
 [parallel]: crate::ParallelHandlers#select-execution-on-the-context
@@ -62,7 +63,7 @@ pub use graph::{
     ValidatedGraph, WithGraphScope,
 };
 pub use join::Join;
-pub use map::Map;
+pub use map::{FilterMap, Map};
 pub use parallel::ParallelHandlers;
 
 /// Identifies the ordered product of handlers an execution provider runs.
@@ -130,7 +131,7 @@ pub mod prelude {
     pub use crate::{
         AsyncExecutor, AsyncExecutorComponent, BranchExecutor, CanRunHandlerGraph,
         CanSpawnCancellableHandlerTasks, CanSpawnHandlerTasks, CanTrySpawnHandlerTasks,
-        DefineGraph, ExecuteGraph, ExecutesHandlers, Fork, ForkConfigProvider,
+        DefineGraph, ExecuteGraph, ExecutesHandlers, FilterMap, Fork, ForkConfigProvider,
         ForkConfigProviderComponent, ForkOutcomes, GraphError, GraphHandlers, GraphNode,
         GraphOutputs, GraphRun, GraphRunError, GraphScope, GraphScopeBinding, HandlerGraph,
         HandlerGraphRunner, HandlerGraphRunnerComponent, HandlerTaskSpawner,
