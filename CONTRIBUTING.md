@@ -6,7 +6,8 @@
    [TASKS.md](TASKS.md). Record stable contracts in [DESIGN.md](DESIGN.md). Add a crate only
    for a new public boundary. Include a [forward compatibility review](#forward-compatibility-review).
 2. Fetch `origin` and start a short-lived `feat/<description>` or `fix/<description>` branch
-   from `origin/main`. Use `docs/` or `chore/` for other changes.
+   from `origin/main`. If a task depends on an open PR, branch from its tip and rebase
+   onto `origin/main` after it merges. Use `docs/` or `chore/` for other changes.
 3. Work through the checklist in order, one commit per task. Use an imperative subject and
    include the relevant tests and docs. Describe user-visible changes and required provider bindings
    under `Unreleased`, creating the heading with the first entry. Reserve version bumps and
@@ -35,7 +36,7 @@ proposed API and identify what would force that caller to change.
   with their roadmap tasks.
 
 The composable concurrency review traces [one graph across executor bindings](DESIGN.md#design-goals)
-and checks how [independent packages compose](DESIGN.md#planned-packages).
+and checks how [handler extensions compose with concurrency](DESIGN.md#planned-packages).
 It also exercises a [borrowed predicate](DESIGN.md#borrowing-errors-and-worker-boundaries)
 and distinguishes [queue capacity from retained results](DESIGN.md#extending-beyond-finite-batches).
 
