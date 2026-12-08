@@ -41,9 +41,17 @@ with `assert_cmd`. [CLI testing](https://docs.rs/assert_cmd/latest/assert_cmd/)
 
 For composition changes, run the [acceptance tests](crates/tests/cgp-concurrency-tests/tests/acceptance/composition.rs)
 to check how a batch, graph and local fork each report a failed item.
+In the [validation cases](crates/tests/cgp-concurrency-tests/tests/acceptance/composition/validation.rs),
+the caller validates the input in both pipes. Only the parallel branches
+and graph nodes use the selected executor. Test inline execution without
+runtime features and local and worker tasks on both Tokio and Smol.
+Rejection must skip graph registration, job handlers and runtime lookup.
+Accepted inputs exercise both branches, a graph node failure and an invalid
+graph limit.
 
 ```sh
 cargo test --locked -p cgp-concurrency-tests --all-features --test acceptance composition::
+cargo test --locked -p cgp-concurrency-tests --no-default-features --test acceptance composition::validation
 ```
 
 The [parallel tests](crates/tests/cgp-concurrency-tests/tests/parallel.rs) hold

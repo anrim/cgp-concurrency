@@ -1,5 +1,7 @@
 //! Reuse one pipeline while changing who owns the work and how errors reach the caller.
 
+mod validation;
+
 use core::num::NonZeroUsize;
 use std::cell::Cell;
 

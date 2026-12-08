@@ -144,6 +144,8 @@ To continue a pipe only when the predicate succeeds with `true`, use
 It returns the accepted input unchanged. On `false`, `MakeError` can keep
 the rejected document in the error for a retry. A predicate error also
 stops the pipe and skips `MakeError`.
+The [downstream example](DESIGN.md#validating-before-a-pipe-continues) uses the same
+check before a parallel group and a graph with inline, local and worker execution.
 
 ## Collection combinators at a glance
 
