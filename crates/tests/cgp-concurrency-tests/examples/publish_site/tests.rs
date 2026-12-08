@@ -97,6 +97,34 @@ fn a_section_with_only_drafts_keeps_its_name_and_empty_report() {
 }
 
 #[test]
+fn cancelling_during_rendering_releases_the_accepted_body() {
+    let (supply, body) = bounded(1);
+    let started = Cell::new(false);
+    {
+        let started = &started;
+        let revision = Revision {
+            source: "guide@1",
+            review: Review::Approved,
+            title: "Guide",
+            format: Format::Markdown,
+            body: async move {
+                started.set(true);
+                body.recv().await.unwrap()
+            },
+        };
+        let call = pin!(PublishArticle::handle(
+            &SITE,
+            PhantomData::<Publish>,
+            [revision]
+        ));
+        try_finish(call).expect_err("rendering finished without a body");
+        assert!(started.get());
+        assert!(!supply.is_closed());
+    }
+    assert!(supply.is_closed());
+}
+
+#[test]
 fn each_section_gets_three_slots_and_a_late_failure_keeps_its_place() {
     let started = [const { Cell::new(0) }; 3];
     let (release, gate) = bounded::<()>(1);

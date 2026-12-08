@@ -261,7 +261,13 @@ ID must still appear before later pages. The tests compare the formatted
 reports with the [documented preview](crates/tests/cgp-concurrency-tests/examples/publish_site/README.md#expected-output)
 and check that an all-draft section keeps its name.
 An unread revision and a body that fails if polled detect searches past a
-decision and attempts to render invalid input.
+decision and attempts to render invalid input. Dropping a pending render
+must close its body receiver.
+
+The [delivery tests](crates/tests/cgp-concurrency-tests/tests/acceptance/input_combinators/publishing.rs)
+drain the review queue while publication waits for space. Closing the full
+destination returns the unsent document. Dropping the pending call releases
+it. Both leave the queued document available.
 
 The [search tests](crates/main/cgp-handler-extra/tests/search.rs) inspect the
 remaining iterator after a decision, an error or drop during a pending predicate.
@@ -278,6 +284,7 @@ cargo run --locked -p cgp-handler-extra --example validate
 cargo run --locked -p cgp-concurrency-tests --no-default-features --example publish_summary
 cargo run --locked -p cgp-concurrency-tests --no-default-features --example publish_site
 cargo test --locked -p cgp-concurrency-tests --no-default-features --example publish_site
+cargo test --locked -p cgp-concurrency-tests --no-default-features --test acceptance input_combinators::publishing
 bash scripts/check-facade-features.sh
 cargo package --locked --workspace --exclude cgp-concurrency-tests
 ```

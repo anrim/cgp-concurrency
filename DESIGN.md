@@ -1100,7 +1100,8 @@ A [stream map](TASKS.md#map-streams) can select a handler per item and
 count the call until it delivers the result. A [router](TASKS.md#v0110--merge-and-route-streams)
 can await the chosen send before reading again. The caller owns admission
 and cancellation. Dropping a call during the predicate releases the input.
-After dispatch, recovery depends on the selected handler.
+After dispatch, recovery depends on the selected handler. The
+[publishing review](#publish-into-a-stream-or-router) traces a blocked send.
 
 Check `Send` on the complete future. The [branch tests](crates/main/cgp-handler-extra/tests/branch.rs)
 use a non-`Send` tag that selects providers without entering their futures.
@@ -1148,18 +1149,11 @@ implement `HasRuntime` to borrow the executor from its shared owner.
 | `LocalExecution` | Owned `Rc<str>` | Bind `LocalTaskSpawnerComponent` to `UseRuntime` and raise `TaskFailure` |
 | `WorkerExecution` | Owned `Arc<str>` | Bind `TaskSpawnerComponent` to `UseRuntime`, raise `TaskFailure` and use `impl_send_handler!` for both jobs |
 
-In a stream map, validate each article before rendering. The
-[size check](crates/main/cgp-handler-extra/examples/validate.rs) keeps the
-article in a rejection for retry. A predicate failure drops the input.
-The enclosing map owns admission and delivery. A retained rejection can
-hold as much data as the original article.
-
-Before a router, validate once and move the accepted input to the selected
-destination. Validation has finished by the time a send waits for space.
-If cancellation during validation or delivery must preserve the input, keep
-a shared owner outside the call. A later parallel group can also clone that
-owner or a reference. For worker submission, check `Send` on the complete
-future, including the tag captured by `ReturnInput`.
+The [size check](crates/main/cgp-handler-extra/examples/validate.rs) keeps the
+article in a rejection for retry. A retained error can therefore hold the
+whole article. The [site publisher](#publish-into-a-stream-or-router) keeps
+only its identifier and the reason. For worker submission, check `Send` on
+the complete future, including the tag captured by `ReturnInput`.
 
 #### Dispatch by variant
 
@@ -1423,6 +1417,58 @@ Both callers choose inline execution. The stream check uses local `Rc`
 titles. Moving work to a worker requires checking the owned item operation
 at the [worker boundary](#borrowing-errors-and-worker-boundaries). Sending a
 result across threads separately requires a transferable payload.
+
+#### Publish into a stream or router
+
+A stream map and a router can reuse the article handlers from the
+[site publisher](#publishing-a-site) under the same `Publish` tag.
+The application passes the first approved revision from `Find` to `Validate`.
+The validation predicate borrows the revision. Rejection consumes it and
+keeps only the revision ID and reason. A predicate error bypasses rejection
+and drops the revision. Dropping the inline call during validation also
+releases the revision. Acceptance moves it intact to `BranchHandlers`.
+
+The caller chooses execution. Worker dispatch requires `Send` on the
+complete submitted future and on values transferred across threads.
+
+**Bounded stream.** Run `PublishArticle` per history. A skip releases its
+slot. A page or issue waiting for delivery still counts, so a full map stops
+reading. If the map sends directly to a full queue, the pending send keeps
+that slot until enqueue or disposal. If a separate producer takes the
+result first, count its pending send separately. After enqueue, the queue
+owns the result.
+
+Dropping the inline call during rendering releases the pending body,
+as the [site test](crates/tests/cgp-concurrency-tests/examples/publish_site/tests.rs)
+checks. Dropping an undelivered result releases it. The consumer keeps any
+result already handed over.
+
+To restore input order, number histories before selection. A consumer
+cannot distinguish a skipped position from a slow article by looking at
+pages and errors alone. Either restore order before removing skips or
+tell the consumer which positions to skip. Bound the pending positions
+and keep errors as report entries. Finish each report at a section
+boundary or another finite cutoff.
+
+**Router.** Replace the two renderers with sends to Markdown and plain-text
+queues. Validate once and await the selected send before reading again.
+A full Markdown queue leaves one extra revision in the pending send. The
+plain-text consumer can drain its queue. Enqueue transfers ownership to
+the destination. A later cancellation cannot recall that revision.
+
+The [delivery tests](crates/tests/cgp-concurrency-tests/tests/acceptance/input_combinators/publishing.rs)
+exercise this boundary with publication and review queues. Closing a full
+destination and awaiting the send returns the unsent document. Dropping
+the pending call releases it without a return value. The queued document
+survives in both cases. The site's `Issue` holds only an ID and a reason.
+A router that supports retry on closure needs an error that can carry the
+unsent revision or a separate owner. Recovery on cancellation also needs
+that owner or a shutdown path that awaits the failed send.
+
+Keep the finite APIs unchanged. The [stream driver](TASKS.md#map-streams)
+must decide how errors and cancellation affect buffered results. The
+[router](TASKS.md#v0110--merge-and-route-streams) must coordinate shutdown
+across destinations.
 
 #### Admit individual stream items
 

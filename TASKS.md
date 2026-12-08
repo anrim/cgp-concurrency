@@ -393,6 +393,10 @@ existing handlers.
     intake, [stream maps](#map-streams) need per-item admission through
     delivery. Error and cancellation policies remain open.
 
+The [stream and router review](DESIGN.md#publish-into-a-stream-or-router)
+extends this analysis to validated articles. The [publishing checks](#review-a-site-for-publication)
+cover cancellation during rendering and a blocked send.
+
 ### Execution, performance and examples
 
 - [x] [Explain execution](crates/main/cgp-concurrency/README.md#choose-how-branches-run)
@@ -447,7 +451,7 @@ with a runnable example and test it through the package's public API.
     recovered an oversized article, retried successfully and reported a
     missing limit separately. See the [verification commands](TESTING.md#handler-extension-checks)
     and [ownership review](DESIGN.md#validating-before-a-pipe-continues).
-    Stream cancellation policy remains with the [publishing review](#review-a-site-for-publication).
+    Stream cancellation policy remains with [bounded streams](#v0100--bounded-streams).
 - [x] **Compose the two packages in a downstream application.** The
   [two pipes](DESIGN.md#validating-before-a-pipe-continues) adapt one pure
   boolean computer for `Validate` before `ParallelHandlers` or `GraphHandlers`.
@@ -481,11 +485,19 @@ with a runnable example and test it through the package's public API.
     See the [design](DESIGN.md#publishing-a-site) and
     [verification commands](TESTING.md#handler-extension-checks).
 
-- [ ] **Review the new handlers against the next two releases.** Trace a
-  validated article through a [bounded stream](#v0100--bounded-streams)
-  and a [router](#v0110--merge-and-route-streams) with a full destination.
-  Identify who owns the item after rejection, while delivery waits and on
-  cancellation. Link findings alongside the [finite filter review](#forward-compatibility).
+- [x] **Review the new handlers against the next two releases.** The
+  [ownership review](DESIGN.md#publish-into-a-stream-or-router) traces
+  rejection, delivery and cancellation. Both checks passed on Rust 1.89
+  without runtime features.
+  - The [site test](crates/tests/cgp-concurrency-tests/examples/publish_site/tests.rs)
+    dropped an accepted article during rendering and observed the body
+    receiver close. A [stream map](#map-streams) must count undelivered
+    pages and errors and decide what to do with them on cancellation.
+  - The [delivery tests](crates/tests/cgp-concurrency-tests/tests/acceptance/input_combinators/publishing.rs)
+    drained the review queue while publication waited for space. Closing
+    the full destination returned the unsent document. Dropping the call
+    released it. The queued document survived both. Coordinating shutdown
+    belongs to the [router](#v0110--merge-and-route-streams).
 
 ## v0.10.0 — Bounded streams
 
