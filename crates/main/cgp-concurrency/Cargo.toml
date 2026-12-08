@@ -18,6 +18,14 @@ test = true
 required-features = ["smol"]
 
 [[example]]
+name = "zip"
+test = true
+
+[[example]]
+name = "flat_map"
+test = true
+
+[[example]]
 name = "unblock"
 required-features = ["smol"]
 

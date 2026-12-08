@@ -157,6 +157,15 @@ cargo run --locked -p cgp-concurrency --no-default-features --example filter_map
 cargo run --locked -p cgp-concurrency --no-default-features --example filter
 ```
 
+The `Map` doctests also run [Zip](crates/main/cgp-concurrency/examples/zip/main.rs)
+and [FlatMap](crates/main/cgp-concurrency/examples/flat_map/main.rs). Run their
+focused tests to check length mismatches before either iterator advances and
+to verify the output when successful and failed reads finish in reverse order.
+
+```sh
+cargo test --locked -p cgp-concurrency --no-default-features --example zip --example flat_map
+```
+
 Run both filters and the owned predicate pipe on both runtimes. Inspect the
 `Filter` compile-fail diagnostic to confirm the worker check rejects the `Rc`
 held across the predicate's await.

@@ -7,6 +7,8 @@
 [filter_map]: crate::FilterMap
 [map]: crate::Map
 [map_limits]: crate::Map#select-limits-per-stage
+[zip]: crate::Map#pair-inputs-with-zip
+[flat_map]: crate::Map#flatten-successful-batches
 [parallel]: crate::ParallelHandlers#select-execution-on-the-context
 [fork_pipeline]: crate::Fork#run-a-whole-pipeline-as-one-task
 [provider_selection]: crate::Map#let-the-application-choose-the-provider

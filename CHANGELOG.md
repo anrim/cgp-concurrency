@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Added runtime-free [Zip](crates/main/cgp-concurrency/examples/zip/main.rs)
+  and [FlatMap](crates/main/cgp-concurrency/examples/flat_map/main.rs) examples.
+  Both use `Map` with `InlineExecution` and `map_limit`. They show how to
+  reject unequal inputs and retain errors when expanding successful batches.
 - Added [`Find<P>`, `Any<P>` and `All<P>`](crates/main/cgp-handler-extra/examples/search.rs)
   to `cgp-handler-extra`. Reuse a tagged borrowing predicate in the calling
   task. Searches stop at the first decisive answer or error. Pass a mutable

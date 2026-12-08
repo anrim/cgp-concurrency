@@ -346,10 +346,17 @@ to check the same sequence as a worker job on Tokio and Smol. Keep the
 Use examples to show what callers can already express with iterators and
 existing handlers.
 
-- [ ] **Pair and expand inputs.** Show `Zip` with `Iterator::zip`, including
-  empty and unequal inputs and how to reject truncation. Show `FlatMap` with
-  `Map` followed by a handler that flattens successful batches. Cover an empty
-  batch, out-of-order completions and errors retained in input order.
+- [x] **Pair and expand inputs.** Both examples ran without a runtime on
+  Rust 1.89 and passed as [`Map` doctests](crates/main/cgp-concurrency/src/map.rs).
+  - [Zip](crates/main/cgp-concurrency/examples/zip/main.rs) feeds host and port
+    pairs from `Iterator::zip` to `Map`. An empty side produces no pairs.
+    The [tests](crates/main/cgp-concurrency/examples/zip/tests.rs) map inputs
+    of equal remaining length and reject either mismatch before reading.
+  - [FlatMap](crates/main/cgp-concurrency/examples/flat_map/main.rs) follows
+    `Map` with a handler that expands successful logs into lines. An empty log
+    adds nothing. The [ordering test](crates/main/cgp-concurrency/examples/flat_map/tests.rs)
+    completes successful and failed reads in reverse order and checks the
+    exact sequence of lines and errors.
 - [ ] **Group decisions and report effects.** Show `Partition` by mapping a
   predicate once per non-cloneable item and collecting both groups in order.
   Show `ForEach` by mapping a unit-returning handler within the context limit.

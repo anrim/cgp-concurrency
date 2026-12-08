@@ -57,6 +57,27 @@ use crate::{HasAsyncExecutor, Keep};
 /// ```rust
 #[doc = include_str!("../examples/map_limits.rs")]
 /// ```
+///
+/// ## Pair inputs with zip
+///
+/// [`Iterator::zip`] supplies pairs up to the shorter input. When every item
+/// needs a partner, compare the remaining lengths before passing the pairs
+/// to the map. This check works for [`ExactSizeIterator`] inputs.
+///
+/// ```rust
+#[doc = include_str!("../examples/zip/main.rs")]
+/// ```
+///
+/// ## Flatten successful batches
+///
+/// [`Promote`](cgp_handler::Promote) passes the completed map to the next
+/// handler as one success. That handler expands each successful batch in
+/// order. An empty batch contributes nothing and each failed read contributes
+/// one error between the surrounding batches.
+///
+/// ```rust
+#[doc = include_str!("../examples/flat_map/main.rs")]
+/// ```
 pub struct Map<Branch, Limit = UseField<Symbol!("map_limit")>>(PhantomData<(Branch, Limit)>);
 
 impl<Branch, Limit> Map<Branch, Limit> {

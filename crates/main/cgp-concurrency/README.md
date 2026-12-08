@@ -329,6 +329,20 @@ next stage needs from a successful call.
 | [`FilterMap<H>`][filter_map] | A handler that consumes `T` and returns `Option<U>` | `Ok(U)` for `Some`, no entry for `None` |
 | [`Filter<P>`][filter] | A predicate that borrows `T` and returns `bool` | The original `Ok(T)` for a match, no entry otherwise |
 
+### Pair inputs and expand batches
+
+For [Zip][zip], pass `hosts.into_iter().zip(ports)` to `Map`.
+The shorter iterator determines how many pairs reach the handler.
+If every item needs a partner, compare the lengths before starting work.
+The example does this for two `ExactSizeIterator` inputs.
+
+For [FlatMap][flat_map], let each read return a batch of log
+lines. `ComposeHandlers<Promote<Map<ReadLines>>, Flatten>` waits for the whole
+map and passes its ordered results to `Flatten`. The handler emits each line
+in order, skips empty batches and keeps each read error between the surrounding
+batches. Carry the original index alongside each input if you need it after
+expansion.
+
 ### Select results with FilterMap
 
 Use `FilterMap<H>` when a successful handler can skip an input. In the
@@ -1183,6 +1197,8 @@ A provider that submits its own tasks can wrap their join future with `HandlerTa
 [filter_map]: examples/filter_map.rs
 [map]: examples/map.rs
 [map_limits]: examples/map_limits.rs
+[zip]: examples/zip/main.rs
+[flat_map]: examples/flat_map/main.rs
 [parallel]: examples/parallel.rs
 [fork_pipeline]: examples/fork_pipeline.rs
 [provider_selection]: examples/provider_selection.rs
