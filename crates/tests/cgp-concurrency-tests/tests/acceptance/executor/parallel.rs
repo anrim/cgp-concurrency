@@ -1,6 +1,8 @@
 use std::sync::mpsc;
 use std::time::Duration;
 
+use futures_lite::future::poll_once;
+
 use super::*;
 
 // These commands stay inside a single poll until the observer releases them.
@@ -52,6 +54,73 @@ pub(super) fn overlap<R>(runtime: Arc<R>, run: impl FnOnce(&Worker<R>)) {
     });
 }
 
+async fn dependencies<R: CanSpawnTask + Send + Sync + 'static>(runtime: Arc<R>) {
+    let app = Worker::new(runtime);
+    for limit in [1, 2] {
+        let (send, events) = unbounded();
+        let mut graph = HandlerGraph::<Worker<R>>::new();
+        let (limit, requests) = Checks::register(&app, &mut graph, (limit, send));
+        let run = graph.run(&app, limit, requests);
+        let (result, ()) = zip(run, drive(events, true, limit, false)).await;
+        assert_eq!(result.unwrap(), product!['d', 'a', 'c']);
+    }
+}
+
+// A completed task with no registered readers must release its result even
+// while the caller is elsewhere and cannot poll the coordinator.
+struct Unread;
+type Payload = (Receiver<()>, mpsc::Sender<()>);
+
+#[cgp_impl(new Wait)]
+impl<R> Handler<(), Payload> for Worker<R> {
+    type Output = mpsc::Sender<()>;
+
+    async fn handle(
+        &self,
+        _: PhantomData<()>,
+        (gate, value): Payload,
+    ) -> Result<Self::Output, String> {
+        gate.recv().await.unwrap();
+        Ok(value)
+    }
+}
+
+impl_send_handler!([R: Send + Sync] (Worker<R>, (), Payload) for Wait);
+
+impl<R: CanSpawnTask + Send + Sync + 'static> DefineGraph<Worker<R>, (), Payload> for Unread {
+    type Requests = Product![];
+
+    fn register<'g>(
+        _: &'g Worker<R>,
+        graph: &mut HandlerGraph<'g, Worker<R>, ()>,
+        input: Payload,
+    ) -> (usize, Self::Requests)
+    where
+        Payload: 'g,
+    {
+        graph.root::<Wait, _>(input);
+        (1, product![])
+    }
+}
+
+fn unread<R: CanSpawnTask + Send + Sync + 'static>(runtime: Arc<R>) {
+    let app = Worker::new(runtime);
+    let (release, gate) = bounded(1);
+    let (value, dropped) = mpsc::channel();
+    let mut run = std::pin::pin!(GraphHandlers::<Unread>::handle(
+        &app,
+        PhantomData,
+        (gate, value),
+    ));
+    assert!(block_on(poll_once(run.as_mut())).is_none());
+    release.try_send(()).unwrap();
+    assert_eq!(
+        dropped.recv_timeout(Duration::from_secs(5)),
+        Err(mpsc::RecvTimeoutError::Disconnected)
+    );
+    block_on(run).unwrap();
+}
+
 #[cfg(feature = "tokio")]
 pub(crate) fn tokio_pool() -> Arc<cgp_concurrency::tokio::Executor> {
     let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -74,4 +143,28 @@ pub(crate) fn with_smol(run: impl FnOnce(Arc<cgp_concurrency::smol::Executor>)) 
         run(executor.clone());
         drop(stop);
     });
+}
+
+#[cfg(feature = "tokio")]
+#[test]
+fn tokio_releases_unread_results_before_join() {
+    unread(tokio_pool());
+}
+
+#[cfg(feature = "smol")]
+#[test]
+fn smol_releases_unread_results_before_join() {
+    with_smol(unread);
+}
+
+#[cfg(feature = "tokio")]
+#[test]
+fn tokio_respects_limits_and_releases_dependents() {
+    block_on(dependencies(tokio_pool()));
+}
+
+#[cfg(feature = "smol")]
+#[test]
+fn smol_respects_limits_and_releases_dependents() {
+    with_smol(|pool| block_on(dependencies(pool)));
 }

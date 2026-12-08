@@ -53,7 +53,7 @@ impl HandlerGraphRunner for App {
     }
 }
 
-delegate_and_check_components! { App { HandlerGraphRunnerComponent: WithGraphScope<TraceLimits> } }
+delegate_and_check_components! { App { AsyncExecutorComponent: InlineExecution, HandlerGraphRunnerComponent: WithGraphScope<TraceLimits> } }
 
 #[cgp_impl(new Receive)]
 impl<T> Handler<(), Receiver<T>> for App {
@@ -271,7 +271,10 @@ fn a_custom_scope_binding_links_the_dag_to_its_invocation() {
         }
     }
     delegate_and_check_components! {
-        Session { HandlerGraphRunnerComponent: WithGraphScope<RunDependencyGraph, SessionScope> }
+        Session {
+            AsyncExecutorComponent: InlineExecution,
+            HandlerGraphRunnerComponent: WithGraphScope<RunDependencyGraph, SessionScope>,
+        }
     }
 
     struct CaptureToken;

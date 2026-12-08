@@ -287,7 +287,7 @@ fn expand(mut alias: ItemType, limit: Limit, facade: Path) -> Result<Tokens> {
             #(#outputs)*
             impl<__GraphApp, __GraphCode> #facade::DefineGraph<__GraphApp, __GraphCode, ()> for #def
             where
-                __GraphApp: #api::HasErrorType,
+                __GraphApp: #api::HasErrorType + #facade::HasAsyncExecutor<Executor = #facade::InlineExecution>,
                 #(#bounds,)*
             {
                 type Requests = #requests;

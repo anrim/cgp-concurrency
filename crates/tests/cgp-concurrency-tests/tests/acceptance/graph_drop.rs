@@ -24,7 +24,7 @@ impl HasErrorType for App {
     type Error = OnDrop;
 }
 
-delegate_and_check_components! { App { HandlerGraphRunnerComponent: RunDependencyGraph } }
+delegate_and_check_components! { App { AsyncExecutorComponent: InlineExecution, HandlerGraphRunnerComponent: RunDependencyGraph } }
 
 #[cgp_impl(new AwaitResult)]
 #[use_type(HasErrorType.Error)]
@@ -44,6 +44,9 @@ fn cancellation_during_a_wrapped_runners_cleanup_preserves_the_handler_error() {
         type Error = OnDrop;
     }
 
+    impl HasAsyncExecutor for ParkAfterDrain {
+        type Executor = InlineExecution;
+    }
     impl CanRunHandlerGraph for ParkAfterDrain {
         type Scope = ();
 
@@ -95,6 +98,9 @@ fn facade_finishes_an_error_drain_after_the_provider_returns() {
         type Error = &'static str;
     }
 
+    impl HasAsyncExecutor for InterruptDrain {
+        type Executor = InlineExecution;
+    }
     impl CanRunHandlerGraph for InterruptDrain {
         type Scope = ();
 
@@ -149,7 +155,7 @@ fn dropping_a_pending_run_releases_active_handlers_and_retained_values_once() {
     for during_drain in [false, true] {
         let log = Rc::new(RefCell::new(Vec::new()));
         let watch = |name| OnDrop(name, log.clone());
-        let mut graph = HandlerGraph::new();
+        let mut graph = HandlerGraph::<App>::new();
         let owned = graph.root::<AwaitResult, _>(async { Ok(watch("owned")) });
         let shared = graph.root::<ReturnInput, _>(watch("shared")).share();
         let copy = graph.then::<ReturnInput, _>(shared.clone());
@@ -192,7 +198,7 @@ fn cancel_signals_handlers_then_waits_for_cleanup_without_starting_dependents() 
     let (finish, gate) = bounded::<()>(1);
     let cleaning = Cell::new(false);
     let skipped = Cell::new(false);
-    let mut graph = HandlerGraph::new();
+    let mut graph = HandlerGraph::<App>::new();
     let stop = graph.cancellation_token();
     let worker_stop = stop.clone();
     let cleaning_started = &cleaning;

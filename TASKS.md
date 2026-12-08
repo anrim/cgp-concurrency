@@ -6,8 +6,8 @@ example when checking it off. Keep open questions with the task and settled cont
 
 ## Release roadmap
 
-The current release composes handlers and lets applications choose execution.
-The next two releases extend that composition to worker graphs and input combinators.
+The active release targets parallel execution of independent nodes in one graph.
+The next release adds input combinators.
 
 | Release | Caller outcome |
 | --- | --- |
@@ -17,9 +17,9 @@ The next two releases extend that composition to worker graphs and input combina
 | [v0.4 Map collections](#v040--map-collections) | Bound concurrent calls over a finite input and preserve result order. |
 | [v0.5 Run blocking work](#v050--run-blocking-work) | Drive a future from synchronous code or offload a blocking operation. |
 | [v0.6 Graph Handlers](#v060--graph-handlers) | Run a typed graph directly or compose it as `GraphHandlers`. |
-| **[v0.7 Composable concurrency](#v070--composable-concurrency) · current** | Compose parallel branches, map a stage over a batch and fork owned jobs. |
-| [v0.8 Graphs on workers](#v080--graphs-on-workers) · next | Run an owned graph or enclosing pipe as one worker job on Tokio or Smol. |
-| [v0.9 Input combinators](#v090--input-combinators) | Branch, validate, filter, accumulate and search using ordinary handlers. |
+| [v0.7 Composable concurrency](#v070--composable-concurrency) | Compose parallel branches, map a stage over a batch and fork owned jobs. |
+| **[v0.8 Graphs on workers](#v080--graphs-on-workers) · current** | Run independent nodes of one graph simultaneously on different Tokio or Smol worker threads. |
+| [v0.9 Input combinators](#v090--input-combinators) · next | Branch, validate, filter, accumulate and search using ordinary handlers. |
 | [v0.10 Bounded stages](#v0100--connect-handler-stages) | Bound queued work per connection and stop producers when full. |
 | [v0.11 Stream mapping](#v0110--map-streams) | Bound active handlers and retained results through delivery. |
 | [v0.12 Stream merging and routing](#v0120--merge-and-route-streams) | Merge ready inputs fairly and route items to bounded outputs. |
@@ -66,7 +66,7 @@ Hypershell declarations into the same builder calls.
   Each call builds a fresh graph. Bind `HandlerGraphRunnerComponent` once to
   select the runner for direct and composed calls.
   [Pipe and nested graph](crates/main/cgp-concurrency/examples/graph_stage.rs)
-  · [API migration](crates/main/cgp-concurrency/README.md#migrating-graph-providers)
+  · [Custom runners](crates/main/cgp-concurrency/README.md#write-a-custom-graph-runner)
 - [x] **Use a Cargo alias with `#[graph]`.** The macro resolves the facade
   through the caller’s manifest, including names that need a raw identifier.
   [Macro implementation](crates/macros/cgp-concurrency-macros/src/lib.rs)
@@ -81,16 +81,16 @@ Hypershell declarations into the same builder calls.
 ## v0.7.0 — Composable concurrency
 
 Compose a workflow once and let the application choose how to run it. Keep
-borrowing, result order and task ownership visible. Use `Join` to poll jobs in
-the caller or `Fork` to submit owned jobs. The `Map` input combinator applies
+borrowing, result order and task ownership visible. Use `Join` to await a product of results
+or `Fork` to return a group owner. The `Map` input combinator applies
 one handler to a finite batch under a limit supplied by the application.
 [Provider contracts](DESIGN.md#provider-contracts)
-· [Migration guide](crates/main/cgp-concurrency/README.md#choose-a-concurrency-operation)
+· [Execution providers](crates/main/cgp-concurrency/README.md#choose-a-concurrency-operation)
 
 ### Compose pipes, parallel branches and graphs
 
-- [x] **Run several checks on one input.** Rename `JoinHandlers` to `Join` and
-  use it to drive `ParallelHandlers` in a pipe. Wait for every branch. Pass
+- [x] **Run several checks on one input.** Use the default `Join` in a parallel
+  pipe stage. Wait for every branch. Pass
   ordered successes to the next stage or stop on the first declared error.
   [Container release](crates/main/cgp-concurrency/examples/build/README.md)
 - [x] **Select parallel execution by stage.** Run the same borrowed pipe on
@@ -109,8 +109,8 @@ one handler to a finite batch under a limit supplied by the application.
 
 ### Apply handlers to finite inputs
 
-- [x] **Limit each map stage independently.** Replace `BoundedParallel<H, N>`
-  with `Map<H, Limit>`. Read a positive limit once per invocation. Refill slots
+- [x] **Limit each map stage independently.** Use `Map<H, Limit>`. Read a
+  positive limit once per invocation. Refill slots
   after success or error and retain every result in input order. Verify that
   nested calls each enforce their own limit.
   [Provider selection](crates/main/cgp-concurrency/examples/provider_selection.rs)
@@ -121,7 +121,7 @@ one handler to a finite batch under a limit supplied by the application.
   a private predicate pipe for v0.9. Borrow each item across an await, move
   matches and retain errors. Run the same pipe with owned inputs on Tokio
   and Smol workers.
-  [Worker graph review](DESIGN.md#what-the-prototype-established)
+  [Worker graph review](DESIGN.md#design-goals)
   · [Package plan](DESIGN.md#planned-packages)
   · [Predicate tests](crates/tests/cgp-concurrency-tests/tests/acceptance/input_combinators.rs)
   · [Input combinators](#v090--input-combinators)
@@ -135,7 +135,7 @@ one handler to a finite batch under a limit supplied by the application.
   Await the group after the parent goes out of scope and collect each outcome
   in declaration order.
   [Ownership tests](crates/tests/cgp-concurrency-tests/tests/acceptance/composition.rs)
-  · [Fork migration](crates/main/cgp-concurrency/README.md#migrating-existing-forks)
+  · [Explicit spawner binding](crates/main/cgp-concurrency/README.md#bind-a-spawner-directly)
 - [x] **Clean up refused forks and cancel running groups.** On refusal, stop
   submitting, abort accepted children and drain them before returning the
   admission error. For running groups, support fresh or shared cancellation
@@ -169,8 +169,14 @@ run in the `cgp-concurrency-tests` target `acceptance` with both runtimes enable
   [combinator tests](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/combinators.rs)
   also verified maps inside joins, task errors and abort on drop for both
   active join branches and a map with queued input.
-- [ ] **Run independent graph nodes on separate workers.**
-  Keep validation, scheduling and borrowed local inputs. Prove simultaneous sibling execution on Tokio and Smol.
+- [x] **Run independent graph nodes on separate workers.**
+  The configured graph runner admits ready nodes on either executor.
+  The [example](crates/main/cgp-concurrency/examples/parallel_graph.rs) exchanged
+  thread IDs inside simultaneous sibling polls on Tokio and Smol.
+  - [`executor::parallel::tokio_respects_limits_and_releases_dependents`](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/parallel.rs)
+  - [`executor::parallel::smol_respects_limits_and_releases_dependents`](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/parallel.rs)
+  - [`executor::parallel::tokio_releases_unread_results_before_join`](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/parallel.rs)
+  - [`executor::parallel::smol_releases_unread_results_before_join`](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/parallel.rs)
 - [ ] **Share outputs and nest one graph definition across executors.**
   Borrow locally, share a root and move a worker result that lacks `Sync`.
 - [ ] **Fork a graph coordinator as one owned job.**
@@ -180,7 +186,13 @@ run in the `cgp-concurrency-tests` target `acceptance` with both runtimes enable
 - [ ] **Run the same Hypershell graph locally and on workers.**
   Preserve command bindings, limits, nested dispatch and result order.
 
-[Run the checks](TESTING.md#local-checks-and-ci)
+[Run the checks](TESTING.md#local-checks-and-ci) · [Forward compatibility](DESIGN.md#compatibility-with-the-next-releases)
+
+The [borrowed predicate](crates/tests/cgp-concurrency-tests/tests/acceptance/input_combinators.rs)
+and [capacity-one handoff](DESIGN.md#compatibility-with-the-next-releases)
+show how callers can compose the next two features. Per-item rejection policy belongs to
+[input combinators](#v090--input-combinators). Closure and cancellation during
+a blocked send belong to [bounded stages](#v0100--connect-handler-stages).
 
 ## v0.9.0 — Input combinators
 
@@ -463,13 +475,12 @@ A caller can submit handlers as owned child tasks and account for every child, i
 
 ## v0.4.0 — Map collections
 
-The runner sets its two-job limit at build time. [Design decision](DESIGN.md#map-finite-collections-in-the-callers-task)
+The bounded batch example admits two jobs at a time. [Design decision](DESIGN.md#map-finite-collections)
 
-- [x] **Own a bounded batch in the caller’s task.** Wire `BoundedParallel<RunJob, 2>` through
-  the facade to drive a finite iterator with borrowed inputs and non-`Send` handlers. With both
+- [x] **Own a bounded batch in the caller’s task.** Use the facade to drive a
+  finite iterator with borrowed inputs and non-`Send` handlers. With both
   slots occupied, leave the third item unread. Empty input returns an empty vector without
-  starting a handler. A pending singleton wakes and returns one result. Reject zero capacity at
-  compile time and release batch resources on drop.
+  starting a handler. A pending singleton wakes and returns one result. Require a positive limit and release batch resources on drop.
   The [refill loop](crates/main/cgp-concurrency/src/map.rs) adapts CGP `afa7224a` and keeps one result slot per admitted input. The
   zero-limit doctest produced `E0080`.
   The [facade tests](crates/tests/cgp-concurrency-tests/tests/map_collections.rs) and [iterator counters](crates/tests/cgp-concurrency-tests/tests/support/map_collections.rs) cover the hard cap and wakeup. Dropping an unpolled

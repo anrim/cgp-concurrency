@@ -4,10 +4,11 @@ use cgp::field::traits::HasFieldMut;
 use cgp::prelude::*;
 use cgp_concurrency_runtime::CancellationToken;
 
-use super::{HandlerGraphRunner, HandlerGraphRunnerComponent, ValidatedGraph};
+use super::{HandlerGraphRunner, HandlerGraphRunnerComponent, HasAsyncExecutor, ValidatedGraph};
 
-/// The cancellation scope of one graph invocation. The application's initial scope is
-/// empty. A scoped runner installs a fresh scope on the context passed to its handlers.
+/// The cancellation scope passed from an application to its graphs.
+/// Use the empty default for independent runs or [`Self::from_token`] to supply a parent.
+/// Each graph installs its own scope on the context passed to its handlers.
 #[derive(Clone, Debug, Default)]
 pub struct GraphScope(Option<CancellationToken>);
 
@@ -16,6 +17,15 @@ pub struct GraphScope(Option<CancellationToken>);
 pub trait GraphScopeBinding<App> {
     /// Provides the application for the runner and its handlers for this invocation.
     fn bind<'a>(app: &'a App, token: &CancellationToken) -> impl Borrow<App> + 'a;
+
+    /// Supply an owned context to worker branches. Override to avoid cloning twice
+    /// when binding already constructs an owned application.
+    fn bind_owned(app: &App, token: &CancellationToken) -> App
+    where
+        App: Clone,
+    {
+        Self::bind(app, token).borrow().clone()
+    }
 }
 
 /// A binding that lets [`GraphHandlers`](super::GraphHandlers) inherit cancellation from the parent graph.
@@ -37,6 +47,10 @@ where
     App: Clone + HasFieldMut<Symbol!("graph_scope"), Value = GraphScope>,
 {
     fn bind<'a>(app: &'a App, token: &CancellationToken) -> impl Borrow<App> + 'a {
+        Self::bind_owned(app, token)
+    }
+
+    fn bind_owned(app: &App, token: &CancellationToken) -> App {
         let mut bound = app.clone();
         *bound.get_field_mut(PhantomData) = Self(Some(token.clone()));
         bound
@@ -62,6 +76,7 @@ pub struct WithGraphScope<Runner, Scope = GraphScope>(PhantomData<(Runner, Scope
 #[use_type(HasErrorType.Error)]
 impl<App, Runner, Scope> HandlerGraphRunner for App
 where
+    App: HasAsyncExecutor,
     Scope: NestedGraphScope<App>,
     Runner: HandlerGraphRunner<App>,
 {
@@ -69,7 +84,7 @@ where
 
     fn run_validated_graph(
         &self,
-        graph: &mut ValidatedGraph<'_, Error>,
+        graph: &mut ValidatedGraph<'_, Error, App::Executor>,
     ) -> impl Future<Output = Result<(), Error>> {
         Runner::run_validated_graph(self, graph)
     }

@@ -18,6 +18,7 @@ delegate_components! {
     App {
         open HandlerComponent;
         @HandlerComponent.BuildEndpoint: ReturnInput,
+        AsyncExecutorComponent: InlineExecution,
         HandlerGraphRunnerComponent: RunDependencyGraph,
     }
 }

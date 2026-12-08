@@ -4,10 +4,14 @@ use cgp::prelude::*;
 use cgp_concurrency_runtime::CancellationToken;
 use cgp_handler::{Handler, HandlerComponent};
 
-use super::{CanRunHandlerGraph, GraphOutputs, GraphRunError, HandlerGraph, NestedGraphScope};
+use super::{
+    CanRunHandlerGraph, ExecuteGraph, GraphOutputs, GraphRunError, HandlerGraph, HasAsyncExecutor,
+    NestedGraphScope,
+};
 
 /// Registers the graph for one invocation of a [`GraphHandlers`] handler.
-pub trait DefineGraph<App, Code, Input> {
+/// The application selects how the scheduler starts each ready node.
+pub trait DefineGraph<App: HasAsyncExecutor, Code, Input> {
     /// One output handle or a product of handles in the desired result order.
     type Requests: GraphOutputs;
 
@@ -23,8 +27,10 @@ pub trait DefineGraph<App, Code, Input> {
 }
 
 /// Runs a fresh graph as a CGP [`Handler`] and returns its requested values.
-/// Wire [`WithGraphScope`](super::WithGraphScope) on the application. A nested graph
-/// inherits its parent's cancellation and occupies one parent slot until it returns.
+/// Wire [`WithGraphScope`](super::WithGraphScope) around the scheduling provider on either executor.
+/// When submitting this handler as a worker job, check the complete coordinator
+/// with [`impl_send_handler!`](crate::impl_send_handler), including the selected runner.
+/// A nested graph inherits its parent's cancellation and occupies one parent slot until it returns.
 /// The application raises validation, cancellation, and incomplete-run errors. Child errors pass through.
 ///
 /// ```rust
@@ -43,28 +49,46 @@ pub struct GraphHandlers<Definition>(PhantomData<Definition>);
 
 #[cgp_impl(GraphHandlers<Definition>)]
 #[use_type(HasErrorType.Error)]
-#[uses(CanRunHandlerGraph, CanRaiseError<GraphRunError<Infallible>>)]
+#[uses(HasAsyncExecutor, CanRaiseError<GraphRunError<Infallible>>)]
 impl<App, Code, Input, Definition> Handler<Code, Input> for App
 where
-    App::Scope: NestedGraphScope<App>,
+    App: CanRunHandlerGraph<Scope: NestedGraphScope<App>>,
+    App::Executor: ExecuteGraph<App>,
     Definition: DefineGraph<App, Code, Input>,
 {
     type Output = <Definition::Requests as GraphOutputs>::Output;
 
-    async fn handle(&self, _: PhantomData<Code>, input: Input) -> Result<Self::Output, Error> {
-        let token = App::Scope::current_token(self)
-            .map(CancellationToken::child_token)
-            .unwrap_or_default();
-        let mut graph = HandlerGraph::with_token(token);
-        let (limit, requests) = Definition::register(self, &mut graph, input);
-        match graph.run(self, limit, requests).await {
-            Ok(values) => Ok(values),
-            Err(GraphRunError::Handler(error)) => Err(error),
-            Err(GraphRunError::Invalid(error)) => {
-                Err(App::raise_error(GraphRunError::Invalid(error)))
-            }
-            Err(GraphRunError::Incomplete) => Err(App::raise_error(GraphRunError::Incomplete)),
-            Err(GraphRunError::Cancelled) => Err(App::raise_error(GraphRunError::Cancelled)),
+    #[expect(
+        clippy::manual_async_fn,
+        reason = "An async fn captures the command tag and would require Code: Send"
+    )]
+    fn handle(
+        &self,
+        _: PhantomData<Code>,
+        input: Input,
+    ) -> impl Future<Output = Result<Self::Output, Error>> {
+        async move {
+            let token = child_token::<App, App::Scope>(self);
+            let mut graph = HandlerGraph::with_token(token);
+            let (limit, requests) = Definition::register(self, &mut graph, input);
+            graph.run(self, limit, requests).await.map_err(raise::<App>)
         }
     }
+}
+
+fn child_token<App, Scope: NestedGraphScope<App>>(app: &App) -> CancellationToken {
+    Scope::current_token(app)
+        .map(CancellationToken::child_token)
+        .unwrap_or_default()
+}
+
+fn raise<App: CanRaiseError<GraphRunError<Infallible>>>(
+    error: GraphRunError<App::Error>,
+) -> App::Error {
+    App::raise_error(match error {
+        GraphRunError::Handler(error) => return error,
+        GraphRunError::Invalid(error) => GraphRunError::Invalid(error),
+        GraphRunError::Incomplete => GraphRunError::Incomplete,
+        GraphRunError::Cancelled => GraphRunError::Cancelled,
+    })
 }

@@ -1,5 +1,6 @@
 use alloc::boxed::Box;
 use alloc::rc::{Rc, Weak};
+use alloc::sync::Arc;
 use alloc::vec;
 use alloc::vec::Vec;
 use core::borrow::Borrow;
@@ -10,32 +11,39 @@ use core::num::NonZeroUsize;
 use cgp::prelude::HasErrorType;
 use cgp_concurrency_runtime::CancellationToken;
 use cgp_handler::Handler;
+use futures_util::future::LocalBoxFuture;
 
 mod composite;
 mod outputs;
+mod registration;
 mod runner;
 mod scope;
+mod worker;
 
 pub use composite::{DefineGraph, GraphHandlers};
-pub use outputs::GraphOutputs;
-use outputs::{OutputSlot, ReadValues, Ready, Supplied, VisitNode};
+pub use outputs::{GraphOutputs, Supplied};
+use outputs::{OutputSlot, ReadValues, Ready, VisitNode};
+pub use registration::{BranchExecutor, GraphNode, OutputOf, RegisterNode};
+use registration::{RegisterWith, Storage};
 pub use runner::{
     CanRunHandlerGraph, GraphRun, GraphRunError, HandlerGraphRunner, HandlerGraphRunnerComponent,
     RunDependencyGraph, ValidatedGraph,
 };
-use runner::{Job, Plan, Readiness};
+use runner::{Plan, Readiness};
 pub use scope::{GraphScope, GraphScopeBinding, NestedGraphScope, WithGraphScope};
+
+use crate::{HasAsyncExecutor, InlineExecution, WorkerExecution};
 
 /// A reference to a registration position in one [`HandlerGraph`].
 #[derive(Clone, Debug)]
 pub struct NodeId {
-    graph: Rc<()>,
+    graph: Arc<()>,
     index: usize,
 }
 
 impl PartialEq for NodeId {
     fn eq(&self, other: &Self) -> bool {
-        self.index == other.index && Rc::ptr_eq(&self.graph, &other.graph)
+        self.index == other.index && Arc::ptr_eq(&self.graph, &other.graph)
     }
 }
 
@@ -131,85 +139,152 @@ impl core::error::Error for GraphError {}
 /// A graph of CGP handler registrations for a common application context and code tag.
 ///
 /// Each registration owns its input or the right to a predecessor's output. Inputs may
-/// borrow for `'a`. Registration and validation never invoke a handler.
+/// borrow for `'a`. A local graph built with owned inputs can later accept shorter
+/// borrows.
+/// The application selects the executor. Leave the storage parameter at its default.
+/// Registration and validation never invoke a handler.
 ///
 /// ```rust
 #[doc = include_str!("../examples/validate_graph.rs")]
 /// ```
-pub struct HandlerGraph<'a, App, Code = ()> {
-    identity: Rc<()>,
+pub struct HandlerGraph<
+    'a,
+    App: HasAsyncExecutor,
+    Code = (),
+    Data = GraphStorage<'a, App, Code, <App as HasAsyncExecutor>::Executor>,
+> {
+    signature: PhantomData<GraphSignature<'a, App, Code>>,
     cancellation: CancellationToken,
-    nodes: Vec<Box<dyn RegisteredNode<App, Code> + 'a>>,
+    registrations: Data,
+    identity: Arc<()>,
     ordering: Vec<(NodeId, NodeId)>,
 }
 
+type GraphSignature<'a, App, Code> = fn() -> (&'a (), App, Code);
+
+// Resolve the executor's associated types in the default parameter. Storing the
+// projections directly makes 'a invariant, so a caller could no longer add a
+// shorter borrow to a local graph returned by a helper.
+type GraphStorage<'a, App, Code, Exec> = Vec<Box<<Exec as Storage>::Node<'a, App, Code>>>;
+
 // Keep the concrete handler and input type together while traversing heterogeneous nodes.
-struct Registration<H, Inputs, Output> {
-    handler: PhantomData<H>,
+struct Registration<H, Inputs, Slot> {
+    handler: PhantomData<fn() -> H>,
     inputs: Option<Inputs>,
-    output: Rc<OutputSlot<Output>>,
+    output: Slot,
 }
 
-trait RegisteredNode<App, Code> {
+pub trait Dependencies {
     fn visit(&self, visit: &mut VisitNode<'_>) -> Result<(), GraphError>;
+}
+
+pub trait RegisteredNode<App, Code, Exec: BranchExecutor>: Dependencies {
     // The job owns its inputs so the runner can borrow the next registration immediately.
-    fn job<'run>(&mut self, app: &'run App, index: usize, reads: usize) -> Job<'run, App::Error>
+    fn job<'run>(
+        &mut self,
+        app: &'run Exec::Context<App>,
+        index: usize,
+        reads: usize,
+    ) -> Exec::Job<'run, App::Error>
     where
         Self: 'run,
         App: HasErrorType;
 }
 
-impl<App: HasErrorType, Code, H, Inputs, Output> RegisteredNode<App, Code>
-    for Registration<H, Inputs, Output>
-where
-    Inputs: ReadValues,
-    H: Handler<App, Code, Inputs::Values, Output = Output>,
-{
+impl<H, Inputs: ReadValues, Slot> Registration<H, Inputs, Slot> {
+    // Admitted jobs keep their inputs even if a drain discards the registrations.
+    fn take_input(&mut self) -> Inputs::Values {
+        self.inputs
+            .take()
+            .expect("a registration runs once")
+            .read(&Ready(()))
+    }
+}
+
+impl<H, Inputs: ReadValues, Output> Dependencies for Registration<H, Inputs, Output> {
     fn visit(&self, visit: &mut VisitNode<'_>) -> Result<(), GraphError> {
         self.inputs
             .as_ref()
             .expect("validation precedes execution")
             .visit(visit)
     }
+}
 
-    fn job<'run>(&mut self, app: &'run App, index: usize, reads: usize) -> Job<'run, App::Error>
+impl<App: HasErrorType, Code, H, Inputs, Output> RegisteredNode<App, Code, InlineExecution>
+    for Registration<H, Inputs, Rc<OutputSlot<Output>>>
+where
+    Inputs: ReadValues,
+    H: Handler<App, Code, Inputs::Values, Output = Output>,
+{
+    fn job<'run>(
+        &mut self,
+        app: &'run App,
+        index: usize,
+        reads: usize,
+    ) -> LocalBoxFuture<'run, (usize, Result<(), App::Error>)>
     where
         Self: 'run,
     {
-        // An admitted job must keep its input even if the runner discards all registrations.
-        let input = self
-            .inputs
-            .take()
-            .expect("a registration runs once")
-            .read(&Ready(()));
+        let input = self.take_input();
         let slot = Rc::clone(&self.output);
         Box::pin(async move {
-            let result = H::handle(app, PhantomData, input)
-                .await
-                .map(|output| slot.publish(output, reads));
+            let result = <InlineExecution as crate::executor::StartBranch<App, Code, H, _>>::start(
+                app, input,
+            )
+            .await
+            .map(|output| slot.publish(output, reads));
             (index, result)
         })
     }
 }
 
-impl<App, Code> Default for HandlerGraph<'_, App, Code> {
+impl<
+    App: HasErrorType + HasAsyncExecutor<Executor = InlineExecution>,
+    Code,
+    H,
+    Inputs: GraphOutputs,
+> RegisterWith<App, Code, H, InlineExecution> for Inputs
+where
+    H: Handler<App, Code, Inputs::Output>,
+{
+    fn register_with<'g>(self, graph: &mut HandlerGraph<'g, App, Code>) -> NodeOutput<H::Output>
+    where
+        Self: 'g,
+        H: 'g,
+        H::Output: 'g,
+    {
+        let output = Rc::new(OutputSlot::new());
+        let slot = Rc::downgrade(&output);
+        let id = graph.push(Box::new(Registration::<H, _, _> {
+            handler: PhantomData,
+            inputs: Some(self),
+            output,
+        }));
+        NodeOutput { id, slot }
+    }
+}
+
+impl<App: HasAsyncExecutor, Code> Default for HandlerGraph<'_, App, Code> {
     fn default() -> Self {
         Self::with_token(CancellationToken::new())
     }
 }
 
-impl<App, Code> HandlerGraph<'_, App, Code> {
+impl<App: HasAsyncExecutor, Code> HandlerGraph<'_, App, Code> {
     fn with_token(cancellation: CancellationToken) -> Self {
         Self {
-            identity: Rc::new(()),
-            cancellation,
-            nodes: Vec::new(),
+            signature: PhantomData,
+            identity: Arc::new(()),
             ordering: Vec::new(),
+            cancellation,
+            registrations: Vec::new(),
         }
     }
 }
 
-impl<'a, App: HasErrorType, Code> HandlerGraph<'a, App, Code> {
+impl<'a, App: HasErrorType + HasAsyncExecutor<Executor = Exec>, Code, Exec: BranchExecutor>
+    HandlerGraph<'a, App, Code>
+{
     /// Creates an empty graph for this context and code tag.
     pub fn new() -> Self {
         Self::default()
@@ -221,13 +296,20 @@ impl<'a, App: HasErrorType, Code> HandlerGraph<'a, App, Code> {
         self.cancellation.clone()
     }
 
+    fn push(&mut self, node: Box<Exec::Node<'a, App, Code>>) -> NodeId {
+        let id = self.node_id(self.registrations.len());
+        self.registrations.push(node);
+        id
+    }
+
     /// Registers a fresh node with a caller-supplied input.
-    pub fn root<H, T: 'a>(&mut self, input: T) -> NodeOutput<H::Output>
+    pub fn root<H, T: 'a>(&mut self, input: T) -> Exec::Output<H::Output>
     where
         H: Handler<App, Code, T> + 'a,
         H::Output: 'a,
+        Supplied<T>: RegisterNode<App, Code, H, Output = T>,
     {
-        self.register::<H, _>(Supplied(input))
+        RegisterWith::<App, Code, H, Exec>::register_with(Supplied(input), self)
     }
 
     /// Registers a fresh node that consumes one output handle or a product of handles.
@@ -253,30 +335,13 @@ impl<'a, App: HasErrorType, Code> HandlerGraph<'a, App, Code> {
     /// ```
     pub fn then<H, T>(
         &mut self,
-        inputs: impl GraphOutputs<Output = T> + 'a,
-    ) -> NodeOutput<H::Output>
+        inputs: impl RegisterNode<App, Code, H, Output = T> + 'a,
+    ) -> Exec::Output<H::Output>
     where
         H: Handler<App, Code, T> + 'a,
         H::Output: 'a,
     {
-        self.register::<H, _>(inputs)
-    }
-
-    fn register<H, Inputs>(&mut self, inputs: Inputs) -> NodeOutput<H::Output>
-    where
-        Inputs: ReadValues + 'a,
-        H: Handler<App, Code, Inputs::Values> + 'a,
-        H::Output: 'a,
-    {
-        let id = self.node_id(self.nodes.len());
-        let output = Rc::new(OutputSlot::new());
-        let slot = Rc::downgrade(&output);
-        self.nodes.push(Box::new(Registration::<H, _, _> {
-            handler: PhantomData,
-            inputs: Some(inputs),
-            output,
-        }));
-        NodeOutput { id, slot }
+        inputs.register_with(self)
     }
 
     /// Refers to a zero-based registration position, allowing forward ordering edges.
@@ -301,7 +366,7 @@ impl<'a, App: HasErrorType, Code> HandlerGraph<'a, App, Code> {
 
     fn plan(&self, limit: usize) -> Result<(Plan, Vec<usize>), GraphError> {
         let limit = NonZeroUsize::new(limit).ok_or(GraphError::ZeroLimit)?;
-        let count = self.nodes.len();
+        let count = self.registrations.len();
         let mut successors = vec![Vec::new(); count];
         let mut remaining = vec![0usize; count];
         let mut reads = vec![0usize; count];
@@ -309,7 +374,7 @@ impl<'a, App: HasErrorType, Code> HandlerGraph<'a, App, Code> {
             successors[from].push(to);
             remaining[to] += 1;
         };
-        for (to, node) in self.nodes.iter().enumerate() {
+        for (to, node) in self.registrations.iter().enumerate() {
             node.visit(&mut |id| {
                 let from = self.resolve(id)?;
                 reads[from] += 1;
@@ -345,39 +410,27 @@ impl<'a, App: HasErrorType, Code> HandlerGraph<'a, App, Code> {
         }
     }
 
-    /// Validates the graph and requested outputs before invoking the application's runner.
-    /// All nodes participate, including roots with unrequested outputs. Request one handle,
-    /// a `product![...]` of handles, or `Nil` for no results.
-    /// Await the owner for those outputs, or use [`GraphRun::cancel`] to close admission
-    /// and wait for admitted handlers to finish their cleanup.
-    ///
-    /// Dropping the run releases its active handler futures, queued inputs, and retained
-    /// outputs, including during an error drain. A blocking closure that has already started
-    /// holds its offload slot until it exits.
-    pub fn run<Outputs>(
-        self,
-        app: &App,
-        limit: usize,
-        outputs: Outputs,
-    ) -> GraphRun<impl Future<Output = Result<Outputs::Output, GraphRunError<App::Error>>>>
+    // Capture the builder as a unit in the job factory. Dropping the factory during a
+    // drain releases the registrations and unread results.
+    fn job<'run>(
+        &mut self,
+        app: &'run Exec::Context<App>,
+        index: usize,
+        reads: usize,
+    ) -> Exec::Job<'run, App::Error>
     where
-        App: CanRunHandlerGraph,
-        Outputs: GraphOutputs,
+        'a: 'run,
+        App: 'run,
+        Code: 'run,
     {
-        let cancellation = self.cancellation_token();
-        GraphRun::new(self.execute(app, limit, outputs), cancellation)
+        self.registrations[index].job(app, index, reads)
     }
 
-    async fn execute<Outputs>(
-        mut self,
-        app: &App,
+    fn validate_run(
+        &self,
         limit: usize,
-        outputs: Outputs,
-    ) -> Result<Outputs::Output, GraphRunError<App::Error>>
-    where
-        App: CanRunHandlerGraph,
-        Outputs: GraphOutputs,
-    {
+        outputs: &impl GraphOutputs,
+    ) -> Result<(Plan, Vec<usize>), GraphRunError<App::Error>> {
         let (plan, mut reads) = self.plan(limit).map_err(GraphRunError::Invalid)?;
         outputs
             .visit(&mut |id| {
@@ -388,22 +441,104 @@ impl<'a, App: HasErrorType, Code> HandlerGraph<'a, App, Code> {
         if self.cancellation.is_cancelled() {
             return Err(GraphRunError::Cancelled);
         }
-        let bound = App::Scope::bind(app, &self.cancellation);
-        let app = bound.borrow();
-        let mut graph = ValidatedGraph::new(plan, self.cancellation, move |index| {
-            self.nodes[index].job(app, index, reads[index])
-        });
-        graph.run(app).await?;
-        Ok(outputs.read(&Ready(())))
+        Ok((plan, reads))
     }
 
     fn resolve(&self, node: &NodeId) -> Result<usize, GraphError> {
-        if !Rc::ptr_eq(&self.identity, &node.graph) {
+        if !Arc::ptr_eq(&self.identity, &node.graph) {
             Err(GraphError::ForeignNode(node.index))
-        } else if node.index >= self.nodes.len() {
+        } else if node.index >= self.registrations.len() {
             Err(GraphError::UnknownNode(node.index))
         } else {
             Ok(node.index)
         }
+    }
+}
+
+impl<'a, App: HasErrorType + HasAsyncExecutor<Executor = Exec>, Code, Exec: BranchExecutor>
+    HandlerGraph<'a, App, Code>
+{
+    /// Validates the graph and requested outputs before starting any branch.
+    /// All nodes participate, including roots with unrequested outputs. Request one handle,
+    /// a `product![...]` of handles, or `Nil` for no results.
+    /// Await the owner for those outputs, or use [`GraphRun::cancel`] to close admission
+    /// and wait for admitted handlers to finish their cleanup.
+    ///
+    /// Dropping the run releases local futures, queued inputs and retained outputs, even
+    /// during a drain. It requests abort for spawned branches. Keep the executor running
+    /// for cleanup. A started blocking closure holds its offload slot until it exits.
+    pub fn run<Outputs>(
+        self,
+        app: &App,
+        limit: usize,
+        outputs: Outputs,
+    ) -> GraphRun<impl Future<Output = Result<Outputs::Output, GraphRunError<App::Error>>>>
+    where
+        App: CanRunHandlerGraph,
+        Exec: ExecuteGraph<App>,
+        Outputs: GraphOutputs,
+    {
+        let cancellation = self.cancellation_token();
+        GraphRun::new(Exec::execute(self, app, limit, outputs), cancellation)
+    }
+}
+
+/// Drives registrations using the branch provider wired on the application.
+pub trait ExecuteGraph<App: CanRunHandlerGraph<Executor = Self>>: BranchExecutor + Sized {
+    /// Validate and drive one invocation, retaining all admitted work through a drain.
+    fn execute<Code, Outputs: GraphOutputs>(
+        builder: HandlerGraph<'_, App, Code>,
+        app: &App,
+        limit: usize,
+        outputs: Outputs,
+    ) -> impl Future<Output = Result<Outputs::Output, GraphRunError<App::Error>>>;
+}
+
+impl<App: CanRunHandlerGraph + HasAsyncExecutor<Executor = InlineExecution>> ExecuteGraph<App>
+    for InlineExecution
+{
+    async fn execute<Code, Outputs>(
+        mut builder: HandlerGraph<'_, App, Code>,
+        app: &App,
+        limit: usize,
+        outputs: Outputs,
+    ) -> Result<Outputs::Output, GraphRunError<App::Error>>
+    where
+        Outputs: GraphOutputs,
+    {
+        let (plan, reads) = builder.validate_run(limit, &outputs)?;
+        let bound = App::Scope::bind(app, &builder.cancellation);
+        let app = bound.borrow();
+        let mut graph = ValidatedGraph::<_, InlineExecution>::new(
+            plan,
+            builder.cancellation.clone(),
+            Box::new(move |index| builder.job(app, index, reads[index])),
+        );
+        graph.drive(app).await?;
+        Ok(outputs.read(&Ready(())))
+    }
+}
+
+impl<App> ExecuteGraph<App> for WorkerExecution
+where
+    App: CanRunHandlerGraph<Executor = WorkerExecution> + Clone + Send + Sync,
+{
+    async fn execute<Code, Outputs: GraphOutputs>(
+        mut builder: HandlerGraph<'_, App, Code>,
+        app: &App,
+        limit: usize,
+        outputs: Outputs,
+    ) -> Result<Outputs::Output, GraphRunError<App::Error>> {
+        let (plan, reads) = builder.validate_run(limit, &outputs)?;
+        let token = builder.cancellation.clone();
+        let bound = Arc::new(App::Scope::bind_owned(app, &token));
+        let app = &bound;
+        let mut graph = ValidatedGraph::<_, WorkerExecution>::new(
+            plan,
+            token,
+            Box::new(move |index| builder.job(app, index, reads[index])),
+        );
+        graph.drive(app.as_ref()).await?;
+        Ok(outputs.read(&Ready(())))
     }
 }

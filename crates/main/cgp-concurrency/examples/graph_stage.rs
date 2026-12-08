@@ -37,11 +37,13 @@ impl<Host> CanRaiseError<GraphRunError<Infallible>> for App<Host> {
 
 impl<'s, Context, Host> DefineGraph<Context, Render, &'s str> for Endpoint<Host>
 where
-    Context: HasErrorType,
+    Context: HasErrorType + HasAsyncExecutor,
+    Supplied<&'s str>: RegisterNode<Context, Render, Host, Output = &'s str>,
+    Supplied<u16>: RegisterNode<Context, Render, ReturnInput, Output = u16>,
     Host: Handler<Context, Render, &'s str> + 'static,
     Host::Output: 's,
 {
-    type Requests = Product![NodeOutput<Host::Output>, NodeOutput<u16>];
+    type Requests = Product![OutputOf<Context,Host::Output>, OutputOf<Context,u16>];
 
     fn register<'g>(
         _: &'g Context,
@@ -83,6 +85,7 @@ impl Handler<Render, Product![&str, u16]> {
 
 delegate_components! {
     <Host> App<Host> {
+        AsyncExecutorComponent: InlineExecution,
         HandlerGraphRunnerComponent: WithGraphScope<RunDependencyGraph>,
         HandlerComponent: PipeHandlers<Product![GraphHandlers<Endpoint<Host>>, FormatEndpoint]>,
     }

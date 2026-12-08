@@ -4,15 +4,15 @@ use core::borrow::Borrow;
 use cgp::prelude::*;
 use cgp_handler::Handler;
 
-use crate::SendHandler;
 use crate::runtime::{CanSpawnTask, TaskFailure};
+use crate::{BranchExecutor, SendHandler};
 
-/// Selects branch execution for joins, maps, default parallel groups.
+/// Selects branch execution for joins, maps, default parallel groups and graphs.
 /// Wire [`AsyncExecutorComponent`] to [`InlineExecution`] or [`WorkerExecution`].
 #[cgp_component(AsyncExecutor)]
 pub trait HasAsyncExecutor {
     /// Provider used to start each ready branch.
-    type Executor: BranchContext;
+    type Executor: BranchExecutor;
 }
 
 impl<E> HasAsyncExecutor for cgp::error::ErrorOnly<E> {
@@ -34,13 +34,70 @@ pub struct InlineExecution;
 
 /// Submit each admitted branch as an owned task through the application's
 /// [`CanSpawnTask`](crate::runtime::CanSpawnTask) binding. With multiple executor
-/// threads, independent branches can execute simultaneously. Joins and maps own the pending tasks and request abort when dropped.
+/// threads, independent branches can execute simultaneously. Joins, maps and
+/// graphs own the pending tasks and request abort when dropped.
 ///
 /// Branches share a clone of the context. The context, inputs, results and errors
 /// must be `Send + 'static`, and the context must also be `Sync`. Implement
 /// `CanRaiseError<TaskFailure>` to report a task that terminates without a result.
 /// Wire `AsyncExecutorComponent: WorkerExecution` and provide a cloneable
-/// context.
+/// context. For graphs, wire the same scheduling provider as on a local application.
+///
+/// A handler holding an `Rc` across an await can register locally. Worker registration
+/// requires [`SendHandler`](crate::SendHandler). The compiler also checks the future
+/// when forwarding a handler with [`impl_send_handler!`](crate::impl_send_handler).
+///
+/// Registration requires a worker proof even when the input and output are transferable.
+///
+/// ```compile_fail,E0277
+/// extern crate cgp_core as cgp;
+/// use cgp::prelude::*;
+/// use cgp_concurrency::prelude::*;
+///
+/// fn register<App, H>(graph: &mut HandlerGraph<'_, App>)
+/// where
+///     App: HasAsyncExecutor<Executor = WorkerExecution> + HasErrorType<Error = ()>
+///         + CanSpawnTask + CanRaiseError<TaskFailure> + Send + Sync + 'static,
+///     H: Handler<App, (), usize, Output = usize> + 'static,
+/// {
+///     graph.root::<H, _>(1);
+/// }
+/// ```
+///
+/// Here the forwarding declaration itself fails because the future holds an
+/// `Rc` across an await. Replacing it with an `Arc` makes the registration compile.
+///
+/// ```compile_fail
+/// extern crate cgp_core as cgp;
+/// use cgp::prelude::*;
+/// use cgp_concurrency::prelude::*;
+/// use std::rc::Rc;
+///
+/// #[cgp_impl(new ReadLocal)]
+/// impl<App: HasErrorType<Error = ()>> Handler<(), usize> for App {
+///     type Output = usize;
+///     async fn handle(&self, _: PhantomData<()>, input: usize) -> Result<usize, ()> {
+///         let held = Rc::new(input);
+///         futures_lite::future::yield_now().await;
+///         Ok(*held)
+///     }
+/// }
+///
+/// impl_send_handler!([App: HasErrorType<Error = ()> + Sync] (App, (), usize) for ReadLocal);
+///
+/// fn register<App>(graph: &mut HandlerGraph<'_, App>)
+/// where
+///     App: HasAsyncExecutor<Executor = WorkerExecution> + HasErrorType<Error = ()>
+///         + CanSpawnTask + CanRaiseError<TaskFailure> + Send + Sync + 'static,
+/// {
+///     graph.root::<ReadLocal, _>(1);
+/// }
+/// ```
+#[cfg_attr(all(feature = "tokio", feature = "smol"), doc = concat!(
+    "\n## Run two siblings on separate threads\n\n```rust\n",
+    include_str!("../examples/parallel_graph.rs"),
+    "```\n",
+))]
 pub struct WorkerExecution;
 
 // A group borrows the application locally or shares one owned clone across workers.

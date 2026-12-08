@@ -1,7 +1,9 @@
 mod combinators;
 pub(super) mod parallel;
 
+use core::convert::Infallible;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread::{self, ThreadId};
 
 use async_channel::{Receiver, Sender, bounded, unbounded};
@@ -9,12 +11,14 @@ use cgp::component::UseContext;
 use cgp::prelude::*;
 use cgp_concurrency::prelude::*;
 use cgp_handler::PipeHandlers;
-use futures_lite::future::block_on;
+use futures_lite::future::{block_on, zip};
 use parallel::{Branch, Meet};
 
 #[derive(Clone, Default, HasField)]
 struct App<R = ()> {
     runtime: R,
+    graph_scope: GraphScope,
+    runs: Arc<AtomicUsize>,
     arrivals: Option<std::sync::mpsc::Sender<parallel::Arrival>>,
 }
 
@@ -24,6 +28,8 @@ impl<R> Worker<R> {
     fn new(runtime: Arc<R>) -> Self {
         Self {
             runtime,
+            graph_scope: GraphScope::default(),
+            runs: Arc::default(),
             arrivals: None,
         }
     }
@@ -45,10 +51,34 @@ impl<R> HasErrorType for App<R> {
     type Error = String;
 }
 
+impl<R> CanRaiseError<GraphRunError<Infallible>> for App<R> {
+    fn raise_error(error: GraphRunError<Infallible>) -> String {
+        error.to_string()
+    }
+}
+
+// Both executors must consult the same scheduling provider, including nested runs.
+#[cgp_impl(new CountRuns)]
+impl<R> HandlerGraphRunner for App<R>
+where
+    App<R>: HasAsyncExecutor,
+{
+    type Scope = ();
+
+    async fn run_validated_graph(
+        &self,
+        graph: &mut ValidatedGraph<'_, String, <App<R> as HasAsyncExecutor>::Executor>,
+    ) -> Result<(), String> {
+        self.runs.fetch_add(1, Ordering::Relaxed);
+        RunDependencyGraph::run_validated_graph(self, graph).await
+    }
+}
+
 delegate_components! {
     App {
         HandlerComponent: UseDelegate<Commands>,
         AsyncExecutorComponent: InlineExecution,
+        HandlerGraphRunnerComponent: WithGraphScope<CountRuns>,
     }
 }
 
@@ -56,8 +86,10 @@ delegate_components! {
     <R> Worker<R> {
         RuntimeTypeProviderComponent: UseType<R>,
         AsyncExecutorComponent: WorkerExecution,
+        HandlerGraphRunnerComponent: WithGraphScope<CountRuns>,
         TaskSpawnerComponent: UseRuntime,
         HandlerComponent: UseDelegate<new Commands {
+            (): GraphHandlers<Checks>,
             <const N: u8> Branch<N>: Meet,
         }>,
     }
@@ -67,9 +99,11 @@ type Release = Sender<Result<(), String>>;
 
 enum Event {
     Started(char, ThreadId, Release),
+    Finished(char),
 }
 
 type Node = (char, Sender<Event>);
+type Input = (usize, Sender<Event>);
 
 #[cgp_impl(new Check)]
 impl<R> Handler<(), Node> for App<R> {
@@ -81,14 +115,97 @@ impl<R> Handler<(), Node> for App<R> {
             .try_send(Event::Started(name, thread::current().id(), release))
             .unwrap();
         let result = gate.recv().await.unwrap();
+        events.try_send(Event::Finished(name)).unwrap();
         result.map(|()| name)
     }
 }
 
 impl_send_handler!([R: Send + Sync] (Worker<R>, (), Node) for Check);
 
+pub struct Checks;
+
+impl<R> DefineGraph<App<R>, (), Input> for Checks
+where
+    App<R>: HasAsyncExecutor,
+    Supplied<Node>: RegisterNode<App<R>, (), Check, Output = Node>,
+{
+    type Requests = Product![
+        OutputOf<App<R>, char>,
+        OutputOf<App<R>, char>,
+        OutputOf<App<R>, char>
+    ];
+
+    fn register<'g>(
+        _: &'g App<R>,
+        graph: &mut HandlerGraph<'g, App<R>, ()>,
+        (limit, events): Input,
+    ) -> (usize, Self::Requests)
+    where
+        Input: 'g,
+    {
+        let slow = graph.root::<Check, _>(('a', events.clone()));
+        let prerequisite = graph.root::<Check, _>(('b', events.clone()));
+        let first = graph.root::<Check, _>(('c', events.clone()));
+        let second = graph.root::<Check, _>(('d', events));
+        graph.order(prerequisite.id(), first.id());
+        graph.order(prerequisite.id(), second.id());
+        (limit, product![second, slow, first])
+    }
+}
+
 async fn start(events: &Receiver<Event>, worker: bool) -> (char, Release) {
-    let Event::Started(name, thread, release) = events.recv().await.unwrap();
+    let Event::Started(name, thread, release) = events.recv().await.unwrap() else {
+        panic!("expected a node to start");
+    };
     assert_eq!(thread != thread::current().id(), worker);
     (name, release)
+}
+
+async fn finish(events: &Receiver<Event>, expected: char) {
+    let Event::Finished(name) = events.recv().await.unwrap() else {
+        panic!("another node started before {expected} finished");
+    };
+    assert_eq!(name, expected);
+}
+
+async fn drive(events: Receiver<Event>, worker: bool, limit: usize, fail: bool) {
+    if limit == 1 {
+        let mut finished = String::new();
+        for _ in 0..4 {
+            let (name, release) = start(&events, worker).await;
+            if matches!(name, 'c' | 'd') {
+                assert!(finished.contains('b'));
+            }
+            release.try_send(Ok(())).unwrap();
+            finish(&events, name).await;
+            finished.push(name);
+        }
+    } else if limit == 2 {
+        // Hold A while B releases C and D. Either root can start first.
+        let roots = (start(&events, worker).await, start(&events, worker).await);
+        let (slow, prerequisite) = match roots {
+            (('a', a), ('b', b)) | (('b', b), ('a', a)) => (a, b),
+            _ => panic!("only the two roots are ready"),
+        };
+        if fail {
+            prerequisite.try_send(Err("check failed".into())).unwrap();
+            finish(&events, 'b').await;
+            // Only one failure here. Release the other root so the graph can drain.
+            slow.try_send(Ok(())).unwrap();
+        } else {
+            prerequisite.try_send(Ok(())).unwrap();
+            finish(&events, 'b').await;
+            // Only one slot is free. Each successor must finish before the next starts.
+            for _ in 0..2 {
+                let (name, release) = start(&events, worker).await;
+                assert!(matches!(name, 'c' | 'd'));
+                release.try_send(Ok(())).unwrap();
+                finish(&events, name).await;
+            }
+            slow.try_send(Ok(())).unwrap();
+        }
+        finish(&events, 'a').await;
+    }
+    // A zero limit rejects the graph before the first event.
+    assert!(events.recv().await.is_err());
 }

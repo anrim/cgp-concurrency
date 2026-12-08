@@ -96,6 +96,7 @@ impl HasField<Configured> for App {
 
 delegate_components! {
     App {
+        AsyncExecutorComponent:InlineExecution,
         HandlerGraphRunnerComponent: WithGraphScope<RunDependencyGraph>,
         HandlerComponent: UseDelegate<new Commands {
             <const N: u8> Number<N>: ReadNumber,

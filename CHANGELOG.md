@@ -9,6 +9,10 @@
   values meet the worker bounds. [Execution contracts](DESIGN.md#design-goals)
 - **Breaking change.** `Map` uses the same executor binding for each admitted
   item. The configured limit and input order apply on both executors.
+- **Breaking change.** Bind the async executor on graph contexts. Wire
+  `HandlerGraphRunnerComponent` for scheduling on both executors. Independent
+  nodes can run simultaneously on Tokio and Smol.
+  [Parallel graph](crates/main/cgp-concurrency/examples/parallel_graph.rs)
 
 ## v0.7.0 — 2026-12-06
 
