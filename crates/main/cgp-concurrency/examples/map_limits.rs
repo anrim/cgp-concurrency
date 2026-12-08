@@ -46,6 +46,7 @@ impl Handler<(), Receiver<u32>> for App {
 
 delegate_components! {
     App {
+        AsyncExecutorComponent: InlineExecution,
         AsyncComputerComponent: Batches,
     }
 }

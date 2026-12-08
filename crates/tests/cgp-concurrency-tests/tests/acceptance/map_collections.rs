@@ -79,6 +79,8 @@ fn nested_maps_read_each_stage_limit_once_per_invocation() {
         }
     }
 
+    delegate_components! { Limits { AsyncExecutorComponent: InlineExecution } }
+
     impl HasErrorType for Limits {
         type Error = ();
     }

@@ -30,11 +30,12 @@ sites work with either provider when their inputs and futures meet its bounds.
 | `PipeHandlers` | The providers for its stages and where the enclosing operation runs | Stages run in sequence. A stage can start concurrent work. |
 | `Join<Jobs>` | The async executor for each branch | One input and one result per job, in declaration order |
 | `ParallelHandlers<Jobs>` | The default `Join` uses the async executor. A custom group provider controls its own execution. | Distribute one input, await all branches and report the first declared error |
+| `Map<H>` | The async executor for each item and the limit provider | Refill free slots and return all results in input order |
 | `Fork<Jobs>` | `HasForkConfig<Jobs>` selects a local or worker spawner and child context | Submit owned tasks and return a group handle |
 
 A pipe, `Promote` adapter or command dispatch adds no task by itself. A worker
 can run an entire pipe. Independent branches inside it can also run on separate
-threads when its context selects `WorkerExecution`. A fixed group owns
+threads when its context selects `WorkerExecution`. A fixed group or map owns
 its branches until completion or drop. Explicit `Fork` gives that ownership to
 the caller. Low-level spawner constructors let the application bind a runtime
 directly. Enabling a Cargo feature makes an adapter available.
@@ -54,7 +55,7 @@ compiler supports it, revisit which forwarding implementations we can remove.
 Keep checking providers such as `ReturnInput` separately. Its worker path
 constructs a different future that carries only the result.
 
-A code tag selects an implementation by type. `Join` and
+A code tag selects an implementation by type. `Join`, `Map` and
 `ParallelHandlers` construct `PhantomData<Code>` when dispatching, so the tag
 alone imposes no `Send` bound, even when a worker runs the entire group
 with inline branches. Check the complete composition when moving it. A wrapper

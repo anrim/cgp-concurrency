@@ -43,7 +43,7 @@ Start with the inputs and the result the next stage needs.
 | Start owned jobs and await them later | [`Fork::fork`](#fork-handlers) | A group owner that yields one task outcome per job |
 
 **Execution is selected through CGP wiring.** Bind `AsyncExecutorComponent` on
-the application. The same `Join` and default `ParallelHandlers`
+the application. The same `Join`, `Map`, and default `ParallelHandlers`
 types use that provider, including when they appear inside a pipe.
 
 | Binding | Branch execution |
@@ -200,8 +200,8 @@ forward the original code tag and return results in declaration order.
 
 The `Map` input combinator applies one handler to every item in a finite iterable.
 Pass a context and the inputs to `Map::<Branch>::map`. By default each invocation
-reads `map_limit` from the context once. The caller polls the handlers, so inputs can
-borrow local data without a runtime feature. Here the map drives up to two `ParsePort`
+reads `map_limit` from the context once. Each item uses the application’s executor.
+Local inputs may borrow caller data. Here the map drives up to two `ParsePort`
 calls at once and returns every result in input order, including parse errors.
 Wrapping the map in `Promote` makes it a handler that passes those same results
 to the next stage, including the failed parse.
@@ -216,6 +216,8 @@ use cgp_concurrency::prelude::*;
 struct App {
     map_limit: NonZeroUsize,
 }
+
+delegate_components! { App { AsyncExecutorComponent: InlineExecution } }
 
 impl HasErrorType for App {
     type Error = ParseIntError;
@@ -243,14 +245,7 @@ futures_lite::future::block_on(async {
 });
 ```
 
-**Migrating a map.** Import `Map` from the crate root or prelude. Replace
-`BoundedParallel<H, N>` with `Map<H>` in direct calls and `AsyncComputerComponent`
-bindings. The old provider has no alias.
-Move `N` into the context as shown above. For a configurable limit, handle
-`NonZeroUsize::new(n)` returning `None` when reading the configuration. Changing
-the limit leaves the provider type, result order and error handling unchanged.
-
-Dropping a pending map releases its in-flight handler futures and completed results. If a
+Dropping a map releases local futures and completed results and requests abort for pending workers. If a
 handler launches a subprocess, the task runner owns the policy for terminating and reaping it.
 
 #### Choose a limit per stage

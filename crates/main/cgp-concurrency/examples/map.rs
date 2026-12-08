@@ -12,6 +12,8 @@ struct Runner {
     map_limit: NonZeroUsize,
 }
 
+delegate_components! { Runner { AsyncExecutorComponent: InlineExecution } }
+
 impl HasErrorType for Runner {
     type Error = ErrorKind;
 }

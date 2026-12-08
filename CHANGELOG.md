@@ -7,6 +7,8 @@
   `AsyncExecutorComponent: WorkerExecution` with a spawner for one task per branch.
   A command tag can be non-`Send` when the dispatched futures and transferred
   values meet the worker bounds. [Execution contracts](DESIGN.md#design-goals)
+- **Breaking change.** `Map` uses the same executor binding for each admitted
+  item. The configured limit and input order apply on both executors.
 
 ## v0.7.0 — 2026-12-06
 

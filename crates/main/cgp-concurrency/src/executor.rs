@@ -7,7 +7,7 @@ use cgp_handler::Handler;
 use crate::SendHandler;
 use crate::runtime::{CanSpawnTask, TaskFailure};
 
-/// Selects branch execution for joins and default parallel groups.
+/// Selects branch execution for joins, maps, default parallel groups.
 /// Wire [`AsyncExecutorComponent`] to [`InlineExecution`] or [`WorkerExecution`].
 #[cgp_component(AsyncExecutor)]
 pub trait HasAsyncExecutor {
@@ -34,7 +34,7 @@ pub struct InlineExecution;
 
 /// Submit each admitted branch as an owned task through the application's
 /// [`CanSpawnTask`](crate::runtime::CanSpawnTask) binding. With multiple executor
-/// threads, independent branches can execute simultaneously. Joins own the pending tasks and request abort when dropped.
+/// threads, independent branches can execute simultaneously. Joins and maps own the pending tasks and request abort when dropped.
 ///
 /// Branches share a clone of the context. The context, inputs, results and errors
 /// must be `Send + 'static`, and the context must also be `Sync`. Implement

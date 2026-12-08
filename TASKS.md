@@ -163,8 +163,12 @@ run in the `cgp-concurrency-tests` target `acceptance` with both runtimes enable
   - [`executor::combinators::inline_branches_preserve_send_with_a_non_send_tag`](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/combinators.rs)
   - [`executor::combinators::tokio_runs_wired_combinators`](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/combinators.rs)
   - [`executor::combinators::smol_runs_wired_combinators`](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/combinators.rs)
-- [ ] **Run bounded map items through the same executor.**
-  Preserve admission limits, result order and cleanup on drop.
+- [x] **Run bounded map items through the same executor.**
+  [Map](crates/main/cgp-concurrency/src/map.rs) admits items up to the configured
+  limit and collects results in input order. The same two
+  [combinator tests](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/combinators.rs)
+  also verified maps inside joins, task errors and abort on drop for both
+  active join branches and a map with queued input.
 - [ ] **Run independent graph nodes on separate workers.**
   Keep validation, scheduling and borrowed local inputs. Prove simultaneous sibling execution on Tokio and Smol.
 - [ ] **Share outputs and nest one graph definition across executors.**
