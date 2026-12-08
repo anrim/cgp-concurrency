@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="274" viewBox="0 0 880 274"
+     role="img" aria-labelledby="title desc" font-family="Arial, sans-serif" text-anchor="middle">
+  <title id="title">Keep, skip or transform each input</title>
+  <desc id="desc">Each handler rejects negative numbers with an error. A crossed-out input contributes no output. Errors keep their position among the surviving results.</desc>
+  <rect x="1" y="1" width="878" height="272" rx="16" fill="#fafcfe" stroke="#cbd8e3"/>
+  <path d="M24 93H856M24 181H856" fill="none" stroke="#d5dfe8" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+  <g id="Map">
+    <text x="26" y="47" font-size="23" fill="#142d45" font-weight="bold" text-anchor="start">Map</text>
+    <text x="26" y="71" font-size="17" fill="#455b70" text-anchor="start">Double each value</text>
+    <circle cx="243" cy="49" r="21" fill="#e0efff" stroke="#3472af" stroke-width="1.8"/>
+    <text x="243" y="56" font-size="20" fill="#163f70" font-weight="bold">1</text>
+    <circle cx="304" cy="49" r="21" fill="#e0efff" stroke="#3472af" stroke-width="1.8"/>
+    <text x="304" y="56" font-size="20" fill="#163f70" font-weight="bold">2</text>
+    <circle cx="365" cy="49" r="21" fill="#e0efff" stroke="#3472af" stroke-width="1.8"/>
+    <text x="365" y="56" font-size="20" fill="#163f70" font-weight="bold">-1</text>
+    <circle cx="426" cy="49" r="21" fill="#e0efff" stroke="#3472af" stroke-width="1.8"/>
+    <text x="426" y="56" font-size="20" fill="#163f70" font-weight="bold">4</text>
+    <path d="M475 49H549m-8 -6 8 6-8 6" fill="none" stroke="#587086" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+    <circle cx="606" cy="49" r="21" fill="#d8f4e9" stroke="#138569" stroke-width="1.8"/>
+    <text x="606" y="56" font-size="20" fill="#075641" font-weight="bold">2</text>
+    <circle cx="676" cy="49" r="21" fill="#d8f4e9" stroke="#138569" stroke-width="1.8"/>
+    <text x="676" y="56" font-size="20" fill="#075641" font-weight="bold">4</text>
+    <path d="M727 28h38l12 21-12 21h-38l-12-21Z" fill="#ffebe6" stroke="#c14932" stroke-width="1.8"/>
+    <text x="746" y="56" font-size="19" fill="#9e2d1d" font-weight="bold">Err</text>
+    <circle cx="816" cy="49" r="21" fill="#d8f4e9" stroke="#138569" stroke-width="1.8"/>
+    <text x="816" y="56" font-size="20" fill="#075641" font-weight="bold">8</text>
+  </g>
+  <g id="Filter">
+    <text x="26" y="135" font-size="23" fill="#142d45" font-weight="bold" text-anchor="start">Filter</text>
+    <text x="26" y="159" font-size="17" fill="#455b70" text-anchor="start">Keep even values</text>
+    <circle cx="243" cy="137" r="21" fill="#f6f8fb" stroke="#92a1af" stroke-width="1.8"/>
+    <text x="243" y="144" font-size="20" fill="#566675" font-weight="bold">1</text>
+    <path d="M225 155l36 -36" fill="none" stroke="#455b70" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"/>
+    <circle cx="304" cy="137" r="21" fill="#e0efff" stroke="#3472af" stroke-width="1.8"/>
+    <text x="304" y="144" font-size="20" fill="#163f70" font-weight="bold">2</text>
+    <circle cx="365" cy="137" r="21" fill="#e0efff" stroke="#3472af" stroke-width="1.8"/>
+    <text x="365" y="144" font-size="20" fill="#163f70" font-weight="bold">-1</text>
+    <circle cx="426" cy="137" r="21" fill="#e0efff" stroke="#3472af" stroke-width="1.8"/>
+    <text x="426" y="144" font-size="20" fill="#163f70" font-weight="bold">4</text>
+    <path d="M475 137H549m-8 -6 8 6-8 6" fill="none" stroke="#587086" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+    <circle cx="606" cy="137" r="21" fill="#d8f4e9" stroke="#138569" stroke-width="1.8"/>
+    <text x="606" y="144" font-size="20" fill="#075641" font-weight="bold">2</text>
+    <path d="M657 116h38l12 21-12 21h-38l-12-21Z" fill="#ffebe6" stroke="#c14932" stroke-width="1.8"/>
+    <text x="676" y="144" font-size="19" fill="#9e2d1d" font-weight="bold">Err</text>
+    <circle cx="746" cy="137" r="21" fill="#d8f4e9" stroke="#138569" stroke-width="1.8"/>
+    <text x="746" y="144" font-size="20" fill="#075641" font-weight="bold">4</text>
+  </g>
+  <g id="FilterMap">
+    <text x="26" y="223" font-size="23" fill="#142d45" font-weight="bold" text-anchor="start">FilterMap</text>
+    <text x="26" y="247" font-size="17" fill="#455b70" text-anchor="start">Double even values</text>
+    <circle cx="243" cy="225" r="21" fill="#f6f8fb" stroke="#92a1af" stroke-width="1.8"/>
+    <text x="243" y="232" font-size="20" fill="#566675" font-weight="bold">1</text>
+    <path d="M225 243l36 -36" fill="none" stroke="#455b70" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"/>
+    <circle cx="304" cy="225" r="21" fill="#e0efff" stroke="#3472af" stroke-width="1.8"/>
+    <text x="304" y="232" font-size="20" fill="#163f70" font-weight="bold">2</text>
+    <circle cx="365" cy="225" r="21" fill="#e0efff" stroke="#3472af" stroke-width="1.8"/>
+    <text x="365" y="232" font-size="20" fill="#163f70" font-weight="bold">-1</text>
+    <circle cx="426" cy="225" r="21" fill="#e0efff" stroke="#3472af" stroke-width="1.8"/>
+    <text x="426" y="232" font-size="20" fill="#163f70" font-weight="bold">4</text>
+    <path d="M475 225H549m-8 -6 8 6-8 6" fill="none" stroke="#587086" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+    <circle cx="606" cy="225" r="21" fill="#d8f4e9" stroke="#138569" stroke-width="1.8"/>
+    <text x="606" y="232" font-size="20" fill="#075641" font-weight="bold">4</text>
+    <path d="M657 204h38l12 21-12 21h-38l-12-21Z" fill="#ffebe6" stroke="#c14932" stroke-width="1.8"/>
+    <text x="676" y="232" font-size="19" fill="#9e2d1d" font-weight="bold">Err</text>
+    <circle cx="746" cy="225" r="21" fill="#d8f4e9" stroke="#138569" stroke-width="1.8"/>
+    <text x="746" y="232" font-size="20" fill="#075641" font-weight="bold">8</text>
+  </g>
+</svg>

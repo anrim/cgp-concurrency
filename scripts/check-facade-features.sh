@@ -23,6 +23,18 @@ check 'cgp-concurrency-tokio tokio' --no-default-features --features tokio
 check 'cgp-concurrency-smol smol' --no-default-features --features smol
 check 'cgp-concurrency-smol cgp-concurrency-tokio smol tokio' --all-features
 
+# The facade uses Keep. The handler extensions must also work on their own.
+# Include examples and tests when checking for a dependency back on concurrency.
+forbidden=$(cargo tree --locked -p cgp-handler-extra --all-features --edges normal,build,dev \
+    --prefix none --format '{p}' |
+    awk '$1 ~ /^(cgp-concurrency(-.*)?|tokio|smol|async-executor)$/ {print $1}' | sort -u)
+if [[ -n "$forbidden" ]]; then
+    echo "cgp-handler-extra unexpectedly depends on $forbidden" >&2
+    exit 1
+fi
+cargo build --locked -p cgp-handler-extra --no-default-features --lib --examples
+cargo build --locked -p cgp-concurrency --all-features --lib --examples
+
 # A Cargo alias can be a Rust keyword. Generated paths must accept raw identifiers.
 consumer=$(mktemp -d)
 trap 'rm -rf "$consumer"' EXIT

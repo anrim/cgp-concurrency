@@ -1,16 +1,36 @@
 # CGP Concurrency
 
-CGP Concurrency extends inline handler composition in
-[Context-Generic Programming (CGP)](https://contextgeneric.dev/) with
-structured concurrency and parallel execution.
+[Context-Generic Programming (CGP)](https://contextgeneric.dev/) already
+composes handlers **inline**. In CGP’s `cgp-handler` crate,
+`ComposeHandlers<A, B>` awaits `A` and passes its successful output to `B`
+in the same task. `PipeHandlers` extends this to a sequence of stages.
+Neither combinator spawns tasks or needs an executor binding.
 
-CGP lets you chain handlers in one task. With CGP Concurrency you can also
-run independent branches together. Keep the same pipeline or graph and wire
-the application to poll branches inline, spawn local tasks or distribute
-work across worker threads. Tokio and Smol both support local and worker tasks.
+CGP Concurrency adds **concurrent branches**. The caller can poll several
+branches inline, or the application can choose one of two ways to spawn
+them. **Local execution** keeps each task on the thread driving the local
+executor. **Worker execution** lets tasks move between threads and run in
+parallel. Tokio and Smol support both spawning modes.
 
 Each join, map or graph owns the work it starts. It waits for its branches
 and requests abort for unfinished tasks if you drop it.
+
+[See the collection combinators](#collection-combinators-at-a-glance) ·
+[Choose how branches run](#choose-how-branches-run) ·
+[Run the examples](#run-the-examples)
+
+## Which crate should I use?
+
+| If you need to | Use |
+| --- | --- |
+| Chain handlers or adapt a computation | Upstream `cgp-handler` provides `ComposeHandlers`, `PipeHandlers` and `Promote`. |
+| Make a decision on one item, accumulate or search in order | [`cgp-handler-extra`](crates/main/cgp-handler-extra/README.md) extends those handlers with `Keep`, `Fold`, `Reduce`, `Find`, `Any` and `All`. These are candidates for upstream CGP. |
+| Run several calls concurrently and control their execution | [`cgp-concurrency`](crates/main/cgp-concurrency/README.md) provides `Map`, `FilterMap`, `Filter`, `ParallelHandlers`, task groups and graphs. |
+
+For example, `Keep<P>` owns one item, lends it to a predicate and returns
+the original on a match. `Filter<P>` runs that same handler across a batch,
+limits active calls and preserves input order. The concurrency facade
+re-exports `Keep` so a worker binding can name it directly.
 
 ## Installation
 
@@ -23,28 +43,44 @@ cargo add --path ../cgp-concurrency/crates/main/cgp-concurrency --features smol
 Enable `tokio`, `smol` or both to make the corresponding runtime adapters
 available. Inline execution needs no runtime feature.
 
+For reusable extensions to upstream `cgp-handler`, add `cgp-handler-extra`
+directly. Its providers need no executor binding.
+
+```sh
+cargo add --path ../cgp-concurrency/crates/main/cgp-handler-extra
+```
+
 ## Choose how branches run
 
-**Execution is selected through CGP wiring.** Bind `AsyncExecutorComponent`
-on your application. Joins, maps, default parallel groups and graph nodes
-use that binding.
+Bind `AsyncExecutorComponent` on your application. Joins, maps, filters,
+default parallel groups and graph nodes use that binding. Choose it based on
+what each branch needs to carry.
 
-| Provider | Where each branch runs | Spawner binding when using a runtime adapter |
+| Provider | When to use it | Spawner binding with Tokio or Smol |
 | --- | --- | --- |
-| `InlineExecution` | In the calling task. Inputs can borrow from the caller. | None |
-| `LocalExecution` | In its own task on one thread. Owned state can include `Rc`. | `LocalTaskSpawnerComponent: UseRuntime` |
-| `WorkerExecution` | In its own `Send` task. Independent branches can run in parallel. | `TaskSpawnerComponent: UseRuntime` |
+| `InlineExecution` | Poll branches in the calling task. They can borrow a local `&str` or share an `Rc`. | None |
+| `LocalExecution` | Spawn each branch on the local executor’s thread. Tasks stay there across awaits and can keep an owned `Rc<String>`. | `LocalTaskSpawnerComponent: UseRuntime` |
+| `WorkerExecution` | Spawn tasks that can move between threads. Send an owned `String` or share an `Arc<String>`. | `TaskSpawnerComponent: UseRuntime` |
+
+Both spawning modes require `'static` task data, so a branch cannot borrow a
+local variable from its caller. Workers also require `Send` for the task future
+and transferred values. `Send` lets ownership move between threads. `Sync`
+lets threads share a reference. The shared worker context needs both.
+An inline branch inherits any requirements of its enclosing task.
 
 `UseRuntime` forwards spawning to the executor your context exposes through
 `HasRuntime`. Both `cgp_concurrency::tokio` and `cgp_concurrency::smol` provide
 `LocalExecutor` for local tasks and `Executor` for worker tasks. Parallel
 execution requires multiple runtime threads and at least two independent branches
 ready to run.
-See [one graph with all three bindings](crates/main/cgp-concurrency/examples/graph_registration.rs).
+See [how to wire each mode and check `Send`](crates/main/cgp-concurrency/README.md#choose-how-branches-run)
+and [one graph with all three bindings](crates/main/cgp-concurrency/examples/graph_registration.rs).
 
-CGP’s `ComposeHandlers` and `PipeHandlers` still await successive stages in
-the same task. To move the [whole pipeline into one task](crates/main/cgp-concurrency/README.md#run-a-whole-pipeline-as-one-task),
-fork it as a local or worker job. The child context chooses how branches run
+For example, a pipe can map a reader over several files and then build a
+report. Worker execution lets the reads run in parallel. The pipe still
+waits for the map to finish before starting the report. You can also
+[fork the whole pipeline](crates/main/cgp-concurrency/README.md#run-a-whole-pipeline-as-one-task)
+as one local or worker job. The child context chooses how branches run
 inside that job. [Design goals and ownership bounds](DESIGN.md#design-goals)
 
 ## Usage
@@ -59,7 +95,11 @@ compares inputs, error handling and when to keep an owned task group.
 | Start one owned task | `executor.spawn(future)` · [Spawn owned tasks](crates/main/cgp-concurrency/README.md#spawn-owned-tasks) |
 | Run several checks on one input | `ParallelHandlers` · [Parallel branches](crates/main/cgp-concurrency/README.md#run-parallel-branches-in-a-pipe) |
 | Give different handlers one input each | `Join::join` · [Join typed handlers](crates/main/cgp-concurrency/README.md#join-typed-handlers) |
+| Keep matching inputs and predicate errors | `Filter::filter` · [Compare batch operations](crates/main/cgp-concurrency/README.md#choose-a-batch-operation) |
+| Keep selected values and every error | `FilterMap::filter_map` · [Select results](crates/main/cgp-concurrency/README.md#select-results-with-filtermap) |
 | Run one handler over a finite collection | `Map::map` · [Run a batch of jobs](#run-a-batch-of-jobs) |
+| Stop at the first match, rejection or predicate error | [`Find<P>`, `Any<P>` and `All<P>`](crates/main/cgp-handler-extra/README.md#search-in-order) from `cgp-handler-extra` |
+| Accumulate in input order | [`Fold<H>` and `Reduce<H>`](crates/main/cgp-handler-extra/README.md) from `cgp-handler-extra` |
 | Schedule dependencies under one limit | `HandlerGraph::run` · [Run a graph](crates/main/cgp-concurrency/README.md#run-a-handler-graph) |
 | Run independent nodes on worker threads | `AsyncExecutorComponent: WorkerExecution` · [Parallel nodes](DESIGN.md#graphs-on-workers) |
 | Use a graph as a pipeline stage | `GraphHandlers<Definition>` · [Use a graph as a handler](DESIGN.md#use-a-graph-as-a-handler) |
@@ -86,12 +126,62 @@ To run several handlers on each item, map a `ParallelHandlers` group as in the
 [provider selection example](crates/main/cgp-concurrency/examples/provider_selection.rs).
 [Map calls and limits](crates/main/cgp-concurrency/README.md#map-collections)
 
-### Run the examples
+## Collection combinators at a glance
+
+Read each row from left to right. The diagrams show input order. Concurrent
+calls can finish in a different order.
+
+### Transform or select
+
+These [batch operations](crates/main/cgp-concurrency/README.md#choose-a-batch-operation)
+use the same executor and concurrency limit. In this example, each handler
+reports an error for a negative number. A crossed-out item was checked and
+skipped. Each other output is an `Ok` value or an `Err`.
+
+![For 1, 2, −1 and 4, Map doubles to 2, 4, Err and 8. Filter keeps 2, Err and 4. FilterMap doubles the even values to 4 and 8 with Err between them.](docs/batch.svg)
+
+`Filter` lends each item to its predicate and keeps the original on a match.
+`FilterMap` can change the output type. It skips only `Ok(None)`.
+
+### Accumulate
+
+[Fold and Reduce](crates/main/cgp-handler-extra/README.md#accumulate-in-order)
+await one step at a time in the calling task. Both rows add the same inputs
+`[2, 3, 4]`. On empty input, `Fold` returns the seed and `Reduce` returns
+`Ok(None)`. Either stops at the first error.
+
+![Fold starts at 10 and adds 2, 3 and 4 to reach 19. Reduce starts at 2 and adds 3 and 4 to reach Some(9).](docs/accumulate.svg)
+
+### Search
+
+[Find, Any and All](crates/main/cgp-handler-extra/README.md#search-in-order)
+test whether each number is even. Gold marks the deciding item. Dashed
+items remain unread. A predicate error also stops the search immediately.
+
+![Find returns 6 and Any returns true at the first even number, leaving 8 unread. All returns false at 3, leaving both 6 and 8 unread.](docs/search.svg)
+
+### Combine operations
+
+These [four examples](crates/main/cgp-concurrency/README.md#pair-inputs-and-expand-batches)
+compose iterators and handlers with `Map`. Zip stops at the shorter input.
+FlatMap expands successful batches and preserves errors. Partition keeps
+each group in input order. ForEach attempts every delivery. Both Partition
+and ForEach report failures by the original zero-based index.
+
+![Zip pairs a with 1 and b with 2. FlatMap emits a, b and an error. Partition separates even and odd values. ForEach reports that the second delivery failed at index 1.](docs/compose.svg)
+
+See the [throughput and heap measurements](crates/tests/cgp-concurrency-tests/benches/README.md#finite-combinators)
+for these operations at four batch sizes.
+
+## Run the examples
 
 Run these from the workspace root.
 
 | Example | What it shows | Command |
 | --- | --- | --- |
+| [Ordered search](crates/main/cgp-handler-extra/examples/search.rs) | Reuse a document predicate with `Find`, `Any` and `All`, then resume the iterator after a match. | `cargo run --locked -p cgp-handler-extra --example search` |
+| [Fold and Reduce](crates/main/cgp-handler-extra/examples/accumulate.rs) | Subtract charges in order using a supplied balance or the first amount. | `cargo run --locked -p cgp-handler-extra --example accumulate` |
+| [Publish summary](crates/tests/cgp-concurrency-tests/examples/publish_summary.rs) | Filter documents and count matches and errors under one command tag. | `cargo run --locked -p cgp-concurrency-tests --no-default-features --example publish_summary` |
 | [Nested map limits](crates/main/cgp-concurrency/examples/map_limits.rs) | Admit two batches with up to three readers each on the same context. | `cargo run --locked -p cgp-concurrency --no-default-features --example map_limits` |
 | [Provider selection](crates/main/cgp-concurrency/examples/provider_selection.rs) | Choose checks directly or through a binding. Both read the limit from the context. | `cargo run --locked -p cgp-concurrency --no-default-features --example provider_selection` |
 | [Parallel execution](crates/main/cgp-concurrency/examples/parallel.rs) | Run one pipe on two contexts. One counts each parallel group before joining it. | `cargo run --locked -p cgp-concurrency --no-default-features --example parallel` |
@@ -99,7 +189,13 @@ Run these from the workspace root.
 | [Join](crates/main/cgp-concurrency/examples/join.rs) | Borrow a title and count words. | `cargo run --locked -p cgp-concurrency --example join` |
 | [Fork a pipeline](crates/main/cgp-concurrency/examples/fork_pipeline.rs) | Run the same pipe directly, in a local task and in a worker task with inline checks. | `cargo run --locked -p cgp-concurrency --features tokio,smol --example fork_pipeline` |
 | [Fork](crates/main/cgp-concurrency/examples/fork.rs) | Join build workers, stop two groups with one token and reject late work. | `cargo run --locked -p cgp-concurrency --features smol --example fork` |
+| [Filter](crates/main/cgp-concurrency/examples/filter.rs) | Borrow documents for a predicate and move matching documents into the result. | `cargo run --locked -p cgp-concurrency --no-default-features --example filter` |
+| [FilterMap](crates/main/cgp-concurrency/examples/filter_map.rs) | Parse ports, skip comments and keep errors in order. | `cargo run --locked -p cgp-concurrency --no-default-features --example filter_map` |
 | [Map](crates/main/cgp-concurrency/examples/map.rs) | Borrow log data, read up to two logs at once and keep results in input order. | `cargo run --locked -p cgp-concurrency --no-default-features --example map` |
+| [Zip](crates/main/cgp-concurrency/examples/zip/main.rs) | Pair hosts and ports and reject unequal lengths when every item needs a partner. | `cargo run --locked -p cgp-concurrency --no-default-features --example zip` |
+| [FlatMap](crates/main/cgp-concurrency/examples/flat_map/main.rs) | Expand logs into lines and keep read errors between batches. | `cargo run --locked -p cgp-concurrency --no-default-features --example flat_map` |
+| [Partition](crates/main/cgp-concurrency/examples/partition/main.rs) | Check each source once and move it into one of two ordered groups or report its error position. | `cargo run --locked -p cgp-concurrency --no-default-features --example partition` |
+| [ForEach](crates/main/cgp-concurrency/examples/for_each/main.rs) | Limit active notifications and report every failed recipient by position. | `cargo run --locked -p cgp-concurrency --no-default-features --example for_each` |
 | [Graph validation](crates/main/cgp-concurrency/examples/validate_graph.rs) | Validate dependencies and catch a cycle before starting any handler. | `cargo run --locked -p cgp-concurrency --no-default-features --example validate_graph` |
 | [Graph](crates/main/cgp-concurrency/examples/run_graph.rs) | Run dependencies with a configured provider and collect typed outputs. | `cargo run --locked -p cgp-concurrency --no-default-features --example run_graph` |
 | [Graph cancellation](crates/main/cgp-concurrency/examples/cancel_graph.rs) | Signal a waiting sibling and recover the first handler error. | `cargo run --locked -p cgp-concurrency --no-default-features --example cancel_graph` |
@@ -113,15 +209,20 @@ Run these from the workspace root.
 
 ## Workspace
 
-The table lists the current crates. [v0.8](TASKS.md#v080--graphs-on-workers)
-adds local and worker graph tasks to the existing concurrency crates.
-[v0.9](TASKS.md#v090--input-combinators) will introduce `cgp-handler-extra`
-with branching and validation. The [package plan](DESIGN.md#planned-packages)
+[v0.9 Combinators](TASKS.md#v090--combinators) covers finite collections,
+branching and validation. `FilterMap` and `Filter` share execution with `Map`.
+`Fold`, `Reduce`, `Find`, `Any` and `All` run sequentially in the calling task.
+[Branching and validation](TASKS.md#branch-and-validate) are planned next,
+followed by a [publishing example](TASKS.md#review-a-site-for-publication).
+[v0.10 Bounded streams](TASKS.md#v0100--bounded-streams) will connect stages
+and map open streams with limits on queued work and undelivered results.
+The [package plan](DESIGN.md#planned-packages)
 reserves `cgp-workflow` for shared orchestration.
 
 | Crate | Provides |
 | --- | --- |
-| [`cgp-concurrency`](crates/main/cgp-concurrency/README.md#handler-traits) | Handler groups, cancellation, joins, bounded maps and dependency graphs |
+| [`cgp-concurrency`](crates/main/cgp-concurrency/README.md#handler-traits) | Handler groups, cancellation, joins, bounded batches and dependency graphs |
+| [`cgp-handler-extra`](crates/main/cgp-handler-extra/README.md) | General CGP handler extensions that run in the calling task |
 | [`cgp-concurrency-macros`](crates/macros/cgp-concurrency-macros) | Compile Hypershell graph definitions through the facade's `#[graph]` attribute |
 | [`cgp-concurrency-runtime`](crates/rtes/cgp-concurrency-runtime/README.md#runtime-consumer-traits) | Runtime selection, spawning, blocking, cancellation, and outcomes |
 | [`cgp-concurrency-tokio`](crates/rtes/cgp-concurrency-tokio) | Local tasks on a `LocalSet`, worker tasks through a `Handle` |

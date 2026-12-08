@@ -1,5 +1,6 @@
 extern crate cgp_core as cgp;
 
+mod accumulate;
 #[cfg(any(feature = "tokio", feature = "smol"))]
 mod blocking;
 #[cfg(any(feature = "tokio", feature = "smol"))]

@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="266" viewBox="0 0 880 266"
+     role="img" aria-labelledby="title desc" font-family="Arial, sans-serif" text-anchor="middle">
+  <title id="title">Stop when the answer is known</title>
+  <desc id="desc">For the even predicate, Find and Any stop at 6. All stops at 3. The gold circle decides the answer. Dashed circles are unread.</desc>
+  <rect x="1" y="1" width="878" height="264" rx="16" fill="#fafcfe" stroke="#cbd8e3"/>
+  <path d="M24 91H856M24 176H856" fill="none" stroke="#d5dfe8" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"/>
+  <g id="Find">
+    <text x="26" y="46" font-size="23" fill="#142d45" font-weight="bold" text-anchor="start">Find</text>
+    <text x="26" y="70" font-size="17" fill="#455b70" text-anchor="start">First even value</text>
+    <circle cx="269" cy="48" r="21" fill="#e0efff" stroke="#3472af" stroke-width="1.8"/>
+    <text x="269" y="55" font-size="20" fill="#163f70" font-weight="bold">3</text>
+    <circle cx="351" cy="48" r="21" fill="#fff0ce" stroke="#b07817" stroke-width="1.8"/>
+    <text x="351" y="55" font-size="20" fill="#764b06" font-weight="bold">6</text>
+    <circle cx="433" cy="48" r="21" fill="#f6f8fb" stroke="#92a1af" stroke-width="1.8" stroke-dasharray="4 4"/>
+    <text x="433" y="55" font-size="20" fill="#566675" font-weight="bold">8</text>
+    <path d="M501 48H639m-8 -6 8 6-8 6" fill="none" stroke="#587086" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+    <rect x="667" y="27" width="174" height="42" rx="10" fill="#d8f4e9" stroke="#138569" stroke-width="1.6"/>
+    <text x="754" y="55" font-size="20" fill="#075641" font-weight="bold">Ok(Some(6))</text>
+  </g>
+  <g id="Any">
+    <text x="26" y="131" font-size="23" fill="#142d45" font-weight="bold" text-anchor="start">Any</text>
+    <text x="26" y="155" font-size="17" fill="#455b70" text-anchor="start">Is any value even?</text>
+    <circle cx="269" cy="133" r="21" fill="#e0efff" stroke="#3472af" stroke-width="1.8"/>
+    <text x="269" y="140" font-size="20" fill="#163f70" font-weight="bold">3</text>
+    <circle cx="351" cy="133" r="21" fill="#fff0ce" stroke="#b07817" stroke-width="1.8"/>
+    <text x="351" y="140" font-size="20" fill="#764b06" font-weight="bold">6</text>
+    <circle cx="433" cy="133" r="21" fill="#f6f8fb" stroke="#92a1af" stroke-width="1.8" stroke-dasharray="4 4"/>
+    <text x="433" y="140" font-size="20" fill="#566675" font-weight="bold">8</text>
+    <path d="M501 133H639m-8 -6 8 6-8 6" fill="none" stroke="#587086" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+    <rect x="667" y="112" width="174" height="42" rx="10" fill="#d8f4e9" stroke="#138569" stroke-width="1.6"/>
+    <text x="754" y="140" font-size="20" fill="#075641" font-weight="bold">Ok(true)</text>
+  </g>
+  <g id="All">
+    <text x="26" y="216" font-size="23" fill="#142d45" font-weight="bold" text-anchor="start">All</text>
+    <text x="26" y="240" font-size="17" fill="#455b70" text-anchor="start">Is every value even?</text>
+    <circle cx="269" cy="218" r="21" fill="#fff0ce" stroke="#b07817" stroke-width="1.8"/>
+    <text x="269" y="225" font-size="20" fill="#764b06" font-weight="bold">3</text>
+    <circle cx="351" cy="218" r="21" fill="#f6f8fb" stroke="#92a1af" stroke-width="1.8" stroke-dasharray="4 4"/>
+    <text x="351" y="225" font-size="20" fill="#566675" font-weight="bold">6</text>
+    <circle cx="433" cy="218" r="21" fill="#f6f8fb" stroke="#92a1af" stroke-width="1.8" stroke-dasharray="4 4"/>
+    <text x="433" y="225" font-size="20" fill="#566675" font-weight="bold">8</text>
+    <path d="M501 218H639m-8 -6 8 6-8 6" fill="none" stroke="#587086" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+    <rect x="667" y="197" width="174" height="42" rx="10" fill="#d8f4e9" stroke="#138569" stroke-width="1.6"/>
+    <text x="754" y="225" font-size="20" fill="#075641" font-weight="bold">Ok(false)</text>
+  </g>
+</svg>

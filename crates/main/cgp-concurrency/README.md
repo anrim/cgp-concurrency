@@ -1,10 +1,20 @@
 # cgp-concurrency
 
-CGP Concurrency extends CGP’s inline handler composition with structured
-concurrency and parallel execution. Compose handlers once and wire independent
-branches to run inline, in local tasks or on workers. Tokio and Smol each
-provide both kinds of task spawner. You can also fork a whole pipeline or
+CGP already runs `ComposeHandlers` and `PipeHandlers` inline. These providers
+from `cgp-handler` await successive stages in the calling task and need no
+executor binding.
+
+This crate lets independent branches make progress together. Use
+`InlineExecution` to poll them in the calling task, `LocalExecution` to
+spawn tasks that stay on the thread driving the local executor, or
+`WorkerExecution` to spawn tasks that can move between threads. Tokio and
+Smol support both spawning modes. You can also fork a whole pipeline or
 offload blocking work.
+
+Use `cgp-handler-extra` for general handler extensions such as `Keep`,
+`Fold` and `Find`. They run in the calling task without any concurrency
+binding. This facade adds execution policy, including how many calls can
+run together and what happens when a caller drops pending work.
 
 ## Installation
 
@@ -15,10 +25,10 @@ cargo add --path ../cgp-concurrency/crates/main/cgp-concurrency --features smol
 ```
 
 Enable `smol`, `tokio`, or both for native executors. `Join`, `ParallelHandlers`,
-`Map` and dependency graphs work without either feature. The examples use
+`Map`, `FilterMap`, `Filter` and dependency graphs work without either feature. The examples use
 `cgp-core` for macros and `futures-lite` to drive futures.
-The pipeline and Hypershell examples also import traits or providers from `cgp-handler`.
-The two-root and nested map examples receive inputs through `async-channel`.
+Several examples import traits or providers such as `PromoteRef` from `cgp-handler`.
+Some use `async-channel` to pass inputs, publish results or coordinate tasks.
 
 ```sh
 cargo add cgp-core@0.8 cgp-handler@0.8 futures-lite@2 async-channel@2
@@ -41,25 +51,40 @@ Start with the inputs and the result the next stage needs.
 | Give several branches the same input | [`ParallelHandlers`](#run-parallel-branches-in-a-pipe) | After all finish, a product of outputs or the first error in declaration order |
 | Give each handler its own input | [`Join::join`][join] | One `Result` per handler in declaration order |
 | Apply one handler to a finite batch | [`Map::map`][map] | One `Result` per item in input order |
+| Select transformed values from a batch | [`FilterMap::filter_map`][filter_map] | Selected values and every error in relative input order |
+| Keep matching inputs | [`Filter::filter`][filter] | Original matches and every predicate error in relative input order |
 | Use a graph as a handler in a pipe or another graph | [`GraphHandlers<Definition>`][graph_checks] | The requested outputs or an application error |
 | Run nodes as their dependencies finish | [`HandlerGraph::run`][run_graph] | Requested outputs in caller order or a graph run error |
 | Start owned jobs and await them later | [`Fork::fork`](#fork-handlers) | A group owner that yields one task outcome per job |
 
-**Execution is selected through CGP wiring.** Bind `AsyncExecutorComponent` on
-the application. The same `Join`, `Map`, default `ParallelHandlers` and graph
-types use that provider, including when they appear inside a pipe.
+### Choose how branches run
 
-| Binding | Branch execution |
-| --- | --- |
-| `InlineExecution` | The caller polls borrowed futures. They can hold `Rc` across awaits. No runtime is required. |
-| `LocalExecution` | Each admitted branch gets its own task on the local thread. Owned inputs and futures may be non-`Send`. |
-| `WorkerExecution` | Each admitted branch gets an owned task through `TaskSpawnerComponent`. Independent tasks can run simultaneously on a multithreaded executor. |
+Bind `AsyncExecutorComponent` on the application. `Join`, `Map`, `FilterMap`,
+`Filter`, default `ParallelHandlers` and graph nodes use this provider, even
+inside a pipe. For a map, each admitted item is one branch. The map limit
+controls how many branches can be active. The binding controls where they run.
 
-For both spawning providers, supply a cloneable `'static` context and implement
+| Binding | Who polls each branch | Example input |
+| --- | --- | --- |
+| `InlineExecution` | The calling task polls all branches. They can overlap while waiting. No runtime feature is required. | A `&str` borrowed from a local `String` |
+| `LocalExecution` | A separate task on the local executor's thread. Tasks take turns on that thread. | An owned `Rc<String>` held across an await |
+| `WorkerExecution` | A separate task that can move between threads. With multiple threads, ready branches can run simultaneously. | An owned `String` or a shared `Arc<String>` |
+
+Start inline when a branch borrows from the caller. Inline execution adds no
+`Send` bound of its own. If you later spawn the **whole operation** on a worker,
+its future must be `Send`, including any inline state it carries across awaits.
+
+#### Spawn local or worker tasks
+
+Both spawning modes require a `Clone + 'static` application that implements
 `CanRaiseError<TaskFailure>`. Each invocation shares one context clone among
-its tasks. Inputs, outputs and errors must be `'static`. A reported panic becomes
-a branch error. Dropping the operation requests abort for unfinished tasks.
-Keep the executor running for cleanup.
+its tasks. Branch inputs, outputs and errors must be `'static`. This means
+they can outlive the caller's stack frame. They can still be dropped promptly,
+and a handler can borrow from data its task owns. A map's input iterator stays
+with the caller. Only the admitted items enter the branch tasks.
+
+A reported task panic becomes a branch error. Dropping the operation requests
+abort for unfinished tasks. Keep the executor running for cleanup.
 
 When using Tokio or Smol, expose the adapter’s executor through `HasRuntime`.
 Wire the matching spawner
@@ -71,28 +96,50 @@ below come from `cgp_concurrency::tokio` and `cgp_concurrency::smol`.
 | `LocalExecution` | `LocalTaskSpawnerComponent: UseRuntime` | `tokio::LocalExecutor` | `smol::LocalExecutor` |
 | `WorkerExecution` | `TaskSpawnerComponent: UseRuntime` | `tokio::Executor` | `smol::Executor` |
 
-For example, a local task can keep an owned `Rc<String>` across an await.
-Drive the local executor with `block_on`. Use inline execution for a reference
-into the caller’s stack. Inline branches follow the enclosing task.
+With either adapter, local tasks stay on the thread that calls
+`LocalExecutor::block_on`, even across awaits. For parallel work, configure multiple
+Tokio threads or drive the same Smol executor on multiple threads. See
+[the complete bindings][graph_registration] and [two parallel nodes][parallel_graph].
 
-For workers, the shared application also needs `Send + Sync`. Check each
-dispatched handler with `SendHandler` or `impl_send_handler!`. Transferred
-values must be `Send`. Branches may borrow from their owned context.
-For parallel work, configure multiple Tokio threads or drive the same Smol
-executor on multiple threads. See [the complete bindings][graph_registration]
-and [two nodes running on different threads][parallel_graph].
+The [graph example](#fork-a-graph-as-one-owned-job) runs all three modes on
+both runtimes.
 
-CGP's `ComposeHandlers<A, B>` awaits A, then awaits B with A's successful
-output. Both calls stay in the task running the pipe. `PipeHandlers` repeats
-this rule for a list of stages. Sequential composition itself never looks up
-`AsyncExecutorComponent`. A stage such as the default `ParallelHandlers` uses
-that binding for its branches. A custom parallel provider controls its own
-execution. You can also [fork the whole pipe](#run-a-whole-pipeline-as-one-task).
+#### Check what crosses threads
+
+- `Send` means ownership can move to another thread. Workers require it for
+  the task future, each input and each returned value or error. An `Rc` held
+  across an await makes that future non-`Send`. Keep such work local. A worker
+  can still create and drop a temporary `Rc` entirely between awaits.
+- `Sync` means a shared reference can cross threads. The shared worker context
+  needs `Send + Sync`. A worker can own a `Cell<u8>` because it is `Send`.
+  A filter predicate can read the byte before constructing its future and
+  carry the byte across an await. Carrying `&Cell<u8>` instead would fail
+  because `Cell<u8>` lacks `Sync`. For shared ownership across threads,
+  use `Arc<T>` with `T: Send + Sync`.
+
+For workers, check the handler that actually runs in the task. The
+`impl_send_handler!` macro implements `SendHandler` when Rust can prove the
+handler future is `Send`. For `Map<H>` and `FilterMap<H>`, check `H`. For
+[`Filter<P>`](#keep-matching-inputs-with-filter), check `Keep<P>`, which owns
+the item while the predicate borrows it. If the compiler rejects the future,
+inspect the values it captures and the locals it keeps across each await.
+
+### Compose branches in a pipe
+
+In `ComposeHandlers<Promote<Map<Read>>, Report>`, CGP awaits the map and
+passes its ordered results to `Report` in the same task. The map looks up
+`AsyncExecutorComponent` to decide where each `Read` runs. With
+`InlineExecution`, reads can overlap while waiting. With local or worker
+execution, each admitted read gets a separate task. In every mode, the
+report starts after all reads finish.
+
+A custom parallel provider controls its own execution. You can also
+[fork the whole pipe](#run-a-whole-pipeline-as-one-task).
 
 `PipeHandlers` from `cgp-handler`, `ParallelHandlers` and [`GraphHandlers<Definition>`][graph_stage]
 implement `Handler`. You can nest them, map them over a batch or run them as graph nodes.
-`Join` and `Map` implement `AsyncComputer` and keep individual errors.
-Wrap a join or map in `cgp_handler::Promote` to pass all results to the next pipe stage.
+`Join`, `Map`, `FilterMap` and `Filter` implement `AsyncComputer` and keep individual errors.
+Wrap any of them in `cgp_handler::Promote` to pass all results to the next pipe stage.
 That stage decides which errors to propagate. `Fork` returns an owned task group.
 
 Custom parallel providers and fork spawners implement `ExecutesHandlers<Jobs>`
@@ -224,7 +271,7 @@ forward the original code tag and return results in declaration order.
 
 ### Map collections
 
-The `Map` input combinator applies one handler to every item in a finite iterable.
+The `Map` combinator takes a finite iterable as input and applies one handler to each item.
 Pass a context and the inputs to `Map::<Branch>::map`. By default each invocation
 reads `map_limit` from the context once. Each item uses the application’s executor.
 Inline inputs may borrow caller data. Here the map drives up to two `ParsePort`
@@ -309,6 +356,98 @@ and `max_lines` to decide whether each document passes.
 
 ```sh
 cargo run --locked -p cgp-concurrency --no-default-features --example provider_selection
+```
+
+### Choose a batch operation
+
+All three operations keep errors in relative input order. Choose by what the
+next stage needs from a successful call.
+
+| Operation | What the application supplies | What a success contributes |
+| --- | --- | --- |
+| [`Map<H>`][map] | A handler that consumes `T` and returns `U` | One `Ok(U)` at the original position |
+| [`FilterMap<H>`][filter_map] | A handler that consumes `T` and returns `Option<U>` | `Ok(U)` for `Some`, no entry for `None` |
+| [`Filter<P>`][filter] | A predicate that borrows `T` and returns `bool` | The original `Ok(T)` for a match, no entry otherwise |
+
+### Pair inputs and expand batches
+
+For [Zip][zip], pass `hosts.into_iter().zip(ports)` to `Map`.
+The shorter iterator determines how many pairs reach the handler.
+If every item needs a partner, compare the lengths before starting work.
+The example does this for two `ExactSizeIterator` inputs.
+
+For [FlatMap][flat_map], let each read return a borrowed log.
+`ComposeHandlers<Promote<Map<ReadLog>>, ExpandLines>` waits for the whole map
+and passes its ordered results to `ExpandLines`. The handler writes lines
+directly into the output, saving a temporary vector per log. Empty logs
+contribute nothing. Each read error keeps its place between logs. Carry the
+original index alongside each input if you need it after expansion.
+
+### Group decisions and report effects
+
+For [Partition][partition], run a borrowing predicate once
+per item with `Map`. Keep the input vector until the checks finish. Count the
+decisions to reserve space for each group. Zip the owned items with the
+ordered decisions and move each successful item into the matching or
+nonmatching group. Both groups keep their input order.
+
+For [ForEach][for_each], map a handler that returns
+`Result<(), E>`. The example sends notifications to inboxes. Each pending
+send occupies one `map_limit` slot. Delivery order can vary, and a closed
+inbox frees a slot for another recipient.
+
+Both examples finish the batch even when individual calls fail. Enumerate
+the complete result vector before separating outcomes to report each error
+at its original zero-based input position.
+
+### Select results with FilterMap
+
+Use `FilterMap<H>` when a successful handler can skip an input. In the
+[port reader][filter_map], blank lines and comments return `Ok(None)`.
+A valid port returns `Ok(Some(port))`. An invalid line contributes an error.
+The next stage receives `[Ok(443), Err("invalid port"), Ok(8080)]`.
+Carry a line number in the value or error if the caller needs the original position.
+
+Call `FilterMap::<H>::filter_map(&app, inputs)` directly or bind
+`AsyncComputerComponent` to forward a code tag. Use the same executor and
+limit options as [`Map`](#map-collections). With `UseContext`, bind the limit
+to `FilterMap<H, UseContext>`. Each completion frees a slot. Dropping the
+batch stops intake, releases retained results and requests abort for pending
+tasks. The limit bounds active calls. Storage can grow with the input count.
+
+```sh
+cargo run --locked -p cgp-concurrency --no-default-features --example filter_map
+```
+
+### Keep matching inputs with Filter
+
+In the [document example][filter], `Ready` borrows each document. A published
+document is skipped, a missing title produces an error and an unpublished
+document with a title moves into the output. The document needs no `Clone`.
+
+Supply a boolean `cgp_handler::HandlerRef` directly. For an ordinary handler
+on `&Document`, adapt it with `cgp_handler::PromoteRef` and call
+`Filter::<PromoteRef<Ready>>::filter(&app, docs)`. Bind `AsyncComputerComponent`
+to forward a custom tag to every predicate. Each batch reads `map_limit` once
+on first poll. With `UseContext`, supply only the field keyed by
+`Filter<PromoteRef<Ready>, UseContext>`.
+
+Import `Keep` from `cgp_concurrency` or its prelude. Both re-export the
+same adapter from `cgp-handler-extra`. It owns the document while the
+predicate borrows it.
+Rejection or failure releases it even if an earlier call is pending. Dropping
+the batch follows the same cleanup rules as `Map`. Inline predicates can borrow
+caller data. Local tasks can hold an owned `Rc` across an await.
+
+For workers, check the owned operation with `impl_send_handler!`. For the
+example's unit tag and a document with a static title, the declaration is
+`impl_send_handler!((App, (), Document<'static>) for Keep<PromoteRef<Ready>>);`.
+This checks the entire item future, including the predicate's borrow. To
+submit items, also [wire worker execution](#spawn-local-or-worker-tasks). For a non-`Send` tag, implement `HandlerRef`
+directly and leave the marker out of the future. `PromoteRef` captures it.
+
+```sh
+cargo run --locked -p cgp-concurrency --no-default-features --example filter
 ```
 
 ### Validate a handler graph
@@ -1032,7 +1171,7 @@ The `runtime` module re-exports the full `cgp-concurrency-runtime` API.
 | `CanHandle::handle` | `HandlerComponent` | `PipeHandlers<Stages>`, `ParallelHandlers<Jobs>` or `GraphHandlers<Definition>` |
 | `HasAsyncExecutor::Executor` | `AsyncExecutorComponent` | `InlineExecution`, `LocalExecution` or `WorkerExecution` |
 | `CanRunHandlerGraph::run_validated_graph` | `HandlerGraphRunnerComponent` | `RunDependencyGraph` or a runner wrapped in `WithGraphScope` for nested DAGs |
-| `CanComputeAsync::compute_async` | `AsyncComputerComponent` | `Join<Jobs>` or `Map<Branch, Limit>` |
+| `CanComputeAsync::compute_async` | `AsyncComputerComponent` | `Join<Jobs>`, `Map<Branch, Limit>`, `FilterMap<Branch, Limit>` or `Filter<P, Limit>` |
 | `HasForkConfig::fork_child` | `ForkConfigProviderComponent` | Application choice of group spawner and child context |
 | `CanSpawnHandlerTasks::spawn` | `HandlerTaskSpawnerComponent` | `SpawnLocalTasks<Jobs>` or `SpawnWorkerTasks<Jobs>` |
 | `CanTrySpawnHandlerTasks::try_spawn` | `TryHandlerTaskSpawnerComponent` | Same local or worker provider |
@@ -1111,8 +1250,14 @@ assert_eq!(outcome, TaskOutcome::Completed(Ok(443)));
 A provider that submits its own tasks can wrap their join future with `HandlerTasks::new(join)`.
 
 [join]: examples/join.rs
+[filter]: examples/filter.rs
+[filter_map]: examples/filter_map.rs
 [map]: examples/map.rs
 [map_limits]: examples/map_limits.rs
+[zip]: examples/zip/main.rs
+[flat_map]: examples/flat_map/main.rs
+[partition]: examples/partition/main.rs
+[for_each]: examples/for_each/main.rs
 [parallel]: examples/parallel.rs
 [fork_pipeline]: examples/fork_pipeline.rs
 [provider_selection]: examples/provider_selection.rs

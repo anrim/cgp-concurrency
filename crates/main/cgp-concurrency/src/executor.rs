@@ -8,7 +8,7 @@ use cgp_handler::Handler;
 use crate::runtime::{CanSpawnLocalTask, CanSpawnTask, TaskFailure, TaskOutcome};
 use crate::{BranchExecutor, SendHandler};
 
-/// Selects branch execution for joins, maps, default parallel groups and graphs.
+/// Selects branch execution for joins, bounded batches, default parallel groups and graphs.
 /// Wire [`AsyncExecutorComponent`] to [`InlineExecution`], [`LocalExecution`] or [`WorkerExecution`].
 #[cgp_component(AsyncExecutor)]
 pub trait HasAsyncExecutor {
@@ -68,8 +68,8 @@ pub struct LocalExecution;
 
 /// Submit each admitted branch as an owned task through the application's
 /// [`CanSpawnTask`](crate::runtime::CanSpawnTask) binding. With multiple executor
-/// threads, independent branches can execute simultaneously. Joins, maps and
-/// graphs own the pending tasks and request abort when dropped.
+/// threads, independent branches can execute simultaneously. Dropping a join, batch
+/// or graph requests abort for its pending tasks.
 ///
 /// Branches share a clone of the context. The context, inputs, results and errors
 /// must be `Send + 'static`, and the context must also be `Sync`. Implement
@@ -254,7 +254,7 @@ where
 
 impl WorkerExecution {
     // Submit at admission. A graph publishes into its slot before the task
-    // completes. Fixed joins and maps keep the value in the task outcome.
+    // completes. Fixed joins and batches keep the value in the task outcome.
     pub(crate) fn submit<App, Code, H, Input, T>(
         app: &Arc<App>,
         input: Input,

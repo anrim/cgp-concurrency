@@ -18,6 +18,22 @@ test = true
 required-features = ["smol"]
 
 [[example]]
+name = "zip"
+test = true
+
+[[example]]
+name = "flat_map"
+test = true
+
+[[example]]
+name = "partition"
+test = true
+
+[[example]]
+name = "for_each"
+test = true
+
+[[example]]
 name = "unblock"
 required-features = ["smol"]
 
@@ -43,6 +59,7 @@ async-lock = { version = "3.4", default-features = false }
 cgp-concurrency-macros = { workspace = true }
 cgp-core = { workspace = true }
 cgp-handler = { workspace = true }
+cgp-handler-extra = { workspace = true }
 cgp-concurrency-runtime = { workspace = true }
 cgp-concurrency-smol = { workspace = true, optional = true }
 cgp-concurrency-tokio = { workspace = true, optional = true }

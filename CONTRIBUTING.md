@@ -6,7 +6,8 @@
    [TASKS.md](TASKS.md). Record stable contracts in [DESIGN.md](DESIGN.md). Add a crate only
    for a new public boundary. Include a [forward compatibility review](#forward-compatibility-review).
 2. Fetch `origin` and start a short-lived `feat/<description>` or `fix/<description>` branch
-   from `origin/main`. Use `docs/` or `chore/` for other changes.
+   from `origin/main`. If a task depends on an open PR, branch from its tip and rebase
+   onto `origin/main` after it merges. Use `docs/` or `chore/` for other changes.
 3. Work through the checklist in order, one commit per task. Use an imperative subject and
    include the relevant tests and docs. Describe user-visible changes and required provider bindings
    under `Unreleased`, creating the heading with the first entry. Reserve version bumps and
@@ -35,7 +36,7 @@ proposed API and identify what would force that caller to change.
   with their roadmap tasks.
 
 The composable concurrency review traces [one graph across executor bindings](DESIGN.md#design-goals)
-and checks how [independent packages compose](DESIGN.md#planned-packages).
+and checks how [handler extensions compose with concurrency](DESIGN.md#planned-packages).
 It also exercises a [borrowed predicate](DESIGN.md#borrowing-errors-and-worker-boundaries)
 and distinguishes [queue capacity from retained results](DESIGN.md#extending-beyond-finite-batches).
 
@@ -59,7 +60,8 @@ compatibility, tests, benchmark builds, and documentation.
    update `Cargo.lock`, and move the `Unreleased` entries under `vX.Y.Z — YYYY-MM-DD`.
    Remove the empty heading.
 3. Push the release branch and open a draft PR against `main`. Build each publishable crate
-   from its archive and check the generated docs. Mark the PR ready for review and merge
+   from its archive and check the generated docs. Include the
+   [handler package](TESTING.md#handler-extension-checks). Mark the PR ready for review and merge
    after approval and passing CI on the final PR head.
 4. Wait for CI to pass on the release PR’s **merge commit** on `main`. Set `pr` to that PR’s
    number and `tag` to its `vX.Y.Z` version. Create and verify the signed tag on that SHA.
@@ -73,8 +75,10 @@ compatibility, tests, benchmark builds, and documentation.
      git push origin "refs/tags/$tag"
    ```
 
-5. Check out the signed tag with `git switch --detach "$tag"`. Publish the portable runtime
-   and `cgp-concurrency-macros`, then the runtime providers, then the facade. Wait for
-   dependencies to appear in the registry before publishing their consumers.
+5. Check out the signed tag with `git switch --detach "$tag"`. Publish
+   `cgp-handler-extra`, the portable runtime and `cgp-concurrency-macros`
+   before the facade. Publish the runtime providers after the portable runtime.
+   Publish the facade last. Wait for dependencies to appear in the registry
+   before publishing their consumers.
    Use the dated changelog as the release notes and
    verify the published crates and docs. Ship corrections in a new release.

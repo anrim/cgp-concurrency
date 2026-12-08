@@ -16,6 +16,15 @@ name = "task_batches"
 harness = false
 required-features = ["smol", "tokio"]
 
+[[bench]]
+name = "finite"
+harness = false
+
+[[bench]]
+name = "map_results"
+harness = false
+required-features = ["heap-profile"]
+
 [features]
 default = []
 smol = ["dep:cgp-concurrency", "cgp-concurrency/smol", "dep:smol"]
@@ -33,6 +42,7 @@ tokio = { workspace = true, optional = true, features = ["rt-multi-thread"] }
 cgp-concurrency = { workspace = true }
 cgp-core = { workspace = true }
 cgp-handler = { workspace = true }
+cgp-handler-extra = { workspace = true }
 cpu-time = "1"
 criterion = { version = "0.7", default-features = false }
 futures-lite = "2.6"

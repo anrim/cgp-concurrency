@@ -1,0 +1,23 @@
+[package]
+name = "cgp-handler-extra"
+version = { workspace = true }
+edition = { workspace = true }
+rust-version = { workspace = true }
+license = { workspace = true }
+repository = { workspace = true }
+homepage = { workspace = true }
+authors = { workspace = true }
+keywords = ["cgp", "handler", "async", "combinators"]
+categories = ["asynchronous", "rust-patterns"]
+description = "Reusable handler extensions for Context-Generic Programming."
+readme = "README.md"
+
+[dependencies]
+cgp-core = { workspace = true }
+cgp-handler = { workspace = true }
+
+[dev-dependencies]
+futures-lite = "2.6"
+
+[lints]
+workspace = true

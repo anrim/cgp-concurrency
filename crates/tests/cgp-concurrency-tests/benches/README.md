@@ -1,6 +1,150 @@
 # Task benchmarks
 
-Run both benchmarks from the workspace root on an idle machine. Compare revisions with the same toolchain, executor configuration, and workload.
+Run benchmarks from the workspace root on an idle machine. Compare revisions with the same toolchain, executor configuration, and workload.
+
+## Finite combinators
+
+```sh
+cargo bench --locked -p cgp-concurrency-tests --bench finite
+cargo bench --locked -p cgp-concurrency-tests --features heap-profile --bench map_results
+```
+
+The [timing](finite.rs) and [heap](map_results.rs) binaries share
+[inputs and result checks](workloads/mod.rs). They run 4,096, 65,537,
+131,071 and 131,072 inputs with eight inline slots for batch calls.
+The [composition cases](workloads/examples.rs) run
+the example code itself, including output strings, group vectors and error
+reports. The notification case reuses a warmed inbox allocated before counting.
+
+### Throughput
+
+Criterion uses the normal allocator. Each timed batch starts before input
+construction and ends when the caller receives the output. Validation, output
+drop and draining the inbox happen outside the timer. Rates count **inputs**
+per second, including skipped items. Each FlatMap input produces three lines.
+The handlers are immediately ready. These numbers describe inline processing
+on this machine. Worker scheduling and real I/O need separate measurements.
+
+For the run below, use Rust 1.100.1 on an Apple M4 Max with these settings.
+
+```sh
+cargo bench --locked -p cgp-concurrency-tests --bench finite -- \
+  --warm-up-time 0.3 --measurement-time 1 --sample-size 20 --nresamples 10000 --noplot
+```
+
+At 131,072 inputs, Criterion estimated these rates from mean batch time.
+The simple integer handlers and the example pipelines do different work.
+Compare the same row across revisions.
+
+| Operation | Million inputs/s |
+| --- | ---: |
+| Map | 36.87 |
+| FilterMap keeping all / half / one | 39.90 / 39.76 / 40.79 |
+| Filter keeping all / half / one | 31.97 / 31.18 / 31.78 |
+| Fold / Reduce | 537.85 / 529.45 |
+| Find last / Any last / All match | 446.49 / 445.94 / 437.59 |
+| Zip | 18.01 |
+| FlatMap | 17.95 |
+| Partition | 26.29 |
+| ForEach with one / all sends failing | 21.17 / 17.85 |
+
+Run the same commands at `b1fd1f11238f` to measure the original examples.
+At 131,072 inputs, FlatMap went from 15.97 to 17.95 million logs/s. Partition went from 26.63 to 26.29 million inputs/s.
+Its 95% intervals overlapped (26.27–27.01 and 25.71–26.88). The extra count
+pass saved heap space with no clear throughput change in this run.
+
+### Should Map shrink every result?
+
+The `Map shrink` case calls `shrink_to_fit` on the returned vector inside the
+timer. Both sizes below started with capacity for 131,072 results. Rates
+are millions of inputs/s with Criterion's 95% confidence intervals.
+
+| Inputs | Map | Map shrink | Retained bytes saved |
+| ---: | ---: | ---: | ---: |
+| 65,537 | 37.50 (36.66–38.30) | 37.41 (36.49–38.31) | 1,048,560 |
+| 131,071 | 38.00 (37.02–39.02) | 37.38 (36.43–38.40) | 16 |
+
+Both trims added one allocator call and left peak bytes unchanged. The rates
+overlapped in a repeat run too. Keep dense collection unchanged. A caller
+that holds a large result for a long time can inspect its spare capacity
+and trim it. A caller that appends more items can reuse the space. The cost
+of moving a buffer depends on the allocator and element layout.
+
+### Heap measurements
+
+Read the columns separately. Allocation count includes reallocations.
+Allocated bytes count cumulative growth. Peak bytes include temporary
+storage. Retained bytes are still live when the operation returns. Peak and
+retained both exclude the idle heap. Validation runs after the snapshot.
+Use a separate run to measure process memory or elapsed time.
+
+### Results across combinators
+
+Rust 1.89.0 and 1.100.1 agreed on arm64 macOS. Each row uses 131,072
+inputs. The sequential cases use integer handlers and visit every item,
+including a last-item match for `Find` and `Any`. Handlers that build their
+own collections can of course allocate.
+
+| Operation | Allocations | Peak bytes | Retained bytes |
+| --- | ---: | ---: | ---: |
+| Fold, Reduce, Find, Any, All (each) | 0 | 0 | 0 |
+| Map | 131,090 | 2,098,944 | 2,097,152 |
+| FilterMap keeping one | 131,091 | 2,099,232 | 16 |
+| Filter keeping one | 131,091 | 2,099,808 | 16 |
+| Zip formatting one endpoint per pair | 262,162 | 4,196,616 | 4,194,304 |
+| FlatMap expanding three lines per log | 131,109 | 15,728,640 | 9,437,184 |
+| Partition matching every third input | 131,093 | 7,340,032 | 2,097,152 |
+| ForEach with one failed send | 131,091 | 3,148,096 | 96 |
+| ForEach with every send failing | 131,106 | 6,291,456 | 3,145,728 |
+
+Run the heap command at `b1fd1f11238f` for the original examples.
+
+- **FlatMap** used to allocate a line vector per log. Peak use was
+  18,524,864 bytes and the result retained 12,582,912. Reserving the entire
+  output while those vectors were live raised the peak to 20 MiB. Expanding
+  borrowed logs straight into one vector removes those allocations. This
+  moves line splitting to the final pass after all reads finish. Shrinking
+  the finished vector releases spare output capacity.
+- **Partition** peaked at 8 MiB and retained 3 MiB. Counting completed
+  decisions takes one extra pass and sizes the groups without repeating any
+  predicate calls. Peak use fell to 7 MiB and the groups retained 2 MiB.
+- **Zip** creates one owned string per pair. Almost all peak bytes belong
+  to the returned endpoints. **ForEach** holds the ordered send results while
+  building the indexed failure report. A small report can still have a large peak.
+
+The shared loop pushes each admitted call into `FuturesUnordered`, which
+allocates a task node per push. The limit bounds active calls while the
+allocation count grows with the number of inputs. Ordered slots also grow
+with intake. At 65,537 inputs, the dense integer result retains 2 MiB, the
+same as at 131,072, because the vector has spare capacity. See the
+[caller-side trimming comparison](#should-map-shrink-every-result).
+
+## Ordered map results
+
+The map and filter cases generate `u64` inputs lazily.
+
+On arm64 macOS, collecting every slot with `flatten()` raised the `Map`
+peak from 2,098,944 to 4,194,560 bytes. The baseline below keeps direct
+collection for `Map` and shows the earlier filter implementation, which
+flattened the slots after the batch loop returned.
+
+To reproduce those comparisons on Rust 1.100.1 in a scratch checkout,
+remove the `skipped` flag and its update in `run_batch`. Replace the final
+compaction and collection with `results.into_iter().flatten().collect()`.
+This reproduces the higher `Map` peak. For the baseline filter rows, also
+call `drop(in_flight)` immediately before collecting to release the queue
+as the earlier implementation did. Rust 1.89.0 and 1.100.1 agreed on the
+compacted results.
+
+| Operation | Baseline peak | Peak after compaction | Retained after compaction |
+| --- | ---: | ---: | ---: |
+| Map | 2,098,944 | 2,098,944 | 2,097,152 |
+| FilterMap keeping all | 4,194,304 | 2,099,232 | 2,097,152 |
+| FilterMap keeping half | 3,145,728 | 2,099,232 | 1,048,576 |
+| FilterMap keeping one | 2,099,232 | 2,099,232 | 16 |
+
+Buffer reuse depends on the compiler, allocator and result layout. Even a
+sparse selection needs ordered slots for the full batch until it finishes.
 
 ## Spawn and join
 

@@ -3,8 +3,14 @@
 // Rustdoc uses the first link definition. The README points to the same examples on disk.
 #![doc = "
 [join]: crate::Join
+[filter]: crate::Filter
+[filter_map]: crate::FilterMap
 [map]: crate::Map
 [map_limits]: crate::Map#select-limits-per-stage
+[zip]: crate::Map#pair-inputs-with-zip
+[flat_map]: crate::Map#flatten-successful-batches
+[partition]: crate::Map#partition-by-a-borrowed-predicate
+[for_each]: crate::Map#perform-an-effect-for-each-input
 [parallel]: crate::ParallelHandlers#select-execution-on-the-context
 [fork_pipeline]: crate::Fork#run-a-whole-pipeline-as-one-task
 [provider_selection]: crate::Map#let-the-application-choose-the-provider
@@ -44,6 +50,11 @@ pub use cgp_concurrency_runtime::{self as runtime, SpawnOnRuntime, UseRuntime};
 pub use cgp_concurrency_smol as smol;
 #[cfg(feature = "tokio")]
 pub use cgp_concurrency_tokio as tokio;
+/// See [`Filter`] for a batch example that registers `cgp_concurrency::Keep` for workers.
+/// This is the same adapter exported by `cgp-handler-extra`.
+///
+#[doc(inline)]
+pub use cgp_handler_extra::Keep;
 pub use executor::{
     AsyncExecutor, AsyncExecutorComponent, HasAsyncExecutor, InlineExecution, LocalExecution,
     WorkerExecution,
@@ -62,7 +73,7 @@ pub use graph::{
     ValidatedGraph, WithGraphScope,
 };
 pub use join::Join;
-pub use map::Map;
+pub use map::{Filter, FilterMap, Map};
 pub use parallel::ParallelHandlers;
 
 /// Identifies the ordered product of handlers an execution provider runs.
@@ -130,13 +141,13 @@ pub mod prelude {
     pub use crate::{
         AsyncExecutor, AsyncExecutorComponent, BranchExecutor, CanRunHandlerGraph,
         CanSpawnCancellableHandlerTasks, CanSpawnHandlerTasks, CanTrySpawnHandlerTasks,
-        DefineGraph, ExecuteGraph, ExecutesHandlers, Fork, ForkConfigProvider,
+        DefineGraph, ExecuteGraph, ExecutesHandlers, Filter, FilterMap, Fork, ForkConfigProvider,
         ForkConfigProviderComponent, ForkOutcomes, GraphError, GraphHandlers, GraphNode,
         GraphOutputs, GraphRun, GraphRunError, GraphScope, GraphScopeBinding, HandlerGraph,
         HandlerGraphRunner, HandlerGraphRunnerComponent, HandlerTaskSpawner,
         HandlerTaskSpawnerComponent, HandlerTasks, HasAsyncExecutor, HasForkConfig,
-        InlineExecution, Join, LocalExecution, Map, NestedGraphScope, NodeId, NodeOutput, OutputOf,
-        ParallelHandlers, RegisterNode, RunDependencyGraph, SendHandler, ShareOutput,
+        InlineExecution, Join, Keep, LocalExecution, Map, NestedGraphScope, NodeId, NodeOutput,
+        OutputOf, ParallelHandlers, RegisterNode, RunDependencyGraph, SendHandler, ShareOutput,
         SharedNodeOutput, SharedOf, SpawnLocalTasks, SpawnOnRuntime, SpawnWorkerTasks, Supplied,
         TryHandlerTaskSpawner, TryHandlerTaskSpawnerComponent, UseRuntime, ValidatedGraph,
         WithGraphScope, WorkerExecution, impl_send_handler,

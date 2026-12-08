@@ -9,10 +9,12 @@ the next stage must see and who owns unfinished work.
 - [Choose an operation](#choosing-concurrency) and [set execution policy](#choosing-execution-policy).
 - [Compare a pipe with a graph](#when-a-graph-adds-something) and check [graph failure rules](#failure-cancellation-and-drop).
 - [Fork owned jobs](#fork-owned-tasks), [request cancellation](#cancellation-and-outcomes) or [offload blocking work](#blocking-work).
-- [Find the owning crate](#where-each-operation-belongs) and review [planned adapters](#general-handler-adapters) and [input combinators](#finite-collection-combinators).
+- [Find the owning crate](#where-each-operation-belongs) and review [planned adapters](#general-handler-adapters) and [combinators](#combinators).
 - Read about [graphs on workers](#graphs-on-workers) and plans for [bounded streaming](#extending-beyond-finite-batches).
 
-The [active release](TASKS.md#v080--graphs-on-workers) targets parallel execution of independent nodes in one graph.
+The [active release](TASKS.md#v090--combinators) applies handlers to finite
+collections. Filters share the execution policy of `Map`. Accumulation and
+search visit items in order in the calling task.
 The [roadmap](TASKS.md#release-roadmap) tracks proposals separately.
 
 ## Design goals
@@ -31,7 +33,7 @@ that choice. Three decisions determine how a pipeline runs.
    chains these pairs. Composition itself adds no task and needs no executor
    binding. Inline execution here simply means awaiting the next stage directly.
 2. **Run independent branches.** Bind `AsyncExecutorComponent` on the
-   application for joins, default parallel groups, maps and graph nodes.
+   application for joins, default parallel groups, bounded batches and graph nodes.
 3. **Place the whole pipeline.** Await it directly in the current task or
    submit it as one owned job through `Fork`. The child context supplies the
    branch binding inside that job.
@@ -115,7 +117,7 @@ compiler supports it, revisit which forwarding implementations we can remove.
 Keep checking providers such as `ReturnInput` separately. Its worker path
 constructs a different future that carries only the result.
 
-A code tag selects an implementation by type. `Join`, `Map` and
+A code tag selects an implementation by type. `Join`, `Map`, `FilterMap`, `Filter` and
 `ParallelHandlers` construct `PhantomData<Code>` when dispatching, so the tag
 alone imposes no `Send` bound, even when a worker runs the entire group
 with inline branches. Check the complete composition when moving it. A wrapper
@@ -164,11 +166,13 @@ those tasks release their resources.
 | `GraphHandlers<Definition>` | One request split into dependent nodes | The default runner stops admission on the first observed failure and drains active nodes. |
 | `Join<Jobs>` | One value per job in a typed product | Keep every result in declaration order. |
 | `Map<H>` | A finite iterable for one handler | Keep every result in input order and continue admitting items. |
+| `FilterMap<H>` | A finite iterable for one handler | Keep errors and selected values in relative input order. Skip only `Ok(None)`. |
+| `Filter<P>` | A finite iterable and a predicate that borrows each item | Keep original matches and predicate errors in relative input order. |
 | `Fork<Jobs>` | One owned input per submitted task | Await the group for one task outcome per job, including completed handler errors. |
 
 Pipes, parallel groups and graphs implement `Handler` and describe **data flow**.
-`Join` collects a fixed list of results. `Map` admits items up to its limit.
-Both use the application’s executor and implement `AsyncComputer`. Use
+`Join` collects a fixed list of results. `Map`, `FilterMap` and `Filter` admit items
+up to their limits. All four use the application’s executor and implement `AsyncComputer`. Use
 `Promote` to feed their complete results to a handler. A fork gives the caller
 a task owner.
 
@@ -290,10 +294,20 @@ Each handler registered as a node occupies one slot until it returns. Its intern
 checks can overlap. Register those checks as separate nodes if the graph's
 limit must count each one. See the [runnable graph stage](#use-a-graph-as-a-handler).
 
-### Input combinators
+### Combinators
 
-`Map<H>` applies the same handler to each item of a finite collection. The context
-supplies a [stage limit](#choosing-a-map-limit), defaulting to `map_limit`.
+A handler describes one operation. A combinator takes an operation and builds
+a new one from it. These combinators work on a finite collection supplied as
+the input to a call. The context supplies services and execution policy. The
+code tag identifies the command.
+
+For example, `Check` reads one document and returns a report or an error.
+`Map<Check>` takes an iterable of documents and returns an ordered result for
+each one. The application can reuse `Check` unchanged. The two roles can
+overlap. Wrap the map in `Promote` and the whole batch operation becomes a
+handler that can appear in a pipe or graph.
+
+The context supplies a [stage limit](#choosing-a-map-limit), defaulting to `map_limit`.
 With two slots, either completion frees a slot for the next input. Every
 result keeps its input position, including errors.
 
@@ -469,7 +483,7 @@ work left when the caller drops the future.
 
 #### Choosing a map limit
 
-`Map<H>` reads `map_limit` by default. For independent budgets on the same
+`Map<H>`, `FilterMap<H>` and `Filter<P>` read `map_limit` by default. For independent budgets on the same
 application, select fields by name. The application supplies both numbers as
 `NonZeroUsize` and can change them without changing the pipeline type.
 
@@ -818,15 +832,14 @@ drive inline, local and worker nodes through the same dependencies, limits and f
 
 #### Compatibility with the next releases
 
-**Input combinators.** Consider a publish pipe that validates a document,
-runs a report graph and formats the result. Forward the publish tag through
-each stage. A predicate can borrow the document across an await. End that
-borrow before moving the document into a worker node. A validation error
-stops the pipe before registration. Graph handler errors pass through and
-the application translates graph errors. A caller that needs every rejection
-must keep per-item results, as in the [predicate example](#borrowing-errors-and-worker-boundaries).
-Returning a borrowed view from validation would tie the graph input to the
-document. That caller must run inline or produce owned data before submission.
+**Combinators.** A publisher can use `Filter<Ready>` to select documents,
+then run a report graph for each match. The predicate borrows one document
+across an await. That borrow ends before the document moves into the result.
+Keep predicate errors alongside the reports and forward the publish tag.
+A graph can itself supply the item operation, as in `Map<GraphHandlers<Report>>`.
+The batch limit counts documents and each graph has its own node limit.
+A caller using borrowed views must produce owned inputs before worker
+submission. See the [predicate example](#borrowing-errors-and-worker-boundaries).
 
 **Bounded stages.** A publisher can await the graph and send its requested
 outputs in order. The graph limit counts admitted nodes until the runner
@@ -942,7 +955,10 @@ those optional dependencies.
 flowchart TB
     app["Application<br/>Domain handlers and provider selection"]
     app --> handlers["cgp-handler<br/>Handler and sequential composition"]
-    app --> facade["cgp-concurrency<br/>Groups, concurrent maps and graphs"]
+    app --> extra["cgp-handler-extra<br/>General CGP handler extensions"]
+    extra --> handlers
+    app --> facade["cgp-concurrency<br/>Groups, bounded batches and graphs"]
+    facade -->|uses and re-exports Keep| extra
     facade --> handlers
     facade --> macros["cgp-concurrency-macros<br/>Graph syntax"]
     facade --> runtime["cgp-concurrency-runtime<br/>Portable task lifecycle"]
@@ -972,45 +988,33 @@ and returns the same abort-on-drop task owner.
 
 ### Planned packages
 
-Applications import each package directly as needed. Arrows point to
-dependencies. Dotted arrows show possible dependencies for a future workflow.
+Use upstream `cgp-handler` first. If a reusable provider only needs CGP
+contracts and makes sense without a scheduler, put it in `cgp-handler-extra`.
+Exercise it with real callers before proposing it to upstream `cgp-handler`.
 
-```text
-              cgp-workflow (planned)
-                .               .
-                .               .
-                v               v
-  cgp-handler-extra        cgp-concurrency
-      (planned)               (current)
-                |               |
-                +-------+-------+
-                        |
-                        v
-                   upstream CGP
-```
+The dependency runs from `cgp-concurrency` to `cgp-handler-extra`.
+Keep task submission, limits, cancellation and worker checks in the facade
+and its runtime crates. Applications can use the extensions without pulling
+in the facade. When submitting a general handler to a worker, check the
+concrete future at submission.
 
-Keep `cgp-handler-extra` and `cgp-concurrency` independent. Both use upstream
-`Handler`, so applications can import stages from either package and share
-application bindings. Introduce `cgp-workflow` with the first shared
-[orchestration requirement](TASKS.md#workflow-orchestration). Applications
-choose which effects are safe to repeat and where progress persists.
+For example, [`Keep<P>`](crates/main/cgp-handler-extra/src/keep.rs) can make a
+decision on one owned item anywhere a handler is accepted. The facade
+re-exports it and uses it inside [`Filter<P>`](crates/main/cgp-concurrency/src/map.rs).
+Only the batch needs an executor binding, a limit and ordered result storage.
+This distinction also applies to inline batches, which poll several calls
+in the calling task.
 
-Keep both graph paths in `cgp-concurrency` as new packages arrive.
-Keep generated registration in `cgp-concurrency-macros`. The existing runtime
-and adapters already submit owned jobs. They need no graph types. Keep
-`SendHandler` with the concurrency providers and check the complete operation
-in the downstream application that combines the packages. This lets
-`cgp-handler-extra` serve local callers without depending on task execution.
+Keep graph execution in the facade and generated registration in
+`cgp-concurrency-macros`. Introduce `cgp-workflow` with the first shared
+[orchestration requirement](TASKS.md#workflow-orchestration). A workflow
+can use both packages. Applications choose which effects are safe to repeat
+and where progress persists.
 
-For example, an application can put the planned `Validate<P, MakeError>` before a
-parallel stage. Rejection starts no checks. On success the original input,
-context and code tag reach the stage unchanged. Either stage can fail.
-
-```text
-request --> Validate --> ParallelHandlers --> report
-                |               |
-                +---- error ----+--> caller
-```
+The [publishing example](crates/tests/cgp-concurrency-tests/examples/publish_summary.rs)
+imports `Filter` from `cgp-concurrency` and `Fold` from `cgp-handler-extra`.
+It filters a batch of documents, then passes an empty summary and the ordered
+results to the fold. Each step increments the count of matches or errors.
 
 ### Where each operation belongs
 
@@ -1018,11 +1022,11 @@ request --> Validate --> ParallelHandlers --> report
 | --- | --- | --- |
 | Sequential composition | `cgp-handler` (upstream) | `PipeHandlers`, `ComposeHandlers`, `ReturnInput`, `Promote`, `TryPromote` |
 | Variant dispatch | `cgp-dispatch` (upstream) | Match by payload or by tagged field |
-| General adapters | `cgp-handler-extra` (planned) | Branching, validation, conversion and error lifting |
+| General adapters | `cgp-handler-extra` | `Keep`. Branching and validation planned for v0.9. Conversion and error lifting remain proposals. |
 | Group execution | `cgp-concurrency` | `Join`, `Fork`, `HandlerTasks`, local and worker group spawners |
 | Concurrent composition | `cgp-concurrency` | `ParallelHandlers`, `HandlerGraph`, graph runners and `GraphHandlers` |
-| Concurrent input combinators | `cgp-concurrency` | `Map`, followed by `FilterMap` and `Filter` in v0.9 |
-| Sequential input combinators | `cgp-handler-extra` (planned) | `Fold`, `Reduce`, `Find`, `Any` and `All` |
+| Concurrent combinators | `cgp-concurrency` | `Map`, `FilterMap` and `Filter` |
+| Sequential combinators | `cgp-handler-extra` | `Fold`, `Reduce`, `Find`, `Any` and `All` |
 | Orchestration | `cgp-workflow` (planned) | Run history, progress, retries and checkpoint recovery |
 | Graph syntax | `cgp-concurrency-macros` | Expand graph declarations into facade registrations |
 | Task lifecycle | `cgp-concurrency-runtime` | Portable spawn, blocking, cancellation, abort and outcome contracts |
@@ -1030,23 +1034,35 @@ request --> Validate --> ParallelHandlers --> report
 
 Applications own domain handlers such as `Approve`, graph definitions, provider
 bindings and limit values. Share services through the context and pass per-run
-artifacts through handler outputs. Keep `Distribute` and `Collect` private to the
-parallel group. A graph describes dependencies within one run. Replaying or
-resuming that graph belongs to workflow policy.
+artifacts through handler outputs. A graph describes dependencies within one
+run. Replaying or resuming that graph belongs to workflow policy.
+
+**Why keep `ParallelHandlers` in the facade?** Its [implementation](crates/main/cgp-concurrency/src/parallel.rs)
+distributes an input and collects an ordered product. Those two operations
+could be useful upstream. The public stage also defaults to `Join<Jobs>`
+and checks the exact job list through `ExecutesHandlers<Jobs>` and the
+facade's handler list. Even a [custom execution provider](crates/tests/cgp-concurrency-tests/tests/parallel.rs)
+must preserve that list. Matching output types alone cannot detect swapped
+jobs with the same signature.
+
+Keep distribution and collection private for now. A future general adapter
+would need a caller outside the join API and a way to preserve job identity
+using CGP contracts alone. The facade would still own the default join,
+branch execution and cleanup.
 
 ### General handler adapters
 
-The [v0.9 branching task](TASKS.md#branch-and-validate) introduces
-`cgp-handler-extra` with its first provider. The name follows `cgp-field-extra` and
-`cgp-error-extra`. The crate depends on upstream CGP. Applications can compose
-its handlers with concurrency providers through the same `Handler` contract.
+[Branching and validation](TASKS.md#branch-and-validate) are planned for
+`cgp-handler-extra` in v0.9. They apply to a single value in a pipe and
+share the borrowed predicate contract with the [collection combinators](#finite-collection-combinators).
+The [publishing pipeline](TASKS.md#review-a-site-for-publication) will select
+a revision, validate it and send it to one renderer. Keep conversions and
+fold initialization local until a caller needs a reusable adapter.
 
 #### Choosing one branch
 
-Use one predicate contract for branching, validation, filtering and ordered
-search. `P: HandlerRef<App, Code, T, Output = bool>` borrows the input across
-an await and can return an application error. The borrow ends before a branch
-takes ownership. Forward the original code tag throughout.
+Reuse the [borrowed predicate](#borrowing-errors-and-worker-boundaries). The
+borrow ends before a branch takes ownership. Forward the original code tag.
 
 ```text
 BranchHandlers<P, Yes, No>                 Validate<P, MakeError>
@@ -1111,19 +1127,19 @@ directly when the error already matches. Propose reusable adapters upstream.
 
 ## Finite collection combinators
 
-Only `Map` is public today. The [v0.9 plan](TASKS.md#v090--input-combinators)
-adds two filters that reuse its admission and ordering rules.
+[`FilterMap`](crates/main/cgp-concurrency/examples/filter_map.rs) and
+[`Filter`](crates/main/cgp-concurrency/examples/filter.rs) share admission
+and ordering with `Map`.
 Accumulation and search consume inputs sequentially. All use the application
 error `E`.
 
 | Operation | Handler supplied by the caller | Result and example |
 | --- | --- | --- |
 | `Map<H>` | Transform each `T` into a `U` | `Vec<Result<U, E>>`. Keep a report or error for every document. |
-| `FilterMap<H>` (planned) | Consume each `T` and return `Option<U>` | `Vec<Result<U, E>>`. Emit selected reports and all errors. Omit only successful `None` values. |
-| `Filter<P>` (planned) | Borrow each `T` and decide whether to keep it | `Vec<Result<T, E>>`. Move matching documents through unchanged. Keep predicate errors. |
-| `Fold<H>` (proposed) | Combine the current accumulator and the next item into a new accumulator | `Result<A, E>`. Start with a caller-supplied seed, return it for empty input and stop on the first error. |
+| `FilterMap<H>` | Consume each `T` and return `Option<U>` | `Vec<Result<U, E>>`. Emit selected reports and all errors. Omit only successful `None` values. |
+| `Filter<P>` | Borrow each `T` and decide whether to keep it | `Vec<Result<T, E>>`. Move matching documents through unchanged. Keep predicate errors. |
 
-On successful inputs the shapes look like this. The proposed fold adds its
+On successful inputs the shapes look like this. The [fold](#combining-inputs-searching-and-running-effects) adds its
 items to a running total starting at zero.
 
 ```text
@@ -1144,21 +1160,27 @@ output      [Ok(a),                Err(e),    Ok(d)]
 Filtering preserves relative order. Carry an input ID in the value or error when
 the caller needs the original position. Use `Map` for a result at every position.
 
-Both filters follow the `Map` calling convention. The planned direct calls
-`FilterMap::<H>::filter_map(&app, items)` and `Filter::<P>::filter(&app, items)`
-use the unit code tag. Bind either provider to `AsyncComputerComponent` to let
-the application select it and forward a custom tag. Use `Promote` to pass the
-result vector to the next handler in a pipe.
+Call `FilterMap::<H>::filter_map(&app, items)` with the unit code tag.
+`Filter::<P>::filter(&app, items)` follows the same convention.
+Bind either provider to `AsyncComputerComponent` to let the application select it
+and forward a custom tag. Use `Promote` to pass the result vector to the next
+handler in a pipe.
 
 ### Shared execution for finite inputs
 
-[`Map`](crates/main/cgp-concurrency/src/map.rs) owns the polling loop.
-When v0.9 adds `FilterMap`, extract that loop into a private helper. Each public
-combinator reads its limit once using its own stage type as the key. Pass the
-resolved limit, original code tag and inputs to the shared implementation.
-For example, `HasField<Filter<P, UseContext>, Value = NonZeroUsize>` must
-suffice for the limit. Calling an inner public map or filter could require a
-second binding or silently apply the default budget.
+All three stages share a [private polling loop](crates/main/cgp-concurrency/src/map.rs).
+Each public combinator reads its limit once using its own stage type as the key.
+It passes the resolved limit and inputs to the shared implementation. The executor
+carries the code tag as a type parameter and constructs its marker at dispatch. This keeps
+the batch future transferable when the tag alone is non-`Send`. A handler
+or wrapper that retains the marker can still require `Code: Send`. For example,
+CGP’s `Promote` captures the marker in its handler future. The
+[worker test](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/combinators.rs)
+calls `compute_async` directly inside the job for a non-`Send` tag.
+
+For `Filter<P, UseContext>`, one binding to
+`HasField<Filter<P, UseContext>, Value = NonZeroUsize>` supplies the limit.
+The private loop needs no additional binding.
 
 ```text
 Public stage       Item operation              Shared execution
@@ -1169,28 +1191,59 @@ Filter<P>          borrow for P, keep matches -+    refill on every completion
                                                    emit in input order
 ```
 
+Use the same [executor binding](#design-goals) for all three operations.
+`InlineExecution` polls each admitted item in the caller, so inputs can borrow local
+data. `LocalExecution` submits owned items to local tasks that may hold `Rc`.
+`WorkerExecution` submits owned items to transferable tasks. For
+`Filter<P>`, that operation owns the item, lends it to `P` and moves it into
+the result on a match. Check `Send` on the operation that crosses threads.
+The batch iterator stays with the caller.
+
 A skip or error frees a slot just like a success. Keep errors in order.
-Dropping a pending call releases the iterator, active futures and retained
-results. All three operations can borrow data inline without a runtime feature.
-Keep this helper private while the operations share one scheduling policy.
+Dropping the batch stops admission and releases the iterator and retained
+results. It drops inline futures or requests abort for outstanding local
+or worker tasks. Cleanup can finish after drop. Keep the shared loop private.
 
 `FilterMap` keeps `Ok(Some(value))` as `Ok(value)` and passes errors through.
-`Filter` supplies a handler that lends the item to the predicate, then moves
-the original into `Some` on success or drops it on rejection or error. This
-keeps non-cloneable inputs usable and releases rejected items while earlier
-calls are still pending. Ordered storage can still grow with the input count,
-even when few items survive. The limit bounds active calls.
+`Filter` drops rejected items and those that failed their predicate, even
+while earlier calls are pending. Neither operation needs to clone an item.
+The limit bounds active calls. Ordered storage can still grow with the input
+count, even when few items survive. After the batch drains, compact and shrink
+the slots only if an item was skipped. Collecting the remaining slots with an
+exact length lets Rust reuse the buffer for compatible result layouts. See the
+[heap measurements](crates/tests/cgp-concurrency-tests/benches/README.md#ordered-map-results).
 
 ### Borrowing, errors and worker boundaries
 
-Use the [same borrowed predicate](#choosing-one-branch) for `Filter`, `Find`,
-`Any` and `All`. Each operation can move the item after the predicate returns,
-even if the item itself contains local references.
+For `Filter`, `Find`, `Any` and `All`, supply a predicate implementing
+`HandlerRef<App, Code, T, Output = bool>`. It can borrow an item across an
+await. Once it returns, the combinator can move that item, even if the item
+itself contains local references. Forward the original code tag.
 
-The [executable prototype](crates/tests/cgp-concurrency-tests/tests/acceptance/input_combinators.rs)
-uses a private handler inside `Map` and removes skipped entries afterwards.
-It checks borrowing, tag forwarding and worker compatibility. The public filters
-still need their own admission, limit lookup and prompt release checks.
+The facade re-exports `cgp_handler_extra::Keep` as the item handler for `Filter<P>`.
+It owns one `T`, lends it to `P`, then returns `Result<Option<T>, E>`.
+This gives downstream applications a public type for the worker check.
+For example, a worker context can declare
+`impl_send_handler!((App, Publish, Document) for Keep<PromoteRef<Ready>>);`
+when `Ready` handles `&Document`. The compiler checks the complete future,
+including the borrow across an await. A shared reference held across an await
+can require `T: Sync`. Leave that check to the concrete operation.
+
+The [executor tests](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/combinators.rs)
+check `Keep<P>` on Tokio and Smol. A worker can own a `Cell<u8>` when the
+predicate copies the byte before constructing its future. Only the byte
+enters the predicate future. A predicate holding an `Rc` across an await
+works inline and in local tasks. The [worker check](crates/main/cgp-concurrency/src/map.rs)
+rejects that future. For a non-`Send` command tag, implement `HandlerRef` directly
+and construct a future that leaves the marker behind. CGP’s `PromoteRef` captures it.
+
+Accumulation and ordered search run in the calling task. A local caller
+can hold an `Rc` across an await. A worker can run the same sequence when
+the enclosing job meets its submission bounds.
+
+The [predicate pipe](crates/tests/cgp-concurrency-tests/tests/acceptance/input_combinators.rs)
+runs `Filter<PromoteRef<Publishable>>` and passes the ordered results to
+a title extractor. It checks borrowing, tag forwarding and worker compatibility.
 
 ```text
 documents       first       draft      invalid       last
@@ -1201,41 +1254,114 @@ pipe receives   Ok(first)              Err(error)    Ok(last)
 The same pipe runs with borrowed documents in the caller and owned documents
 on both worker adapters. Here the worker owns the entire pipe and `InlineExecution`
 polls the items inside that task. The [combinator tests](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/combinators.rs)
-wire `WorkerExecution` to submit each item separately. The prototype’s
+wire `WorkerExecution` to submit each item separately. The pipe’s
 `impl_send_handler!` checks the complete pipe for
 the concrete child, tag and input. The outer outcome reports task termination,
 the handler result reports pipeline failure and the vector retains item errors.
-Repeat that check when the public filters replace the prototype.
 
 ### Combining inputs, searching and running effects
 
-The remaining v0.9 tasks cover [ordered operations](TASKS.md#accumulate-and-search-in-order)
-and [examples using existing operations](TASKS.md#compose-existing-operations).
-Each operation gets a runnable example. Some use existing providers or Rust
-iterators directly.
+[`Fold` and `Reduce`](crates/main/cgp-handler-extra/examples/accumulate.rs)
+implement `Handler` in `cgp-handler-extra`. Each awaits one step before reading
+the next item and constructs the original command marker at dispatch. A tag
+can be non-`Send` when the step future leaves the marker behind. The
+[downstream job tests](crates/tests/cgp-concurrency-tests/tests/acceptance/accumulate.rs)
+check transfer of the whole operation.
 
-| Operation | Proposed behavior | Starting point |
-| --- | --- | --- |
-| `Fold`, `Reduce` | Combine sequentially and stop on error. Supply the fold seed with the iterable. A reduction starts with the first item and returns `None` on empty input. | Sequential `cgp-handler-extra` adapters |
-| `Zip` | Pair inputs by position up to the shorter length. Check lengths first if truncation would lose work. | Rust `Iterator::zip` feeding a handler |
-| `Find` | Move out the first matching item. Return `None` if nothing matches. | Sequential `cgp-handler-extra` predicate |
-| `Any`, `All` | Stop at the first decisive answer. On empty input, return false for `Any` and true for `All`. | Reuse ordered search |
-| `FlatMap` | Flatten successful batches in order and keep each error at its place among batches. | Concurrent `Map` followed by an application handler |
-| `Partition` | Keep matches and nonmatches in two ordered groups. Report failures with input positions. | Map each item to its decision, then group |
-| `ForEach` | Perform an effect per item and report failures by input position. | Map a unit-returning handler |
+For an iterable `I` of items `T`, use ordinary Rust pairs for the seed and
+step arguments so a preceding pipe stage can construct them directly.
 
-Ordered search stops reading at the first decisive answer or predicate error.
-Mapping first would run checks that a caller expects to skip. Any future concurrent
-search needs an explicit rule for speculative work, error precedence and cleanup.
+| Provider | Call input | Operation per step | Call result |
+| --- | --- | --- | --- |
+| `Fold<H>` | `(A, I)` | Combine `(A, T)` into the next `A` | `Result<A, E>`. Return the seed on empty input. |
+| `Reduce<H>` | `I` | Start with the first item and combine each `(T, T)` into the next `T` | `Result<Option<T>, E>`. Return `None` on empty input. |
+| `Find<P>` | `I` | Borrow each item until a match | `Result<Option<T>, E>`. Move out the first match or return `None`. |
+| `Any<P>`, `All<P>` | `I` | Borrow each item until the answer is known | `Result<bool, E>`. On empty input return false for `Any` and true for `All`. |
+
+Each provider stops reading at the first step error. A borrowed iterator
+keeps its unread tail. Dropping an owned sequence releases the current step
+and iterator. A seed or running accumulator can itself retain earlier values.
+For example, after a promoted filter an application handler can pair the
+ordered results with an empty summary. `Fold<Count>` then calls `Count` on
+`(Summary, Result<Document, E>)`. An item error can increment the summary.
+An error returned by `Count` itself stops the fold before the next read.
+
+The [ordered searches](crates/main/cgp-handler-extra/examples/search.rs) share
+one loop. `Find` moves out the first match, `Any` tests whether a match exists
+and `All` looks for a rejection. Each call passes the original tag, awaits
+one borrowed predicate at a time and stops on the first decisive answer or
+error. The [publishing tests](crates/tests/cgp-concurrency-tests/tests/acceptance/input_combinators/search.rs)
+reuse the predicate from `Filter` inline and run whole searches as local or
+worker jobs. Mapping first would visit items the caller expects to leave unread.
+Any future concurrent search needs an explicit rule for speculative work,
+error precedence and cleanup.
+
+The [composition examples](TASKS.md#compose-existing-operations) use existing
+operations directly.
+
+| Operation | Composition |
+| --- | --- |
+| `Zip` | Feed `Iterator::zip` into a handler. Check lengths first if truncation would lose work. |
+| `FlatMap` | Follow `Map` with a handler that expands each borrowed log into lines in order and retains errors between logs. |
+| `Partition` | Map each item to its decision, then collect two ordered groups and report failures by input position. |
+| `ForEach` | Map a unit-returning handler and report failures by input position. |
 
 ### Extending beyond finite batches
 
-Finite `Map` returns a whole vector, so it retains results for the batch.
+Keep the finite filter APIs unchanged. The [publishing checks](crates/tests/cgp-concurrency-tests/tests/acceptance/input_combinators/publishing.rs)
+use both public filters with the same `Publish` tag. The predicate borrows a
+document across an await. A match moves the document into the ordered vector,
+a rejection contributes nothing and a failure contributes its error. Each
+completion frees a `map_limit` slot even if the vector still holds the result.
+
+#### Hand a completed batch to a bounded receiver
+
+The publisher awaits `Filter<PromoteRef<Publishable>>` and sends each
+`Result<Document, E>` in order. In the capacity-one check, the queue owns
+the first match, the blocked send owns the second and the publisher's iterator
+owns an error and a final match. Closing the `async_channel` receiver wakes
+the send and returns the unsent match to the publisher. The receiver can
+still drain the first match. The publisher can recover or drop the unsent
+match and the untouched tail.
+
+This recovery path depends on awaiting the failed send. Dropping the send
+future gives the caller no returned value. The [bounded stage task](TASKS.md#connect-handler-stages)
+must decide how peers shut down and which failure wins a cancellation race.
+Queue capacity cannot limit a vector the publisher already built. To pause
+intake earlier, feed smaller batches or hand off individual results.
+
+#### Stop consuming a stream of batches
+
+A caller can take finite batches from an open input, run
+`FilterMap<Keep<PromoteRef<Publishable>>>` on each and iterate its results.
+In the check, the consumer receives a match and an error. The rejected and
+failed documents have already dropped. While the consumer pauses, the
+iterator still owns the last match. Dropping the stream releases that match
+and closes the sole input receiver. The delivered document stays with the
+caller. No predicate is running at this point. For drop during a batch, the
+[executor checks](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/combinators.rs)
+cover retained results, a pending call and unread input.
+
+Both callers choose inline execution. The stream check uses local `Rc`
+titles. Moving work to a worker requires checking the owned item operation
+at the [worker boundary](#borrowing-errors-and-worker-boundaries). Sending a
+result across threads separately requires a transferable payload.
+
+#### Admit individual stream items
+
+A caller needing results before a batch ends must change the driver. Reuse
+`Keep<P>` or the handler inside `FilterMap<H>` with the original code tag.
+`Ok(None)` frees a slot immediately. A match or error waiting for delivery
+still occupies one. Attach positions before filtering if the caller needs
+source indices or wants to restore input order after completion-order delivery.
+The [stream task](TASKS.md#map-streams) will decide whether errors end
+the stream and what cancellation does with buffered results.
+
 For streaming, **bound both queued work and undelivered results**. The
 application sets positive limits per connection and map stage. Count items,
 including errors. A byte limit would also need bounds on individual payloads.
 
-**[Bounded connections](TASKS.md#v0100--connect-handler-stages)** release one
+**[Bounded connections](TASKS.md#connect-handler-stages)** release one
 queue slot when a receiver takes an item. A blocked producer must stop reading
 upstream. Count any item it already holds separately.
 
@@ -1245,7 +1371,7 @@ D waiting to send -> C waiting to start  ->   A running
                                               B finished, waiting for delivery
 ```
 
-**[Stream maps](TASKS.md#v0110--map-streams)** reserve room for each result
+**[Stream maps](TASKS.md#map-streams)** reserve room for each result
 when admitting its input. Keep that slot until delivery or disposal.
 
 ```text

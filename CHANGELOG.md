@@ -1,5 +1,42 @@
 # Changelog
 
+## Unreleased
+
+- Added runtime-free [Partition](crates/main/cgp-concurrency/examples/partition/main.rs)
+  and [ForEach](crates/main/cgp-concurrency/examples/for_each/main.rs) examples.
+  Use `Map` with `InlineExecution` and `map_limit` to group owned items after
+  one check each or bound concurrent sends. Both report failures by input
+  position after the batch finishes.
+- Added runtime-free [Zip](crates/main/cgp-concurrency/examples/zip/main.rs)
+  and [FlatMap](crates/main/cgp-concurrency/examples/flat_map/main.rs) examples.
+  Both use `Map` with `InlineExecution` and `map_limit`. They show how to
+  reject unequal inputs and retain errors when expanding successful batches.
+- Added [`Find<P>`, `Any<P>` and `All<P>`](crates/main/cgp-handler-extra/examples/search.rs)
+  to `cgp-handler-extra`. Reuse a tagged borrowing predicate in the calling
+  task. Searches stop at the first decisive answer or error. Pass a mutable
+  iterator reference to keep the unread tail. `Find` moves out the match.
+- Added `Fold<H>` and `Reduce<H>` to `cgp-handler-extra`. Both await tagged
+  steps in order and stop reading at the first step error. Import the package
+  directly and provide a handler for the accumulator and item pair.
+  No executor binding is required.
+  The [publishing example](crates/tests/cgp-concurrency-tests/examples/publish_summary.rs)
+  combines `Filter` and `Fold` to count matches and predicate errors.
+- Added [`cgp-handler-extra`](crates/main/cgp-handler-extra/README.md) for
+  reusable extensions to upstream CGP handlers. Its `Keep<P>` adapter selects
+  one owned item without any executor binding. The concurrency facade now
+  depends on this crate and re-exports `Keep` at the root and in its prelude.
+- Added [`Filter<P, Limit>`](crates/main/cgp-concurrency/examples/filter.rs)
+  to the facade and prelude. Borrow each input for a predicate,
+  move matches into the result and retain errors in order. Use the same executor
+  and limit options as `Map`, keyed by `Filter` for stage-specific limits.
+  Adapt ordinary borrowed handlers with `PromoteRef`. For workers, check the
+  owned `Keep<P>` handler with `impl_send_handler!`.
+- Added [`FilterMap<H, Limit>`](crates/main/cgp-concurrency/examples/filter_map.rs)
+  to the facade and prelude. Keep selected values and all item errors in input
+  order. Only `Ok(None)` is skipped. Bind `AsyncExecutorComponent` as for `Map`
+  and supply `map_limit` or a selector keyed by the full `FilterMap` stage.
+  Call `filter_map` directly or bind `AsyncComputerComponent` for tagged calls.
+
 ## v0.8.0 — 2026-12-07
 
 ### Graphs on workers

@@ -92,16 +92,55 @@ async fn nested<R: CanSpawnLocalTask + 'static>(app: &Local<R>, cancel: bool) {
     assert!(events.recv().await.is_err());
 }
 
-async fn check<R: CanSpawnLocalTask + 'static>(runtime: Rc<R>) {
-    let app = Local {
+fn local_app<R>(runtime: Rc<R>) -> Local<R> {
+    Local {
         runtime,
         graph_scope: GraphScope::default(),
         runs: Arc::default(),
         arrivals: None,
-    };
+    }
+}
+
+#[cfg(feature = "tokio")]
+fn on_tokio(run: impl AsyncFnOnce(&Local<cgp_concurrency::tokio::LocalExecutor>)) {
+    let runtime = Rc::new(cgp_concurrency::tokio::LocalExecutor::new().unwrap());
+    runtime.block_on(run(&local_app(runtime.clone())));
+}
+
+#[cfg(feature = "smol")]
+fn on_smol(run: impl AsyncFnOnce(&Local<cgp_concurrency::smol::LocalExecutor>)) {
+    let runtime = Rc::new(cgp_concurrency::smol::LocalExecutor::new());
+    runtime.block_on(run(&local_app(runtime.clone())));
+}
+
+#[test]
+fn filters_keep_owned_rc_inputs_in_local_tasks() {
+    #[cfg(feature = "tokio")]
+    on_tokio(combinators::local_filter);
+    #[cfg(feature = "smol")]
+    on_smol(combinators::local_filter);
+}
+
+#[test]
+fn filter_allows_a_local_predicate_to_hold_rc_across_await() {
+    #[cfg(feature = "tokio")]
+    on_tokio(combinators::local_predicate);
+    #[cfg(feature = "smol")]
+    on_smol(combinators::local_predicate);
+}
+
+#[test]
+fn dropping_local_filters_aborts_pending_work_and_stops_intake() {
+    #[cfg(feature = "tokio")]
+    on_tokio(combinators::drop_local_filters);
+    #[cfg(feature = "smol")]
+    on_smol(combinators::drop_local_filters);
+}
+
+async fn check<R: CanSpawnLocalTask + 'static>(app: &Local<R>) {
     for (limit, fail) in CASES {
         let (send, events) = unbounded();
-        let run = Pipeline::handle(&app, PhantomData, (limit, send));
+        let run = Pipeline::handle(app, PhantomData, (limit, send));
         let (result, ()) = zip(run, drive(events, false, limit, fail)).await;
         assert_eq!(result, expected_result(limit, fail));
     }
@@ -109,31 +148,29 @@ async fn check<R: CanSpawnLocalTask + 'static>(runtime: Rc<R>) {
         app.runs.load(Ordering::Relaxed),
         CASES.iter().filter(|(limit, _)| *limit > 0).count()
     );
-    groups(&app).await;
+    groups(app).await;
     // An unrequested result must be released by the producer, even while the
     // coordinator is unpolled and a spare handle is still in scope.
     let (mark, released) = bounded::<()>(1);
     let mut graph = HandlerGraph::<Local<R>>::new();
     let spare = graph.root::<ReturnInput, _>(Rc::new(mark));
-    let mut run = graph.run(&app, 1, product![]);
+    let mut run = graph.run(app, 1, product![]);
     assert!(poll_once(&mut run).await.is_none());
     assert!(released.recv().await.is_err());
     run.await.unwrap();
     drop(spare);
-    nested(&app, true).await;
-    nested(&app, false).await;
+    nested(app, true).await;
+    nested(app, false).await;
 }
 
 #[cfg(feature = "tokio")]
 #[test]
 fn tokio_runs_owned_local_branches() {
-    let runtime = Rc::new(cgp_concurrency::tokio::LocalExecutor::new().unwrap());
-    runtime.block_on(check(runtime.clone()));
+    on_tokio(check);
 }
 
 #[cfg(feature = "smol")]
 #[test]
 fn smol_runs_owned_local_branches() {
-    let runtime = Rc::new(cgp_concurrency::smol::LocalExecutor::new());
-    runtime.block_on(check(runtime.clone()));
+    on_smol(check);
 }

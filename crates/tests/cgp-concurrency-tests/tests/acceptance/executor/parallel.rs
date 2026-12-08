@@ -15,6 +15,17 @@ pub(super) struct Branch<const N: u8>;
 
 pub(super) struct Meet;
 
+impl<R> App<R> {
+    pub(super) fn meet(&self) {
+        if let Some(arrivals) = &self.arrivals {
+            let (release, wait) = mpsc::channel();
+            arrivals.send((thread::current().id(), release)).unwrap();
+            wait.recv_timeout(Duration::from_secs(10))
+                .expect("siblings must overlap");
+        }
+    }
+}
+
 #[cgp_impl(Meet)]
 impl<R> Handler<Seed, ()> for App<R> {
     type Output = u8;
@@ -45,12 +56,7 @@ impl<R, const N: u8> Handler<Branch<N>, Arc<u8>> for App<R> {
         seed: Arc<u8>,
     ) -> Result<Self::Output, String> {
         assert!(N != 0, "branch failed");
-        if let Some(arrivals) = &self.arrivals {
-            let (release, wait) = mpsc::channel();
-            arrivals.send((thread::current().id(), release)).unwrap();
-            wait.recv_timeout(Duration::from_secs(10))
-                .expect("siblings must overlap");
-        }
+        self.meet();
         Ok(std::cell::Cell::new(*seed + N))
     }
 }
