@@ -12,9 +12,14 @@
 //! The handler returns the terminal nodes in declaration order, unwrapping a single result.
 //!
 //! Each command is a CGP code tag. Wire the commands to their providers and the
-//! graph tag to its own generated handler (for example, `Endpoint: Endpoint` in a
-//! `UseDelegate` table). Commands can return owned, non-`Send` values. Their
-//! output types must be `'static` for these unit-input definitions.
+//! graph tag to its generated handler. Bind `Endpoint: Endpoint` on each application.
+//! The application's [`AsyncExecutorComponent`](crate::AsyncExecutorComponent) selects
+//! how each command starts. All providers use `Endpoint` for the limit lookup.
+//! Command outputs must be `'static`. Inline and local commands may hold `Rc` across awaits.
+//!
+//! For each worker command, use [`impl_send_handler!`](crate::impl_send_handler)
+//! on `UseContext` with the application, command tag and input type. This checks
+//! the future returned by the application's binding, including nested graph stages.
 //!
 //! ```rust
 #![doc = include_str!("../examples/hypershell.rs")]
@@ -37,10 +42,13 @@
 
 use core::marker::PhantomData;
 
+use cgp::component::UseContext;
 use cgp::prelude::*;
 pub use cgp_concurrency_macros::graph;
 use cgp_handler::{CanHandle, Handler, HandlerComponent};
 pub use hypershell_macro::hypershell;
+
+use crate::SendHandler;
 
 /// Share the output of this registration with its readers.
 pub struct Shared<Node>(PhantomData<Node>);
@@ -63,5 +71,20 @@ impl<Code, Command, Input, Output> Handler<Code, Input> {
 
     async fn handle(&self, _: PhantomData<Code>, input: Input) -> Result<Output, Error> {
         self.handle(PhantomData::<Command>, input).await
+    }
+}
+
+impl<App, Code, Command, Input> SendHandler<App, Code, Input> for Call<Command>
+where
+    App: CanHandle<Command, Input>,
+    UseContext:
+        SendHandler<App, Command, Input, Output = <App as CanHandle<Command, Input>>::Output>,
+{
+    fn handle_send(
+        app: &App,
+        _: PhantomData<Code>,
+        input: Input,
+    ) -> impl Future<Output = Result<Self::Output, App::Error>> + Send {
+        UseContext::handle_send(app, PhantomData::<Command>, input)
     }
 }

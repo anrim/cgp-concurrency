@@ -623,8 +623,30 @@ futures_lite::future::block_on(async {
 
 For a fixed graph with unit input, import `graph` and `hypershell!` from
 `cgp_concurrency::hypershell`. Annotate a `hypershell! { Graph[...] }` type alias with
-`#[graph(limit = 2)]`. Bind each command to a handler and the graph tag to the generated
-alias. The graph uses the same scoped runner and error handling as `GraphHandlers<Definition>`.
+`#[graph(limit = 2)]`. Bind each command to its handler. For a graph named `Endpoint`,
+bind `Endpoint: Endpoint` in the application's `UseDelegate` table. Keep the
+same alias and command table across applications.
+
+Wire [the async executor](#one-graph-with-three-executors)
+once on each application. For workers, check each command and input through
+`UseContext` from `cgp::component`, including nested graph commands. Group the commands that
+share a context and provider. For the endpoint example, the declaration on
+a concrete worker context looks like this.
+
+```text
+impl_send_handler! {
+    [] App => UseContext {
+        (ReadHost, ()),
+        (KeepHost, Arc<String>),
+        (FormatUrl, Arc<String>),
+    }
+}
+```
+
+For a generic context, put the parameters and bounds in the brackets.
+Rust checks each dispatch independently. For one command, the short form is
+`impl_send_handler!((App, ReadHost, ()) for UseContext);`. To submit the
+coordinator separately, use `Product![Endpoint]` with `Fork`.
 
 Choose one limit per declaration. It caps active nodes in one run.
 
@@ -636,8 +658,9 @@ Choose one limit per declaration. It caps active nodes in one run.
   Import `cgp::component::UseContext` and implement
   `HasField<Endpoint, Value = NonZeroUsize>` for the application.
 
-Both selectors use CGP’s `FieldGetter`. The graph reads the selected value once
-during registration. Nested graphs each have their own limit.
+Both selectors use CGP’s `FieldGetter` with the original `Endpoint` key with any
+executor. The graph reads the selected value once during registration. Nested graphs
+each have their own limit.
 
 The [Hypershell example][hypershell] reads a hostname once. Two commands
 share it and return the hostname and URL in declaration order. Command outputs must

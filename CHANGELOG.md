@@ -29,6 +29,11 @@
   active nodes and preserves a failure already recorded by the graph. Spare
   output handles can outlive the run without retaining unused values.
   [Cancel a worker graph](crates/main/cgp-concurrency/README.md#cancel-a-worker-graph)
+- Keep the same Hypershell alias, command bindings and `limit_from` key across
+  all three providers. Use `impl_send_handler!` to check one worker operation
+  or group several `(Code, Input)` pairs under the same context and provider.
+  Hypershell commands use `UseContext`.
+  [Hypershell guide](crates/main/cgp-concurrency/README.md#declare-a-graph-with-hypershell)
 
 ## v0.7.0 — 2026-12-06
 

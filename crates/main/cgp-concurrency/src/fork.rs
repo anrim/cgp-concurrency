@@ -490,6 +490,35 @@ impl<App: HasErrorType, Code, Input: Send> SendHandler<App, Code, Input> for Ret
 /// Specify `(Child, Code, Input) for Provider`. Put impl parameters in brackets before
 /// the tuple for a generic declaration. A trailing `where` clause can supply bounds.
 ///
+/// When one provider handles several commands on the same application, list the
+/// `(Code, Input)` pairs together. Each pair gets its own checked implementation.
+/// Use `[]` for an application with no generic parameters.
+///
+/// ```rust
+/// extern crate cgp_core as cgp;
+/// use cgp::prelude::*;
+/// use cgp_concurrency::prelude::*;
+///
+/// struct App;
+/// impl HasErrorType for App { type Error = (); }
+///
+/// #[cgp_impl(new Echo)]
+/// impl<T> Handler<(), T> for App {
+///     type Output = T;
+///
+///     async fn handle(&self, _: PhantomData<()>, input: T) -> Result<T, ()> {
+///         Ok(input)
+///     }
+/// }
+///
+/// impl_send_handler! {
+///     [] App => Echo {
+///         ((), u32),
+///         ((), String),
+///     }
+/// }
+/// ```
+///
 /// A worker handler can hold an `Arc` across an await and return the value it contains.
 ///
 /// ```rust
@@ -517,7 +546,7 @@ impl<App: HasErrorType, Code, Input: Send> SendHandler<App, Code, Input> for Ret
 /// ```
 ///
 /// Even with a `u32` input and output, a handler holding an `Rc` across an await can
-/// only run locally. The compiler checks this at the forwarding declaration.
+/// run inline or in a local task. Rust checks every entry in a group.
 ///
 /// ```compile_fail
 /// extern crate cgp_core as cgp;
@@ -539,7 +568,7 @@ impl<App: HasErrorType, Code, Input: Send> SendHandler<App, Code, Input> for Ret
 ///     }
 /// }
 ///
-/// impl_send_handler!((Child, (), u32) for ReadValue);
+/// impl_send_handler! { [] Child => ReadValue { ((), u32) } }
 /// ```
 #[macro_export]
 macro_rules! impl_send_handler {
@@ -556,12 +585,15 @@ macro_rules! impl_send_handler {
                 code: ::core::marker::PhantomData<$code>,
                 input: $input,
             ) -> impl ::core::future::Future<Output = ::core::result::Result<
-                <Self as $crate::__private::Handler<$child, $code, $input>>::Output,
+                Self::Output,
                 <$child as $crate::__private::HasErrorType>::Error,
             >> + ::core::marker::Send {
                 <Self as $crate::__private::Handler<$child, $code, $input>>::handle(child, code, input)
             }
         }
+    };
+    ($params:tt $child:ty => $handler:ty { $(($code:ty, $input:ty)),+ $(,)? }) => {
+        $($crate::impl_send_handler!($params ($child, $code, $input) for $handler);)+
     };
 }
 

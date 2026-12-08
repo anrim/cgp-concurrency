@@ -14,7 +14,7 @@ use cgp::prelude::*;
 use cgp_concurrency::prelude::*;
 use cgp_handler::PipeHandlers;
 use futures_lite::future::{block_on, zip};
-use parallel::{Branch, Meet};
+use parallel::{Branch, Meet, Seed};
 
 #[derive(Clone, Default, HasField)]
 struct App<R = ()> {
@@ -92,6 +92,7 @@ delegate_components! {
         TaskSpawnerComponent: UseRuntime,
         HandlerComponent: UseDelegate<new Commands {
             (): GraphHandlers<Checks>,
+            Seed: Meet,
             <const N: u8> Branch<N>: Meet,
         }>,
     }

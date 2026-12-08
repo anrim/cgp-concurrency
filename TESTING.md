@@ -109,6 +109,19 @@ cargo test --locked -p cgp-concurrency-tests --all-features --test acceptance ex
 cargo run --locked -p cgp-concurrency --features tokio,smol --example graph_registration
 ```
 
+The [Hypershell tests](crates/tests/cgp-concurrency-tests/tests/acceptance/hypershell.rs)
+use the same command table with all three providers. They compare
+inline and worker results with hand-written fan-out and repeated-command edges.
+They check the original limit key and submit a nested graph on Tokio and Smol.
+The example exercises the inline alias without a runtime. The parallel node tests
+also hold two Hypershell readers inside their polls until an observer sees
+distinct thread IDs. Both polls must be active together.
+
+```sh
+cargo test --locked -p cgp-concurrency-tests --all-features --test acceptance hypershell
+cargo run --locked -p cgp-concurrency --no-default-features --example hypershell
+```
+
 The [graph property tests](crates/tests/cgp-concurrency-tests/tests/acceptance/graph/properties.rs)
 run in the normal acceptance suite. One checks cycle rejection against reachability,
 then releases handlers in generated orders on valid graphs. After each completion,

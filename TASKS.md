@@ -213,8 +213,16 @@ run in the `cgp-concurrency-tests` target `acceptance` with both runtimes enable
   runner, nested cancellation and abort on drop.
   - [`executor::local::tokio_runs_owned_local_branches`](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/local.rs)
   - [`executor::local::smol_runs_owned_local_branches`](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/local.rs)
-- [ ] **Run the same Hypershell graph across executors.**
-  Preserve command bindings, limits, nested dispatch and result order.
+- [x] **Run the same Hypershell graph across executors.**
+  The [same declaration](crates/main/cgp-concurrency/README.md#declare-a-graph-with-hypershell)
+  preserved the command table, limit lookup and result order. Both runtimes
+  matched hand-written edges, ran shared readers simultaneously and reported panics.
+  - [`hypershell::spawned::tokio_runs_local_and_worker_commands`](crates/tests/cgp-concurrency-tests/tests/acceptance/hypershell.rs)
+  - [`hypershell::spawned::smol_runs_local_and_worker_commands`](crates/tests/cgp-concurrency-tests/tests/acceptance/hypershell.rs)
+  - [`executor::parallel::tokio_runs_siblings_on_distinct_workers`](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/parallel.rs)
+  - [`executor::parallel::smol_runs_siblings_on_distinct_workers`](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/parallel.rs)
+  - [`executor::parallel::tokio_raises_node_panics`](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/parallel.rs)
+  - [`executor::parallel::smol_raises_node_panics`](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/parallel.rs)
 
 [Run the checks](TESTING.md#local-checks-and-ci) · [Forward compatibility](DESIGN.md#compatibility-with-the-next-releases)
 

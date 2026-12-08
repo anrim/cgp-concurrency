@@ -19,7 +19,8 @@ mod kw {
     syn::custom_keyword!(At);
 }
 
-/// Compile a Hypershell graph type alias into a `GraphHandlers<Definition>` handler.
+/// Compile one Hypershell declaration into a `GraphHandlers<Definition>` alias.
+/// Wire the async executor on the application to run the same commands on workers.
 ///
 /// Set `limit = expression` for a `usize` or `limit_from = Provider` for a CGP
 /// field getter returning a `NonZeroUsize` for this graph. Each run reads its limit once.
@@ -180,16 +181,12 @@ impl Source {
     }
 }
 
-// Keep the type and its handle in the same order, including for a single unwrapped value.
-fn selection(api: &Tokens, items: Vec<(Tokens, Tokens)>) -> (Tokens, Tokens) {
+// A single input or terminal is unwrapped. Keep product types and values in edge order.
+fn selection(product: Tokens, items: Vec<Tokens>) -> Tokens {
     if let [only] = items.as_slice() {
         return only.clone();
     }
-    let (types, handles): (Vec<_>, Vec<_>) = items.into_iter().unzip();
-    (
-        quote!(#api::Product![#(#types),*]),
-        quote!(#api::product![#(#handles),*]),
-    )
+    quote!(#product![#(#items),*])
 }
 
 fn expand(mut alias: ItemType, limit: Limit, facade: Path) -> Result<Tokens> {
@@ -222,6 +219,7 @@ fn expand(mut alias: ItemType, limit: Limit, facade: Path) -> Result<Tokens> {
     let limit = match limit {
         Limit::Value(expr) => quote!(#expr),
         Limit::From(provider) => {
+            // All providers look up the limit under the original public alias.
             let stage = quote!(#facade::GraphHandlers<Self>);
             bounds.push(quote! {
                 #provider: #api::FieldGetter<__GraphApp, #stage, Value = ::core::num::NonZeroUsize>
@@ -231,52 +229,74 @@ fn expand(mut alias: ItemType, limit: Limit, facade: Path) -> Result<Tokens> {
             ).get())
         }
     };
+    let handle_type = |i: usize| {
+        let output = value(i);
+        let kind = if nodes[i].shared {
+            quote!(SharedOf)
+        } else {
+            quote!(OutputOf)
+        };
+        quote!( #facade::#kind<__GraphApp,#output<__GraphApp>>)
+    };
     let mut registrations = Vec::new();
     for (i, node) in nodes.iter().enumerate() {
         let command = &node.command;
         let output = value(i);
         let port = handle(i);
         let call = quote!(#facade::hypershell::Call<#command>);
-        let (input, register) = if let Some(sources) = &node.sources {
+        let (input, handles, register) = if let Some(sources) = &node.sources {
+            let mut values = Vec::new();
+            let mut handle_types = Vec::new();
             let mut inputs = Vec::new();
             for source in sources {
                 let j = source.resolve(&nodes[..i])?;
                 used[j] = true;
                 let output = value(j);
                 let port = handle(j);
+                handle_types.push(handle_type(j));
                 if nodes[j].shared {
-                    inputs.push((
-                        quote!(#api::Arc<#output<__GraphApp>>),
-                        quote!(#port.clone()),
-                    ));
+                    values.push(quote!(#api::Arc<#output<__GraphApp>>));
+                    inputs.push(quote!(#port.clone()));
                 } else {
-                    inputs.push((quote!(#output<__GraphApp>), quote!(#port)));
+                    values.push(quote!(#output<__GraphApp>));
+                    inputs.push(quote!(#port));
                 }
             }
-            let (input, inputs) = selection(&api, inputs);
-            (input, quote!(#graph.then::<#call, _>(#inputs)))
+            let inputs = selection(quote!(#api::product), inputs);
+            (
+                selection(quote!(#api::Product), values),
+                selection(quote!(#api::Product), handle_types),
+                quote!(#graph.then::<#call, _>(#inputs)),
+            )
         } else {
-            (quote!(()), quote!(#graph.root::<#call, _>(())))
+            (
+                quote!(()),
+                quote!(#facade::Supplied<()>),
+                quote!(#graph.root::<#call, _>(())),
+            )
         };
         outputs.push(quote!(type #output<__GraphApp> = <__GraphApp as #api::CanHandle<#command, #input>>::Output;));
         bounds.push(quote!(__GraphApp: #api::CanHandle<#command, #input>));
         bounds.push(quote!(#output<__GraphApp>: 'static));
-        let share = node.shared.then(|| quote!(.share()));
-        registrations.push(quote!(let #port = #register #share;));
+        bounds.push(quote! {
+            #handles: #facade::RegisterNode<__GraphApp, __GraphCode, #call, Output = #input>
+        });
+        registrations.push(quote!(let #port = #register;));
+        if node.shared {
+            bounds.push(quote!(<__GraphApp as #facade::HasAsyncExecutor>::Executor: #facade::ShareOutput<#output<__GraphApp>>));
+            registrations.push(quote!(let #port = #graph.share(#port);));
+        }
     }
 
+    let mut handle_types = Vec::new();
     let mut terminals = Vec::new();
-    for (i, node) in nodes.iter().enumerate().filter(|(i, _)| !used[*i]) {
-        let output = value(i);
+    for i in (0..nodes.len()).filter(|&i| !used[i]) {
         let port = handle(i);
-        let kind = if node.shared {
-            quote!(SharedNodeOutput)
-        } else {
-            quote!(NodeOutput)
-        };
-        terminals.push((quote!(#facade::#kind<#output<__GraphApp>>), quote!(#port)));
+        handle_types.push(handle_type(i));
+        terminals.push(quote!(#port));
     }
-    let (requests, handles) = selection(&api, terminals);
+    let requests = selection(quote!(#api::Product), handle_types);
+    let handles = selection(quote!(#api::product), terminals);
     let vis = &alias.vis;
     *alias.ty = syn::parse_quote!(#facade::GraphHandlers<#def>);
     Ok(quote! {
@@ -285,9 +305,11 @@ fn expand(mut alias: ItemType, limit: Limit, facade: Path) -> Result<Tokens> {
         #alias
         const _: () = {
             #(#outputs)*
-            impl<__GraphApp, __GraphCode> #facade::DefineGraph<__GraphApp, __GraphCode, ()> for #def
+            impl<__GraphApp, __GraphCode>
+                #facade::DefineGraph<__GraphApp, __GraphCode, ()> for #def
             where
-                __GraphApp: #api::HasErrorType + #facade::HasAsyncExecutor<Executor = #facade::InlineExecution>,
+                __GraphApp: #api::HasErrorType,
+                __GraphApp: #facade::HasAsyncExecutor,
                 #(#bounds,)*
             {
                 type Requests = #requests;

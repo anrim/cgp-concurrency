@@ -1,6 +1,7 @@
 use std::sync::mpsc;
 use std::time::Duration;
 
+use cgp_concurrency::hypershell::{Apply, Inputs, Shared, graph, hypershell};
 use futures_lite::future::poll_once;
 
 use super::*;
@@ -9,9 +10,30 @@ use super::*;
 // A timeout only bounds a broken implementation. No timing measurement proves overlap.
 pub(super) type Arrival = (ThreadId, mpsc::Sender<()>);
 
+pub(super) struct Seed;
 pub(super) struct Branch<const N: u8>;
 
 pub(super) struct Meet;
+
+#[cgp_impl(Meet)]
+impl<R> Handler<Seed, ()> for App<R> {
+    type Output = u8;
+
+    async fn handle(&self, _: PhantomData<Seed>, (): ()) -> Result<u8, String> {
+        Ok(40)
+    }
+}
+
+impl_send_handler!([R: Send + Sync] (Worker<R>, Seed, ()) for UseContext);
+
+#[graph(limit = 2)]
+type Siblings = hypershell! {
+    Graph[
+        Shared<Seed>,
+        Apply<Branch<1>, Inputs[Seed]>,
+        Apply<Branch<2>, Inputs[Seed]>,
+    ]
+};
 
 #[cgp_impl(Meet)]
 impl<R, const N: u8> Handler<Branch<N>, Arc<u8>> for App<R> {
@@ -35,6 +57,19 @@ impl<R, const N: u8> Handler<Branch<N>, Arc<u8>> for App<R> {
 
 impl_send_handler!([R: Send + Sync, const N: u8] (Worker<R>, Branch<N>, Arc<u8>) for UseContext);
 
+fn siblings<R: CanSpawnTask + Send + Sync + 'static>(runtime: Arc<R>) {
+    let inline = App::<()>::default();
+    let expected = block_on(Siblings::handle(&inline, PhantomData::<Siblings>, ())).unwrap();
+    assert_eq!(inline.runs.load(Ordering::Relaxed), 1);
+    overlap(runtime, |app| {
+        assert_eq!(
+            block_on(Siblings::handle(app, PhantomData::<Siblings>, ())).unwrap(),
+            expected
+        );
+        assert_eq!(app.runs.load(Ordering::Relaxed), 1);
+    });
+}
+
 pub(super) fn overlap<R>(runtime: Arc<R>, run: impl FnOnce(&Worker<R>)) {
     let (arrivals, observed) = mpsc::channel();
     let mut app = Worker::new(runtime);
@@ -52,6 +87,20 @@ pub(super) fn overlap<R>(runtime: Arc<R>, run: impl FnOnce(&Worker<R>)) {
         });
         run(&app);
     });
+}
+
+async fn panic_outcome<R: CanSpawnTask + Send + Sync + 'static>(runtime: Arc<R>) {
+    let app = Worker::new(runtime);
+    // A panicking command returns no handler result. Its task failure is raised on the app.
+    #[graph(limit = 1)]
+    type PanickingGraph = hypershell! { Graph[Shared<Seed>, Apply<Branch<0>, Inputs[Seed]>] };
+    let error = PanickingGraph::handle(&app, PhantomData::<PanickingGraph>, ())
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error,
+        TaskFailure::Panicked(Some("branch failed".into())).to_string()
+    );
 }
 
 async fn dependencies<R: CanSpawnTask + Send + Sync + 'static>(runtime: Arc<R>) {
@@ -195,4 +244,28 @@ fn tokio_respects_limits_and_releases_dependents() {
 #[test]
 fn smol_respects_limits_and_releases_dependents() {
     with_smol(|pool| block_on(dependencies(pool)));
+}
+
+#[cfg(feature = "tokio")]
+#[test]
+fn tokio_runs_siblings_on_distinct_workers() {
+    siblings(tokio_pool());
+}
+
+#[cfg(feature = "smol")]
+#[test]
+fn smol_runs_siblings_on_distinct_workers() {
+    with_smol(siblings);
+}
+
+#[cfg(feature = "tokio")]
+#[test]
+fn tokio_raises_node_panics() {
+    block_on(panic_outcome(tokio_pool()));
+}
+
+#[cfg(feature = "smol")]
+#[test]
+fn smol_raises_node_panics() {
+    with_smol(|pool| block_on(panic_outcome(pool)));
 }

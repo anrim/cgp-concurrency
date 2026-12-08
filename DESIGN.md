@@ -83,7 +83,7 @@ bindings select which one handles each operation.
 | `Join<Jobs>` | The async executor for each branch | One input and one result per job, in declaration order |
 | `ParallelHandlers<Jobs>` | The default `Join` uses the async executor. A custom group provider controls its own execution. | Distribute one input, await all branches and report the first declared error |
 | `Map<H>` | The async executor for each item and the limit provider | Refill free slots and return all results in input order |
-| Rust graphs | The runner admits ready nodes. The async executor starts each admitted node. | Edges, validation, admission limits, requested order and failure precedence |
+| Rust and Hypershell graphs | The runner admits ready nodes. The async executor starts each admitted node. | Edges, validation, admission limits, requested order and failure precedence |
 | `Fork<Jobs>` | `HasForkConfig<Jobs>` selects a local or worker spawner and child context | Submit owned tasks and return a group handle |
 
 **Fork the whole pipe independently of its branches.** Put the pipe in
@@ -669,18 +669,21 @@ Choose one source for the maximum number of active nodes in each invocation.
 definition reads it once during registration. Concurrent invocations have separate
 budgets. Both forms use the same validation and runner as a hand-written graph.
 
-The macro generates a `DefineGraph` implementation and an alias for `GraphHandlers`. Here it registers
-one root, shares its output and connects both readers with `then`. Wire each command
-tag to a handler and the endpoint tag to `Endpoint`. A hand-written graph
-passes the graph code tag to its nodes. Hypershell's command adapter calls the
-context with the individual command tag. The two readers receive the same
-`Arc`. Their terminal outputs form a product in declaration order. A single terminal
-node returns its value directly. [Runnable example](crates/main/cgp-concurrency/examples/hypershell.rs)
+The macro generates one `DefineGraph` implementation. Bind `Endpoint: Endpoint`
+on each application. The alias, the command tags and the `limit_from` key stay
+the same when the executor changes.
 
-Names refer to earlier registrations. Use `At<N>` for the zero-based position of a
-repeated command. Rust checks the generated handler inputs and owned moves. Each
-invocation uses the application's configured graph runner and validates the limit
-before starting work. [Repeated commands and builder equivalence](crates/tests/cgp-concurrency-tests/tests/acceptance/hypershell.rs)
+Each node dispatches its own command tag through the application, even when
+the enclosing graph runs under another tag. For worker commands,
+`impl_send_handler!` on `UseContext` checks the concrete dispatch future for
+each command and input, including nested graphs. The caller can also submit
+the enclosing graph through `Fork`. [Runnable registration example](crates/main/cgp-concurrency/examples/hypershell.rs)
+
+Here both readers receive the same `Arc`. Terminal outputs form a product in
+declaration order. A single terminal returns its value directly. Names refer to
+earlier registrations. Use `At<N>` for the zero-based position of a repeated
+command. Rust checks inputs and owned moves. All providers validate the limit
+before starting work. [Comparison with hand-written edges](crates/tests/cgp-concurrency-tests/tests/acceptance/hypershell.rs)
 
 ## How handlers run
 
