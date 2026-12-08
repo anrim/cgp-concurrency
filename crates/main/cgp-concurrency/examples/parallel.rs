@@ -42,6 +42,8 @@ impl Handler<Review, Product![&str, usize]> {
 
 struct Editor;
 
+delegate_components! { Editor { AsyncExecutorComponent: InlineExecution } }
+
 impl HasErrorType for Editor {
     type Error = Infallible;
 }
@@ -53,6 +55,8 @@ impl HasType<Summary> for Editor {
 struct MeteredEditor {
     summaries: Cell<usize>,
 }
+
+delegate_components! { MeteredEditor { AsyncExecutorComponent: InlineExecution } }
 
 impl HasErrorType for MeteredEditor {
     type Error = Infallible;

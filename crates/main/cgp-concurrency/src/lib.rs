@@ -21,6 +21,7 @@
 extern crate alloc;
 extern crate cgp_core as cgp;
 
+mod executor;
 mod fork;
 mod graph;
 pub mod hypershell;
@@ -40,6 +41,9 @@ pub use cgp_concurrency_runtime::{self as runtime, SpawnOnRuntime, UseRuntime};
 pub use cgp_concurrency_smol as smol;
 #[cfg(feature = "tokio")]
 pub use cgp_concurrency_tokio as tokio;
+pub use executor::{
+    AsyncExecutor, AsyncExecutorComponent, HasAsyncExecutor, InlineExecution, WorkerExecution,
+};
 pub use fork::{
     CanSpawnCancellableHandlerTasks, CanSpawnHandlerTasks, CanTrySpawnHandlerTasks, Fork,
     ForkConfigProvider, ForkConfigProviderComponent, ForkContext, ForkOutcomes, HandlerTaskSpawner,
@@ -119,14 +123,15 @@ pub mod prelude {
         TaskSpawnerComponent, Unblock, UnblockComponent, UseTaskControl,
     };
     pub use crate::{
-        CanRunHandlerGraph, CanSpawnCancellableHandlerTasks, CanSpawnHandlerTasks,
-        CanTrySpawnHandlerTasks, DefineGraph, ExecutesHandlers, Fork, ForkConfigProvider,
-        ForkConfigProviderComponent, ForkOutcomes, GraphError, GraphHandlers, GraphOutputs,
-        GraphRun, GraphRunError, GraphScope, GraphScopeBinding, HandlerGraph, HandlerGraphRunner,
-        HandlerGraphRunnerComponent, HandlerTaskSpawner, HandlerTaskSpawnerComponent, HandlerTasks,
-        HasForkConfig, Join, Map, NestedGraphScope, NodeId, NodeOutput, ParallelHandlers,
+        AsyncExecutor, AsyncExecutorComponent, CanRunHandlerGraph, CanSpawnCancellableHandlerTasks,
+        CanSpawnHandlerTasks, CanTrySpawnHandlerTasks, DefineGraph, ExecutesHandlers, Fork,
+        ForkConfigProvider, ForkConfigProviderComponent, ForkOutcomes, GraphError, GraphHandlers,
+        GraphOutputs, GraphRun, GraphRunError, GraphScope, GraphScopeBinding, HandlerGraph,
+        HandlerGraphRunner, HandlerGraphRunnerComponent, HandlerTaskSpawner,
+        HandlerTaskSpawnerComponent, HandlerTasks, HasAsyncExecutor, HasForkConfig,
+        InlineExecution, Join, Map, NestedGraphScope, NodeId, NodeOutput, ParallelHandlers,
         RunDependencyGraph, SendHandler, SharedNodeOutput, SpawnLocalTasks, SpawnOnRuntime,
         SpawnWorkerTasks, TryHandlerTaskSpawner, TryHandlerTaskSpawnerComponent, UseRuntime,
-        ValidatedGraph, WithGraphScope, impl_send_handler,
+        ValidatedGraph, WithGraphScope, WorkerExecution, impl_send_handler,
     };
 }

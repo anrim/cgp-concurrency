@@ -42,9 +42,26 @@ Start with the inputs and the result the next stage needs.
 | Run nodes as their dependencies finish | [`HandlerGraph::run`][run_graph] | Requested outputs in caller order or a graph run error |
 | Start owned jobs and await them later | [`Fork::fork`](#fork-handlers) | A group owner that yields one task outcome per job |
 
-Pipes, parallel branches, joins, maps and graphs run in the caller's task and can
-borrow local data. A fork submits owned tasks to an executor. Keep the group until
-you want its outcomes. Dropping it requests abort for unfinished jobs.
+**Execution is selected through CGP wiring.** Bind `AsyncExecutorComponent` on
+the application. The same `Join` and default `ParallelHandlers`
+types use that provider, including when they appear inside a pipe.
+
+| Binding | Branch execution |
+| --- | --- |
+| `InlineExecution` | The caller polls borrowed futures. They can hold `Rc` across awaits. No runtime is required. |
+| `WorkerExecution` | Each admitted branch gets an owned task through `TaskSpawnerComponent`. Independent tasks can run simultaneously on a multithreaded executor. |
+
+For worker execution, share a `Clone + Send + Sync + 'static` application,
+supply a spawner and implement `CanRaiseError<TaskFailure>`. Check each dispatched
+handler with `SendHandler` or `impl_send_handler!`. Transferred values must be
+`Send + 'static`. Branches may borrow from their owned context. A worker panic
+reported by the runtime becomes a branch error. Dropping the operation requests
+abort for unfinished tasks. Keep the executor running for cleanup.
+
+A pipe passes each success to the next stage in sequence. A custom parallel
+group provider controls its own execution. To return ownership of submitted
+jobs to the caller, wire a spawner and child through `HasForkConfig<Jobs>`.
+This separate choice lets an owned job use local or worker branches internally.
 
 `PipeHandlers` from `cgp-handler`, `ParallelHandlers` and [`GraphHandlers<Definition>`][graph_stage]
 implement `Handler`. You can nest them, map them over a batch or run them as graph nodes.
@@ -52,19 +69,9 @@ implement `Handler`. You can nest them, map them over a batch or run them as gra
 Wrap a join or map in `cgp_handler::Promote` to pass all results to the next pipe stage.
 That stage decides which errors to propagate. `Fork` returns an owned task group.
 
-#### Migrating providers
-
-| Earlier API | v0.7 |
-| --- | --- |
-| `JoinHandlers<Jobs>` | `Join<Jobs>` in imports, calls and CGP bindings. Keep `::join`. |
-| `BoundedParallel<H, N>` | [`Map<H>`](#map-collections) reads its limit from the context. |
-| `SpawnLocalTasks<Jobs>`, `SpawnWorkerTasks<Jobs>` | Keep both aliases and their `::on(runtime)` constructors. |
-
 Custom parallel providers and fork spawners implement `ExecutesHandlers<Jobs>`
 for each ordered job list they support. Import it from the facade or prelude.
 Both built-in spawners and `Join` already declare their jobs.
-
-See also [graph provider names and runner bindings](#migrating-graph-providers).
 
 ### Drive a future from synchronous code
 
@@ -121,9 +128,9 @@ Fork contexts forward both operations when available.
 
 ### Join typed handlers
 
-`Join` polls the handlers in the caller's task. Inputs can borrow local data,
-and the join returns each handler's `Result` in declaration order. This works with both
-runtime features disabled.
+`Join` returns each handler's `Result` in declaration order. The `ErrorOnly`
+context below uses `InlineExecution` and accepts borrowed inputs. On a worker
+application the same join submits one task per handler.
 
 ```rust
 extern crate cgp_core as cgp;
@@ -142,8 +149,9 @@ futures_lite::future::block_on(async {
 });
 ```
 
-The handler and input products must have the same length. Dropping a pending join drops its
-branch futures and retained results. To feed the results into another handler, use
+The handler and input products must have the same length. Dropping a pending
+join releases local futures and retained results and requests abort for pending
+worker tasks. To feed the results into another handler, use
 `Promote<Join<Jobs>>` in a `PipeHandlers` pipeline. The `Join` type documentation
 includes a complete example with a fallible branch.
 
@@ -151,7 +159,7 @@ includes a complete example with a fallible branch.
 
 Use `ParallelHandlers<Product![A, B]>` when two branches need the same input.
 Either branch can be a pipe. The stage clones the input for A and moves the
-original into B. By default the caller polls both. No runtime is required.
+original into B. The default `Join` runs both through the configured executor.
 
 ```text
           +--> A --+                    +--> (a, b) --> next stage

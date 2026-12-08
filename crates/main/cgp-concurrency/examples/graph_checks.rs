@@ -43,6 +43,7 @@ impl CanRaiseError<GraphRunError<Infallible>> for App {
 
 delegate_components! {
     App {
+        AsyncExecutorComponent: InlineExecution,
         HandlerGraphRunnerComponent: WithGraphScope<RunDependencyGraph>,
         HandlerComponent: Release,
     }

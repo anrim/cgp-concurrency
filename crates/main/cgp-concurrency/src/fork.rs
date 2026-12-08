@@ -151,7 +151,7 @@ impl<F: Future, C> Future for HandlerTasks<F, C> {
 }
 
 mod sealed {
-    // Keep HandlerList's join operations out of the public supertraits.
+    // Only products with the expected handler and input types can implement ForkOutcomes.
     pub trait Sealed<Child, Code, Inputs> {}
 
     impl<Jobs, Child, Code, Inputs> Sealed<Child, Code, Inputs> for Jobs where
@@ -653,8 +653,8 @@ where
     }
 }
 
-fn worker_handler_task<H, Code, Child, Input>(
-    child: Child,
+pub(crate) fn worker_handler_task<H, Code, Child, Input>(
+    child: impl core::borrow::Borrow<Child> + 'static,
     input: Input,
 ) -> impl Future<Output = Result<H::Output, Child::Error>> + 'static
 where
@@ -666,7 +666,8 @@ where
     let input = Guard::new(input, discard);
     async move {
         // Construct the tag on the worker so only the child and input cross threads.
-        let work = TaskResult::capture(|| H::handle_send(child.get(), PhantomData, input.take()));
+        let work =
+            TaskResult::capture(|| H::handle_send(child.get().borrow(), PhantomData, input.take()));
         work.run().await.finish(|| drop(child.take()))
     }
 }
@@ -727,7 +728,7 @@ where
     type Handle = R::JoinHandle<Self::Value>;
 
     fn spawn(runtime: &R, child: Child, _: PhantomData<Code>, input: Input) -> Self::Handle {
-        runtime.spawn_task(worker_handler_task::<H, Code, _, _>(child, input))
+        runtime.spawn_task(worker_handler_task::<H, Code, Child, _>(child, input))
     }
 
     fn try_spawn(
@@ -737,7 +738,7 @@ where
         _: PhantomData<Code>,
         input: Input,
     ) -> Result<Self::Handle, SpawnError> {
-        let work = worker_handler_task::<H, Code, _, _>(child, input);
+        let work = worker_handler_task::<H, Code, Child, _>(child, input);
         runtime.try_spawn_task(token, TaskControl::returning_value(work))
     }
 }

@@ -11,9 +11,61 @@ the next stage must see and who owns unfinished work.
 - [Find the owning crate](#where-each-operation-belongs) and review [planned adapters](#general-handler-adapters) and [input combinators](#finite-collection-combinators).
 - See the plans for [graphs on workers](#graphs-on-workers) and [bounded streaming](#extending-beyond-finite-batches).
 
-The current contracts below describe the [v0.7 branch](TASKS.md#v070--composable-concurrency).
-See the [migration guide](crates/main/cgp-concurrency/README.md#migrating-providers)
-for changes since v0.6. The [roadmap](TASKS.md#release-roadmap) tracks proposals separately.
+The [roadmap](TASKS.md#release-roadmap) tracks proposals separately.
+
+## Design goals
+
+CGP’s `ComposeHandlers<A, B>` awaits A and passes its successful output to B
+in the same task. `PipeHandlers` chains these pairs. Sequential composition
+adds no task. CGP Concurrency lets independent branches run concurrently.
+
+**Execution is selected through CGP wiring.** Define the data flow once. Wire
+`AsyncExecutorComponent: InlineExecution` to poll borrowed branches in the caller, or
+`AsyncExecutorComponent: WorkerExecution` to submit each admitted branch to the
+application's worker spawner. The same handler types, command tags and call
+sites work with either provider when their inputs and futures meet its bounds.
+
+| Operation | What the application selects | What stays fixed |
+| --- | --- | --- |
+| `PipeHandlers` | The providers for its stages and where the enclosing operation runs | Stages run in sequence. A stage can start concurrent work. |
+| `Join<Jobs>` | The async executor for each branch | One input and one result per job, in declaration order |
+| `ParallelHandlers<Jobs>` | The default `Join` uses the async executor. A custom group provider controls its own execution. | Distribute one input, await all branches and report the first declared error |
+| `Fork<Jobs>` | `HasForkConfig<Jobs>` selects a local or worker spawner and child context | Submit owned tasks and return a group handle |
+
+A pipe, `Promote` adapter or command dispatch adds no task by itself. A worker
+can run an entire pipe. Independent branches inside it can also run on separate
+threads when its context selects `WorkerExecution`. A fixed group owns
+its branches until completion or drop. Explicit `Fork` gives that ownership to
+the caller. Low-level spawner constructors let the application bind a runtime
+directly. Enabling a Cargo feature makes an adapter available.
+
+**Require `Send` at the operation that crosses threads.** A CGP `Handler`
+promises a future with the right result. That promise allows a local handler
+to hold an `Rc` across an await. An executor that moves work between threads
+needs the stronger `SendHandler` contract. Use `impl_send_handler!` to have Rust
+check the actual future for a particular provider, context, tag and input.
+The macro forwards the operation. It cannot make a non-`Send` future safe to move.
+
+On stable Rust 1.89, our minimum version, a generic caller cannot require
+the future returned by `Handler::handle` to be `Send`. Checking the concrete
+operation closes that gap. [Return type notation](https://github.com/rust-lang/rust/issues/109417)
+would let us write `H::handle(..): Send` directly. Once our minimum stable
+compiler supports it, revisit which forwarding implementations we can remove.
+Keep checking providers such as `ReturnInput` separately. Its worker path
+constructs a different future that carries only the result.
+
+A code tag selects an implementation by type. `Join` and
+`ParallelHandlers` construct `PhantomData<Code>` when dispatching, so the tag
+alone imposes no `Send` bound, even when a worker runs the entire group
+with inline branches. Check the complete composition when moving it. A wrapper
+or handler that retains the marker across an await can still require `Code: Send`.
+
+With `InlineExecution`, branches borrow the application and may retain non-`Send`
+state. With `WorkerExecution`, each invocation shares an owned context clone.
+Each dispatched input, output and error must be `Send + 'static`. The shared
+context also needs `Sync`, as does an output shared through `Arc`. A moved
+`Cell<usize>` result needs no `Sync`. A task failure becomes an application
+error through `CanRaiseError<TaskFailure>`. Explicit forks retain `TaskOutcome`.
 
 ## Choosing concurrency
 

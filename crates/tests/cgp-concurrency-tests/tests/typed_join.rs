@@ -1,4 +1,4 @@
-//! `Join` polls borrowed handler futures inside the caller's task.
+//! With `InlineExecution`, the caller polls borrowed handler futures inside `Join`.
 //! Opening a gate wakes that task so its next poll can advance the ready handler.
 
 extern crate cgp_core as cgp;
@@ -71,6 +71,7 @@ impl Handler<ReadPair, RecordInput> {
 
 delegate_and_check_components! {
     App {
+        cgp_concurrency::AsyncExecutorComponent: cgp_concurrency::InlineExecution,
         ErrorTypeProviderComponent: UseType<InvalidRecord>,
         #[check_params((ReadPair, Product![LabelInput<'static>, RecordInput]))]
         AsyncComputerComponent: Join<Product![Promote<ReadLabel>, RejectRecord]>,

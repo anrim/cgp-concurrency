@@ -1,7 +1,8 @@
 # CGP Concurrency
 
-Runtime-neutral structured concurrency for
-[Context-Generic Programming](https://contextgeneric.dev/), with Tokio and Smol providers.
+CGP Concurrency extends inline handler composition in
+[Context-Generic Programming (CGP)](https://contextgeneric.dev/) with
+structured concurrency and parallel execution.
 
 ## Installation
 

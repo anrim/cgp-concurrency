@@ -85,7 +85,7 @@ borrowing, result order and task ownership visible. Use `Join` to poll jobs in
 the caller or `Fork` to submit owned jobs. The `Map` input combinator applies
 one handler to a finite batch under a limit supplied by the application.
 [Provider contracts](DESIGN.md#provider-contracts)
-· [Migration guide](crates/main/cgp-concurrency/README.md#migrating-providers)
+· [Migration guide](crates/main/cgp-concurrency/README.md#choose-a-concurrency-operation)
 
 ### Compose pipes, parallel branches and graphs
 
@@ -146,30 +146,37 @@ one handler to a finite batch under a limit supplied by the application.
 
 ## v0.8.0 — Graphs on workers
 
-Run [a graph on a worker](DESIGN.md#graphs-on-workers) while preserving local
-APIs. Keep graph storage and scheduling in `cgp-concurrency`. The
-[prototype](DESIGN.md#what-the-prototype-established) ran the same pipe
-with local and worker bindings selected before registration.
+Select execution through [CGP wiring](DESIGN.md#design-goals). Keep handler
+types and call sites independent of the executor. Preserve borrowed local
+execution. With two free slots and two worker threads, independent nodes of
+one graph must be able to execute simultaneously.
 
-- [ ] **Register the same graph locally and for workers.** Add an opt-in path
-  for shared registration. Use one downstream definition with a shared root,
-  a nested graph and an owned `Send` result that lacks `Sync`. Keep borrowed
-  local inputs and custom runners working. Reject a worker node holding
-  `Rc` across an await. Document how a local definition opts in.
-- [ ] **Fork a graph as one owned job.** Bind the graph stage on two contexts
-  and run the same pipe locally and on Tokio and Smol workers. Drop the
-  submitting context before joining. Reuse validation and scheduling. Compare
-  readiness, limits, output order and errors with local execution. Include a
-  runnable example and a compiler check for the complete worker future.
-- [ ] **Stop a running worker graph and release its outputs.** Connect a
-  cooperative request to the graph scope. Verify nested admission stops,
-  active nodes drain and an already recorded failure survives. Drop a group
-  during a drain. Check that retained handles cannot keep unused results alive
-  after success, failure, cancellation or drop.
-- [ ] **Use the same Hypershell declaration on either path.** Update
-  [generated registration](crates/macros/cgp-concurrency-macros/src/lib.rs)
-  to support the worker binding. Preserve existing local aliases, command
-  tags and stage limit keys. Compare both paths against hand-written edges.
+The `cgp-concurrency` facade owns execution and scheduling. The Hypershell
+expansion belongs to `cgp-concurrency-macros`. The linked integration tests
+run in the `cgp-concurrency-tests` target `acceptance` with both runtimes enabled.
+
+- [x] **Run joins and parallel groups through the application executor.**
+  [Wire the executor](DESIGN.md#design-goals) once on the application.
+  The same handlers produced the local results while two branches ran on
+  distinct worker threads. A non-`Send` code tag worked for worker branches
+  and for inline branches inside a transferable job.
+  - [`executor::combinators::inline_branches_preserve_send_with_a_non_send_tag`](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/combinators.rs)
+  - [`executor::combinators::tokio_runs_wired_combinators`](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/combinators.rs)
+  - [`executor::combinators::smol_runs_wired_combinators`](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/combinators.rs)
+- [ ] **Run bounded map items through the same executor.**
+  Preserve admission limits, result order and cleanup on drop.
+- [ ] **Run independent graph nodes on separate workers.**
+  Keep validation, scheduling and borrowed local inputs. Prove simultaneous sibling execution on Tokio and Smol.
+- [ ] **Share outputs and nest one graph definition across executors.**
+  Borrow locally, share a root and move a worker result that lacks `Sync`.
+- [ ] **Fork a graph coordinator as one owned job.**
+  Compare the complete pipe on both executors and drop the submitting context before joining.
+- [ ] **Cancel nested worker graphs and reclaim their outputs.**
+  Propagate the group token, drain admitted work and check spare handles.
+- [ ] **Run the same Hypershell graph locally and on workers.**
+  Preserve command bindings, limits, nested dispatch and result order.
+
+[Run the checks](TESTING.md#local-checks-and-ci)
 
 ## v0.9.0 — Input combinators
 

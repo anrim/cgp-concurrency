@@ -13,6 +13,8 @@ struct Limits {
     max_lines: usize,
 }
 
+delegate_components! { Limits { AsyncExecutorComponent: InlineExecution } }
+
 impl HasErrorType for Limits {
     type Error = &'static str;
 }

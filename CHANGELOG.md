@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- **Breaking change.** `Join` and default `ParallelHandlers` require an executor
+  binding. Wire `AsyncExecutorComponent: InlineExecution` for borrowed branches or
+  `AsyncExecutorComponent: WorkerExecution` with a spawner for one task per branch.
+  A command tag can be non-`Send` when the dispatched futures and transferred
+  values meet the worker bounds. [Execution contracts](DESIGN.md#design-goals)
+
 ## v0.7.0 — 2026-12-06
 
 ### Composable concurrency
@@ -73,7 +81,7 @@ Graphs can borrow caller data and run without a Tokio or Smol adapter.
 
 **For users of the development branch.** Replace `Dag<Definition>` with
 `GraphHandlers<Definition>`, `#[dag]` with `#[graph]` and `Dag[...]` with
-`Graph[...]`. The [migration guide](crates/main/cgp-concurrency/README.md#migrating-graph-providers)
+`Graph[...]`. The [migration guide](https://github.com/anrim/cgp-concurrency/blob/v0.6.0/crates/main/cgp-concurrency/README.md#migrating-graph-providers)
 lists the corresponding CGP runner and component names.
 
 ## v0.5.0 — 2026-11-30

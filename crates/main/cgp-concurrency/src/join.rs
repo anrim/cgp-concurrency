@@ -1,3 +1,4 @@
+use core::borrow::Borrow;
 use core::future::Future;
 use core::pin::Pin;
 use core::task::{Context, Poll};
@@ -8,18 +9,19 @@ use cgp_handler::{AsyncComputer, AsyncComputerComponent, Handler};
 use futures_util::future::{MaybeDone, maybe_done};
 use pin_project_lite::pin_project;
 
-use crate::ExecutesHandlers;
+use crate::executor::{BindBranches, BoundApp, StartBranch};
 use crate::runtime::TaskOutcome;
+use crate::{ExecutesHandlers, HasAsyncExecutor};
 
-/// Joins a fixed `Product!` of CGP [`Handler`] providers in the caller's future.
+/// Join a fixed `Product!` of CGP [`Handler`] providers.
 ///
-/// Wire to [`AsyncComputerComponent`] and pass one input per handler. All branches share
-/// the context and code tag. Inputs and outputs may borrow, and futures may be non-`Send`.
-///
-/// The first poll drives all branches. Each stores its future or completed `Result` inline.
-/// After all finish, the join returns one product in declaration order, including errors.
-/// An empty product is ready immediately. Dropping the join releases futures and results.
-/// A branch panic unwinds through the caller when unwinding is enabled.
+/// Wire to [`AsyncComputerComponent`] and pass one input per handler. The
+/// [application executor](crate::AsyncExecutorComponent) starts every branch
+/// on first poll. [`InlineExecution`](crate::InlineExecution) supports borrowed inputs and non-`Send` futures.
+/// [`WorkerExecution`](crate::WorkerExecution) spawns each branch and converts task
+/// failures into application errors. Both return every `Result` in declaration
+/// order. An empty product is ready immediately. Dropping a join releases
+/// local futures and requests abort for pending tasks.
 ///
 /// To apply one handler to a finite iterable with a concurrency limit, use [`crate::Map`].
 ///
@@ -73,6 +75,7 @@ use crate::runtime::TaskOutcome;
 ///
 /// delegate_and_check_components! {
 ///     App {
+///         cgp_concurrency::AsyncExecutorComponent: cgp_concurrency::InlineExecution,
 ///         #[check_params(((), Product![&'static str, &'static str]))]
 ///         HandlerComponent: PipeHandlers<Product![Promote<ReadEndpoint>, MakeReport]>,
 ///     }
@@ -98,7 +101,7 @@ use crate::runtime::TaskOutcome;
 /// use cgp::prelude::*;
 /// use cgp_concurrency::prelude::{Join, ReturnInput};
 ///
-/// async fn surplus_input(app: &impl HasErrorType) {
+/// async fn surplus_input(app: &cgp_concurrency::prelude::ErrorOnly<()>) {
 ///     type One = Join<Product![ReturnInput]>;
 ///     One::join(app, product![42_u8, true]).await;
 /// }
@@ -123,33 +126,33 @@ impl<Handlers> Join<Handlers> {
 #[cgp_impl(Join<Handlers>)]
 impl<Handlers, Code, Inputs, Outputs> AsyncComputer<Code, Inputs>
 where
-    Handlers: HandlerList<Self, Code, Inputs, Output = Outputs>,
+    Self: HasAsyncExecutor,
+    Self::Executor: BindBranches<Self>,
+    Handlers: StartList<Self, Code, Inputs, Output = Outputs>,
 {
     type Output = Outputs;
 
-    async fn compute_async(&self, code: PhantomData<Code>, inputs: Inputs) -> Outputs {
-        join_branches(Handlers::branches(self, code, inputs)).await
+    #[expect(
+        clippy::manual_async_fn,
+        reason = "An async fn captures the command tag and would require Code: Send"
+    )]
+    fn compute_async(&self, _: PhantomData<Code>, inputs: Inputs) -> impl Future<Output = Outputs> {
+        async move {
+            let bound = Self::Executor::bind(self);
+            let branches = Handlers::branches(bound.borrow(), inputs);
+            join_branches(branches).await
+        }
     }
 }
 
 pub(crate) trait HandlerList<App, Code, Inputs> {
     type Output;
     type TaskOutcomes;
-
-    fn branches(
-        app: &App,
-        code: PhantomData<Code>,
-        inputs: Inputs,
-    ) -> impl BranchList<Output = Self::Output>;
 }
 
 impl<App, Code> HandlerList<App, Code, Nil> for Nil {
     type Output = Nil;
     type TaskOutcomes = Nil;
-
-    fn branches(_: &App, _: PhantomData<Code>, _: Nil) -> impl BranchList<Output = Nil> {
-        Nil
-    }
 }
 
 impl<App, Code, Head, Tail, Input, Inputs> HandlerList<App, Code, Cons<Input, Inputs>>
@@ -161,15 +164,33 @@ where
 {
     type Output = Cons<Result<Head::Output, App::Error>, Tail::Output>;
     type TaskOutcomes = Cons<TaskOutcome<Result<Head::Output, App::Error>>, Tail::TaskOutcomes>;
+}
 
+// Fork also checks the list shape, but owns its child and selects its own spawner.
+trait StartList<App: HasAsyncExecutor, Code, Inputs>: HandlerList<App, Code, Inputs> {
+    fn branches(app: &BoundApp<App>, inputs: Inputs) -> impl BranchList<Output = Self::Output>;
+}
+
+impl<App: HasAsyncExecutor, Code> StartList<App, Code, Nil> for Nil {
+    fn branches(_: &BoundApp<App>, _: Nil) -> impl BranchList<Output = Nil> {
+        Nil
+    }
+}
+
+impl<App, Code, Head, Tail, Input, Inputs> StartList<App, Code, Cons<Input, Inputs>>
+    for Cons<Head, Tail>
+where
+    App: HasErrorType + HasAsyncExecutor,
+    Head: Handler<App, Code, Input>,
+    App::Executor: StartBranch<App, Code, Head, Input>,
+    Tail: StartList<App, Code, Inputs>,
+{
     fn branches(
-        app: &App,
-        code: PhantomData<Code>,
+        app: &BoundApp<App>,
         inputs: Cons<Input, Inputs>,
     ) -> impl BranchList<Output = Self::Output> {
-        // Invoke the handler on its first poll, even if constructing its future does work.
-        let head = async move { Head::handle(app, code, inputs.0).await };
-        Branches::new(head, Tail::branches(app, code, inputs.1))
+        let head = <App::Executor as StartBranch<App, Code, Head, Input>>::start(app, inputs.0);
+        Branches::new(head, Tail::branches(app, inputs.1))
     }
 }
 
@@ -301,6 +322,8 @@ mod tests {
     use futures_lite::future::{block_on, poll_once};
 
     use super::Join;
+    use crate::{AsyncExecutorComponent, InlineExecution};
+    delegate_components! { App { AsyncExecutorComponent: InlineExecution } }
 
     struct App;
 
@@ -313,6 +336,7 @@ mod tests {
 
     delegate_and_check_components! {
         EmptyApp {
+            AsyncExecutorComponent: InlineExecution,
             #[check_params((Read, Nil))]
             AsyncComputerComponent: Join<Nil>,
         }

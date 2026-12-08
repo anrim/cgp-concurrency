@@ -39,6 +39,12 @@ with `assert_cmd`. [CLI testing](https://docs.rs/assert_cmd/latest/assert_cmd/)
 
 ## Local checks and CI
 
+Run the [executor checks](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/combinators.rs) on Tokio and Smol. Each pair must overlap on distinct worker threads.
+
+```sh
+cargo test --locked -p cgp-concurrency-tests --all-features --test acceptance executor::combinators
+```
+
 For composition changes, run the [acceptance tests](crates/tests/cgp-concurrency-tests/tests/acceptance/composition.rs)
 to check how a batch, graph and local fork each report a failed item.
 
