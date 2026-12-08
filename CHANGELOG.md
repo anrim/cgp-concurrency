@@ -1,32 +1,47 @@
 # Changelog
 
-## Unreleased
+## v0.8.0 — 2026-12-07
 
-- **Breaking change.** Bind `AsyncExecutorComponent` for `Join`, default
-  `ParallelHandlers`, `Map` and graphs. Choose `InlineExecution` to borrow
-  inputs in the caller, `LocalExecution` to spawn owned tasks that can hold
-  `Rc`, or `WorkerExecution` to run independent branches on worker threads.
-  Wire `LocalTaskSpawnerComponent` for local tasks or `TaskSpawnerComponent`
-  for worker tasks on Tokio or Smol. Raise task failures through
-  `CanRaiseError<TaskFailure>`. A command tag can be non-`Send` when the
-  dispatched futures and transferred values meet the worker bounds.
-  [Execution contracts](DESIGN.md#design-goals)
-- **Breaking change.** Bind `HandlerGraphRunnerComponent` for graph scheduling
-  with any executor. The same admission limits and output order apply across
-  providers. Independent nodes can run simultaneously on different workers.
-  [Parallel graph](crates/main/cgp-concurrency/examples/parallel_graph.rs)
+### Graphs on workers
+
+Independent nodes of one graph can now run simultaneously on different Tokio
+or Smol worker threads. Define the graph once and choose where its nodes run
+through CGP wiring. The same choice applies to joins, default parallel groups
+and bounded maps. Sequential stages in a CGP pipe still run in order in the
+task that owns the pipe. [Execution contracts](DESIGN.md#design-goals)
+
+### Breaking changes
+
+- Bind `AsyncExecutorComponent` on application contexts that use `Join`, default
+  `ParallelHandlers`, `Map` or graphs. Choose `InlineExecution` for borrowed
+  inputs and futures polled by the caller, `LocalExecution` for owned tasks that
+  can hold `Rc`, or `WorkerExecution` for tasks that can move between threads.
+- For spawned branches, provide a cloneable context, raise task failures through
+  `CanRaiseError<TaskFailure>` and wire `LocalTaskSpawnerComponent` or
+  `TaskSpawnerComponent` to the corresponding spawner. Rust checks `Send` on
+  each worker operation. A command tag can be non-`Send` when the future and
+  transferred values meet the worker bounds.
+- Bind `HandlerGraphRunnerComponent` for graph scheduling with any executor.
+  The runner controls admission limits and dependency order. Custom runners
+  that support all three executors take `ValidatedGraph<'_, Error, App::Executor>`.
+  [Custom runners](crates/main/cgp-concurrency/README.md#write-a-custom-graph-runner)
+
+### Sharing, nesting and cancellation
+
 - Share a root and nest the same graph across all three providers. Use
   `WithGraphScope` for composition. A moved worker result needs `Send`.
   Sharing it through `Arc` also requires `Sync`.
   [Registration guide](crates/main/cgp-concurrency/README.md#one-graph-with-three-executors)
+  · [Parallel graph](crates/main/cgp-concurrency/examples/parallel_graph.rs)
 - Submit a graph coordinator or its enclosing pipe as one owned `Fork` job on Tokio or Smol.
   Wire the executor on the child context. For a worker job, check the entire
   graph or pipe with `impl_send_handler!`. The caller can drop the
   submitting context before joining.
   [Worker graph example](crates/main/cgp-concurrency/README.md#fork-a-graph-as-one-owned-job)
 - Connect a cancellable group to its graphs with `GraphScope::from_token(token)`
-  on the child context. `tasks.cancel().await` stops nested admission, drains
-  active nodes and preserves a failure already recorded by the graph. Spare
+  on the child context. Calling `tasks.cancel()` signals the group immediately.
+  Await the join to drain admitted nodes after nested admission stops. Each
+  graph preserves any failure it recorded before cancellation. Spare
   output handles can outlive the run without retaining unused values.
   [Cancel a worker graph](crates/main/cgp-concurrency/README.md#cancel-a-worker-graph)
 - Keep the same Hypershell alias, command bindings and `limit_from` key across
