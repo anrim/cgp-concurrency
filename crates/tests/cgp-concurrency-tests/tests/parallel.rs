@@ -57,6 +57,7 @@ fn a_map_slot_stays_occupied_until_all_parallel_branches_finish() {
 
     delegate_and_check_components! {
         App {
+            AsyncExecutorComponent: InlineExecution,
             #[check_params((Run, Input))]
             HandlerComponent: Pipeline,
         }
@@ -188,6 +189,7 @@ fn context_selects_by_job_list_even_when_tag_inputs_and_outputs_match() {
     delegate_components! {
         Context {
             open TypeProviderComponent;
+            AsyncExecutorComponent: InlineExecution,
             @TypeProviderComponent.Joined: UseType<Join<Forward>>,
             @TypeProviderComponent.SecondFirst: UseType<RunSecondFirst>,
         }

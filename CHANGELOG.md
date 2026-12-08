@@ -1,5 +1,40 @@
 # Changelog
 
+## Unreleased
+
+- **Breaking change.** Bind `AsyncExecutorComponent` for `Join`, default
+  `ParallelHandlers`, `Map` and graphs. Choose `InlineExecution` to borrow
+  inputs in the caller, `LocalExecution` to spawn owned tasks that can hold
+  `Rc`, or `WorkerExecution` to run independent branches on worker threads.
+  Wire `LocalTaskSpawnerComponent` for local tasks or `TaskSpawnerComponent`
+  for worker tasks on Tokio or Smol. Raise task failures through
+  `CanRaiseError<TaskFailure>`. A command tag can be non-`Send` when the
+  dispatched futures and transferred values meet the worker bounds.
+  [Execution contracts](DESIGN.md#design-goals)
+- **Breaking change.** Bind `HandlerGraphRunnerComponent` for graph scheduling
+  with any executor. The same admission limits and output order apply across
+  providers. Independent nodes can run simultaneously on different workers.
+  [Parallel graph](crates/main/cgp-concurrency/examples/parallel_graph.rs)
+- Share a root and nest the same graph across all three providers. Use
+  `WithGraphScope` for composition. A moved worker result needs `Send`.
+  Sharing it through `Arc` also requires `Sync`.
+  [Registration guide](crates/main/cgp-concurrency/README.md#one-graph-with-three-executors)
+- Submit a graph coordinator or its enclosing pipe as one owned `Fork` job on Tokio or Smol.
+  Wire the executor on the child context. For a worker job, check the entire
+  graph or pipe with `impl_send_handler!`. The caller can drop the
+  submitting context before joining.
+  [Worker graph example](crates/main/cgp-concurrency/README.md#fork-a-graph-as-one-owned-job)
+- Connect a cancellable group to its graphs with `GraphScope::from_token(token)`
+  on the child context. `tasks.cancel().await` stops nested admission, drains
+  active nodes and preserves a failure already recorded by the graph. Spare
+  output handles can outlive the run without retaining unused values.
+  [Cancel a worker graph](crates/main/cgp-concurrency/README.md#cancel-a-worker-graph)
+- Keep the same Hypershell alias, command bindings and `limit_from` key across
+  all three providers. Use `impl_send_handler!` to check one worker operation
+  or group several `(Code, Input)` pairs under the same context and provider.
+  Hypershell commands use `UseContext`.
+  [Hypershell guide](crates/main/cgp-concurrency/README.md#declare-a-graph-with-hypershell)
+
 ## v0.7.0 — 2026-12-06
 
 ### Composable concurrency
@@ -73,7 +108,7 @@ Graphs can borrow caller data and run without a Tokio or Smol adapter.
 
 **For users of the development branch.** Replace `Dag<Definition>` with
 `GraphHandlers<Definition>`, `#[dag]` with `#[graph]` and `Dag[...]` with
-`Graph[...]`. The [migration guide](crates/main/cgp-concurrency/README.md#migrating-graph-providers)
+`Graph[...]`. The [migration guide](https://github.com/anrim/cgp-concurrency/blob/v0.6.0/crates/main/cgp-concurrency/README.md#migrating-graph-providers)
 lists the corresponding CGP runner and component names.
 
 ## v0.5.0 — 2026-11-30

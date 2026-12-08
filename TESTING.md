@@ -69,6 +69,59 @@ cargo nextest run --locked -p cgp-concurrency-tests --no-default-features --test
 cargo test --locked -p cgp-concurrency --no-default-features --doc
 ```
 
+The [parallel graph example](crates/main/cgp-concurrency/examples/parallel_graph.rs)
+exchanges thread IDs inside two simultaneous polls on both runtimes. The timeout
+bounds a broken rendezvous. The [node tests](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/parallel.rs)
+exercise `HandlerGraph::run` directly under both worker spawners, check dependency
+limits and pause the coordinator after admission to verify an
+unrequested result drops before the join is polled again.
+
+```sh
+cargo test --locked -p cgp-concurrency-tests --all-features --test acceptance executor::parallel
+cargo run --locked -p cgp-concurrency --features tokio,smol --example parallel_graph
+```
+
+The [executor wiring tests](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/combinators.rs)
+run a pipe with parallel branches, a promoted join and a promoted map with the
+same handler types on inline and worker applications. Both worker pools must
+run two branches on distinct threads before either can return. They also check
+task failures and dropping a bounded map with queued input.
+
+The [local task tests](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/local.rs)
+use `Rc` on Tokio and Smol. After one poll admits the branches, the test waits
+for them on the same thread without polling the owner. It checks cancellation,
+abort on drop, task errors and shared outputs.
+
+The [graph tests](crates/tests/cgp-concurrency-tests/tests/acceptance/executor.rs)
+compare readiness, limits, requested order and validation with the same inline
+pipe. All three providers invoke the configured runner. The
+[example](crates/main/cgp-concurrency/examples/graph_registration.rs) exercises
+each binding, checks the complete worker future with `impl_send_handler!` and
+runs as a facade doctest.
+
+The same command exercises [worker graph cancellation](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/lifecycle.rs).
+Gated nodes hold the outer and inner graphs open. Channel closure shows when each
+graph releases an owned or shared payload while spare handles survive. The tests
+also drop a group during an error drain and a pending join during cancellation.
+
+```sh
+cargo test --locked -p cgp-concurrency-tests --all-features --test acceptance executor
+cargo run --locked -p cgp-concurrency --features tokio,smol --example graph_registration
+```
+
+The [Hypershell tests](crates/tests/cgp-concurrency-tests/tests/acceptance/hypershell.rs)
+use the same command table with all three providers. They compare
+inline and worker results with hand-written fan-out and repeated-command edges.
+They check the original limit key and submit a nested graph on Tokio and Smol.
+The example exercises the inline alias without a runtime. The parallel node tests
+also hold two Hypershell readers inside their polls until an observer sees
+distinct thread IDs. Both polls must be active together.
+
+```sh
+cargo test --locked -p cgp-concurrency-tests --all-features --test acceptance hypershell
+cargo run --locked -p cgp-concurrency --no-default-features --example hypershell
+```
+
 The [graph property tests](crates/tests/cgp-concurrency-tests/tests/acceptance/graph/properties.rs)
 run in the normal acceptance suite. One checks cycle rejection against reachability,
 then releases handlers in generated orders on valid graphs. After each completion,
@@ -91,7 +144,8 @@ For a `Map` change, run these checks from the workspace root without runtime fea
 The [nested map test](crates/tests/cgp-concurrency-tests/tests/acceptance/map_collections.rs)
 checks independent stage limits and counts lookups across refills. The [predicate prototype](crates/tests/cgp-concurrency-tests/tests/acceptance/input_combinators.rs)
 checks borrowed inputs, a custom code tag and item errors. Repeat it with both
-adapters to exercise the same pipe with owned inputs on workers.
+adapters to run the whole pipe as one owned task with `InlineExecution` inside it.
+The executor wiring tests above exercise a separate worker task per map item.
 
 ```sh
 cargo nextest run --locked -p cgp-concurrency-tests --no-default-features --test acceptance --test facade --test map_collections --test parallel
@@ -113,7 +167,7 @@ exercise partial refusal and interrupted rollback. The
 [cancellation tests](crates/tests/cgp-concurrency-tests/tests/fork_handlers/cancellation.rs)
 hold one group pending while another drains after a shared request. The facade doctests
 exercise the [application example](crates/main/cgp-concurrency/examples/fork.rs) and the
-[explicit executor example](crates/main/cgp-concurrency/README.md#migrating-existing-forks).
+[explicit executor example](crates/main/cgp-concurrency/README.md#bind-a-spawner-directly).
 
 ```sh
 cargo test --locked -p cgp-concurrency --no-default-features --lib fork::

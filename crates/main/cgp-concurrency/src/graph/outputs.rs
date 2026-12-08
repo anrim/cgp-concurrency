@@ -68,7 +68,9 @@ pub trait ReadValues {
     fn read(self, ready: &Ready) -> Self::Values;
 }
 
-pub(super) struct Supplied<T>(pub T);
+/// The input of a root registration. Use this type in a [`RegisterNode`](super::RegisterNode)
+/// bound when a definition supports multiple executors.
+pub struct Supplied<T>(pub(super) T);
 
 impl<T> ReadValues for Supplied<T> {
     type Values = T;

@@ -46,7 +46,10 @@ impl GraphScopeBinding<App> for TraceRun {
 }
 
 delegate_and_check_components! {
-    App { HandlerGraphRunnerComponent: TraceRun }
+    App {
+        AsyncExecutorComponent: InlineExecution,
+        HandlerGraphRunnerComponent: TraceRun,
+    }
 }
 
 #[cgp_impl(new CountStart)]
@@ -63,6 +66,23 @@ impl Handler<(), Rc<Cell<usize>>> {
         calls.set(calls.get() + 1);
         ready(Ok(calls.get()))
     }
+}
+
+#[test]
+fn extend_an_owned_inline_graph_with_a_shorter_borrow() {
+    fn base() -> HandlerGraph<'static, App> {
+        let mut graph = HandlerGraph::new();
+        graph.root::<ReturnInput, _>(42);
+        graph
+    }
+
+    let text = String::from("borrowed");
+    let mut graph = base();
+    let output = graph.root::<ReturnInput, _>(text.as_str());
+    assert_eq!(
+        block_on(graph.run(&App::default(), 1, output)),
+        Ok("borrowed")
+    );
 }
 
 #[test]
@@ -291,7 +311,7 @@ impl HasErrorType for DrainApp {
     type Error = &'static str;
 }
 
-delegate_and_check_components! { DrainApp { HandlerGraphRunnerComponent: RunDependencyGraph } }
+delegate_and_check_components! { DrainApp { AsyncExecutorComponent: InlineExecution, HandlerGraphRunnerComponent: RunDependencyGraph } }
 
 type Outcome = Result<(), &'static str>;
 
@@ -363,6 +383,9 @@ fn cancellation_wakes_a_parked_provider_and_drains_only_its_admitted_node() {
     struct Park;
     impl HasErrorType for Park {
         type Error = ();
+    }
+    impl HasAsyncExecutor for Park {
+        type Executor = InlineExecution;
     }
     impl CanRunHandlerGraph for Park {
         type Scope = ();
@@ -508,7 +531,7 @@ fn spare_shared_handle_allows_channel_to_close_after_registered_reads() {
     for readers in [0, 2] {
         let app = App::default();
         let (sender, receiver) = bounded(2);
-        let mut graph = HandlerGraph::new();
+        let mut graph = HandlerGraph::<App>::new();
         let spare = graph.root::<ReturnInput, _>(sender).share();
         let mut previous = spare.id();
         for _ in 0..readers {
@@ -535,7 +558,7 @@ fn draining_releases_skipped_inputs_and_unclaimed_outputs() {
     let (sender, receiver) = bounded(1);
     let (closed_sender, closed_receiver) = bounded(1);
     drop(closed_receiver);
-    let mut graph = HandlerGraph::new();
+    let mut graph = HandlerGraph::<App>::new();
     let requested = graph.root::<ReturnInput, _>(sender.clone());
     let closed = graph.root::<ReturnInput, _>(closed_sender).share();
     graph.root::<CountUntilClosed, _>(receiver);
@@ -569,6 +592,9 @@ fn early_provider_success_is_reported_before_reading_outputs() {
     struct EarlyReturn;
     impl HasErrorType for EarlyReturn {
         type Error = ();
+    }
+    impl HasAsyncExecutor for EarlyReturn {
+        type Executor = InlineExecution;
     }
     impl CanRunHandlerGraph for EarlyReturn {
         type Scope = ();

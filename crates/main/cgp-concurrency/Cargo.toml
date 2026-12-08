@@ -22,6 +22,10 @@ name = "unblock"
 required-features = ["smol"]
 
 [[example]]
+name = "parallel_graph"
+required-features = ["tokio", "smol"]
+
+[[example]]
 name = "spawn"
 required-features = ["smol"]
 
@@ -35,6 +39,7 @@ smol = ["dep:cgp-concurrency-smol"]
 tokio = ["dep:cgp-concurrency-tokio"]
 
 [dependencies]
+async-lock = { version = "3.4", default-features = false }
 cgp-concurrency-macros = { workspace = true }
 cgp-core = { workspace = true }
 cgp-handler = { workspace = true }
@@ -46,6 +51,7 @@ hypershell-macro = "0.1.0"
 pin-project-lite = "0.2"
 
 [dev-dependencies]
+tokio = { workspace = true, features = ["rt-multi-thread"] }
 async-channel = "2.5"
 futures-lite = "2.6"
 tempfile = { version = "3", default-features = false }

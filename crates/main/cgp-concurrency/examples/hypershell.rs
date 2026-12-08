@@ -64,6 +64,7 @@ impl Handler<FormatUrl, Arc<String>> for App {
 
 delegate_components! {
     App {
+        AsyncExecutorComponent: InlineExecution,
         HandlerGraphRunnerComponent: WithGraphScope<RunDependencyGraph>,
         HandlerComponent: UseDelegate<new Commands {
             ReadHost: ReadConfiguredHost,

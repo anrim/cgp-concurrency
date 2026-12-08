@@ -8,12 +8,14 @@ use crate::{ExecutesHandlers, Join};
 
 /// Run a product of handlers on the same input as one fallible pipeline stage.
 ///
-/// By default [`Join`] polls all branches in the caller. Each branch gets a
+/// By default [`Join`] uses the [application executor](crate::AsyncExecutorComponent)
+/// to poll inline or spawn local or worker tasks. Each branch gets a
 /// clone of the input except the last, which takes the original. A single branch
 /// can therefore consume a non-cloneable input. Use a cheap handle for large data.
 ///
 /// The stage waits for every branch and returns the ordered successes or the
-/// first error in declaration order. Dropping the default join drops all branches.
+/// first error in declaration order. Dropping a join releases inline branches
+/// and requests abort for pending tasks.
 ///
 /// Use [`Join`] for a fixed list of distinct inputs and individual results.
 /// Use [`crate::Map`] to apply one handler to each item in a finite iterable.
@@ -77,6 +79,7 @@ use crate::{ExecutesHandlers, Join};
 /// type Stage = ParallelHandlers<Product![A, B], UseContext>;
 /// struct App;
 /// impl HasErrorType for App { type Error = (); }
+/// delegate_components! { App { AsyncExecutorComponent: InlineExecution } }
 /// impl HasType<Stage> for App {
 ///     type Type = Join<Product![B, A]>;
 /// }
@@ -98,10 +101,20 @@ where
 {
     type Output = Outputs;
 
-    async fn handle(&self, code: PhantomData<Code>, input: Input) -> Result<Outputs, Error> {
-        Select::Type::compute_async(self, code, Jobs::distribute(input))
-            .await
-            .collect_results()
+    #[expect(
+        clippy::manual_async_fn,
+        reason = "An async fn captures the command tag and would require Code: Send"
+    )]
+    fn handle(
+        &self,
+        _: PhantomData<Code>,
+        input: Input,
+    ) -> impl Future<Output = Result<Outputs, Error>> {
+        async move {
+            Select::Type::compute_async(self, PhantomData::<Code>, Jobs::distribute(input))
+                .await
+                .collect_results()
+        }
     }
 }
 

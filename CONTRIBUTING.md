@@ -8,7 +8,7 @@
 2. Fetch `origin` and start a short-lived `feat/<description>` or `fix/<description>` branch
    from `origin/main`. Use `docs/` or `chore/` for other changes.
 3. Work through the checklist in order, one commit per task. Use an imperative subject and
-   include the relevant tests and docs. Describe user-visible changes and migration steps
+   include the relevant tests and docs. Describe user-visible changes and required provider bindings
    under `Unreleased`, creating the heading with the first entry. Reserve version bumps and
    dated notes for the release PR. [Changelog](CHANGELOG.md)
 4. Push with `git push -u origin HEAD` and open a PR against `main`. Link the task, report
@@ -34,7 +34,7 @@ proposed API and identify what would force that caller to change.
   remaining compatibility risk in the PR. Leave implementation of later features
   with their roadmap tasks.
 
-The composable concurrency review traces [one graph across local and worker bindings](DESIGN.md#what-the-prototype-established)
+The composable concurrency review traces [one graph across executor bindings](DESIGN.md#design-goals)
 and checks how [independent packages compose](DESIGN.md#planned-packages).
 It also exercises a [borrowed predicate](DESIGN.md#borrowing-errors-and-worker-boundaries)
 and distinguishes [queue capacity from retained results](DESIGN.md#extending-beyond-finite-batches).

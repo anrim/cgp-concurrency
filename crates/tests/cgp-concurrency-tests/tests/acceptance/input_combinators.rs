@@ -1,4 +1,5 @@
-//! Exercise a borrowed predicate and an owned worker batch before publishing filter providers.
+//! Run the predicate pipe locally or as one owned worker job. In both cases
+//! InlineExecution polls the items inside the pipe. See executor for per-item tasks.
 
 use core::num::NonZeroUsize;
 
@@ -11,6 +12,8 @@ use futures_lite::future::{block_on, yield_now};
 struct App {
     map_limit: NonZeroUsize,
 }
+
+delegate_components! { App { AsyncExecutorComponent: InlineExecution } }
 
 impl HasErrorType for App {
     type Error = &'static str;

@@ -36,6 +36,7 @@ fn overlapping_maps_each_use_the_context_limit() {
 
     delegate_components! {
         App {
+            AsyncExecutorComponent: InlineExecution,
             AsyncComputerComponent: Map<Wait>,
         }
     }

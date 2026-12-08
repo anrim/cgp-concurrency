@@ -37,6 +37,7 @@ type Inputs<'a> = Product![Reply<'a, u64>, Reply<'a, u16>, Reply<'a, &'a str>];
 
 delegate_and_check_components! {
     Lookup {
+        cgp_concurrency::AsyncExecutorComponent: cgp_concurrency::InlineExecution,
         #[check_params(((), Inputs<'static>))]
         AsyncComputerComponent: Join<Product![AwaitReply, AwaitReply, AwaitReply]>,
     }

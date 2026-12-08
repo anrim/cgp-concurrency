@@ -10,7 +10,7 @@ impl HasErrorType for App {
     type Error = &'static str;
 }
 
-delegate_components! { App { HandlerGraphRunnerComponent: RunDependencyGraph } }
+delegate_components! { App { AsyncExecutorComponent: InlineExecution, HandlerGraphRunnerComponent: RunDependencyGraph } }
 
 #[cgp_impl(new Check)]
 impl<F: Future<Output = Result<(), &'static str>>> Handler<(), F> for App {

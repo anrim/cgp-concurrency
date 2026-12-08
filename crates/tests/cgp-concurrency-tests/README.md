@@ -104,7 +104,7 @@ pending until the test sends the value.
 extern crate cgp_core as cgp;
 use async_channel::{bounded, Receiver};
 use cgp::prelude::*;
-use cgp_concurrency::Join;
+use cgp_concurrency::{AsyncExecutorComponent, Join, InlineExecution};
 use cgp_handler::{AsyncComputerComponent, CanComputeAsync, Handler, HandlerComponent};
 
 struct App;
@@ -122,6 +122,7 @@ impl Handler<(), Receiver<u32>> for App {
 
 delegate_and_check_components! {
     App {
+        AsyncExecutorComponent: InlineExecution,
         #[check_params(((), Product![Receiver<u32>]))]
         AsyncComputerComponent: Join<Product![ReadValue]>,
     }

@@ -1,4 +1,5 @@
 use alloc::vec::Vec;
+use core::borrow::Borrow;
 use core::num::NonZeroUsize;
 
 use cgp::field::impls::UseField;
@@ -7,12 +8,16 @@ use cgp::prelude::*;
 use cgp_handler::{AsyncComputer, AsyncComputerComponent, Handler};
 use futures_util::stream::{FuturesUnordered, StreamExt};
 
+use crate::HasAsyncExecutor;
+use crate::executor::{BindBranches, StartBranch};
+
 /// An input combinator that applies one [`Handler`] to each item in a finite iterable.
-/// The caller polls the handlers under a limit supplied by the context.
+/// The application selects an [executor](crate::AsyncExecutorComponent) and an admission limit.
 ///
 /// Call [`Self::map`] directly with the unit code tag, or wire this provider to
-/// [`AsyncComputerComponent`] to pass a custom tag. Each call shares the caller's
-/// context and may borrow local data. No runtime feature is required.
+/// [`AsyncComputerComponent`] to pass a custom tag. Inline branches borrow the caller's
+/// context. Local or worker tasks share one owned clone. Inline handlers may borrow
+/// caller data and require no runtime feature.
 ///
 /// By default, derive `HasField` and supply `map_limit: NonZeroUsize` on the context.
 /// To select a different field, use `Map<H, UseField<Symbol!("fetch_limit")>>`.
@@ -23,8 +28,9 @@ use futures_util::stream::{FuturesUnordered, StreamExt};
 /// all branches for an input share its slot until the last branch finishes.
 ///
 /// Results accumulate in input order and use space proportional to the batch size.
-/// Dropping the map releases the iterator, futures, and results. A handler panic
-/// unwinds through the caller when unwinding is enabled.
+/// Dropping the map releases the iterator, inline futures and results and requests
+/// abort for pending tasks. Inline panics unwind through the caller when enabled.
+/// A spawned task failure becomes an application error at that input position.
 ///
 /// ## Read a batch of job logs
 ///
@@ -70,33 +76,47 @@ impl<Branch, Limit> Map<Branch, Limit> {
 #[use_provider(Branch: Handler<Code, Inputs::Item>)]
 impl<Branch, Limit, Code, Inputs: IntoIterator> AsyncComputer<Code, Inputs>
 where
+    Self: HasAsyncExecutor,
+    Self::Executor: BindBranches<Self> + StartBranch<Self, Code, Branch, Inputs::Item>,
     Limit: FieldGetter<Self, Map<Branch, Limit>, Value = NonZeroUsize>,
 {
     type Output = Vec<Result<Branch::Output, Error>>;
 
-    async fn compute_async(&self, code: PhantomData<Code>, inputs: Inputs) -> Self::Output {
-        let limit = Limit::get_field(self, PhantomData).get();
-        let mut inputs = inputs.into_iter().fuse();
-        let mut in_flight = FuturesUnordered::new();
-        let mut results = Vec::new();
+    #[expect(
+        clippy::manual_async_fn,
+        reason = "An async fn captures the command tag and would require Code: Send"
+    )]
+    fn compute_async(
+        &self,
+        _: PhantomData<Code>,
+        inputs: Inputs,
+    ) -> impl Future<Output = Self::Output> {
+        async move {
+            let limit = Limit::get_field(self, PhantomData).get();
+            let bound = Self::Executor::bind(self);
+            let mut inputs = inputs.into_iter().fuse();
+            let mut in_flight = FuturesUnordered::new();
+            let mut results = Vec::new();
 
-        loop {
-            for input in inputs.by_ref().take(limit - in_flight.len()) {
-                let index = results.len();
-                results.push(None);
-                in_flight.push(async move { (index, Branch::handle(self, code, input).await) });
+            loop {
+                for input in inputs.by_ref().take(limit - in_flight.len()) {
+                    let index = results.len();
+                    results.push(None);
+                    let work = Self::Executor::start(bound.borrow(), input);
+                    in_flight.push(async move { (index, work.await) });
+                }
+
+                let Some((index, result)) = in_flight.next().await else {
+                    break;
+                };
+                results[index] = Some(result);
             }
 
-            let Some((index, result)) = in_flight.next().await else {
-                break;
-            };
-            results[index] = Some(result);
+            results
+                .into_iter()
+                .map(|slot| slot.expect("every admitted handler has finished"))
+                .collect()
         }
-
-        results
-            .into_iter()
-            .map(|slot| slot.expect("every admitted handler has finished"))
-            .collect()
     }
 }
 
@@ -117,6 +137,10 @@ mod tests {
     #[derive(HasField)]
     struct App {
         map_limit: NonZeroUsize,
+    }
+
+    impl crate::HasAsyncExecutor for App {
+        type Executor = crate::InlineExecution;
     }
 
     impl HasErrorType for App {

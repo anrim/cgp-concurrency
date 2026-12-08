@@ -151,7 +151,7 @@ impl<F: Future, C> Future for HandlerTasks<F, C> {
 }
 
 mod sealed {
-    // Keep HandlerList's join operations out of the public supertraits.
+    // Only products with the expected handler and input types can implement ForkOutcomes.
     pub trait Sealed<Child, Code, Inputs> {}
 
     impl<Jobs, Child, Code, Inputs> Sealed<Child, Code, Inputs> for Jobs where
@@ -247,6 +247,15 @@ pub type SpawnWorkerTasks<Handlers> = Fork<Handlers, TaskSpawnerComponent>;
 ///     type Child = ();
 ///     fn fork_child(&self) {}
 /// }
+/// ```
+///
+/// ## Run a whole pipeline as one task
+///
+/// Each fork below submits a single pipe. Its child uses inline execution
+/// for the parallel checks. Enable Tokio or Smol to run the spawned cases.
+///
+/// ```rust
+#[doc = include_str!("../examples/fork_pipeline.rs")]
 /// ```
 #[cfg_attr(feature = "smol", doc = concat!(
     "\n## Join workers and stop two groups with a shared token\n\n```rust\n",
@@ -481,6 +490,35 @@ impl<App: HasErrorType, Code, Input: Send> SendHandler<App, Code, Input> for Ret
 /// Specify `(Child, Code, Input) for Provider`. Put impl parameters in brackets before
 /// the tuple for a generic declaration. A trailing `where` clause can supply bounds.
 ///
+/// When one provider handles several commands on the same application, list the
+/// `(Code, Input)` pairs together. Each pair gets its own checked implementation.
+/// Use `[]` for an application with no generic parameters.
+///
+/// ```rust
+/// extern crate cgp_core as cgp;
+/// use cgp::prelude::*;
+/// use cgp_concurrency::prelude::*;
+///
+/// struct App;
+/// impl HasErrorType for App { type Error = (); }
+///
+/// #[cgp_impl(new Echo)]
+/// impl<T> Handler<(), T> for App {
+///     type Output = T;
+///
+///     async fn handle(&self, _: PhantomData<()>, input: T) -> Result<T, ()> {
+///         Ok(input)
+///     }
+/// }
+///
+/// impl_send_handler! {
+///     [] App => Echo {
+///         ((), u32),
+///         ((), String),
+///     }
+/// }
+/// ```
+///
 /// A worker handler can hold an `Arc` across an await and return the value it contains.
 ///
 /// ```rust
@@ -508,7 +546,7 @@ impl<App: HasErrorType, Code, Input: Send> SendHandler<App, Code, Input> for Ret
 /// ```
 ///
 /// Even with a `u32` input and output, a handler holding an `Rc` across an await can
-/// only run locally. The compiler checks this at the forwarding declaration.
+/// run inline or in a local task. Rust checks every entry in a group.
 ///
 /// ```compile_fail
 /// extern crate cgp_core as cgp;
@@ -530,7 +568,7 @@ impl<App: HasErrorType, Code, Input: Send> SendHandler<App, Code, Input> for Ret
 ///     }
 /// }
 ///
-/// impl_send_handler!((Child, (), u32) for ReadValue);
+/// impl_send_handler! { [] Child => ReadValue { ((), u32) } }
 /// ```
 #[macro_export]
 macro_rules! impl_send_handler {
@@ -547,12 +585,15 @@ macro_rules! impl_send_handler {
                 code: ::core::marker::PhantomData<$code>,
                 input: $input,
             ) -> impl ::core::future::Future<Output = ::core::result::Result<
-                <Self as $crate::__private::Handler<$child, $code, $input>>::Output,
+                Self::Output,
                 <$child as $crate::__private::HasErrorType>::Error,
             >> + ::core::marker::Send {
                 <Self as $crate::__private::Handler<$child, $code, $input>>::handle(child, code, input)
             }
         }
+    };
+    ($params:tt $child:ty => $handler:ty { $(($code:ty, $input:ty)),+ $(,)? }) => {
+        $($crate::impl_send_handler!($params ($child, $code, $input) for $handler);)+
     };
 }
 
@@ -636,8 +677,8 @@ impl<T, D: FnOnce(T)> Drop for Guard<T, D> {
     }
 }
 
-fn local_handler_task<H, Code, Child, Input>(
-    child: Child,
+pub(crate) fn local_handler_task<H, Code, Child, Input>(
+    child: impl core::borrow::Borrow<Child> + 'static,
     input: Input,
 ) -> impl Future<Output = Result<H::Output, Child::Error>> + 'static
 where
@@ -648,13 +689,14 @@ where
     let child = Guard::new(child, discard);
     let input = Guard::new(input, discard);
     async move {
-        let work = TaskResult::capture(|| H::handle(child.get(), PhantomData, input.take()));
+        let work =
+            TaskResult::capture(|| H::handle(child.get().borrow(), PhantomData, input.take()));
         work.run().await.finish(|| drop(child.take()))
     }
 }
 
-fn worker_handler_task<H, Code, Child, Input>(
-    child: Child,
+pub(crate) fn worker_handler_task<H, Code, Child, Input>(
+    child: impl core::borrow::Borrow<Child> + 'static,
     input: Input,
 ) -> impl Future<Output = Result<H::Output, Child::Error>> + 'static
 where
@@ -666,7 +708,8 @@ where
     let input = Guard::new(input, discard);
     async move {
         // Construct the tag on the worker so only the child and input cross threads.
-        let work = TaskResult::capture(|| H::handle_send(child.get(), PhantomData, input.take()));
+        let work =
+            TaskResult::capture(|| H::handle_send(child.get().borrow(), PhantomData, input.take()));
         work.run().await.finish(|| drop(child.take()))
     }
 }
@@ -699,7 +742,7 @@ where
     type Handle = R::LocalJoinHandle<Self::Value>;
 
     fn spawn(runtime: &R, child: Child, _: PhantomData<Code>, input: Input) -> Self::Handle {
-        runtime.spawn_local_task(local_handler_task::<H, Code, _, _>(child, input))
+        runtime.spawn_local_task(local_handler_task::<H, Code, Child, _>(child, input))
     }
 
     fn try_spawn(
@@ -709,7 +752,7 @@ where
         _: PhantomData<Code>,
         input: Input,
     ) -> Result<Self::Handle, SpawnError> {
-        let work = local_handler_task::<H, Code, _, _>(child, input);
+        let work = local_handler_task::<H, Code, Child, _>(child, input);
         runtime.try_spawn_local_task(token, TaskControl::returning_value(work))
     }
 }
@@ -727,7 +770,7 @@ where
     type Handle = R::JoinHandle<Self::Value>;
 
     fn spawn(runtime: &R, child: Child, _: PhantomData<Code>, input: Input) -> Self::Handle {
-        runtime.spawn_task(worker_handler_task::<H, Code, _, _>(child, input))
+        runtime.spawn_task(worker_handler_task::<H, Code, Child, _>(child, input))
     }
 
     fn try_spawn(
@@ -737,7 +780,7 @@ where
         _: PhantomData<Code>,
         input: Input,
     ) -> Result<Self::Handle, SpawnError> {
-        let work = worker_handler_task::<H, Code, _, _>(child, input);
+        let work = worker_handler_task::<H, Code, Child, _>(child, input);
         runtime.try_spawn_task(token, TaskControl::returning_value(work))
     }
 }

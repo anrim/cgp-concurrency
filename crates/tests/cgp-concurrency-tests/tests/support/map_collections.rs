@@ -137,6 +137,7 @@ impl<Item> Handler<ReadInbox, Receiver<Item>> for App {
 
 delegate_and_check_components! {
     App {
+        cgp_concurrency::AsyncExecutorComponent: cgp_concurrency::InlineExecution,
         ErrorTypeProviderComponent: UseType<RecvError>,
         #[check_params((ReadInbox, [Receiver<&'static str>; 4]))]
         AsyncComputerComponent: Map<ReceiveItem>,

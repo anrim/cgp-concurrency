@@ -37,6 +37,7 @@ impl HasErrorType for App {
 
 delegate_and_check_components! {
     App {
+        AsyncExecutorComponent: InlineExecution,
         #[check_params((Release, Destination))]
         HandlerComponent: ReleaseBuild,
     }

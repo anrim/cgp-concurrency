@@ -234,6 +234,7 @@ name = "cgp-concurrency"
 version = "0.7.0"
 dependencies = [
  "async-channel",
+ "async-lock",
  "cgp-concurrency-macros",
  "cgp-concurrency-runtime",
  "cgp-concurrency-smol",
@@ -245,6 +246,7 @@ dependencies = [
  "hypershell-macro",
  "pin-project-lite",
  "tempfile",
+ "tokio",
 ]
 
 [[package]]

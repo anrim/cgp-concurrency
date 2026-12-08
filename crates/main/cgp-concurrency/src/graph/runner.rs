@@ -8,10 +8,10 @@ use core::task::{Context, Poll};
 
 use cgp::prelude::*;
 use cgp_concurrency_runtime::{CanRequestTaskCancellation, CancellationToken};
-use futures_util::future::{Either, LocalBoxFuture, select};
+use futures_util::future::{Either, select};
 use futures_util::stream::{FuturesUnordered, StreamExt};
 
-use super::{GraphError, GraphScopeBinding};
+use super::{BranchExecutor, GraphError, GraphScopeBinding, HasAsyncExecutor, InlineExecution};
 
 /// A caller-driven graph run. Await it for the requested outputs or call [`Self::cancel`].
 #[must_use = "poll the run to drive its handlers"]
@@ -30,7 +30,7 @@ impl<F: Future> GraphRun<F> {
 
     /// Signals cancellation immediately and borrows the run to drain admitted handlers.
     /// After interrupting the wait, the owner can still be awaited. Dropping the owner
-    /// releases its active futures.
+    /// releases inline futures and requests abort for spawned branches.
     ///
     /// A handler failure leaves the cancellation token unchanged. Here one check fails
     /// while its sibling waits for a shutdown signal. Cancelling lets the sibling finish
@@ -116,32 +116,32 @@ pub(super) struct Plan {
     pub(super) readiness: Readiness,
 }
 
-pub(super) type Job<'a, E> = LocalBoxFuture<'a, (usize, Result<(), E>)>;
-
 /// A validated graph borrowed by the application's runner. Admit ready nodes with
 /// [`Self::start_next`] and drive active handlers with [`Self::join_next`].
-pub struct ValidatedGraph<'a, E> {
+/// The application’s executor determines which pending jobs the runner owns.
+/// Inline runners can use the default type. Shared runners use the application’s executor.
+pub struct ValidatedGraph<'a, E, Exec: BranchExecutor = InlineExecution> {
     plan: Plan,
     cancellation: CancellationToken,
     // The facade owns the error even if cancellation drops a wrapping provider.
     handler_error: Option<E>,
     // Owns registrations and output slots until success or the start of a drain.
-    make_job: Option<Box<dyn FnMut(usize) -> Job<'a, E> + 'a>>,
-    active: FuturesUnordered<Job<'a, E>>,
+    make_job: Option<Box<Exec::Factory<'a, E>>>,
+    active: FuturesUnordered<Exec::Job<'a, E>>,
     succeeded: usize,
 }
 
-impl<'a, E> ValidatedGraph<'a, E> {
+impl<'a, E, Exec: BranchExecutor> ValidatedGraph<'a, E, Exec> {
     pub(super) fn new(
         plan: Plan,
         cancellation: CancellationToken,
-        make_job: impl FnMut(usize) -> Job<'a, E> + 'a,
+        make_job: Box<Exec::Factory<'a, E>>,
     ) -> Self {
         Self {
             plan,
             cancellation,
             handler_error: None,
-            make_job: Some(Box::new(make_job)),
+            make_job: Some(make_job),
             active: FuturesUnordered::new(),
             succeeded: 0,
         }
@@ -152,7 +152,8 @@ impl<'a, E> ValidatedGraph<'a, E> {
         self.plan.limit
     }
 
-    /// Admits one ready node when a slot is free and takes its inputs. Its handler runs on poll.
+    /// Admits one ready node when a slot is free and takes its inputs.
+    /// Local and worker tasks are submitted here. Inline branches start when polled.
     pub fn start_next(&mut self) -> bool {
         if self.cancellation.is_cancelled() || self.active.len() == self.limit().get() {
             return false;
@@ -198,23 +199,43 @@ impl<'a, E> ValidatedGraph<'a, E> {
         while self.active.next().await.is_some() {}
     }
 
-    pub(super) async fn run(
-        &mut self,
-        app: &impl CanRunHandlerGraph<Error = E>,
-    ) -> Result<(), GraphRunError<E>> {
-        let cancellation = self.cancellation.clone();
-        if cancellation.is_cancelled() {
+    async fn schedule(&mut self) -> Result<(), E> {
+        loop {
+            while self.start_next() {}
+            let completion = self.join_next().await;
+            // A handler can request cancellation inside this poll.
+            if self.cancellation.is_cancelled() {
+                return Ok(());
+            }
+            match completion {
+                Some(Ok(())) => {}
+                Some(Err(error)) => {
+                    self.drain_after_error(error).await;
+                    return Ok(());
+                }
+                None => return Ok(()),
+            }
+        }
+    }
+
+    pub(super) async fn drive<App>(&mut self, app: &App) -> Result<(), GraphRunError<E>>
+    where
+        App: CanRunHandlerGraph<Error = E, Executor = Exec>,
+    {
+        // Binding can cancel the scope. Check again before invoking a custom runner.
+        if self.cancellation.is_cancelled() {
             return Err(GraphRunError::Cancelled);
         }
+        let token = self.cancellation.clone();
         let runner_error = {
-            let cancelled = pin!(cancellation.cancelled());
+            let cancelled = pin!(token.cancelled());
             let runner = pin!(app.run_validated_graph(self));
             match select(cancelled, runner).await {
                 Either::Left(_) => None,
                 Either::Right((result, _)) => result.err(),
             }
         };
-        let cancelled = cancellation.is_cancelled();
+        let cancelled = self.cancellation.is_cancelled();
         if cancelled || self.handler_error.is_some() {
             self.drain_active().await;
         }
@@ -230,10 +251,11 @@ impl<'a, E> ValidatedGraph<'a, E> {
     }
 }
 
-/// Drives a validated graph to completion on the caller's task.
+/// Drives a validated graph using the jobs supplied by the application's executor.
 /// Wire [`HandlerGraphRunnerComponent`] to [`RunDependencyGraph`] for bounded parallel execution.
 #[cgp_component(HandlerGraphRunner)]
 #[use_type(HasErrorType.Error)]
+#[extend(HasAsyncExecutor)]
 pub trait CanRunHandlerGraph: Sized {
     /// Use `()` for a flat graph or [`GraphScope`](super::GraphScope) to propagate cancellation to nested DAGs.
     type Scope: GraphScopeBinding<Self>;
@@ -249,7 +271,7 @@ pub trait CanRunHandlerGraph: Sized {
     /// graph's admitted handlers. Keep handler work owned by the validated graph.
     fn run_validated_graph(
         &self,
-        graph: &mut ValidatedGraph<'_, Error>,
+        graph: &mut ValidatedGraph<'_, Error, Self::Executor>,
     ) -> impl Future<Output = Result<(), Error>>;
 }
 
@@ -264,28 +286,14 @@ pub struct RunDependencyGraph;
 
 #[cgp_impl(RunDependencyGraph)]
 #[use_type(HasErrorType.Error)]
+#[uses(HasAsyncExecutor)]
 impl HandlerGraphRunner {
     type Scope = ();
 
     async fn run_validated_graph(
         &self,
-        graph: &mut ValidatedGraph<'_, Error>,
+        graph: &mut ValidatedGraph<'_, Error, Self::Executor>,
     ) -> Result<(), Error> {
-        loop {
-            while graph.start_next() {}
-            let completion = graph.join_next().await;
-            // A handler can request cancellation inside this poll.
-            if graph.cancellation.is_cancelled() {
-                return Ok(());
-            }
-            match completion {
-                Some(Ok(())) => {}
-                Some(Err(error)) => {
-                    graph.drain_after_error(error).await;
-                    return Ok(());
-                }
-                None => return Ok(()),
-            }
-        }
+        graph.schedule().await
     }
 }

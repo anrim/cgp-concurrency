@@ -27,7 +27,7 @@ impl HasErrorType for App {
     type Error = &'static str;
 }
 
-delegate_components! { App { HandlerGraphRunnerComponent: RunDependencyGraph } }
+delegate_components! { App { AsyncExecutorComponent: InlineExecution, HandlerGraphRunnerComponent: RunDependencyGraph } }
 
 // Keep the original spelling alongside the parsed value, even for borrowed input.
 type ReadPort = PipeHandlers<Product![ParallelHandlers<Product![ReturnInput, ParsePort]>, Pair]>;
