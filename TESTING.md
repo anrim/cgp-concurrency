@@ -87,6 +87,18 @@ same handler types on local and worker applications. Both worker pools must
 run two branches on distinct threads before either can return. They also check
 task failures and dropping a bounded map with queued input.
 
+The [worker graph tests](crates/tests/cgp-concurrency-tests/tests/acceptance/executor.rs)
+verify that both executors invoke the configured runner and drive nodes on
+separate Tokio and Smol worker threads. They drop the submitting
+context before joining and compare readiness, limits, requested order, validation
+and failure precedence with the same local pipe. The [example](crates/main/cgp-concurrency/examples/graph_registration.rs)
+checks the complete worker future with `impl_send_handler!` and runs as a facade doctest.
+
+```sh
+cargo test --locked -p cgp-concurrency-tests --all-features --test acceptance executor
+cargo run --locked -p cgp-concurrency --features tokio,smol --example graph_registration
+```
+
 The [graph property tests](crates/tests/cgp-concurrency-tests/tests/acceptance/graph/properties.rs)
 run in the normal acceptance suite. One checks cycle rejection against reachability,
 then releases handlers in generated orders on valid graphs. After each completion,

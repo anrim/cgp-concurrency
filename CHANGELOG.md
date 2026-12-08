@@ -17,6 +17,11 @@
   `WithGraphScope` for composition. A moved worker result needs `Send`.
   Sharing it through `Arc` also requires `Sync`.
   [Registration guide](crates/main/cgp-concurrency/README.md#register-the-same-graph-locally-and-for-workers)
+- Submit a graph coordinator or its enclosing pipe as one owned `Fork` job on Tokio or Smol.
+  Wire the executor on the child context. Check the submitted graph or pipe,
+  including its runner, with `impl_send_handler!`. The caller can drop the
+  submitting context before joining.
+  [Worker graph example](crates/main/cgp-concurrency/README.md#fork-a-graph-as-one-owned-job)
 
 ## v0.7.0 — 2026-12-06
 

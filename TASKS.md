@@ -189,8 +189,15 @@ run in the `cgp-concurrency-tests` target `acceptance` with both runtimes enable
   - [`executor::parallel::smol_rejects_foreign_shared_output`](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/parallel.rs)
   - [`graph::extend_an_owned_local_graph_with_a_shorter_borrow`](crates/tests/cgp-concurrency-tests/tests/acceptance/graph.rs)
   - [`graph_stage::nested_dag_holds_one_outer_slot_while_both_children_run`](crates/tests/cgp-concurrency-tests/tests/acceptance/graph_stage.rs)
-- [ ] **Fork a graph coordinator as one owned job.**
-  Compare the complete pipe on both executors and drop the submitting context before joining.
+- [x] **Fork a graph coordinator as one owned job.**
+  The [pipe](crates/main/cgp-concurrency/examples/graph_registration.rs)
+  checks its complete future with `impl_send_handler!` and drops the submitting
+  context before joining. Both runtimes matched inline results, failure
+  precedence and custom runner calls after validation. The
+  [pipeline example](crates/main/cgp-concurrency/examples/fork_pipeline.rs)
+  also runs the entire pipe as one local or worker task with inline branches.
+  - [`executor::tokio_matches_local_execution`](crates/tests/cgp-concurrency-tests/tests/acceptance/executor.rs)
+  - [`executor::smol_matches_local_execution`](crates/tests/cgp-concurrency-tests/tests/acceptance/executor.rs)
 - [ ] **Cancel nested worker graphs and reclaim their outputs.**
   Propagate the group token, drain admitted work and check spare handles.
 - [ ] **Run the same Hypershell graph locally and on workers.**

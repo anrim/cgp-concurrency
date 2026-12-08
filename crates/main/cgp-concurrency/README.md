@@ -456,6 +456,34 @@ The blocking rendezvous is only for this demonstration.
 cargo run --locked -p cgp-concurrency --features tokio,smol --example parallel_graph
 ```
 
+#### Fork a graph as one owned job
+
+In the [example][graph_registration], both applications run
+`PipeHandlers<Product![UseContext, FormatReport]>`. The local call borrows its
+input. For an owned job, check the complete worker pipe with `impl_send_handler!`.
+This includes the formatter and everything the pipe holds across awaits.
+For a graph submitted directly, apply the same check to `GraphHandlers<Definition>`.
+The coordinator includes the selected runner. A runner can hold local state when
+only the nodes cross threads.
+
+Put the handler in a one-element job list and select `SpawnWorkerTasks<Jobs>` on
+the submitting context. `Fork::<Jobs>::fork` moves the child context and input into
+one task. Keep the executor alive while awaiting the group. The submitting context
+can drop immediately. A graph error arrives as `TaskOutcome::Completed(Err(error))`.
+
+The extra task owns the coordinator and formatter. Each admitted node still
+gets its own task. `Send` allows the executor to move a suspended task between
+threads. Simultaneous execution requires multiple threads and free graph slots.
+
+The example runs the same pipe locally and on each enabled runtime. Its Tokio
+executor uses a current-thread runtime and its Smol executor runs on the thread
+driving `block_on`. For execution on other threads, pass a multithreaded Tokio
+runtime or drive the Smol executor on worker threads.
+
+```sh
+cargo run --locked -p cgp-concurrency --features tokio,smol --example graph_registration
+```
+
 #### Write a custom graph runner
 
 Both executors use the configured runner. For a runner shared between applications,
@@ -590,6 +618,50 @@ token and reject a late submission.
 
 ```sh
 cargo run --locked -p cgp-concurrency --features smol --example fork
+```
+
+#### Run a whole pipeline as one task
+
+In the [runnable example][fork_pipeline], the caller supplies a port as text.
+The pipe parses it, checks the value and produces a report.
+
+```text
+type Checks = ParallelHandlers<Product![Validate, Analyze]>;
+type Pipeline = PipeHandlers<Product![Parse, Checks, Report]>;
+type Jobs = Product![Pipeline];
+```
+
+Awaiting `Pipeline::handle(&app, PhantomData, input)` runs the pipe in the
+current task. A fork moves the pipe into a new task. In either case, `Parse`
+and `Report` stay in the task running the pipe. The context passed to the pipe
+selects where the checks run through `AsyncExecutorComponent`.
+
+| Binding inside the pipe | Where `Validate` and `Analyze` run |
+| --- | --- |
+| `InlineExecution` | The pipe's task polls both checks. |
+| `WorkerExecution` | Two additional tasks can run on separate worker threads. |
+
+The example keeps `InlineExecution` on the child. Each fork therefore creates
+exactly one task. Choose the outer spawner on the parent.
+
+- **Local task.** Use `SpawnLocalTasks<Jobs>`. The pipe can hold owned
+  non-`Send` values across awaits. Drive the local executor while waiting.
+- **Worker task.** Use `SpawnWorkerTasks<Jobs>`. Check the entire pipe with
+  `impl_send_handler!((Child, (), String) for Pipeline);`. Even inline stages
+  must leave the enclosing worker future `Send`.
+
+Implement `HasForkConfig<Jobs>` on
+the parent to select the spawner and construct the child context. Both
+choices use the same call, `Fork::<Jobs>::fork(&parent, product![input])`.
+Await the group to receive `product![outcome]`. A failed check gives
+`TaskOutcome::Completed(Err(error))` because the task completed normally.
+
+Both spawners require owned `'static` work. A pipe that borrows from the
+caller can run directly. The example drives each runtime with `block_on`
+from synchronous code. You can also [bind a spawner directly](#bind-a-spawner-directly).
+
+```sh
+cargo run --locked -p cgp-concurrency --features tokio,smol --example fork_pipeline
 ```
 
 #### Local handlers
@@ -970,6 +1042,7 @@ A provider that submits its own tasks can wrap their join future with `HandlerTa
 [map]: examples/map.rs
 [map_limits]: examples/map_limits.rs
 [parallel]: examples/parallel.rs
+[fork_pipeline]: examples/fork_pipeline.rs
 [provider_selection]: examples/provider_selection.rs
 [forward_spawn]: ../../rtes/cgp-concurrency-runtime/README.md#forward-spawn-to-the-selected-runtime
 [validate_graph]: examples/validate_graph.rs

@@ -142,6 +142,17 @@ impl<Label: Display, R, T: Display> Handler<(), Product![Cell<usize>, Arc<T>]> f
 type Pipeline = PipeHandlers<Product![UseContext, FormatReport]>;
 impl_send_handler!([R: CanSpawnTask + Send + Sync + 'static] (Worker<R>, (), String) for Pipeline);
 
+type Jobs = Product![Pipeline];
+
+impl<R> HasForkConfig<Jobs> for Worker<R> {
+    type Spawner = SpawnWorkerTasks<Jobs>;
+    type Child = Self;
+
+    fn fork_child(&self) -> Self {
+        self.clone()
+    }
+}
+
 #[cfg(any(feature = "tokio", feature = "smol"))]
 async fn submit<R: CanSpawnTask + Send + Sync + 'static>(runtime: Arc<R>, text: String) -> String {
     let parent = Worker {
@@ -149,9 +160,11 @@ async fn submit<R: CanSpawnTask + Send + Sync + 'static>(runtime: Arc<R>, text: 
         label: "Message".into(),
         graph_scope: GraphScope::default(),
     };
-    Pipeline::handle_send(&parent, PhantomData, text)
-        .await
-        .unwrap()
+    // Fork owns the coordinator. Each graph still submits its nodes separately.
+    let tasks = Fork::<Jobs>::fork(&parent, product![text]);
+    drop(parent);
+    let product![outcome] = tasks.await;
+    outcome.into_result().unwrap().unwrap()
 }
 
 fn main() {

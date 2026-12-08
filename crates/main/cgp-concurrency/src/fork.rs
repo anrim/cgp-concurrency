@@ -248,6 +248,15 @@ pub type SpawnWorkerTasks<Handlers> = Fork<Handlers, TaskSpawnerComponent>;
 ///     fn fork_child(&self) {}
 /// }
 /// ```
+///
+/// ## Run a whole pipeline as one task
+///
+/// Each fork below submits a single pipe. Its child uses inline execution
+/// for the parallel checks. Enable Tokio or Smol to run the spawned cases.
+///
+/// ```rust
+#[doc = include_str!("../examples/fork_pipeline.rs")]
+/// ```
 #[cfg_attr(feature = "smol", doc = concat!(
     "\n## Join workers and stop two groups with a shared token\n\n```rust\n",
     include_str!("../examples/fork.rs"),

@@ -17,15 +17,45 @@ The [roadmap](TASKS.md#release-roadmap) tracks proposals separately.
 
 ## Design goals
 
-CGP’s `ComposeHandlers<A, B>` awaits A and passes its successful output to B
-in the same task. `PipeHandlers` chains these pairs. Sequential composition
-adds no task. CGP Concurrency lets independent branches run concurrently.
+CGP Concurrency extends CGP’s inline handler composition with structured
+concurrency and parallel execution. Define the data flow once. Keep each
+group responsible for the work it starts, including cancellation and cleanup.
 
-**Execution is selected through CGP wiring.** Define the data flow once. Wire
-`AsyncExecutorComponent: InlineExecution` to poll borrowed branches in the caller, or
-`AsyncExecutorComponent: WorkerExecution` to submit each admitted branch to the
-application's worker spawner. The same handler types, command tags and call
-sites work with either provider when their inputs and futures meet its bounds.
+**Execution is selected through CGP wiring.** The application chooses where
+independent work runs. Tokio and Smol implement the task operations behind
+that choice. Three decisions determine how a pipeline runs.
+
+1. **Sequence the stages.** Upstream CGP's `ComposeHandlers<A, B>` awaits
+   `A` in the calling task. On success it passes the output to `B` and awaits
+   it in that same task. An error skips the remaining stages. `PipeHandlers`
+   chains these pairs. Composition itself adds no task and needs no executor
+   binding. Inline execution here simply means awaiting the next stage directly.
+2. **Run independent branches.** Bind `AsyncExecutorComponent` on the
+   application for joins, default parallel groups, maps and graph nodes.
+3. **Place the whole pipeline.** Await it directly in the current task or
+   submit it as one owned job through `Fork`. The child context supplies the
+   branch binding inside that job.
+
+Consider the [port report](crates/main/cgp-concurrency/examples/fork_pipeline.rs).
+
+```text
+                  ┌──► Validate ──┐
+input ──► Parse ──┤               ├──► Report
+                  └──► Analyze ───┘
+```
+
+`Parse` and `Report` always run in the task executing the pipe. The default
+`ParallelHandlers` group waits for both checks. Only their execution changes with the
+binding below. A failed parse skips both checks. A failed check skips the report.
+
+| Provider | Who polls a branch? | What the branch can use |
+| --- | --- | --- |
+| `InlineExecution` | The calling task | Borrowed inputs, borrowed context and non-`Send` futures |
+| `WorkerExecution` | A separate task that can move between worker threads | Owned `Send + 'static` inputs, results and errors, with a checked `Send` future |
+
+Inline branches follow the caller. Worker branches use `TaskSpawnerComponent`.
+With `UseRuntime`, the runtime supplied by `HasRuntime` schedules the tasks.
+Parallel execution requires multiple threads and free slots.
 
 | Operation | What the application selects | What stays fixed |
 | --- | --- | --- |
@@ -36,12 +66,19 @@ sites work with either provider when their inputs and futures meet its bounds.
 | Rust graphs | The runner admits ready nodes. The async executor starts each admitted node. | Edges, validation, admission limits, requested order and failure precedence |
 | `Fork<Jobs>` | `HasForkConfig<Jobs>` selects a local or worker spawner and child context | Submit owned tasks and return a group handle |
 
-A pipe, `Promote` adapter or command dispatch adds no task by itself. A worker
-can run an entire pipe. Independent branches inside it can also run on separate
-threads when its context selects `WorkerExecution`. A fixed group, map or graph owns
-its branches until completion or drop. Explicit `Fork` gives that ownership to
-the caller. Low-level spawner constructors let the application bind a runtime
-directly. Enabling a Cargo feature makes an adapter available.
+**Fork the whole pipe independently of its branches.** Put the pipe in
+`type Jobs = Product![Pipeline]`. Select `SpawnLocalTasks<Jobs>` or
+`SpawnWorkerTasks<Jobs>` through the parent's `HasForkConfig<Jobs>`. Call
+`Fork::<Jobs>::fork(&parent, product![input])` and await the returned group.
+Both spawners need owned `'static` work. A local job may hold an `Rc`.
+For a worker job, check the complete pipe with `impl_send_handler!`.
+
+With `InlineExecution` on the child, the fork creates one task for the entire
+example. With `WorkerExecution` and a worker spawner on the child, the group
+submits two additional tasks after parsing. The original task resumes the
+pipe with their results. The [caller guide](crates/main/cgp-concurrency/README.md#run-a-whole-pipeline-as-one-task)
+shows both submission paths. The caller owns the fork group. Each join, map
+or graph owns the branches it starts.
 
 **Require `Send` at the operation that crosses threads.** A CGP `Handler`
 promises a future with the right result. That promise allows a local handler
@@ -681,6 +718,30 @@ The executor must keep running for cleanup. No node task is detached.
 check simultaneous polls, dependency readiness, ordering and failure handling
 on both runtimes. [Caller guide](crates/main/cgp-concurrency/README.md#run-independent-nodes-on-worker-threads)
 
+#### Submit the whole graph
+
+An application can submit a graph or its enclosing pipe as one owned `Fork`
+job on Tokio or Smol. In the [runnable example](crates/main/cgp-concurrency/examples/graph_registration.rs),
+the local context borrows the input and the worker context owns it. Both use
+the same graph through `UseContext` and pass the same requested values to the formatter.
+
+Submitting a node checks that node’s future. Submitting a graph also checks
+the coordinator, including the application’s runner. Apply `impl_send_handler!`
+to the concrete graph or pipe at that boundary. A custom runner can retain
+local state when only its nodes cross threads.
+
+The caller can await the worker stage directly. Using `Fork` gives the coordinator
+and formatter their own task and returns a group handle. In either case the
+coordinator submits each admitted node to the worker context's spawner.
+The [worker tests](crates/tests/cgp-concurrency-tests/tests/acceptance/executor.rs)
+check execution off the submitting thread on both runtimes.
+
+Moving the graph preserves dependency order, node limits, requested
+output order, failure precedence and nested cancellation. The outer task
+reports termination through `TaskOutcome`. A graph error remains a handler
+result. The submitting context can drop before the caller awaits the group.
+Keep the runtime driving the task through completion or abort.
+
 #### Register against the application’s executor
 
 [`DefineGraph`](crates/main/cgp-concurrency/src/graph/composite.rs), `HandlerGraph`
@@ -703,6 +764,12 @@ the application's `HandlerComponent` for the incoming code tag and input.
 Bind that slot to `GraphHandlers<Report>` on either application. If the enclosing
 pipe already occupies that slot, name the stage provider explicitly or use
 a distinct dispatch key to avoid calling the pipe recursively.
+
+Check the complete pipe with `impl_send_handler!` on the concrete worker context,
+code tag and input. `SpawnWorkerTasks` receives one job for the pipe. The graph
+still counts admitted nodes against its own limit, including a nested run as one
+outer node. [Parity tests](crates/tests/cgp-concurrency-tests/tests/acceptance/executor.rs)
+drive local and worker nodes through the same dependencies, limits and failures.
 
 #### Compatibility with the next releases
 

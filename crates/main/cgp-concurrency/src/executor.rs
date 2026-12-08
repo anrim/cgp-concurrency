@@ -99,7 +99,7 @@ pub struct InlineExecution;
     "```\n",
 ))]
 #[cfg_attr(any(feature = "tokio", feature = "smol"), doc = concat!(
-    "\n## Share a definition across executors\n\n```rust\n",
+    "\n## Share a definition and fork the coordinator\n\n```rust\n",
     include_str!("../examples/graph_registration.rs"),
     "```\n",
 ))]

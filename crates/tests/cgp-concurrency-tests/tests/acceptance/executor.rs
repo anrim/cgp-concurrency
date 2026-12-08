@@ -153,6 +153,24 @@ where
     }
 }
 
+#[cgp_impl(new Report)]
+impl<R> Handler<(), Product![char, char, char]> for App<R> {
+    type Output = String;
+
+    async fn handle(
+        &self,
+        _: PhantomData<()>,
+        product![x, y, z]: Product![char, char, char],
+    ) -> Result<String, String> {
+        Ok([x, y, z].into_iter().collect())
+    }
+}
+
+type Pipeline = PipeHandlers<Product![UseContext, Report]>;
+impl_send_handler!([R: CanSpawnTask + Send + Sync + 'static] (Worker<R>, (), Input) for Pipeline);
+
+const CASES: [(usize, bool); 4] = [(1, false), (2, false), (2, true), (0, false)];
+
 async fn start(events: &Receiver<Event>, worker: bool) -> (char, Release) {
     let Event::Started(name, thread, release) = events.recv().await.unwrap() else {
         panic!("expected a node to start");
@@ -190,7 +208,7 @@ async fn drive(events: Receiver<Event>, worker: bool, limit: usize, fail: bool) 
         if fail {
             prerequisite.try_send(Err("check failed".into())).unwrap();
             finish(&events, 'b').await;
-            // Only one failure here. Release the other root so the graph can drain.
+            // Only one failure here. The lifecycle test gates a second error on the drain.
             slow.try_send(Ok(())).unwrap();
         } else {
             prerequisite.try_send(Ok(())).unwrap();
@@ -208,4 +226,53 @@ async fn drive(events: Receiver<Event>, worker: bool, limit: usize, fail: bool) 
     }
     // A zero limit rejects the graph before the first event.
     assert!(events.recv().await.is_err());
+}
+
+async fn compare<R: CanSpawnTask + Send + Sync + 'static>(
+    runtime: Arc<R>,
+    limit: usize,
+    fail: bool,
+) {
+    let local = App::<()>::default();
+    let (send, events) = unbounded();
+    let run = Pipeline::handle(&local, PhantomData, (limit, send));
+    let (expected, ()) = zip(run, drive(events, false, limit, fail)).await;
+    match (limit, fail) {
+        (0, _) => assert_eq!(expected, Err(GraphError::ZeroLimit.to_string())),
+        (_, true) => assert_eq!(expected, Err("check failed".into())),
+        _ => assert_eq!(expected, Ok("dac".into())),
+    }
+
+    let (send, events) = unbounded();
+    let worker = Worker::new(runtime);
+    let runs = worker.runs.clone();
+    let parent = SpawnWorkerTasks::<Product![Pipeline]>::on(worker.clone());
+    let tasks = parent.spawn(PhantomData::<()>, worker, product![(limit, send)]);
+    drop(parent);
+    drive(events, true, limit, fail).await;
+    let product![outcome] = tasks.await;
+    assert_eq!(outcome, TaskOutcome::Completed(expected));
+    // Invalid graphs never enter the runner.
+    let expected_runs = usize::from(limit != 0);
+    assert_eq!(local.runs.load(Ordering::Relaxed), expected_runs);
+    assert_eq!(runs.load(Ordering::Relaxed), expected_runs);
+}
+
+#[cfg(feature = "tokio")]
+#[test]
+fn tokio_matches_local_execution() {
+    let pool = parallel::tokio_pool();
+    for (limit, fail) in CASES {
+        block_on(compare(pool.clone(), limit, fail));
+    }
+}
+
+#[cfg(feature = "smol")]
+#[test]
+fn smol_matches_local_execution() {
+    parallel::with_smol(|pool| {
+        for (limit, fail) in CASES {
+            block_on(compare(pool.clone(), limit, fail));
+        }
+    });
 }
