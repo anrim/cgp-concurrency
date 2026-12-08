@@ -1,13 +1,16 @@
 # CGP Concurrency
 
-CGP Concurrency extends inline handler composition in
-[Context-Generic Programming (CGP)](https://contextgeneric.dev/) with
-structured concurrency and parallel execution.
+[Context-Generic Programming (CGP)](https://contextgeneric.dev/) already
+composes handlers **inline**. In CGP’s `cgp-handler` crate,
+`ComposeHandlers<A, B>` awaits `A` and passes its successful output to `B`
+in the same task. `PipeHandlers` extends this to a sequence of stages.
+Neither combinator spawns tasks or needs an executor binding.
 
-CGP lets you chain handlers in one task. With CGP Concurrency you can also
-run independent branches together. Keep the same pipeline or graph and wire
-the application to poll branches inline, spawn local tasks or distribute
-work across worker threads. Tokio and Smol both support local and worker tasks.
+CGP Concurrency adds **concurrent branches**. The caller can poll several
+branches inline, or the application can choose one of two ways to spawn
+them. **Local execution** keeps each task on the thread driving the local
+executor. **Worker execution** lets tasks move between threads and run in
+parallel. Tokio and Smol support both spawning modes.
 
 Each join, map or graph owns the work it starts. It waits for its branches
 and requests abort for unfinished tasks if you drop it.
@@ -45,26 +48,35 @@ cargo add --path ../cgp-concurrency/crates/main/cgp-handler-extra
 
 ## Choose how branches run
 
-**Execution is selected through CGP wiring.** Bind `AsyncExecutorComponent`
-on your application. Joins, maps, default parallel groups and graph nodes
-use that binding.
+Bind `AsyncExecutorComponent` on your application. Joins, maps, filters,
+default parallel groups and graph nodes use that binding. Choose it based on
+what each branch needs to carry.
 
-| Provider | Where each branch runs | Spawner binding when using a runtime adapter |
+| Provider | When to use it | Spawner binding with Tokio or Smol |
 | --- | --- | --- |
-| `InlineExecution` | In the calling task. Inputs can borrow from the caller. | None |
-| `LocalExecution` | In its own task on one thread. Owned state can include `Rc`. | `LocalTaskSpawnerComponent: UseRuntime` |
-| `WorkerExecution` | In its own `Send` task. Independent branches can run in parallel. | `TaskSpawnerComponent: UseRuntime` |
+| `InlineExecution` | Poll branches in the calling task. They can borrow a local `&str` or share an `Rc`. | None |
+| `LocalExecution` | Spawn each branch on the local executor’s thread. Tasks stay there across awaits and can keep an owned `Rc<String>`. | `LocalTaskSpawnerComponent: UseRuntime` |
+| `WorkerExecution` | Spawn tasks that can move between threads. Send an owned `String` or share an `Arc<String>`. | `TaskSpawnerComponent: UseRuntime` |
+
+Both spawning modes require `'static` task data, so a branch cannot borrow a
+local variable from its caller. Workers also require `Send` for the task future
+and transferred values. `Send` lets ownership move between threads. `Sync`
+lets threads share a reference. The shared worker context needs both.
+An inline branch inherits any requirements of its enclosing task.
 
 `UseRuntime` forwards spawning to the executor your context exposes through
 `HasRuntime`. Both `cgp_concurrency::tokio` and `cgp_concurrency::smol` provide
 `LocalExecutor` for local tasks and `Executor` for worker tasks. Parallel
 execution requires multiple runtime threads and at least two independent branches
 ready to run.
-See [one graph with all three bindings](crates/main/cgp-concurrency/examples/graph_registration.rs).
+See [how to wire each mode and check `Send`](crates/main/cgp-concurrency/README.md#choose-how-branches-run)
+and [one graph with all three bindings](crates/main/cgp-concurrency/examples/graph_registration.rs).
 
-CGP’s `ComposeHandlers` and `PipeHandlers` still await successive stages in
-the same task. To move the [whole pipeline into one task](crates/main/cgp-concurrency/README.md#run-a-whole-pipeline-as-one-task),
-fork it as a local or worker job. The child context chooses how branches run
+For example, a pipe can map a reader over several files and then build a
+report. Worker execution lets the reads run in parallel. The pipe still
+waits for the map to finish before starting the report. You can also
+[fork the whole pipeline](crates/main/cgp-concurrency/README.md#run-a-whole-pipeline-as-one-task)
+as one local or worker job. The child context chooses how branches run
 inside that job. [Design goals and ownership bounds](DESIGN.md#design-goals)
 
 ## Usage

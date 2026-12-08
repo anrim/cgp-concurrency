@@ -33,7 +33,7 @@ that choice. Three decisions determine how a pipeline runs.
    chains these pairs. Composition itself adds no task and needs no executor
    binding. Inline execution here simply means awaiting the next stage directly.
 2. **Run independent branches.** Bind `AsyncExecutorComponent` on the
-   application for joins, default parallel groups, maps and graph nodes.
+   application for joins, default parallel groups, bounded batches and graph nodes.
 3. **Place the whole pipeline.** Await it directly in the current task or
    submit it as one owned job through `Fork`. The child context supplies the
    branch binding inside that job.

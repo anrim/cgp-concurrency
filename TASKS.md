@@ -85,7 +85,7 @@ borrowing, result order and task ownership visible. Use `Join` to await a produc
 or `Fork` to return a group owner. The `Map` combinator applies
 one handler to a finite batch under a limit supplied by the application.
 [Provider contracts](DESIGN.md#provider-contracts)
-· [Execution providers](crates/main/cgp-concurrency/README.md#choose-a-concurrency-operation)
+· [Execution providers](crates/main/cgp-concurrency/README.md#choose-how-branches-run)
 
 ### Compose pipes, parallel branches and graphs
 
@@ -387,6 +387,11 @@ existing handlers.
     passed inline and on Tokio and Smol. To bound retained results during
     intake, [stream maps](#map-streams) need per-item admission through
     delivery. Error and cancellation policies remain open.
+
+### Execution, performance and examples
+
+- [x] [Explain execution](crates/main/cgp-concurrency/README.md#choose-how-branches-run)
+  for inline composition, local tasks and workers, including where `Send` is required.
 
 ### Branch and validate
 
