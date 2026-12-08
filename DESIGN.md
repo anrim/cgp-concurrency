@@ -1307,18 +1307,54 @@ operations directly.
 
 ### Extending beyond finite batches
 
-Consider a caller that filters documents under the publish tag and sends each
-`Result<Document, E>` to a bounded stage. The sender owns the remaining vector
-while a send waits. If the receiver closes, the sender decides what to do with
-the unsent item and the rest of the batch. The queue cannot bound memory already
-used to build that vector. A caller needing that guarantee must change how it
-consumes input.
+Keep the finite filter APIs unchanged. The [publishing checks](crates/tests/cgp-concurrency-tests/tests/acceptance/input_combinators/publishing.rs)
+use both public filters with the same `Publish` tag. The predicate borrows a
+document across an await. A match moves the document into the ordered vector,
+a rejection contributes nothing and a failure contributes its error. Each
+completion frees a `map_limit` slot even if the vector still holds the result.
 
-For an open stream, reuse the tagged item operation. A skipped document can
-release its slot immediately. A match or an error awaiting delivery still
-occupies a slot. A caller that needs input order or original positions must
-carry positions through completion-ordered delivery. Decide how to surface
-errors and dispose of pending results in the [stream task](TASKS.md#map-streams).
+#### Hand a completed batch to a bounded receiver
+
+The publisher awaits `Filter<PromoteRef<Publishable>>` and sends each
+`Result<Document, E>` in order. In the capacity-one check, the queue owns
+the first match, the blocked send owns the second and the publisher's iterator
+owns an error and a final match. Closing the `async_channel` receiver wakes
+the send and returns the unsent match to the publisher. The receiver can
+still drain the first match. The publisher can recover or drop the unsent
+match and the untouched tail.
+
+This recovery path depends on awaiting the failed send. Dropping the send
+future gives the caller no returned value. The [bounded stage task](TASKS.md#connect-handler-stages)
+must decide how peers shut down and which failure wins a cancellation race.
+Queue capacity cannot limit a vector the publisher already built. To pause
+intake earlier, feed smaller batches or hand off individual results.
+
+#### Stop consuming a stream of batches
+
+A caller can take finite batches from an open input, run
+`FilterMap<Keep<PromoteRef<Publishable>>>` on each and iterate its results.
+In the check, the consumer receives a match and an error. The rejected and
+failed documents have already dropped. While the consumer pauses, the
+iterator still owns the last match. Dropping the stream releases that match
+and closes the sole input receiver. The delivered document stays with the
+caller. No predicate is running at this point. For drop during a batch, the
+[executor checks](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/combinators.rs)
+cover retained results, a pending call and unread input.
+
+Both callers choose inline execution. The stream check uses local `Rc`
+titles. Moving work to a worker requires checking the owned item operation
+at the [worker boundary](#borrowing-errors-and-worker-boundaries). Sending a
+result across threads separately requires a transferable payload.
+
+#### Admit individual stream items
+
+A caller needing results before a batch ends must change the driver. Reuse
+`Keep<P>` or the handler inside `FilterMap<H>` with the original code tag.
+`Ok(None)` frees a slot immediately. A match or error waiting for delivery
+still occupies one. Attach positions before filtering if the caller needs
+source indices or wants to restore input order after completion-order delivery.
+The [stream task](TASKS.md#map-streams) will decide whether errors end
+the stream and what cancellation does with buffered results.
 
 For streaming, **bound both queued work and undelivered results**. The
 application sets positive limits per connection and map stage. Count items,

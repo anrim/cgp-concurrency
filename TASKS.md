@@ -373,10 +373,20 @@ existing handlers.
 
 ### Forward compatibility
 
-Before review, revisit the [publishing example](DESIGN.md#extending-beyond-finite-batches)
-with the public filters. Trace ownership when a bounded receiver closes and
-when a slow stream consumer drops pending results. Leave queue shutdown and
-stream error policy to the [bounded streams release](#v0100--bounded-streams).
+- [x] **Review publishing with the public filters.** The
+  [ownership review](DESIGN.md#extending-beyond-finite-batches) found no
+  required change to the finite APIs. Both [publishing checks](crates/tests/cgp-concurrency-tests/tests/acceptance/input_combinators/publishing.rs)
+  passed on Rust 1.89 without a runtime.
+  - After `Filter`, closing a full receiver woke the blocked send. The
+    publisher recovered the unsent match and kept the batch tail. The queued
+    match remained readable. [Bounded stages](#connect-handler-stages)
+    still need shutdown and cancellation rules.
+  - After `FilterMap`, dropping a paused batch stream released the waiting
+    match. The consumer kept the delivered document. Existing
+    [drop checks](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/combinators.rs)
+    passed inline and on Tokio and Smol. To bound retained results during
+    intake, [stream maps](#map-streams) need per-item admission through
+    delivery. Error and cancellation policies remain open.
 
 ### Branch and validate
 
@@ -472,7 +482,7 @@ for any portable channel operations. Exercise blocking and wakeups with controll
 
 ### Map streams
 
-Apply the [stream admission rule](DESIGN.md#extending-beyond-finite-batches)
+Apply the [stream admission rule](DESIGN.md#admit-individual-stream-items)
 from intake through delivery. Use controlled futures and count upstream reads.
 
 - [ ] **Map a Rust `Stream` in completion order.** Read a positive per-stage
