@@ -91,6 +91,9 @@ branch through completion, cooperative drain or drop. Local graphs can borrow
 because they keep their futures inside the run. Even a spawned local task would
 require `'static`.
 
+[One definition and two application bindings](crates/main/cgp-concurrency/examples/graph_registration.rs)
+· [Worker execution and ownership](#graphs-on-workers)
+
 ## Choosing concurrency
 
 ### Provider contracts
@@ -677,6 +680,29 @@ The executor must keep running for cleanup. No node task is detached.
 [Parallel execution tests](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/parallel.rs)
 check simultaneous polls, dependency readiness, ordering and failure handling
 on both runtimes. [Caller guide](crates/main/cgp-concurrency/README.md#run-independent-nodes-on-worker-threads)
+
+#### Register against the application’s executor
+
+[`DefineGraph`](crates/main/cgp-concurrency/src/graph/composite.rs), `HandlerGraph`
+and `GraphHandlers` use the same types for either application. For a definition
+generic over the context, use `HasAsyncExecutor`, `OutputOf<App, T>` and
+`SharedOf<App, T>`. Each `RegisterNode` bound checks one concrete handler
+before erasure. Worker registrations and pending joins retain `Send`, so the
+complete graph can itself serve as a worker branch.
+[Registration guide](crates/main/cgp-concurrency/README.md#register-the-same-graph-locally-and-for-workers)
+
+Worker output handles hold weak references. An owned slot stores `T` and the read
+count. Only `graph.share(output)` adds a graph-owned slot for `Arc<T>`, so only
+shared reads require `Sync`. The first reader creates the allocation and the last
+registered reader takes the graph's copy. Discarding the job factory releases both
+kinds of slots, even if a spare handle survives.
+[Worker storage](crates/main/cgp-concurrency/src/graph/worker.rs)
+
+`PipeHandlers<Product![UseContext, FormatReport]>` delegates its first stage to
+the application's `HandlerComponent` for the incoming code tag and input.
+Bind that slot to `GraphHandlers<Report>` on either application. If the enclosing
+pipe already occupies that slot, name the stage provider explicitly or use
+a distinct dispatch key to avoid calling the pipe recursively.
 
 #### Compatibility with the next releases
 

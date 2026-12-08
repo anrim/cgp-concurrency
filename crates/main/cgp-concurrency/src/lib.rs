@@ -12,6 +12,7 @@
 [run_graph]: crate::RunDependencyGraph
 [cancel_graph]: crate::GraphRun::cancel
 [graph_stage]: crate::GraphHandlers
+[graph_registration]: crate::WorkerExecution
 [parallel_graph]: crate::WorkerExecution
 [graph_checks]: crate::GraphHandlers#start-each-check-when-its-inputs-are-ready
 [hypershell]: crate::hypershell
@@ -55,8 +56,8 @@ pub use graph::{
     BranchExecutor, CanRunHandlerGraph, DefineGraph, ExecuteGraph, GraphError, GraphHandlers,
     GraphNode, GraphOutputs, GraphRun, GraphRunError, GraphScope, GraphScopeBinding, HandlerGraph,
     HandlerGraphRunner, HandlerGraphRunnerComponent, NestedGraphScope, NodeId, NodeOutput,
-    OutputOf, RegisterNode, RunDependencyGraph, SharedNodeOutput, Supplied, ValidatedGraph,
-    WithGraphScope,
+    OutputOf, RegisterNode, RunDependencyGraph, ShareOutput, SharedNodeOutput, SharedOf, Supplied,
+    ValidatedGraph, WithGraphScope,
 };
 pub use join::Join;
 pub use map::Map;
@@ -133,9 +134,9 @@ pub mod prelude {
         HandlerGraphRunner, HandlerGraphRunnerComponent, HandlerTaskSpawner,
         HandlerTaskSpawnerComponent, HandlerTasks, HasAsyncExecutor, HasForkConfig,
         InlineExecution, Join, Map, NestedGraphScope, NodeId, NodeOutput, OutputOf,
-        ParallelHandlers, RegisterNode, RunDependencyGraph, SendHandler, SharedNodeOutput,
-        SpawnLocalTasks, SpawnOnRuntime, SpawnWorkerTasks, Supplied, TryHandlerTaskSpawner,
-        TryHandlerTaskSpawnerComponent, UseRuntime, ValidatedGraph, WithGraphScope,
-        WorkerExecution, impl_send_handler,
+        ParallelHandlers, RegisterNode, RunDependencyGraph, SendHandler, ShareOutput,
+        SharedNodeOutput, SharedOf, SpawnLocalTasks, SpawnOnRuntime, SpawnWorkerTasks, Supplied,
+        TryHandlerTaskSpawner, TryHandlerTaskSpawnerComponent, UseRuntime, ValidatedGraph,
+        WithGraphScope, WorkerExecution, impl_send_handler,
     };
 }

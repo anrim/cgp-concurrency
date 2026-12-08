@@ -353,6 +353,10 @@ Implement `DefineGraph<App, Code, Input>` to register nodes for one call and ret
 and the handles whose values the next handler needs. Put `GraphHandlers<Definition>` in a `PipeHandlers`
 product or register it with `root` or `then` in another graph. Each call can borrow its input.
 
+The application's executor determines how each node runs. See
+[shared registration](#register-the-same-graph-locally-and-for-workers)
+to use the same definition with borrowed local data and owned worker inputs.
+
 For the usual scope binding on either executor, derive `Clone` and `HasField` on the context, add a
 `graph_scope: GraphScope` field initialized with `GraphScope::default()`, and wire
 `HandlerGraphRunnerComponent: WithGraphScope<RunDependencyGraph>` (or wrap your custom runner).
@@ -385,6 +389,41 @@ source --> Build --+--> Smoke --------+
 policy --> FetchPolicy --+
 ```
 
+#### Register the same graph locally and for workers
+
+The [registration example][graph_registration] shares one root between a nested byte
+count and a report formatter. The local call borrows text inside an `Rc`. The worker
+call owns a `String`. Both graphs pass the original text and a `Cell<usize>` to the
+formatter. The count moves once.
+
+Both applications bind `HandlerComponent: GraphHandlers<Report>`. A nested
+stage is always `GraphHandlers<Count>`. The scheduler starts each branch using
+the executor selected on the application.
+
+| Component | Local application | Worker application |
+| --- | --- | --- |
+| `AsyncExecutorComponent` | `InlineExecution` | `WorkerExecution` |
+| `HandlerGraphRunnerComponent` | `WithGraphScope<RunDependencyGraph>` | The same scoped runner |
+| `TaskSpawnerComponent` | No spawner needed | For example, `UseRuntime` with `HasRuntime` |
+
+A concrete local graph can use `NodeOutput<T>` and `output.share()`.
+Specify the application in `HandlerGraph::<App>::new()` when Rust needs it to
+infer the output handles.
+
+**Sharing a definition.** Keep `DefineGraph<App, Code, Input>` and
+`HandlerGraph<'g, App, Code>`. For a generic application, use these bounds.
+
+1. Require `App: HasAsyncExecutor`. Name requested handles with `OutputOf<App, T>`
+   and `SharedOf<App, T>`.
+2. For a root handled by `H`, require
+   `Supplied<T>: RegisterNode<App, Code, H, Output = T>`. For a dependent,
+   use the input handle or product in place of `Supplied<T>`.
+3. For shared reads, require `App::Executor: ShareOutput<T>`, call
+   `graph.share(output)` and clone the handle for each additional reader.
+4. Check each submitted handler, including a nested graph, with `impl_send_handler!` where needed. The compiler
+   checks the concrete handler before registration stores it alongside other
+   node types. The local provider accepts futures that hold an `Rc` across an await.
+
 #### Run independent nodes on worker threads
 
 Wire `AsyncExecutorComponent: WorkerExecution` and provide a task spawner. Use a
@@ -396,7 +435,8 @@ The scheduler shares one scoped context across the tasks. The context must be
 `Clone + Send + Sync + 'static`. Each dispatched input, output and error must be
 `Send + 'static`. Nodes can borrow from the context while they run. Use
 `SendHandler` for each node and implement `CanRaiseError<TaskFailure>` for a
-panic or other task termination. Ordinary handler errors pass through. An owned result such as `Cell<usize>` can move once.
+panic or other task termination. Ordinary handler errors pass through. A shared
+output also needs `Sync`. An owned result such as `Cell<usize>` can move once.
 
 A node with no registered readers releases its output before its task completes,
 even if the caller pauses the graph. The coordinator releases dependents when
@@ -936,6 +976,7 @@ A provider that submits its own tasks can wrap their join future with `HandlerTa
 [run_graph]: examples/run_graph.rs
 [cancel_graph]: examples/cancel_graph.rs
 [graph_stage]: examples/graph_stage.rs
+[graph_registration]: examples/graph_registration.rs
 [parallel_graph]: examples/parallel_graph.rs
 [graph_checks]: examples/graph_checks.rs
 [hypershell]: examples/hypershell.rs

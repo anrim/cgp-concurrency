@@ -98,6 +98,11 @@ pub struct InlineExecution;
     include_str!("../examples/parallel_graph.rs"),
     "```\n",
 ))]
+#[cfg_attr(any(feature = "tokio", feature = "smol"), doc = concat!(
+    "\n## Share a definition across executors\n\n```rust\n",
+    include_str!("../examples/graph_registration.rs"),
+    "```\n",
+))]
 pub struct WorkerExecution;
 
 // A group borrows the application locally or shares one owned clone across workers.

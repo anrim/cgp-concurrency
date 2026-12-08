@@ -66,6 +66,34 @@ async fn dependencies<R: CanSpawnTask + Send + Sync + 'static>(runtime: Arc<R>) 
     }
 }
 
+// share() allocates a cache in the receiving graph. Even if the producer
+// belongs to the graph being run, a cache allocated elsewhere is invalid.
+async fn foreign_cache<R: CanSpawnTask + Send + Sync + 'static>(runtime: Arc<R>) {
+    let app = Worker::new(runtime);
+    let mut source = HandlerGraph::<Worker<R>>::new();
+    let mut other = HandlerGraph::<Worker<R>>::new();
+    let output = source.root::<ReturnInput, _>(42);
+    let misplaced = other.share(output);
+    drop(other);
+    assert_eq!(
+        source.run(&app, 1, misplaced).await,
+        Err(GraphRunError::Invalid(GraphError::ForeignNode(0)))
+    );
+    assert_eq!(app.runs.load(Ordering::Relaxed), 0);
+}
+
+#[cfg(feature = "tokio")]
+#[test]
+fn tokio_rejects_foreign_shared_output() {
+    block_on(foreign_cache(tokio_pool()));
+}
+
+#[cfg(feature = "smol")]
+#[test]
+fn smol_rejects_foreign_shared_output() {
+    with_smol(|pool| block_on(foreign_cache(pool)));
+}
+
 // A completed task with no registered readers must release its result even
 // while the caller is elsewhere and cannot poll the coordinator.
 struct Unread;

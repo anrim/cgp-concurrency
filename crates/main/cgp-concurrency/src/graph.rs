@@ -23,7 +23,7 @@ mod worker;
 pub use composite::{DefineGraph, GraphHandlers};
 pub use outputs::{GraphOutputs, Supplied};
 use outputs::{OutputSlot, ReadValues, Ready, VisitNode};
-pub use registration::{BranchExecutor, GraphNode, OutputOf, RegisterNode};
+pub use registration::{BranchExecutor, GraphNode, OutputOf, RegisterNode, ShareOutput, SharedOf};
 use registration::{RegisterWith, Storage};
 pub use runner::{
     CanRunHandlerGraph, GraphRun, GraphRunError, HandlerGraphRunner, HandlerGraphRunnerComponent,
@@ -165,7 +165,13 @@ type GraphSignature<'a, App, Code> = fn() -> (&'a (), App, Code);
 // Resolve the executor's associated types in the default parameter. Storing the
 // projections directly makes 'a invariant, so a caller could no longer add a
 // shorter borrow to a local graph returned by a helper.
-type GraphStorage<'a, App, Code, Exec> = Vec<Box<<Exec as Storage>::Node<'a, App, Code>>>;
+type GraphStorage<'a, App, Code, Exec> =
+    Registrations<<Exec as Storage>::Node<'a, App, Code>, <Exec as Storage>::SharedSlots<'a>>;
+
+pub struct Registrations<Node: ?Sized, Slots> {
+    nodes: Vec<Box<Node>>,
+    shared_slots: Slots,
+}
 
 // Keep the concrete handler and input type together while traversing heterogeneous nodes.
 struct Registration<H, Inputs, Slot> {
@@ -277,7 +283,10 @@ impl<App: HasAsyncExecutor, Code> HandlerGraph<'_, App, Code> {
             identity: Arc::new(()),
             ordering: Vec::new(),
             cancellation,
-            registrations: Vec::new(),
+            registrations: Registrations {
+                nodes: Vec::new(),
+                shared_slots: Default::default(),
+            },
         }
     }
 }
@@ -297,8 +306,8 @@ impl<'a, App: HasErrorType + HasAsyncExecutor<Executor = Exec>, Code, Exec: Bran
     }
 
     fn push(&mut self, node: Box<Exec::Node<'a, App, Code>>) -> NodeId {
-        let id = self.node_id(self.registrations.len());
-        self.registrations.push(node);
+        let id = self.node_id(self.registrations.nodes.len());
+        self.registrations.nodes.push(node);
         id
     }
 
@@ -344,6 +353,15 @@ impl<'a, App: HasErrorType + HasAsyncExecutor<Executor = Exec>, Code, Exec: Bran
         inputs.register_with(self)
     }
 
+    /// Share an owned output for multiple readers. Clone the returned handle
+    /// for each additional reader. Only shared worker outputs need `Sync`.
+    pub fn share<T: 'a>(&mut self, output: Exec::Output<T>) -> Exec::Shared<T>
+    where
+        Exec: ShareOutput<T>,
+    {
+        Exec::share(self, output)
+    }
+
     /// Refers to a zero-based registration position, allowing forward ordering edges.
     /// [`Self::validate`] checks that the position exists in the finished graph.
     pub fn node_id(&self, index: usize) -> NodeId {
@@ -366,7 +384,7 @@ impl<'a, App: HasErrorType + HasAsyncExecutor<Executor = Exec>, Code, Exec: Bran
 
     fn plan(&self, limit: usize) -> Result<(Plan, Vec<usize>), GraphError> {
         let limit = NonZeroUsize::new(limit).ok_or(GraphError::ZeroLimit)?;
-        let count = self.registrations.len();
+        let count = self.registrations.nodes.len();
         let mut successors = vec![Vec::new(); count];
         let mut remaining = vec![0usize; count];
         let mut reads = vec![0usize; count];
@@ -374,7 +392,7 @@ impl<'a, App: HasErrorType + HasAsyncExecutor<Executor = Exec>, Code, Exec: Bran
             successors[from].push(to);
             remaining[to] += 1;
         };
-        for (to, node) in self.registrations.iter().enumerate() {
+        for (to, node) in self.registrations.nodes.iter().enumerate() {
             node.visit(&mut |id| {
                 let from = self.resolve(id)?;
                 reads[from] += 1;
@@ -411,7 +429,7 @@ impl<'a, App: HasErrorType + HasAsyncExecutor<Executor = Exec>, Code, Exec: Bran
     }
 
     // Capture the builder as a unit in the job factory. Dropping the factory during a
-    // drain releases the registrations and unread results.
+    // drain releases both the registrations and any graph-owned shared slots.
     fn job<'run>(
         &mut self,
         app: &'run Exec::Context<App>,
@@ -423,7 +441,7 @@ impl<'a, App: HasErrorType + HasAsyncExecutor<Executor = Exec>, Code, Exec: Bran
         App: 'run,
         Code: 'run,
     {
-        self.registrations[index].job(app, index, reads)
+        self.registrations.nodes[index].job(app, index, reads)
     }
 
     fn validate_run(
@@ -447,7 +465,7 @@ impl<'a, App: HasErrorType + HasAsyncExecutor<Executor = Exec>, Code, Exec: Bran
     fn resolve(&self, node: &NodeId) -> Result<usize, GraphError> {
         if !Arc::ptr_eq(&self.identity, &node.graph) {
             Err(GraphError::ForeignNode(node.index))
-        } else if node.index >= self.registrations.len() {
+        } else if node.index >= self.registrations.nodes.len() {
             Err(GraphError::UnknownNode(node.index))
         } else {
             Ok(node.index)

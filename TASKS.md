@@ -177,8 +177,18 @@ run in the `cgp-concurrency-tests` target `acceptance` with both runtimes enable
   - [`executor::parallel::smol_respects_limits_and_releases_dependents`](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/parallel.rs)
   - [`executor::parallel::tokio_releases_unread_results_before_join`](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/parallel.rs)
   - [`executor::parallel::smol_releases_unread_results_before_join`](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/parallel.rs)
-- [ ] **Share outputs and nest one graph definition across executors.**
-  Borrow locally, share a root and move a worker result that lacks `Sync`.
+- [x] **Share outputs and nest one graph definition across executors.**
+  The [registration example](crates/main/cgp-concurrency/examples/graph_registration.rs)
+  shares a root with a nested graph, borrows text inside an `Rc` locally and
+  moves an owned `Cell<usize>` result on workers. [Registration](crates/main/cgp-concurrency/src/graph/registration.rs)
+  checks each handler before erasure. Compile-fail examples reject a worker
+  node holding an `Rc` across an await. Both runtimes matched the local
+  report for `hello` and returned a count of five bytes.
+  Both runtimes rejected a shared handle backed by another graph before scheduling.
+  - [`executor::parallel::tokio_rejects_foreign_shared_output`](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/parallel.rs)
+  - [`executor::parallel::smol_rejects_foreign_shared_output`](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/parallel.rs)
+  - [`graph::extend_an_owned_local_graph_with_a_shorter_borrow`](crates/tests/cgp-concurrency-tests/tests/acceptance/graph.rs)
+  - [`graph_stage::nested_dag_holds_one_outer_slot_while_both_children_run`](crates/tests/cgp-concurrency-tests/tests/acceptance/graph_stage.rs)
 - [ ] **Fork a graph coordinator as one owned job.**
   Compare the complete pipe on both executors and drop the submitting context before joining.
 - [ ] **Cancel nested worker graphs and reclaim their outputs.**

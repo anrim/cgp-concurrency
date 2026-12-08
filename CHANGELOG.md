@@ -13,6 +13,10 @@
   `HandlerGraphRunnerComponent` for scheduling on both executors. Independent
   nodes can run simultaneously on Tokio and Smol.
   [Parallel graph](crates/main/cgp-concurrency/examples/parallel_graph.rs)
+- Share a root and nest the same graph locally and on workers. Use
+  `WithGraphScope` for composition. A moved worker result needs `Send`.
+  Sharing it through `Arc` also requires `Sync`.
+  [Registration guide](crates/main/cgp-concurrency/README.md#register-the-same-graph-locally-and-for-workers)
 
 ## v0.7.0 — 2026-12-06
 
