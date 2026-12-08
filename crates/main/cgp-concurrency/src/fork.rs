@@ -645,8 +645,8 @@ impl<T, D: FnOnce(T)> Drop for Guard<T, D> {
     }
 }
 
-fn local_handler_task<H, Code, Child, Input>(
-    child: Child,
+pub(crate) fn local_handler_task<H, Code, Child, Input>(
+    child: impl core::borrow::Borrow<Child> + 'static,
     input: Input,
 ) -> impl Future<Output = Result<H::Output, Child::Error>> + 'static
 where
@@ -657,7 +657,8 @@ where
     let child = Guard::new(child, discard);
     let input = Guard::new(input, discard);
     async move {
-        let work = TaskResult::capture(|| H::handle(child.get(), PhantomData, input.take()));
+        let work =
+            TaskResult::capture(|| H::handle(child.get().borrow(), PhantomData, input.take()));
         work.run().await.finish(|| drop(child.take()))
     }
 }
@@ -709,7 +710,7 @@ where
     type Handle = R::LocalJoinHandle<Self::Value>;
 
     fn spawn(runtime: &R, child: Child, _: PhantomData<Code>, input: Input) -> Self::Handle {
-        runtime.spawn_local_task(local_handler_task::<H, Code, _, _>(child, input))
+        runtime.spawn_local_task(local_handler_task::<H, Code, Child, _>(child, input))
     }
 
     fn try_spawn(
@@ -719,7 +720,7 @@ where
         _: PhantomData<Code>,
         input: Input,
     ) -> Result<Self::Handle, SpawnError> {
-        let work = local_handler_task::<H, Code, _, _>(child, input);
+        let work = local_handler_task::<H, Code, Child, _>(child, input);
         runtime.try_spawn_local_task(token, TaskControl::returning_value(work))
     }
 }

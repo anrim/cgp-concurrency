@@ -9,13 +9,13 @@ use crate::{ExecutesHandlers, Join};
 /// Run a product of handlers on the same input as one fallible pipeline stage.
 ///
 /// By default [`Join`] uses the [application executor](crate::AsyncExecutorComponent)
-/// to poll local branches or spawn worker tasks. Each branch gets a
+/// to poll inline or spawn local or worker tasks. Each branch gets a
 /// clone of the input except the last, which takes the original. A single branch
 /// can therefore consume a non-cloneable input. Use a cheap handle for large data.
 ///
 /// The stage waits for every branch and returns the ordered successes or the
-/// first error in declaration order. Dropping a join releases local branches
-/// and requests abort for pending workers.
+/// first error in declaration order. Dropping a join releases inline branches
+/// and requests abort for pending tasks.
 ///
 /// Use [`Join`] for a fixed list of distinct inputs and individual results.
 /// Use [`crate::Map`] to apply one handler to each item in a finite iterable.

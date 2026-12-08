@@ -15,8 +15,8 @@ use crate::executor::{BindBranches, StartBranch};
 /// The application selects an [executor](crate::AsyncExecutorComponent) and an admission limit.
 ///
 /// Call [`Self::map`] directly with the unit code tag, or wire this provider to
-/// [`AsyncComputerComponent`] to pass a custom tag. Each call shares the caller's
-/// context locally or one owned clone on workers. Local handlers may borrow
+/// [`AsyncComputerComponent`] to pass a custom tag. Inline branches borrow the caller's
+/// context. Local or worker tasks share one owned clone. Inline handlers may borrow
 /// caller data and require no runtime feature.
 ///
 /// By default, derive `HasField` and supply `map_limit: NonZeroUsize` on the context.
@@ -28,9 +28,9 @@ use crate::executor::{BindBranches, StartBranch};
 /// all branches for an input share its slot until the last branch finishes.
 ///
 /// Results accumulate in input order and use space proportional to the batch size.
-/// Dropping the map releases the iterator, local futures and results and requests
-/// abort for pending tasks. Local panics unwind through the caller when enabled.
-/// A worker task failure becomes an application error at that input position.
+/// Dropping the map releases the iterator, inline futures and results and requests
+/// abort for pending tasks. Inline panics unwind through the caller when enabled.
+/// A spawned task failure becomes an application error at that input position.
 ///
 /// ## Read a batch of job logs
 ///

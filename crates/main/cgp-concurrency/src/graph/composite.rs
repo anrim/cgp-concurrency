@@ -27,7 +27,7 @@ pub trait DefineGraph<App: HasAsyncExecutor, Code, Input> {
 }
 
 /// Runs a fresh graph as a CGP [`Handler`] and returns its requested values.
-/// Wire [`WithGraphScope`](super::WithGraphScope) around the scheduling provider on either executor.
+/// Wire [`WithGraphScope`](super::WithGraphScope) around the scheduling provider with any executor.
 /// When submitting this handler as a worker job, check the complete coordinator
 /// with [`impl_send_handler!`](crate::impl_send_handler), including the selected runner.
 /// A nested graph inherits its parent's cancellation and occupies one parent slot until it returns.

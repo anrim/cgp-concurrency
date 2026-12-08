@@ -2,24 +2,26 @@
 
 ## Unreleased
 
-- **Breaking change.** `Join` and default `ParallelHandlers` require an executor
-  binding. Wire `AsyncExecutorComponent: InlineExecution` for borrowed branches or
-  `AsyncExecutorComponent: WorkerExecution` with a spawner for one task per branch.
-  A command tag can be non-`Send` when the dispatched futures and transferred
-  values meet the worker bounds. [Execution contracts](DESIGN.md#design-goals)
-- **Breaking change.** `Map` uses the same executor binding for each admitted
-  item. The configured limit and input order apply on both executors.
-- **Breaking change.** Bind the async executor on graph contexts. Wire
-  `HandlerGraphRunnerComponent` for scheduling on both executors. Independent
-  nodes can run simultaneously on Tokio and Smol.
+- **Breaking change.** Bind `AsyncExecutorComponent` for `Join`, default
+  `ParallelHandlers`, `Map` and graphs. Choose `InlineExecution` to borrow
+  inputs in the caller, `LocalExecution` to spawn owned tasks that can hold
+  `Rc`, or `WorkerExecution` to run independent branches on worker threads.
+  Wire `LocalTaskSpawnerComponent` for local tasks or `TaskSpawnerComponent`
+  for worker tasks on Tokio or Smol. Raise task failures through
+  `CanRaiseError<TaskFailure>`. A command tag can be non-`Send` when the
+  dispatched futures and transferred values meet the worker bounds.
+  [Execution contracts](DESIGN.md#design-goals)
+- **Breaking change.** Bind `HandlerGraphRunnerComponent` for graph scheduling
+  with any executor. The same admission limits and output order apply across
+  providers. Independent nodes can run simultaneously on different workers.
   [Parallel graph](crates/main/cgp-concurrency/examples/parallel_graph.rs)
-- Share a root and nest the same graph locally and on workers. Use
+- Share a root and nest the same graph across all three providers. Use
   `WithGraphScope` for composition. A moved worker result needs `Send`.
   Sharing it through `Arc` also requires `Sync`.
-  [Registration guide](crates/main/cgp-concurrency/README.md#register-the-same-graph-locally-and-for-workers)
+  [Registration guide](crates/main/cgp-concurrency/README.md#one-graph-with-three-executors)
 - Submit a graph coordinator or its enclosing pipe as one owned `Fork` job on Tokio or Smol.
-  Wire the executor on the child context. Check the submitted graph or pipe,
-  including its runner, with `impl_send_handler!`. The caller can drop the
+  Wire the executor on the child context. For a worker job, check the entire
+  graph or pipe with `impl_send_handler!`. The caller can drop the
   submitting context before joining.
   [Worker graph example](crates/main/cgp-concurrency/README.md#fork-a-graph-as-one-owned-job)
 - Connect a cancellable group to its graphs with `GraphScope::from_token(token)`

@@ -1,7 +1,10 @@
 # cgp-concurrency
 
-Spawn tasks and offload blocking work on Tokio or Smol. Join handlers, map collections
-and run dependency graphs locally or on workers.
+CGP Concurrency extends CGP’s inline handler composition with structured
+concurrency and parallel execution. Compose handlers once and wire independent
+branches to run inline, in local tasks or on workers. Tokio and Smol each
+provide both kinds of task spawner. You can also fork a whole pipeline or
+offload blocking work.
 
 ## Installation
 
@@ -49,19 +52,42 @@ types use that provider, including when they appear inside a pipe.
 | Binding | Branch execution |
 | --- | --- |
 | `InlineExecution` | The caller polls borrowed futures. They can hold `Rc` across awaits. No runtime is required. |
+| `LocalExecution` | Each admitted branch gets its own task on the local thread. Owned inputs and futures may be non-`Send`. |
 | `WorkerExecution` | Each admitted branch gets an owned task through `TaskSpawnerComponent`. Independent tasks can run simultaneously on a multithreaded executor. |
 
-For worker execution, share a `Clone + Send + Sync + 'static` application,
-supply a spawner and implement `CanRaiseError<TaskFailure>`. Check each dispatched
-handler with `SendHandler` or `impl_send_handler!`. Transferred values must be
-`Send + 'static`. Branches may borrow from their owned context. A worker panic
-reported by the runtime becomes a branch error. Dropping the operation requests
-abort for unfinished tasks. Keep the executor running for cleanup.
+For both spawning providers, supply a cloneable `'static` context and implement
+`CanRaiseError<TaskFailure>`. Each invocation shares one context clone among
+its tasks. Inputs, outputs and errors must be `'static`. A reported panic becomes
+a branch error. Dropping the operation requests abort for unfinished tasks.
+Keep the executor running for cleanup.
 
-A pipe passes each success to the next stage in sequence. A custom parallel
-group provider controls its own execution. To return ownership of submitted
-jobs to the caller, wire a spawner and child through `HasForkConfig<Jobs>`.
-This separate choice lets an owned job use local or worker branches internally.
+When using Tokio or Smol, expose the adapter’s executor through `HasRuntime`.
+Wire the matching spawner
+to `UseRuntime`, which forwards each submission to that executor. The types
+below come from `cgp_concurrency::tokio` and `cgp_concurrency::smol`.
+
+| Branch provider | Application wiring | Tokio | Smol |
+| --- | --- | --- | --- |
+| `LocalExecution` | `LocalTaskSpawnerComponent: UseRuntime` | `tokio::LocalExecutor` | `smol::LocalExecutor` |
+| `WorkerExecution` | `TaskSpawnerComponent: UseRuntime` | `tokio::Executor` | `smol::Executor` |
+
+For example, a local task can keep an owned `Rc<String>` across an await.
+Drive the local executor with `block_on`. Use inline execution for a reference
+into the caller’s stack. Inline branches follow the enclosing task.
+
+For workers, the shared application also needs `Send + Sync`. Check each
+dispatched handler with `SendHandler` or `impl_send_handler!`. Transferred
+values must be `Send`. Branches may borrow from their owned context.
+For parallel work, configure multiple Tokio threads or drive the same Smol
+executor on multiple threads. See [the complete bindings][graph_registration]
+and [two nodes running on different threads][parallel_graph].
+
+CGP's `ComposeHandlers<A, B>` awaits A, then awaits B with A's successful
+output. Both calls stay in the task running the pipe. `PipeHandlers` repeats
+this rule for a list of stages. Sequential composition itself never looks up
+`AsyncExecutorComponent`. A stage such as the default `ParallelHandlers` uses
+that binding for its branches. A custom parallel provider controls its own
+execution. You can also [fork the whole pipe](#run-a-whole-pipeline-as-one-task).
 
 `PipeHandlers` from `cgp-handler`, `ParallelHandlers` and [`GraphHandlers<Definition>`][graph_stage]
 implement `Handler`. You can nest them, map them over a batch or run them as graph nodes.
@@ -129,8 +155,8 @@ Fork contexts forward both operations when available.
 ### Join typed handlers
 
 `Join` returns each handler's `Result` in declaration order. The `ErrorOnly`
-context below uses `InlineExecution` and accepts borrowed inputs. On a worker
-application the same join submits one task per handler.
+context below uses `InlineExecution` and accepts borrowed inputs. With either
+spawning provider the same join submits one task per handler.
 
 ```rust
 extern crate cgp_core as cgp;
@@ -150,8 +176,8 @@ futures_lite::future::block_on(async {
 ```
 
 The handler and input products must have the same length. Dropping a pending
-join releases local futures and retained results and requests abort for pending
-worker tasks. To feed the results into another handler, use
+join releases inline futures and retained results and requests abort for pending
+spawned tasks. To feed the results into another handler, use
 `Promote<Join<Jobs>>` in a `PipeHandlers` pipeline. The `Join` type documentation
 includes a complete example with a fallible branch.
 
@@ -201,7 +227,7 @@ forward the original code tag and return results in declaration order.
 The `Map` input combinator applies one handler to every item in a finite iterable.
 Pass a context and the inputs to `Map::<Branch>::map`. By default each invocation
 reads `map_limit` from the context once. Each item uses the application’s executor.
-Local inputs may borrow caller data. Here the map drives up to two `ParsePort`
+Inline inputs may borrow caller data. Here the map drives up to two `ParsePort`
 calls at once and returns every result in input order, including parse errors.
 Wrapping the map in `Promote` makes it a handler that passes those same results
 to the next stage, including the failed parse.
@@ -245,7 +271,7 @@ futures_lite::future::block_on(async {
 });
 ```
 
-Dropping a map releases local futures and completed results and requests abort for pending workers. If a
+Dropping a map releases inline futures and completed results and requests abort for pending tasks. If a
 handler launches a subprocess, the task runner owns the policy for terminating and reaping it.
 
 #### Choose a limit per stage
@@ -301,9 +327,8 @@ ordering edge and checks for `GraphError::Cycle`.
 
 ### Run a handler graph
 
-Wire `HandlerGraphRunnerComponent: RunDependencyGraph` on either application.
-Bind `AsyncExecutorComponent` to `InlineExecution` or, for
-[worker execution](#run-independent-nodes-on-worker-threads), `WorkerExecution`. Call
+Wire `HandlerGraphRunnerComponent: RunDependencyGraph` and select the
+[branch executor](#one-graph-with-three-executors) on the application. Call
 `graph.run(&app, limit, outputs).await` with a single output handle, a `product![...]` in
 the desired result order, or `product![]` to wait for completion alone. A successful run
 waits for every registered node. Use `then::<Handler, _>(product![left, right])` to
@@ -354,10 +379,10 @@ and the handles whose values the next handler needs. Put `GraphHandlers<Definiti
 product or register it with `root` or `then` in another graph. Each call can borrow its input.
 
 The application's executor determines how each node runs. See
-[shared registration](#register-the-same-graph-locally-and-for-workers)
-to use the same definition with borrowed local data and owned worker inputs.
+[shared registration](#one-graph-with-three-executors)
+to use the same definition with borrowed inline data or owned task inputs.
 
-For the usual scope binding on either executor, derive `Clone` and `HasField` on the context, add a
+For the usual scope binding with any executor, derive `Clone` and `HasField` on the context, add a
 `graph_scope: GraphScope` field initialized with `GraphScope::default()`, and wire
 `HandlerGraphRunnerComponent: WithGraphScope<RunDependencyGraph>` (or wrap your custom runner).
 The runner and handlers use a per-run context clone. Keep shared services or mutable
@@ -389,24 +414,22 @@ source --> Build --+--> Smoke --------+
 policy --> FetchPolicy --+
 ```
 
-#### Register the same graph locally and for workers
+#### One graph with three executors
 
-The [registration example][graph_registration] shares one root between a nested byte
-count and a report formatter. The local call borrows text inside an `Rc`. The worker
-call owns a `String`. Both graphs pass the original text and a `Cell<usize>` to the
-formatter. The count moves once.
+The [registration example][graph_registration] shares one root between a nested
+byte count and a report formatter. All three contexts bind
+`HandlerComponent: GraphHandlers<Report>` and
+`HandlerGraphRunnerComponent: WithGraphScope<RunDependencyGraph>`.
+The nested stage is always `GraphHandlers<Count>`. Each run moves a
+`Cell<usize>` into the formatter and reads the original text.
 
-Both applications bind `HandlerComponent: GraphHandlers<Report>`. A nested
-stage is always `GraphHandlers<Count>`. The scheduler starts each branch using
-the executor selected on the application.
-
-| Component | Local application | Worker application |
+| `AsyncExecutorComponent` | Input in the example | Spawner binding |
 | --- | --- | --- |
-| `AsyncExecutorComponent` | `InlineExecution` | `WorkerExecution` |
-| `HandlerGraphRunnerComponent` | `WithGraphScope<RunDependencyGraph>` | The same scoped runner |
-| `TaskSpawnerComponent` | No spawner needed | For example, `UseRuntime` with `HasRuntime` |
+| `InlineExecution` | `Rc<&str>` borrowing the caller's text | None |
+| `LocalExecution` | Owned `Rc<str>` | `LocalTaskSpawnerComponent: UseRuntime` |
+| `WorkerExecution` | Owned `String` | `TaskSpawnerComponent: UseRuntime` |
 
-A concrete local graph can use `NodeOutput<T>` and `output.share()`.
+Inline and local graphs can use `NodeOutput<T>` and `output.share()`.
 Specify the application in `HandlerGraph::<App>::new()` when Rust needs it to
 infer the output handles.
 
@@ -422,7 +445,7 @@ infer the output handles.
    `graph.share(output)` and clone the handle for each additional reader.
 4. Check each submitted handler, including a nested graph, with `impl_send_handler!` where needed. The compiler
    checks the concrete handler before registration stores it alongside other
-   node types. The local provider accepts futures that hold an `Rc` across an await.
+   node types. Inline and local providers accept futures that hold an `Rc` across an await.
 
 #### Run independent nodes on worker threads
 
@@ -458,8 +481,8 @@ cargo run --locked -p cgp-concurrency --features tokio,smol --example parallel_g
 
 #### Fork a graph as one owned job
 
-In the [example][graph_registration], both applications run
-`PipeHandlers<Product![UseContext, FormatReport]>`. The local call borrows its
+In the [example][graph_registration], all three applications run
+`PipeHandlers<Product![UseContext, FormatReport]>`. The inline call borrows its
 input. For an owned job, check the complete worker pipe with `impl_send_handler!`.
 This includes the formatter and everything the pipe holds across awaits.
 For a graph submitted directly, apply the same check to `GraphHandlers<Definition>`.
@@ -475,7 +498,7 @@ The extra task owns the coordinator and formatter. Each admitted node still
 gets its own task. `Send` allows the executor to move a suspended task between
 threads. Simultaneous execution requires multiple threads and free graph slots.
 
-The example runs the same pipe locally and on each enabled runtime. Its Tokio
+The example runs the same pipe inline and on each enabled runtime. Its Tokio
 executor uses a current-thread runtime and its Smol executor runs on the thread
 driving `block_on`. For execution on other threads, pass a multithreaded Tokio
 runtime or drive the Smol executor on worker threads.
@@ -510,8 +533,8 @@ references. A reader that already received an `Arc<T>` owns its copy.
 
 #### Write a custom graph runner
 
-Both executors use the configured runner. For a runner shared between applications,
-accept `&mut ValidatedGraph<'_, Error, App::Executor>`. The local example below
+All three executors use the configured runner. For a runner shared between applications,
+accept `&mut ValidatedGraph<'_, Error, App::Executor>`. The inline example below
 uses the default executor parameter and keeps its counter in an `Rc`. To share
 the counter across worker tasks, use an `Arc<AtomicUsize>` in the application.
 
@@ -663,6 +686,7 @@ selects where the checks run through `AsyncExecutorComponent`.
 | Binding inside the pipe | Where `Validate` and `Analyze` run |
 | --- | --- |
 | `InlineExecution` | The pipe's task polls both checks. |
+| `LocalExecution` | Two additional tasks run on the local executor thread. |
 | `WorkerExecution` | Two additional tasks can run on separate worker threads. |
 
 The example keeps `InlineExecution` on the child. Each fork therefore creates
@@ -983,7 +1007,7 @@ The `runtime` module re-exports the full `cgp-concurrency-runtime` API.
 | Operation | Component | Provider |
 | --- | --- | --- |
 | `CanHandle::handle` | `HandlerComponent` | `PipeHandlers<Stages>`, `ParallelHandlers<Jobs>` or `GraphHandlers<Definition>` |
-| `HasAsyncExecutor::Executor` | `AsyncExecutorComponent` | `InlineExecution` or `WorkerExecution` |
+| `HasAsyncExecutor::Executor` | `AsyncExecutorComponent` | `InlineExecution`, `LocalExecution` or `WorkerExecution` |
 | `CanRunHandlerGraph::run_validated_graph` | `HandlerGraphRunnerComponent` | `RunDependencyGraph` or a runner wrapped in `WithGraphScope` for nested DAGs |
 | `CanComputeAsync::compute_async` | `AsyncComputerComponent` | `Join<Jobs>` or `Map<Branch, Limit>` |
 | `HasForkConfig::fork_child` | `ForkConfigProviderComponent` | Application choice of group spawner and child context |

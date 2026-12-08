@@ -18,7 +18,7 @@ pub trait GraphScopeBinding<App> {
     /// Provides the application for the runner and its handlers for this invocation.
     fn bind<'a>(app: &'a App, token: &CancellationToken) -> impl Borrow<App> + 'a;
 
-    /// Supply an owned context to worker branches. Override to avoid cloning twice
+    /// Supply an owned context to spawned branches. Override to avoid cloning twice
     /// when binding already constructs an owned application.
     fn bind_owned(app: &App, token: &CancellationToken) -> App
     where

@@ -18,10 +18,11 @@ use crate::{ExecutesHandlers, HasAsyncExecutor};
 /// Wire to [`AsyncComputerComponent`] and pass one input per handler. The
 /// [application executor](crate::AsyncExecutorComponent) starts every branch
 /// on first poll. [`InlineExecution`](crate::InlineExecution) supports borrowed inputs and non-`Send` futures.
-/// [`WorkerExecution`](crate::WorkerExecution) spawns each branch and converts task
-/// failures into application errors. Both return every `Result` in declaration
+/// [`LocalExecution`](crate::LocalExecution) spawns owned local tasks.
+/// [`WorkerExecution`](crate::WorkerExecution) spawns transferable tasks.
+/// Both convert task failures into application errors. All return results in declaration
 /// order. An empty product is ready immediately. Dropping a join releases
-/// local futures and requests abort for pending tasks.
+/// inline futures and requests abort for pending tasks.
 ///
 /// To apply one handler to a finite iterable with a concurrency limit, use [`crate::Map`].
 ///

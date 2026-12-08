@@ -1,5 +1,6 @@
 mod combinators;
 mod lifecycle;
+mod local;
 pub(super) mod parallel;
 
 use core::convert::Infallible;
@@ -42,7 +43,7 @@ impl<R> HasRuntime for Worker<R> {
     }
 }
 
-impl<R> CanRaiseError<TaskFailure> for Worker<R> {
+impl<R> CanRaiseError<TaskFailure> for App<R> {
     fn raise_error(error: TaskFailure) -> String {
         error.to_string()
     }
@@ -58,7 +59,7 @@ impl<R> CanRaiseError<GraphRunError<Infallible>> for App<R> {
     }
 }
 
-// Both executors must consult the same scheduling provider, including nested runs.
+// All executors must consult the same scheduling provider, including nested runs.
 #[cgp_impl(new CountRuns)]
 impl<R> HandlerGraphRunner for App<R>
 where
@@ -229,20 +230,24 @@ async fn drive(events: Receiver<Event>, worker: bool, limit: usize, fail: bool) 
     assert!(events.recv().await.is_err());
 }
 
+fn expected_result(limit: usize, fail: bool) -> Result<String, String> {
+    match (limit, fail) {
+        (0, _) => Err(GraphError::ZeroLimit.to_string()),
+        (_, true) => Err("check failed".into()),
+        _ => Ok("dac".into()),
+    }
+}
+
 async fn compare<R: CanSpawnTask + Send + Sync + 'static>(
     runtime: Arc<R>,
     limit: usize,
     fail: bool,
 ) {
-    let local = App::<()>::default();
+    let inline = App::<()>::default();
     let (send, events) = unbounded();
-    let run = Pipeline::handle(&local, PhantomData, (limit, send));
+    let run = Pipeline::handle(&inline, PhantomData, (limit, send));
     let (expected, ()) = zip(run, drive(events, false, limit, fail)).await;
-    match (limit, fail) {
-        (0, _) => assert_eq!(expected, Err(GraphError::ZeroLimit.to_string())),
-        (_, true) => assert_eq!(expected, Err("check failed".into())),
-        _ => assert_eq!(expected, Ok("dac".into())),
-    }
+    assert_eq!(expected, expected_result(limit, fail));
 
     let (send, events) = unbounded();
     let worker = Worker::new(runtime);
@@ -255,13 +260,13 @@ async fn compare<R: CanSpawnTask + Send + Sync + 'static>(
     assert_eq!(outcome, TaskOutcome::Completed(expected));
     // Invalid graphs never enter the runner.
     let expected_runs = usize::from(limit != 0);
-    assert_eq!(local.runs.load(Ordering::Relaxed), expected_runs);
+    assert_eq!(inline.runs.load(Ordering::Relaxed), expected_runs);
     assert_eq!(runs.load(Ordering::Relaxed), expected_runs);
 }
 
 #[cfg(feature = "tokio")]
 #[test]
-fn tokio_matches_local_execution() {
+fn tokio_matches_inline_execution() {
     let pool = parallel::tokio_pool();
     for (limit, fail) in CASES {
         block_on(compare(pool.clone(), limit, fail));
@@ -270,7 +275,7 @@ fn tokio_matches_local_execution() {
 
 #[cfg(feature = "smol")]
 #[test]
-fn smol_matches_local_execution() {
+fn smol_matches_inline_execution() {
     parallel::with_smol(|pool| {
         for (limit, fail) in CASES {
             block_on(compare(pool.clone(), limit, fail));

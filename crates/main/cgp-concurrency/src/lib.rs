@@ -45,7 +45,8 @@ pub use cgp_concurrency_smol as smol;
 #[cfg(feature = "tokio")]
 pub use cgp_concurrency_tokio as tokio;
 pub use executor::{
-    AsyncExecutor, AsyncExecutorComponent, HasAsyncExecutor, InlineExecution, WorkerExecution,
+    AsyncExecutor, AsyncExecutorComponent, HasAsyncExecutor, InlineExecution, LocalExecution,
+    WorkerExecution,
 };
 pub use fork::{
     CanSpawnCancellableHandlerTasks, CanSpawnHandlerTasks, CanTrySpawnHandlerTasks, Fork,
@@ -134,7 +135,7 @@ pub mod prelude {
         GraphOutputs, GraphRun, GraphRunError, GraphScope, GraphScopeBinding, HandlerGraph,
         HandlerGraphRunner, HandlerGraphRunnerComponent, HandlerTaskSpawner,
         HandlerTaskSpawnerComponent, HandlerTasks, HasAsyncExecutor, HasForkConfig,
-        InlineExecution, Join, Map, NestedGraphScope, NodeId, NodeOutput, OutputOf,
+        InlineExecution, Join, LocalExecution, Map, NestedGraphScope, NodeId, NodeOutput, OutputOf,
         ParallelHandlers, RegisterNode, RunDependencyGraph, SendHandler, ShareOutput,
         SharedNodeOutput, SharedOf, SpawnLocalTasks, SpawnOnRuntime, SpawnWorkerTasks, Supplied,
         TryHandlerTaskSpawner, TryHandlerTaskSpawnerComponent, UseRuntime, ValidatedGraph,

@@ -147,8 +147,8 @@ one handler to a finite batch under a limit supplied by the application.
 ## v0.8.0 — Graphs on workers
 
 Select execution through [CGP wiring](DESIGN.md#design-goals). Keep handler
-types and call sites independent of the executor. Preserve borrowed local
-execution. With two free slots and two worker threads, independent nodes of
+types and call sites independent of the executor. Preserve borrowing inline and support owned
+non-`Send` tasks on a local executor. With two free slots and two worker threads, independent nodes of
 one graph must be able to execute simultaneously.
 
 The `cgp-concurrency` facade owns execution and scheduling. The Hypershell
@@ -157,7 +157,7 @@ run in the `cgp-concurrency-tests` target `acceptance` with both runtimes enable
 
 - [x] **Run joins and parallel groups through the application executor.**
   [Wire the executor](DESIGN.md#design-goals) once on the application.
-  The same handlers produced the local results while two branches ran on
+  The same handlers matched the inline results while two branches ran on
   distinct worker threads. A non-`Send` code tag worked for worker branches
   and for inline branches inside a transferable job.
   - [`executor::combinators::inline_branches_preserve_send_with_a_non_send_tag`](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/combinators.rs)
@@ -170,7 +170,7 @@ run in the `cgp-concurrency-tests` target `acceptance` with both runtimes enable
   also verified maps inside joins, task errors and abort on drop for both
   active join branches and a map with queued input.
 - [x] **Run independent graph nodes on separate workers.**
-  The configured graph runner admits ready nodes on either executor.
+  The configured graph runner admits ready nodes with any executor.
   The [example](crates/main/cgp-concurrency/examples/parallel_graph.rs) exchanged
   thread IDs inside simultaneous sibling polls on Tokio and Smol.
   - [`executor::parallel::tokio_respects_limits_and_releases_dependents`](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/parallel.rs)
@@ -179,7 +179,7 @@ run in the `cgp-concurrency-tests` target `acceptance` with both runtimes enable
   - [`executor::parallel::smol_releases_unread_results_before_join`](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/parallel.rs)
 - [x] **Share outputs and nest one graph definition across executors.**
   The [registration example](crates/main/cgp-concurrency/examples/graph_registration.rs)
-  shares a root with a nested graph, borrows text inside an `Rc` locally and
+  shares a root with a nested graph, borrows text inside an `Rc` inline and
   moves an owned `Cell<usize>` result on workers. [Registration](crates/main/cgp-concurrency/src/graph/registration.rs)
   checks each handler before erasure. Compile-fail examples reject a worker
   node holding an `Rc` across an await. Both runtimes matched the local
@@ -187,7 +187,7 @@ run in the `cgp-concurrency-tests` target `acceptance` with both runtimes enable
   Both runtimes rejected a shared handle backed by another graph before scheduling.
   - [`executor::parallel::tokio_rejects_foreign_shared_output`](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/parallel.rs)
   - [`executor::parallel::smol_rejects_foreign_shared_output`](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/parallel.rs)
-  - [`graph::extend_an_owned_local_graph_with_a_shorter_borrow`](crates/tests/cgp-concurrency-tests/tests/acceptance/graph.rs)
+  - [`graph::extend_an_owned_inline_graph_with_a_shorter_borrow`](crates/tests/cgp-concurrency-tests/tests/acceptance/graph.rs)
   - [`graph_stage::nested_dag_holds_one_outer_slot_while_both_children_run`](crates/tests/cgp-concurrency-tests/tests/acceptance/graph_stage.rs)
 - [x] **Fork a graph coordinator as one owned job.**
   The [pipe](crates/main/cgp-concurrency/examples/graph_registration.rs)
@@ -196,8 +196,8 @@ run in the `cgp-concurrency-tests` target `acceptance` with both runtimes enable
   precedence and custom runner calls after validation. The
   [pipeline example](crates/main/cgp-concurrency/examples/fork_pipeline.rs)
   also runs the entire pipe as one local or worker task with inline branches.
-  - [`executor::tokio_matches_local_execution`](crates/tests/cgp-concurrency-tests/tests/acceptance/executor.rs)
-  - [`executor::smol_matches_local_execution`](crates/tests/cgp-concurrency-tests/tests/acceptance/executor.rs)
+  - [`executor::tokio_matches_inline_execution`](crates/tests/cgp-concurrency-tests/tests/acceptance/executor.rs)
+  - [`executor::smol_matches_inline_execution`](crates/tests/cgp-concurrency-tests/tests/acceptance/executor.rs)
 - [x] **Cancel nested worker graphs and reclaim their outputs.**
   Install the group token with [`GraphScope::from_token`](crates/main/cgp-concurrency/README.md#cancel-a-worker-graph).
   On both runtimes, nested admission stopped, admitted nodes drained and a
@@ -205,7 +205,15 @@ run in the `cgp-concurrency-tests` target `acceptance` with both runtimes enable
   callers retain spare handles.
   - [`executor::lifecycle::tokio_drains_and_aborts_spawned_nodes`](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/lifecycle.rs)
   - [`executor::lifecycle::smol_drains_and_aborts_spawned_nodes`](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/lifecycle.rs)
-- [ ] **Run the same Hypershell graph locally and on workers.**
+- [x] **Spawn owned non-`Send` branches on the local executor.**
+  Wire `LocalExecution` and `LocalTaskSpawnerComponent` on Tokio and Smol.
+  The [same graph](crates/main/cgp-concurrency/examples/graph_registration.rs)
+  borrows inline, shares an owned `Rc` in local tasks and runs on workers.
+  Both tests exercised joins, parallel groups, maps, the configured graph
+  runner, nested cancellation and abort on drop.
+  - [`executor::local::tokio_runs_owned_local_branches`](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/local.rs)
+  - [`executor::local::smol_runs_owned_local_branches`](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/local.rs)
+- [ ] **Run the same Hypershell graph across executors.**
   Preserve command bindings, limits, nested dispatch and result order.
 
 [Run the checks](TESTING.md#local-checks-and-ci) · [Forward compatibility](DESIGN.md#compatibility-with-the-next-releases)
@@ -274,7 +282,7 @@ as the acceptance test. Replace its private adapters as the public providers lan
   and forward the code tag. Demonstrate a non-cloneable input moving
   through unchanged on a match, release on rejection while an earlier item
   is pending and a retained predicate error. Pass results into a pipe. Check the owned
-  pipe with `impl_send_handler!` on both workers and keep local borrowing. Compare all
+  pipe with `impl_send_handler!` on both workers and keep inline borrowing. Compare all
   three [batch operations](DESIGN.md#finite-collection-combinators) in the facade guide.
 
 ### Accumulate and search in order

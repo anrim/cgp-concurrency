@@ -4,6 +4,14 @@ CGP Concurrency extends inline handler composition in
 [Context-Generic Programming (CGP)](https://contextgeneric.dev/) with
 structured concurrency and parallel execution.
 
+CGP lets you chain handlers in one task. With CGP Concurrency you can also
+run independent branches together. Keep the same pipeline or graph and wire
+the application to poll branches inline, spawn local tasks or distribute
+work across worker threads. Tokio and Smol both support local and worker tasks.
+
+Each join, map or graph owns the work it starts. It waits for its branches
+and requests abort for unfinished tasks if you drop it.
+
 ## Installation
 
 Requires Rust 1.89 or later and CGP v0.8.0. Run this from an application beside the checkout.
@@ -12,13 +20,32 @@ Requires Rust 1.89 or later and CGP v0.8.0. Run this from an application beside 
 cargo add --path ../cgp-concurrency/crates/main/cgp-concurrency --features smol
 ```
 
-Use `tokio` for the Tokio adapter. You can enable both features, or omit `--features`
-for borrowed local execution.
+Enable `tokio`, `smol` or both to make the corresponding runtime adapters
+available. Inline execution needs no runtime feature.
 
-**Execution is selected through CGP wiring.** Bind `AsyncExecutorComponent` to
-`InlineExecution` or `WorkerExecution` for joins, maps, default parallel groups and graphs.
-A pipe sequences its stages. Explicit forks use a spawner selected per job list.
-[Design goals and worker bounds](DESIGN.md#design-goals)
+## Choose how branches run
+
+**Execution is selected through CGP wiring.** Bind `AsyncExecutorComponent`
+on your application. Joins, maps, default parallel groups and graph nodes
+use that binding.
+
+| Provider | Where each branch runs | Spawner binding when using a runtime adapter |
+| --- | --- | --- |
+| `InlineExecution` | In the calling task. Inputs can borrow from the caller. | None |
+| `LocalExecution` | In its own task on one thread. Owned state can include `Rc`. | `LocalTaskSpawnerComponent: UseRuntime` |
+| `WorkerExecution` | In its own `Send` task. Independent branches can run in parallel. | `TaskSpawnerComponent: UseRuntime` |
+
+`UseRuntime` forwards spawning to the executor your context exposes through
+`HasRuntime`. Both `cgp_concurrency::tokio` and `cgp_concurrency::smol` provide
+`LocalExecutor` for local tasks and `Executor` for worker tasks. Parallel
+execution requires multiple runtime threads and at least two independent branches
+ready to run.
+See [one graph with all three bindings](crates/main/cgp-concurrency/examples/graph_registration.rs).
+
+CGP’s `ComposeHandlers` and `PipeHandlers` still await successive stages in
+the same task. To move the [whole pipeline into one task](crates/main/cgp-concurrency/README.md#run-a-whole-pipeline-as-one-task),
+fork it as a local or worker job. The child context chooses how branches run
+inside that job. [Design goals and ownership bounds](DESIGN.md#design-goals)
 
 ## Usage
 
@@ -45,7 +72,7 @@ compares inputs, error handling and when to keep an owned task group.
 By default, give the runner a `map_limit: NonZeroUsize` field with `#[derive(HasField)]`.
 You can [choose a different limit for each stage](crates/main/cgp-concurrency/README.md#choose-a-limit-per-stage).
 Set it to two to admit two jobs at a time. `InlineExecution` polls them in the caller.
-`WorkerExecution` submits a task for each admitted job.
+Both spawning providers submit one task per admitted job.
 
 ```rust
 use cgp_concurrency::prelude::Map;
@@ -79,15 +106,15 @@ Run these from the workspace root.
 | [Two-root graph](crates/main/cgp-concurrency/examples/graph_checks.rs) | Start smoke before the policy arrives, scan the same build and publish after both checks pass. | `cargo run --locked -p cgp-concurrency --no-default-features --example graph_checks` |
 | [Graph stage](crates/main/cgp-concurrency/examples/graph_stage.rs) | Use the same graph in a handler pipeline and as a nested node. | `cargo run --locked -p cgp-concurrency --no-default-features --example graph_stage` |
 | [Parallel graph](crates/main/cgp-concurrency/examples/parallel_graph.rs) | Verify two siblings run simultaneously on distinct worker threads on Tokio and Smol. | `cargo run --locked -p cgp-concurrency --features tokio,smol --example parallel_graph` |
-| [Fork a nested graph](crates/main/cgp-concurrency/examples/graph_registration.rs) | Run one pipe with borrowed local input and submit it as one owned job on Tokio and Smol. | `cargo run --locked -p cgp-concurrency --features tokio,smol --example graph_registration` |
-| [Hypershell](crates/main/cgp-concurrency/examples/hypershell.rs) | Share a hostname between two local commands. | `cargo run --locked -p cgp-concurrency --no-default-features --example hypershell` |
+| [Three executor bindings](crates/main/cgp-concurrency/examples/graph_registration.rs) | Run the same nested graph inline, in local tasks and on workers with Tokio and Smol. | `cargo run --locked -p cgp-concurrency --features tokio,smol --example graph_registration` |
+| [Hypershell](crates/main/cgp-concurrency/examples/hypershell.rs) | Share a hostname between two inline commands. | `cargo run --locked -p cgp-concurrency --no-default-features --example hypershell` |
 | [Container release](crates/main/cgp-concurrency/examples/build/README.md) | Check, sign and publish one image to a local registry. Follow the setup in the guide. | `cargo run --locked -p cgp-concurrency --features smol --example build` |
 | [Unblock](crates/main/cgp-concurrency/examples/unblock.rs) | Offload a file read and preserve its I/O error. | `cargo run --locked -p cgp-concurrency --features smol --example unblock -- Cargo.toml` |
 
 ## Workspace
 
 The table lists the current crates. [v0.8](TASKS.md#v080--graphs-on-workers)
-adds worker graph execution to the existing concurrency crates.
+adds local and worker graph tasks to the existing concurrency crates.
 [v0.9](TASKS.md#v090--input-combinators) will introduce `cgp-handler-extra`
 with branching and validation. The [package plan](DESIGN.md#planned-packages)
 reserves `cgp-workflow` for shared orchestration.
@@ -99,7 +126,7 @@ reserves `cgp-workflow` for shared orchestration.
 | [`cgp-concurrency-runtime`](crates/rtes/cgp-concurrency-runtime/README.md#runtime-consumer-traits) | Runtime selection, spawning, blocking, cancellation, and outcomes |
 | [`cgp-concurrency-tokio`](crates/rtes/cgp-concurrency-tokio) | Local tasks on a `LocalSet`, worker tasks through a `Handle` |
 | [`cgp-concurrency-smol`](crates/rtes/cgp-concurrency-smol) | Local tasks on a `LocalExecutor`, worker tasks on an `Executor` |
-| [`cgp-concurrency-tests`](crates/tests/cgp-concurrency-tests) | Shared conformance tests for both providers |
+| [`cgp-concurrency-tests`](crates/tests/cgp-concurrency-tests) | Shared conformance tests for both runtimes |
 
 ## Project guides
 

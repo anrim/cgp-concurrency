@@ -30,7 +30,7 @@ impl<F: Future> GraphRun<F> {
 
     /// Signals cancellation immediately and borrows the run to drain admitted handlers.
     /// After interrupting the wait, the owner can still be awaited. Dropping the owner
-    /// releases local futures and requests abort for spawned branches.
+    /// releases inline futures and requests abort for spawned branches.
     ///
     /// A handler failure leaves the cancellation token unchanged. Here one check fails
     /// while its sibling waits for a shutdown signal. Cancelling lets the sibling finish
@@ -119,7 +119,7 @@ pub(super) struct Plan {
 /// A validated graph borrowed by the application's runner. Admit ready nodes with
 /// [`Self::start_next`] and drive active handlers with [`Self::join_next`].
 /// The application’s executor determines which pending jobs the runner owns.
-/// Local runners can use the default type. Shared runners use the application’s executor.
+/// Inline runners can use the default type. Shared runners use the application’s executor.
 pub struct ValidatedGraph<'a, E, Exec: BranchExecutor = InlineExecution> {
     plan: Plan,
     cancellation: CancellationToken,
@@ -153,7 +153,7 @@ impl<'a, E, Exec: BranchExecutor> ValidatedGraph<'a, E, Exec> {
     }
 
     /// Admits one ready node when a slot is free and takes its inputs.
-    /// Worker branches start here. Local branches start when polled.
+    /// Local and worker tasks are submitted here. Inline branches start when polled.
     pub fn start_next(&mut self) -> bool {
         if self.cancellation.is_cancelled() || self.active.len() == self.limit().get() {
             return false;

@@ -8,8 +8,8 @@ use core::fmt;
 use core::marker::PhantomData;
 use core::num::NonZeroUsize;
 
-use cgp::prelude::HasErrorType;
-use cgp_concurrency_runtime::CancellationToken;
+use cgp::prelude::{CanRaiseError, HasErrorType};
+use cgp_concurrency_runtime::{CanSpawnLocalTask, CancellationToken, TaskFailure};
 use cgp_handler::Handler;
 use futures_util::future::LocalBoxFuture;
 
@@ -24,7 +24,7 @@ pub use composite::{DefineGraph, GraphHandlers};
 pub use outputs::{GraphOutputs, Supplied};
 use outputs::{OutputSlot, ReadValues, Ready, VisitNode};
 pub use registration::{BranchExecutor, GraphNode, OutputOf, RegisterNode, ShareOutput, SharedOf};
-use registration::{RegisterWith, Storage};
+use registration::{RcStorage, RegisterWith, Storage};
 pub use runner::{
     CanRunHandlerGraph, GraphRun, GraphRunError, HandlerGraphRunner, HandlerGraphRunnerComponent,
     RunDependencyGraph, ValidatedGraph,
@@ -32,7 +32,7 @@ pub use runner::{
 use runner::{Plan, Readiness};
 pub use scope::{GraphScope, GraphScopeBinding, NestedGraphScope, WithGraphScope};
 
-use crate::{HasAsyncExecutor, InlineExecution, WorkerExecution};
+use crate::{HasAsyncExecutor, InlineExecution, LocalExecution, WorkerExecution};
 
 /// A reference to a registration position in one [`HandlerGraph`].
 #[derive(Clone, Debug)]
@@ -138,10 +138,10 @@ impl core::error::Error for GraphError {}
 
 /// A graph of CGP handler registrations for a common application context and code tag.
 ///
-/// Each registration owns its input or the right to a predecessor's output. Inputs may
-/// borrow for `'a`. A local graph built with owned inputs can later accept shorter
-/// borrows.
-/// The application selects the executor. Leave the storage parameter at its default.
+/// Each registration owns its input or the right to a predecessor's output. Inline inputs may
+/// borrow for `'a`. An inline graph built with owned inputs can later accept shorter
+/// borrows. Local and worker tasks require `'static` inputs. The application selects
+/// the executor.
 /// Registration and validation never invoke a handler.
 ///
 /// ```rust
@@ -164,7 +164,7 @@ type GraphSignature<'a, App, Code> = fn() -> (&'a (), App, Code);
 
 // Resolve the executor's associated types in the default parameter. Storing the
 // projections directly makes 'a invariant, so a caller could no longer add a
-// shorter borrow to a local graph returned by a helper.
+// shorter borrow to an inline graph returned by a helper.
 type GraphStorage<'a, App, Code, Exec> =
     Registrations<<Exec as Storage>::Node<'a, App, Code>, <Exec as Storage>::SharedSlots<'a>>;
 
@@ -244,14 +244,43 @@ where
     }
 }
 
-impl<
-    App: HasErrorType + HasAsyncExecutor<Executor = InlineExecution>,
-    Code,
-    H,
-    Inputs: GraphOutputs,
-> RegisterWith<App, Code, H, InlineExecution> for Inputs
+impl<App, Code, H, Inputs, Output> RegisteredNode<App, Code, LocalExecution>
+    for Registration<H, Inputs, Rc<OutputSlot<Output>>>
 where
+    App: HasErrorType + CanSpawnLocalTask + CanRaiseError<TaskFailure> + 'static,
+    App::Error: 'static,
+    Inputs: ReadValues,
+    Inputs::Values: 'static,
+    Output: 'static,
+    H: Handler<App, Code, Inputs::Values, Output = Output>,
+{
+    fn job<'run>(
+        &mut self,
+        app: &'run Rc<App>,
+        index: usize,
+        reads: usize,
+    ) -> LocalBoxFuture<'run, (usize, Result<(), App::Error>)>
+    where
+        Self: 'run,
+    {
+        let input = self.take_input();
+        let slot = Rc::downgrade(&self.output);
+        let task = LocalExecution::submit::<App, Code, H, _, _>(app, input, move |value| {
+            if let Some(slot) = slot.upgrade() {
+                slot.publish(value, reads);
+            }
+        });
+        Box::pin(async move { (index, task.await) })
+    }
+}
+
+impl<App, Code, H, Inputs, Exec> RegisterWith<App, Code, H, Exec> for Inputs
+where
+    Exec: RcStorage,
+    App: HasErrorType + HasAsyncExecutor<Executor = Exec>,
+    Inputs: GraphOutputs,
     H: Handler<App, Code, Inputs::Output>,
+    Registration<H, Inputs, Rc<OutputSlot<H::Output>>>: RegisteredNode<App, Code, Exec>,
 {
     fn register_with<'g>(self, graph: &mut HandlerGraph<'g, App, Code>) -> NodeOutput<H::Output>
     where
@@ -482,7 +511,7 @@ impl<'a, App: HasErrorType + HasAsyncExecutor<Executor = Exec>, Code, Exec: Bran
     /// Await the owner for those outputs, or use [`GraphRun::cancel`] to close admission
     /// and wait for admitted handlers to finish their cleanup.
     ///
-    /// Dropping the run releases local futures, queued inputs and retained outputs, even
+    /// Dropping the run releases inline futures, queued inputs and retained outputs, even
     /// during a drain. It requests abort for spawned branches. Keep the executor running
     /// for cleanup. A started blocking closure holds its offload slot until it exits.
     pub fn run<Outputs>(
@@ -512,8 +541,27 @@ pub trait ExecuteGraph<App: CanRunHandlerGraph<Executor = Self>>: BranchExecutor
     ) -> impl Future<Output = Result<Outputs::Output, GraphRunError<App::Error>>>;
 }
 
-impl<App: CanRunHandlerGraph + HasAsyncExecutor<Executor = InlineExecution>> ExecuteGraph<App>
-    for InlineExecution
+trait BindGraph<App: CanRunHandlerGraph>: RcStorage {
+    fn bind<'a>(app: &'a App, token: &CancellationToken) -> impl Borrow<Self::Context<App>> + 'a;
+}
+
+impl<App: CanRunHandlerGraph> BindGraph<App> for InlineExecution {
+    fn bind<'a>(app: &'a App, token: &CancellationToken) -> impl Borrow<App> + 'a {
+        App::Scope::bind(app, token)
+    }
+}
+
+impl<App: CanRunHandlerGraph + Clone> BindGraph<App> for LocalExecution {
+    fn bind<'a>(app: &'a App, token: &CancellationToken) -> impl Borrow<Rc<App>> + 'a {
+        Rc::new(App::Scope::bind_owned(app, token))
+    }
+}
+
+impl<App, Exec> ExecuteGraph<App> for Exec
+where
+    App: CanRunHandlerGraph<Executor = Exec>,
+    Exec: BindGraph<App>,
+    Exec::Context<App>: Borrow<App>,
 {
     async fn execute<Code, Outputs>(
         mut builder: HandlerGraph<'_, App, Code>,
@@ -525,14 +573,14 @@ impl<App: CanRunHandlerGraph + HasAsyncExecutor<Executor = InlineExecution>> Exe
         Outputs: GraphOutputs,
     {
         let (plan, reads) = builder.validate_run(limit, &outputs)?;
-        let bound = App::Scope::bind(app, &builder.cancellation);
+        let bound = Exec::bind(app, &builder.cancellation);
         let app = bound.borrow();
-        let mut graph = ValidatedGraph::<_, InlineExecution>::new(
+        let mut graph = ValidatedGraph::<_, Exec>::new(
             plan,
             builder.cancellation.clone(),
             Box::new(move |index| builder.job(app, index, reads[index])),
         );
-        graph.drive(app).await?;
+        graph.drive(app.borrow()).await?;
         Ok(outputs.read(&Ready(())))
     }
 }

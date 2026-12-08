@@ -69,7 +69,7 @@ impl Handler<(), Rc<Cell<usize>>> {
 }
 
 #[test]
-fn extend_an_owned_local_graph_with_a_shorter_borrow() {
+fn extend_an_owned_inline_graph_with_a_shorter_borrow() {
     fn base() -> HandlerGraph<'static, App> {
         let mut graph = HandlerGraph::new();
         graph.root::<ReturnInput, _>(42);

@@ -69,7 +69,7 @@ pub trait ReadValues {
 }
 
 /// The input of a root registration. Use this type in a [`RegisterNode`](super::RegisterNode)
-/// bound when a definition supports both local and worker registration.
+/// bound when a definition supports multiple executors.
 pub struct Supplied<T>(pub(super) T);
 
 impl<T> ReadValues for Supplied<T> {

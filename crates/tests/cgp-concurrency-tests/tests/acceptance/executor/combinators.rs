@@ -81,9 +81,9 @@ fn check_tag<R: CanSpawnTask + Send + Sync + 'static>(worker: &Worker<R>) {
 }
 
 fn compare<R: CanSpawnTask + Send + Sync + 'static>(runtime: Arc<R>) {
-    let local = App::<()>::default();
+    let inline = App::<()>::default();
     let code = PhantomData::<Branch<1>>;
-    let expected = block_on(Report::handle(&local, code, Arc::new(40))).unwrap();
+    let expected = block_on(Report::handle(&inline, code, Arc::new(40))).unwrap();
     parallel::overlap(runtime.clone(), |app| {
         assert_eq!(
             block_on(Report::handle(app, code, Arc::new(40))).unwrap(),
@@ -92,13 +92,13 @@ fn compare<R: CanSpawnTask + Send + Sync + 'static>(runtime: Arc<R>) {
     });
 
     let pair = || product![Arc::new(40), Arc::new(41)];
-    let expected = block_on(Pair::handle(&local, code, pair())).unwrap();
+    let expected = block_on(Pair::handle(&inline, code, pair())).unwrap();
     parallel::overlap(runtime.clone(), |app| {
         assert_eq!(block_on(Pair::handle(app, code, pair())).unwrap(), expected);
     });
 
     let batch = || [Arc::new(40), Arc::new(41)];
-    let expected = block_on(Promote::<Batch>::handle(&local, code, batch())).unwrap();
+    let expected = block_on(Promote::<Batch>::handle(&inline, code, batch())).unwrap();
     parallel::overlap(runtime.clone(), |app| {
         assert_eq!(
             block_on(Promote::<Batch>::handle(app, code, batch())).unwrap(),
@@ -110,7 +110,7 @@ fn compare<R: CanSpawnTask + Send + Sync + 'static>(runtime: Arc<R>) {
     check_tag(&worker);
 
     let input = || product![Arc::new(40), batch()];
-    let expected = block_on(Nested::handle(&local, code, input())).unwrap();
+    let expected = block_on(Nested::handle(&inline, code, input())).unwrap();
     let parent = SpawnWorkerTasks::<Product![Nested]>::on(worker.clone());
     let product![outcome] = block_on(parent.spawn(code, worker.clone(), product![input()]));
     assert_eq!(outcome, TaskOutcome::Completed(Ok(expected)));
@@ -133,15 +133,29 @@ impl<R> HasField<Serial> for App<R> {
     }
 }
 
-async fn abort<R: CanSpawnTask + Send + Sync + 'static>(runtime: Arc<R>) {
-    let app = Worker::new(runtime);
+pub(super) async fn abort<R>(app: App<R>, worker: bool)
+where
+    App<R>: HasAsyncExecutor,
+    Join<Product![Check, Check]>: AsyncComputer<
+            App<R>,
+            (),
+            Product![Node, Node],
+            Output = Product![Result<char, String>, Result<char, String>],
+        >,
+    Serial: AsyncComputer<App<R>, (), [Node; 2], Output = Vec<Result<char, String>>>,
+{
     // A fixed join owns both children. Dropping it must wake both gates.
     let (send, events) = unbounded();
     let inputs = product![('a', send.clone()), ('b', send)];
     let mut join = Box::pin(Join::<Product![Check, Check]>::join(&app, inputs));
     assert!(futures_lite::future::poll_once(&mut join).await.is_none());
-    let (_, first) = start(&events, true).await;
-    let (_, second) = start(&events, true).await;
+    if !worker {
+        // The caller has returned from polling the join. Only the executor
+        // can start the two local tasks while we wait for their events.
+        assert!(events.is_empty());
+    }
+    let (_, first) = start(&events, worker).await;
+    let (_, second) = start(&events, worker).await;
     drop(join);
     first.closed().await;
     second.closed().await;
@@ -151,7 +165,7 @@ async fn abort<R: CanSpawnTask + Send + Sync + 'static>(runtime: Arc<R>) {
     let (send, events) = unbounded();
     let mut run = Box::pin(Serial::map(&app, [('a', send.clone()), ('b', send)]));
     assert!(futures_lite::future::poll_once(&mut run).await.is_none());
-    let (name, gate) = start(&events, true).await;
+    let (name, gate) = start(&events, worker).await;
     assert_eq!(name, 'a');
     drop(run);
     gate.closed().await;
@@ -163,7 +177,7 @@ async fn abort<R: CanSpawnTask + Send + Sync + 'static>(runtime: Arc<R>) {
 fn tokio_runs_wired_combinators() {
     let pool = parallel::tokio_pool();
     compare(pool.clone());
-    block_on(abort(pool.clone()));
+    block_on(abort(Worker::new(pool.clone()), true));
 }
 
 #[cfg(feature = "smol")]
@@ -171,6 +185,6 @@ fn tokio_runs_wired_combinators() {
 fn smol_runs_wired_combinators() {
     parallel::with_smol(|pool| {
         compare(pool.clone());
-        block_on(abort(pool));
+        block_on(abort(Worker::new(pool), true));
     });
 }

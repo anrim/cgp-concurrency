@@ -83,16 +83,21 @@ cargo run --locked -p cgp-concurrency --features tokio,smol --example parallel_g
 
 The [executor wiring tests](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/combinators.rs)
 run a pipe with parallel branches, a promoted join and a promoted map with the
-same handler types on local and worker applications. Both worker pools must
+same handler types on inline and worker applications. Both worker pools must
 run two branches on distinct threads before either can return. They also check
 task failures and dropping a bounded map with queued input.
 
-The [worker graph tests](crates/tests/cgp-concurrency-tests/tests/acceptance/executor.rs)
-verify that both executors invoke the configured runner and drive nodes on
-separate Tokio and Smol worker threads. They drop the submitting
-context before joining and compare readiness, limits, requested order, validation
-and failure precedence with the same local pipe. The [example](crates/main/cgp-concurrency/examples/graph_registration.rs)
-checks the complete worker future with `impl_send_handler!` and runs as a facade doctest.
+The [local task tests](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/local.rs)
+use `Rc` on Tokio and Smol. After one poll admits the branches, the test waits
+for them on the same thread without polling the owner. It checks cancellation,
+abort on drop, task errors and shared outputs.
+
+The [graph tests](crates/tests/cgp-concurrency-tests/tests/acceptance/executor.rs)
+compare readiness, limits, requested order and validation with the same inline
+pipe. All three providers invoke the configured runner. The
+[example](crates/main/cgp-concurrency/examples/graph_registration.rs) exercises
+each binding, checks the complete worker future with `impl_send_handler!` and
+runs as a facade doctest.
 
 The same command exercises [worker graph cancellation](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/lifecycle.rs).
 Gated nodes hold the outer and inner graphs open. Channel closure shows when each

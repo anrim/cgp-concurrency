@@ -1,14 +1,15 @@
+use alloc::rc::Rc;
 use alloc::sync::Arc;
 use core::borrow::Borrow;
 
 use cgp::prelude::*;
 use cgp_handler::Handler;
 
-use crate::runtime::{CanSpawnTask, TaskFailure};
+use crate::runtime::{CanSpawnLocalTask, CanSpawnTask, TaskFailure, TaskOutcome};
 use crate::{BranchExecutor, SendHandler};
 
 /// Selects branch execution for joins, maps, default parallel groups and graphs.
-/// Wire [`AsyncExecutorComponent`] to [`InlineExecution`] or [`WorkerExecution`].
+/// Wire [`AsyncExecutorComponent`] to [`InlineExecution`], [`LocalExecution`] or [`WorkerExecution`].
 #[cgp_component(AsyncExecutor)]
 pub trait HasAsyncExecutor {
     /// Provider used to start each ready branch.
@@ -24,6 +25,11 @@ impl AsyncExecutor {
     type Executor = InlineExecution;
 }
 
+#[cgp_impl(LocalExecution)]
+impl AsyncExecutor {
+    type Executor = LocalExecution;
+}
+
 #[cgp_impl(WorkerExecution)]
 impl AsyncExecutor {
     type Executor = WorkerExecution;
@@ -31,6 +37,34 @@ impl AsyncExecutor {
 
 /// Poll branches in the caller. Inputs can borrow and futures can hold non-`Send` state.
 pub struct InlineExecution;
+
+/// Spawn one owned task per admitted branch on the application's local executor.
+///
+/// Wire `LocalTaskSpawnerComponent` and drive its Tokio local set or Smol local
+/// executor. The tasks share one clone of the context. Inputs, results and errors
+/// must be `'static` and may contain `Rc`. Handlers can hold local state across
+/// awaits. Use [`InlineExecution`] when a branch borrows from its caller.
+///
+/// Dropping the operation requests abort. Keep driving the executor for cleanup.
+/// The application raises task failures through `CanRaiseError<TaskFailure>`.
+///
+/// A reference into the caller's stack cannot escape into a local task.
+///
+/// ```compile_fail,E0521
+/// extern crate cgp_core as cgp;
+/// use cgp::prelude::*;
+/// use cgp_concurrency::prelude::*;
+///
+/// fn register<App>(text: &str)
+/// where
+///     App: HasAsyncExecutor<Executor = LocalExecution> + HasErrorType<Error = ()>
+///         + CanSpawnLocalTask + CanRaiseError<TaskFailure> + Clone + 'static,
+/// {
+///     let mut graph = HandlerGraph::<App>::new();
+///     graph.root::<ReturnInput, _>(text);
+/// }
+/// ```
+pub struct LocalExecution;
 
 /// Submit each admitted branch as an owned task through the application's
 /// [`CanSpawnTask`](crate::runtime::CanSpawnTask) binding. With multiple executor
@@ -41,9 +75,9 @@ pub struct InlineExecution;
 /// must be `Send + 'static`, and the context must also be `Sync`. Implement
 /// `CanRaiseError<TaskFailure>` to report a task that terminates without a result.
 /// Wire `AsyncExecutorComponent: WorkerExecution` and provide a cloneable
-/// context. For graphs, wire the same scheduling provider as on a local application.
+/// context. For graphs, wire the same scheduling provider as for inline execution.
 ///
-/// A handler holding an `Rc` across an await can register locally. Worker registration
+/// A handler holding an `Rc` across an await can register inline or in a local task. Worker registration
 /// requires [`SendHandler`](crate::SendHandler). The compiler also checks the future
 /// when forwarding a handler with [`impl_send_handler!`](crate::impl_send_handler).
 ///
@@ -105,13 +139,17 @@ pub struct InlineExecution;
 ))]
 pub struct WorkerExecution;
 
-// A group borrows the application locally or shares one owned clone across workers.
+// Inline branches borrow the application. Spawned branches share one owned clone.
 pub trait BranchContext {
     type Context<App>;
 }
 
 impl BranchContext for InlineExecution {
     type Context<App> = App;
+}
+
+impl BranchContext for LocalExecution {
+    type Context<App> = Rc<App>;
 }
 
 impl BranchContext for WorkerExecution {
@@ -128,6 +166,12 @@ pub(crate) trait BindBranches<App>: BranchContext {
 impl<App> BindBranches<App> for InlineExecution {
     fn bind(app: &App) -> impl Borrow<App> {
         app
+    }
+}
+
+impl<App: Clone> BindBranches<App> for LocalExecution {
+    fn bind(app: &App) -> impl Borrow<Rc<App>> {
+        Rc::new(app.clone())
     }
 }
 
@@ -153,6 +197,46 @@ impl<App: HasErrorType, Code, H: Handler<App, Code, Input>, Input> StartBranch<A
     async fn start(app: &App, input: Input) -> Result<H::Output, App::Error> {
         H::handle(app, PhantomData::<Code>, input).await
     }
+}
+
+impl<App, Code, H, Input> StartBranch<App, Code, H, Input> for LocalExecution
+where
+    App: HasErrorType + CanSpawnLocalTask + CanRaiseError<TaskFailure> + 'static,
+    App::Error: 'static,
+    H: Handler<App, Code, Input>,
+    Input: 'static,
+    H::Output: 'static,
+{
+    fn start(app: &Rc<App>, input: Input) -> impl Future<Output = Result<H::Output, App::Error>> {
+        Self::submit::<App, Code, H, _, _>(app, input, core::convert::identity)
+    }
+}
+
+impl LocalExecution {
+    pub(crate) fn submit<App, Code, H, Input, T>(
+        app: &Rc<App>,
+        input: Input,
+        publish: impl FnOnce(H::Output) -> T + 'static,
+    ) -> impl Future<Output = Result<T, App::Error>> + 'static
+    where
+        App: HasErrorType + CanSpawnLocalTask + CanRaiseError<TaskFailure> + 'static,
+        App::Error: 'static,
+        H: Handler<App, Code, Input>,
+        Input: 'static,
+        T: 'static,
+    {
+        let work = crate::fork::local_handler_task::<H, Code, App, _>(app.clone(), input);
+        let task = app.spawn_local_task(async move { work.await.map(publish) });
+        branch_result::<App, T>(task)
+    }
+}
+
+async fn branch_result<App: HasErrorType + CanRaiseError<TaskFailure>, T>(
+    task: impl Future<Output = TaskOutcome<Result<T, App::Error>>>,
+) -> Result<T, App::Error> {
+    task.await
+        .into_result()
+        .unwrap_or_else(|error| Err(App::raise_error(error)))
 }
 
 impl<App, Code, H, Input> StartBranch<App, Code, H, Input> for WorkerExecution
@@ -185,10 +269,6 @@ impl WorkerExecution {
     {
         let work = crate::fork::worker_handler_task::<H, Code, App, _>(app.clone(), input);
         let task = app.spawn_task(async move { work.await.map(publish) });
-        async move {
-            task.await
-                .into_result()
-                .unwrap_or_else(|error| Err(App::raise_error(error)))
-        }
+        branch_result::<App, T>(task)
     }
 }

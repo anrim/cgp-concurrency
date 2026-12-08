@@ -20,7 +20,8 @@ struct App<Label, R = ()> {
     graph_scope: GraphScope,
 }
 
-type Local = App<Rc<str>>;
+type Inline = App<Rc<str>>;
+type Local<R> = App<Rc<str>, Rc<R>>;
 type Worker<R> = App<String, Arc<R>>;
 
 impl<Label, R> HasErrorType for App<Label, R> {
@@ -34,10 +35,26 @@ impl<Label, R> CanRaiseError<GraphRunError<Infallible>> for App<Label, R> {
 }
 
 delegate_components! {
-    Local {
+    Inline {
         HandlerComponent: GraphHandlers<Report>,
         AsyncExecutorComponent: InlineExecution,
         HandlerGraphRunnerComponent: WithGraphScope<RunDependencyGraph>,
+    }
+}
+
+delegate_components! {
+    <R> Local<R> {
+        HandlerComponent: GraphHandlers<Report>,
+        RuntimeTypeProviderComponent: UseType<R>,
+        AsyncExecutorComponent: LocalExecution,
+        HandlerGraphRunnerComponent: WithGraphScope<RunDependencyGraph>,
+        LocalTaskSpawnerComponent: UseRuntime,
+    }
+}
+
+impl<R> HasRuntime for Local<R> {
+    fn runtime(&self) -> &R {
+        &self.runtime
     }
 }
 
@@ -57,7 +74,7 @@ impl<R> HasRuntime for Worker<R> {
     }
 }
 
-impl<R> CanRaiseError<TaskFailure> for Worker<R> {
+impl<Label, R> CanRaiseError<TaskFailure> for App<Label, R> {
     fn raise_error(error: TaskFailure) -> String {
         error.to_string()
     }
@@ -176,37 +193,56 @@ async fn submit<R: CanSpawnTask + Send + Sync + 'static>(runtime: Arc<R>, text: 
     outcome.into_result().unwrap().unwrap()
 }
 
-fn main() {
+#[cfg(any(feature = "tokio", feature = "smol"))]
+fn run_local<R: CanBlockOn + CanSpawnLocalTask + 'static>(runtime: R, text: Rc<str>) -> String {
     let local = Local {
+        runtime: Rc::new(runtime),
+        label: Rc::from("Message"),
+        graph_scope: GraphScope::default(),
+    };
+    local
+        .runtime
+        .block_on(Pipeline::handle(&local, PhantomData, text))
+        .unwrap()
+}
+
+fn main() {
+    let inline = Inline {
         runtime: (),
         label: Rc::from("Message"),
         graph_scope: GraphScope::default(),
     };
     let text = String::from("hello");
     let report = block_on(Pipeline::handle(
-        &local,
+        &inline,
         PhantomData,
         Rc::new(text.as_str()),
     ))
     .unwrap();
     assert_eq!(report, "Message hello (5 bytes)");
-    println!("Local {report}");
+    println!("Inline {report}");
 
     #[cfg(feature = "tokio")]
     {
-        use cgp_concurrency::tokio::Executor;
+        use cgp_concurrency::tokio::{Executor, LocalExecutor};
+        let local = run_local(LocalExecutor::new().unwrap(), Rc::from(text.as_str()));
+        assert_eq!(local, report);
+        println!("Tokio local {local}");
         let executor = Arc::new(Executor::new().unwrap());
         let result = executor.block_on(submit(executor.clone(), text.clone()));
         assert_eq!(result, report);
-        println!("Tokio {result}");
+        println!("Tokio worker {result}");
     }
 
     #[cfg(feature = "smol")]
     {
-        use cgp_concurrency::smol::Executor;
+        use cgp_concurrency::smol::{Executor, LocalExecutor};
+        let local = run_local(LocalExecutor::new(), Rc::from(text.as_str()));
+        assert_eq!(local, report);
+        println!("Smol local {local}");
         let executor = Arc::new(Executor::new());
         let result = executor.block_on(submit(executor.clone(), text));
         assert_eq!(result, report);
-        println!("Smol {result}");
+        println!("Smol worker {result}");
     }
 }

@@ -7,7 +7,7 @@ use futures_util::future::{BoxFuture, LocalBoxFuture};
 
 use super::worker::{SharedWorkerOutput, WorkerOutput};
 use super::{GraphOutputs, HandlerGraph, NodeId, NodeOutput, RegisteredNode, SharedNodeOutput};
-use crate::{HasAsyncExecutor, InlineExecution, WorkerExecution};
+use crate::{HasAsyncExecutor, InlineExecution, LocalExecution, WorkerExecution};
 
 /// A typed handle with an identity for ordering edges.
 pub trait GraphNode {
@@ -50,14 +50,19 @@ pub trait BranchExecutor: crate::executor::BranchContext + Storage + 'static {
     type Shared<T>: GraphNode + GraphOutputs<Output = Arc<T>> + Clone;
 }
 
-impl Storage for InlineExecution {
+// Inline and local tasks keep registrations and result slots on the coordinator.
+pub(super) trait RcStorage: crate::executor::BranchContext + Sized + 'static {}
+impl RcStorage for InlineExecution {}
+impl RcStorage for LocalExecution {}
+
+impl<Exec: RcStorage> Storage for Exec {
     type Node<'g, App, Code> = dyn RegisteredNode<App, Code, Self> + 'g;
     type SharedSlots<'g> = ();
     type Job<'a, E> = LocalBoxFuture<'a, (usize, Result<(), E>)>;
     type Factory<'a, E> = dyn FnMut(usize) -> Self::Job<'a, E> + 'a;
 }
 
-impl BranchExecutor for InlineExecution {
+impl<E: RcStorage> BranchExecutor for E {
     type Output<T> = NodeOutput<T>;
     type Shared<T> = SharedNodeOutput<T>;
 }
@@ -76,6 +81,7 @@ impl BranchExecutor for WorkerExecution {
 
 /// Checks one registration before the builder erases its handler and input types.
 /// Bound [`Supplied<T>`](super::Supplied) for a root or the input handles for a dependent.
+/// Local tasks require owned `'static` inputs and outputs.
 /// Worker registrations require [`SendHandler`](crate::SendHandler) and `Send + 'static` node inputs and outputs.
 pub trait RegisterNode<App, Code, H>: RegisterWith<App, Code, H, App::Executor>
 where
@@ -120,7 +126,8 @@ pub trait ShareOutput<T>: BranchExecutor {
         Self: Sized;
 }
 
-impl<T> ShareOutput<T> for InlineExecution {
+impl<T, E: RcStorage> ShareOutput<T> for E {
+    #[doc(hidden)]
     fn share<'g, App: HasAsyncExecutor<Executor = Self>, Code>(
         _: &mut HandlerGraph<'g, App, Code>,
         output: NodeOutput<T>,

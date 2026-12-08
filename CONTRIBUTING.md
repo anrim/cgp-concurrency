@@ -34,7 +34,7 @@ proposed API and identify what would force that caller to change.
   remaining compatibility risk in the PR. Leave implementation of later features
   with their roadmap tasks.
 
-The composable concurrency review traces [one graph across local and worker bindings](DESIGN.md#design-goals)
+The composable concurrency review traces [one graph across executor bindings](DESIGN.md#design-goals)
 and checks how [independent packages compose](DESIGN.md#planned-packages).
 It also exercises a [borrowed predicate](DESIGN.md#borrowing-errors-and-worker-boundaries)
 and distinguishes [queue capacity from retained results](DESIGN.md#extending-beyond-finite-batches).
