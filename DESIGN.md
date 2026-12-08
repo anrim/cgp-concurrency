@@ -1210,7 +1210,8 @@ while earlier calls are pending. Neither operation needs to clone an item.
 The limit bounds active calls. Ordered storage can still grow with the input
 count, even when few items survive. After the batch drains, compact and shrink
 the slots only if an item was skipped. Collecting the remaining slots with an
-exact length lets Rust reuse the buffer for compatible result layouts.
+exact length lets Rust reuse the buffer for compatible result layouts. See the
+[heap measurements](crates/tests/cgp-concurrency-tests/benches/README.md#ordered-map-results).
 
 ### Borrowing, errors and worker boundaries
 

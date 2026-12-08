@@ -282,6 +282,11 @@ items inside a worker job.
   check tagged dispatch, one lookup per call and refill after a skip.
   Two errors finish in reverse order and appear in input order. Direct calls
   drain an all-skipped batch and preserve a selected `Some(None)` as `Ok(None)`.
+  The [heap benchmark](crates/tests/cgp-concurrency-tests/benches/README.md#ordered-map-results)
+  confirmed that `Map` matched its v0.8 peak heap use for 131,072 integer
+  results on Rust 1.89.0 and 1.100.1. On both versions, compacting skipped
+  slots kept the `FilterMap` peak near 2 MiB whether it kept all, half or
+  just one of those inputs.
 - [x] **Keep matching inputs with `Filter<P>`.** The [facade guide](crates/main/cgp-concurrency/README.md#choose-a-batch-operation)
   compares all three operations. The runtime-free [document example](crates/main/cgp-concurrency/examples/filter.rs)
   uses `PromoteRef` to borrow each document and moves matches through unchanged.
@@ -392,6 +397,12 @@ existing handlers.
 
 - [x] [Explain execution](crates/main/cgp-concurrency/README.md#choose-how-branches-run)
   for inline composition, local tasks and workers, including where `Send` is required.
+- [x] [Measure heap use](crates/tests/cgp-concurrency-tests/benches/README.md#results-across-combinators)
+  and [throughput](crates/tests/cgp-concurrency-tests/benches/README.md#throughput)
+  on the same inputs. The five sequential integer cases allocated nothing.
+  Trimming dense `Map` results saved between 16 bytes and nearly 1 MiB in
+  the two partially filled cases without lowering peak usage. Leave that
+  choice to the caller.
 
 ### Branch and validate
 

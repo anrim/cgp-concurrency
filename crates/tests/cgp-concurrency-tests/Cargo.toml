@@ -16,6 +16,15 @@ name = "task_batches"
 harness = false
 required-features = ["smol", "tokio"]
 
+[[bench]]
+name = "finite"
+harness = false
+
+[[bench]]
+name = "map_results"
+harness = false
+required-features = ["heap-profile"]
+
 [features]
 default = []
 smol = ["dep:cgp-concurrency", "cgp-concurrency/smol", "dep:smol"]
