@@ -77,10 +77,29 @@ Dropping the future releases its iterator and pending step.
 without invoking the handler. For subtraction, reducing `[20, 5, 3]` gives
 `Some(12)` because the steps compute `(20 - 5) - 3`.
 
+## Search in order
+
+Pass the iterable directly. Supply a boolean `cgp_handler::HandlerRef` predicate
+or use `cgp_handler::PromoteRef` to adapt a handler that takes `&T`. The
+predicate may borrow the current item across an await.
+
+| Provider | When it stops early | On exhaustion, including empty input |
+| --- | --- | --- |
+| `Find<P>` | Move the first match into `Ok(Some(item))` without cloning it | `Ok(None)` |
+| `Any<P>` | Return `Ok(true)` on the first match | `Ok(false)` |
+| `All<P>` | Return `Ok(false)` on the first rejection | `Ok(true)` |
+
+The first decisive answer or predicate error ends the call. For example, if
+the second document matches and the third has an invalid title, `Find` returns
+the second document without reading the third. An invalid title before the
+match returns an error instead. Pass `&mut iter` to resume at the next unread
+item. Passing an owned iterator releases its remaining inputs when it drops.
+
 ## Examples
 
 Run these from the workspace root.
 
 ```sh
 cargo run --locked -p cgp-handler-extra --example accumulate
+cargo run --locked -p cgp-handler-extra --example search
 ```

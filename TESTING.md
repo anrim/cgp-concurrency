@@ -213,9 +213,16 @@ whole worker jobs on Tokio and Smol.
 The [publishing pipe](crates/tests/cgp-concurrency-tests/examples/publish_summary.rs)
 must report two matches and one error. A draft contributes neither.
 
+The [search tests](crates/main/cgp-handler-extra/tests/search.rs) inspect the
+remaining iterator after a decision, an error or drop during a pending predicate.
+The [downstream searches](crates/tests/cgp-concurrency-tests/tests/acceptance/input_combinators/search.rs)
+reuse the publishing predicate with borrowed titles, local `Rc` values and
+owned worker jobs on both runtimes.
+
 ```sh
 cargo test --locked -p cgp-handler-extra
-cargo test --locked -p cgp-concurrency-tests --all-features --test acceptance -- accumulate filters_overlap_on_distinct_worker_threads
+cargo test --locked -p cgp-concurrency-tests --all-features --test acceptance -- accumulate input_combinators::search filters_overlap_on_distinct_worker_threads
+cargo run --locked -p cgp-handler-extra --example search
 cargo run --locked -p cgp-concurrency-tests --no-default-features --example publish_summary
 bash scripts/check-facade-features.sh
 cargo package --locked --workspace --exclude cgp-concurrency-tests

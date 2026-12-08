@@ -6,8 +6,10 @@ branches to run inline, in local tasks or on workers. Tokio and Smol each
 provide both kinds of task spawner. You can also fork a whole pipeline or
 offload blocking work.
 
-The facade re-exports `Keep` from `cgp-handler-extra`. It selects one
-item without an executor binding. Use `Filter` to apply it to a batch.
+Use `cgp-handler-extra` for general handler extensions such as `Keep`,
+`Fold` and `Find`. They run in the calling task without any concurrency
+binding. This facade adds execution policy, including how many calls can
+run together and what happens when a caller drops pending work.
 
 ## Installation
 

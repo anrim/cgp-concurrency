@@ -1,6 +1,8 @@
 //! Check bounded admission, item ownership and the whole predicate pipe.
 //! The executor tests cover spawning a separate task per item.
 
+mod search;
+
 use core::num::NonZeroUsize;
 
 use cgp::prelude::*;

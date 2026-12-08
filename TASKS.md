@@ -327,10 +327,19 @@ to check the same sequence as a worker job on Tokio and Smol. Keep the
   - The [publishing pipe](crates/tests/cgp-concurrency-tests/examples/publish_summary.rs)
     forwarded `Publish` through `Filter` and `Fold` without a runtime. It
     paired the seed with ordered results and counted two matches and one error.
-- [ ] **Search with `Find`, `Any` and `All`.** Reuse ordered evaluation of the
-  borrowed predicate. Move out the first match for `Find`. Check empty inputs,
-  no match, each decisive answer and an earlier predicate error. Verify later
-  items remain unread. Forward the original tag to each predicate call.
+- [x] **Search with `Find`, `Any` and `All`.** The [three providers](crates/main/cgp-handler-extra/src/search.rs)
+  share one ordered predicate loop. The [runtime-free example](crates/main/cgp-handler-extra/examples/search.rs)
+  moves out the first ready document and resumes at the next unread item.
+  - The [`search` tests](crates/main/cgp-handler-extra/tests/search.rs) passed
+    on Rust 1.89. They cover empty and exhausted inputs, a non-cloneable match,
+    each decisive answer and an earlier error. A trace checks that the shared
+    loop runs the predicate once per visited item and waits for it to finish
+    before reading the next. The tests also check unread tails and transferable
+    futures with a non-`Send` dispatch tag.
+  - The [`input_combinators::search` acceptance tests](crates/tests/cgp-concurrency-tests/tests/acceptance/input_combinators/search.rs)
+    reuse the tagged `Filter` predicate on borrowed titles. Both Tokio and Smol
+    passed local jobs holding `Rc` across an await and whole worker jobs checked
+    with `impl_send_handler!`. [Run the checks](TESTING.md#handler-extension-checks).
 
 ### Compose existing operations
 

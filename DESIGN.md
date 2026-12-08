@@ -1026,7 +1026,7 @@ results to the fold. Each step increments the count of matches or errors.
 | Group execution | `cgp-concurrency` | `Join`, `Fork`, `HandlerTasks`, local and worker group spawners |
 | Concurrent composition | `cgp-concurrency` | `ParallelHandlers`, `HandlerGraph`, graph runners and `GraphHandlers` |
 | Concurrent combinators | `cgp-concurrency` | `Map`, `FilterMap` and `Filter` |
-| Sequential combinators | `cgp-handler-extra` | `Fold` and `Reduce`. Ordered search with `Find`, `Any` and `All` is planned. |
+| Sequential combinators | `cgp-handler-extra` | `Fold`, `Reduce`, `Find`, `Any` and `All` |
 | Orchestration | `cgp-workflow` (planned) | Run history, progress, retries and checkpoint recovery |
 | Graph syntax | `cgp-concurrency-macros` | Expand graph declarations into facade registrations |
 | Task lifecycle | `cgp-concurrency-runtime` | Portable spawn, blocking, cancellation, abort and outcome contracts |
@@ -1265,8 +1265,8 @@ implement `Handler` in `cgp-handler-extra`. Each awaits one step before reading
 the next item and constructs the original command marker at dispatch. A tag
 can be non-`Send` when the step future leaves the marker behind. The
 [downstream job tests](crates/tests/cgp-concurrency-tests/tests/acceptance/accumulate.rs)
-check transfer of the whole operation. [Ordered search](TASKS.md#accumulate-and-search-in-order)
-will use the same calling convention.
+check transfer of the whole operation.
+
 For an iterable `I` of items `T`, use ordinary Rust pairs for the seed and
 step arguments so a preceding pipe stage can construct them directly.
 
@@ -1274,8 +1274,8 @@ step arguments so a preceding pipe stage can construct them directly.
 | --- | --- | --- | --- |
 | `Fold<H>` | `(A, I)` | Combine `(A, T)` into the next `A` | `Result<A, E>`. Return the seed on empty input. |
 | `Reduce<H>` | `I` | Start with the first item and combine each `(T, T)` into the next `T` | `Result<Option<T>, E>`. Return `None` on empty input. |
-| `Find<P>` (planned) | `I` | Borrow each item until a match | `Result<Option<T>, E>`. Move out the first match or return `None`. |
-| `Any<P>`, `All<P>` (planned) | `I` | Borrow each item until the answer is known | `Result<bool, E>`. On empty input return false for `Any` and true for `All`. |
+| `Find<P>` | `I` | Borrow each item until a match | `Result<Option<T>, E>`. Move out the first match or return `None`. |
+| `Any<P>`, `All<P>` | `I` | Borrow each item until the answer is known | `Result<bool, E>`. On empty input return false for `Any` and true for `All`. |
 
 Each provider stops reading at the first step error. A borrowed iterator
 keeps its unread tail. Dropping an owned sequence releases the current step
@@ -1285,8 +1285,15 @@ ordered results with an empty summary. `Fold<Count>` then calls `Count` on
 `(Summary, Result<Document, E>)`. An item error can increment the summary.
 An error returned by `Count` itself stops the fold before the next read.
 
-For ordered search, mapping first would run checks that a caller expects to skip. Any future concurrent
-search needs an explicit rule for speculative work, error precedence and cleanup.
+The [ordered searches](crates/main/cgp-handler-extra/examples/search.rs) share
+one loop. `Find` moves out the first match, `Any` tests whether a match exists
+and `All` looks for a rejection. Each call passes the original tag, awaits
+one borrowed predicate at a time and stops on the first decisive answer or
+error. The [publishing tests](crates/tests/cgp-concurrency-tests/tests/acceptance/input_combinators/search.rs)
+reuse the predicate from `Filter` inline and run whole searches as local or
+worker jobs. Mapping first would visit items the caller expects to leave unread.
+Any future concurrent search needs an explicit rule for speculative work,
+error precedence and cleanup.
 
 The [composition examples](TASKS.md#compose-existing-operations) use existing
 operations directly.

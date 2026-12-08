@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Added [`Find<P>`, `Any<P>` and `All<P>`](crates/main/cgp-handler-extra/examples/search.rs)
+  to `cgp-handler-extra`. Reuse a tagged borrowing predicate in the calling
+  task. Searches stop at the first decisive answer or error. Pass a mutable
+  iterator reference to keep the unread tail. `Find` moves out the match.
 - Added `Fold<H>` and `Reduce<H>` to `cgp-handler-extra`. Both await tagged
   steps in order and stop reading at the first step error. Import the package
   directly and provide a handler for the accumulator and item pair.

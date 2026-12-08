@@ -17,7 +17,7 @@ and requests abort for unfinished tasks if you drop it.
 | If you need to | Use |
 | --- | --- |
 | Chain handlers or adapt a computation | Upstream `cgp-handler` provides `ComposeHandlers`, `PipeHandlers` and `Promote`. |
-| Select one item or accumulate in order | [`cgp-handler-extra`](crates/main/cgp-handler-extra/README.md) extends those handlers with `Keep`, `Fold` and `Reduce`. These are candidates for upstream CGP. |
+| Make a decision on one item, accumulate or search in order | [`cgp-handler-extra`](crates/main/cgp-handler-extra/README.md) extends those handlers with `Keep`, `Fold`, `Reduce`, `Find`, `Any` and `All`. These are candidates for upstream CGP. |
 | Run several calls concurrently and control their execution | [`cgp-concurrency`](crates/main/cgp-concurrency/README.md) provides `Map`, `FilterMap`, `Filter`, `ParallelHandlers`, task groups and graphs. |
 
 For example, `Keep<P>` owns one item, lends it to a predicate and returns
@@ -82,6 +82,7 @@ compares inputs, error handling and when to keep an owned task group.
 | Keep matching inputs and predicate errors | `Filter::filter` · [Compare batch operations](crates/main/cgp-concurrency/README.md#choose-a-batch-operation) |
 | Keep selected values and every error | `FilterMap::filter_map` · [Select results](crates/main/cgp-concurrency/README.md#select-results-with-filtermap) |
 | Run one handler over a finite collection | `Map::map` · [Run a batch of jobs](#run-a-batch-of-jobs) |
+| Stop at the first match, rejection or predicate error | [`Find<P>`, `Any<P>` and `All<P>`](crates/main/cgp-handler-extra/README.md#search-in-order) from `cgp-handler-extra` |
 | Accumulate in input order | [`Fold<H>` and `Reduce<H>`](crates/main/cgp-handler-extra/README.md) from `cgp-handler-extra` |
 | Schedule dependencies under one limit | `HandlerGraph::run` · [Run a graph](crates/main/cgp-concurrency/README.md#run-a-handler-graph) |
 | Run independent nodes on worker threads | `AsyncExecutorComponent: WorkerExecution` · [Parallel nodes](DESIGN.md#graphs-on-workers) |
@@ -115,6 +116,7 @@ Run these from the workspace root.
 
 | Example | What it shows | Command |
 | --- | --- | --- |
+| [Ordered search](crates/main/cgp-handler-extra/examples/search.rs) | Reuse a document predicate with `Find`, `Any` and `All`, then resume the iterator after a match. | `cargo run --locked -p cgp-handler-extra --example search` |
 | [Fold and Reduce](crates/main/cgp-handler-extra/examples/accumulate.rs) | Subtract charges in order using a supplied balance or the first amount. | `cargo run --locked -p cgp-handler-extra --example accumulate` |
 | [Publish summary](crates/tests/cgp-concurrency-tests/examples/publish_summary.rs) | Filter documents and count matches and errors under one command tag. | `cargo run --locked -p cgp-concurrency-tests --no-default-features --example publish_summary` |
 | [Nested map limits](crates/main/cgp-concurrency/examples/map_limits.rs) | Admit two batches with up to three readers each on the same context. | `cargo run --locked -p cgp-concurrency --no-default-features --example map_limits` |
@@ -142,7 +144,7 @@ Run these from the workspace root.
 
 [v0.9 Combinators](TASKS.md#v090--combinators) covers finite collections,
 branching and validation. `FilterMap` and `Filter` share execution with `Map`.
-`Fold` and `Reduce` run sequentially in the calling task. Ordered search is planned.
+`Fold`, `Reduce`, `Find`, `Any` and `All` run sequentially in the calling task.
 [Branching and validation](TASKS.md#branch-and-validate) are planned next,
 followed by a [publishing example](TASKS.md#review-a-site-for-publication).
 [v0.10 Bounded streams](TASKS.md#v0100--bounded-streams) will connect stages
