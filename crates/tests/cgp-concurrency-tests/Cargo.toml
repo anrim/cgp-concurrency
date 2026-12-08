@@ -6,6 +6,10 @@ rust-version = { workspace = true }
 license = { workspace = true }
 publish = false
 
+[[example]]
+name = "publish_site"
+test = true
+
 [[bench]]
 name = "spawn_join"
 harness = false

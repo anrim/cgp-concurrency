@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Added a runnable [site publisher](crates/tests/cgp-concurrency-tests/examples/publish_site/README.md).
+  It validates the newest approved revision, selects a renderer and records
+  pages and errors in order. Nested limits allow up to six article calls
+  with `InlineExecution` and no runtime features.
 - Added [`Validate<P, MakeError>`](crates/main/cgp-handler-extra/examples/validate.rs)
   to `cgp-handler-extra`. A borrowed predicate accepts the original input or
   rejects it before the next handler runs. Supply a tagged `Computer` to

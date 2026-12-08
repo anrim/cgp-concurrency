@@ -1055,9 +1055,27 @@ branch execution and cleanup.
 [`BranchHandlers`](crates/main/cgp-handler-extra/src/branch.rs) and
 [`Validate`](crates/main/cgp-handler-extra/src/validate.rs) apply to a single
 value and share the borrowed predicate contract with the [collection combinators](#finite-collection-combinators).
-The [publishing pipeline](TASKS.md#review-a-site-for-publication) will select
-a revision, validate it and send it to one renderer. Keep conversions and
-fold initialization local until a caller needs a reusable adapter.
+
+#### Publishing a site
+
+The [site publisher](crates/tests/cgp-concurrency-tests/examples/publish_site/main.rs)
+passes `Publish` through two nested limits. `Map` admits two sections.
+Each section runs its own `FilterMap` over three articles at a time.
+Up to six article calls can overlap inline. Each call searches its history
+sequentially. A review error stops `Find`. If nothing matches, the article is skipped.
+For a match, `ComposeHandlers` runs `Validate` before `BranchHandlers`
+chooses the renderer. The application wraps a successful page in `Some`.
+Only that renderer loads the body. Both renderers attach the selected
+revision ID to a load error. The search never falls back to an older revision.
+
+Each section folds its ordered results into a named report. The step records
+article errors as entries so later pages still appear. The
+[smaller example](crates/tests/cgp-concurrency-tests/examples/publish_summary.rs)
+starts with empty counters. Here the section name must survive filtering,
+even when every article is skipped. Upstream `cgp-handler` supplies composition
+and predicate promotion. Neither caller needs a shared seed provider. Keep
+the seed and the conversion from an optional revision to an optional page
+with the application.
 
 #### Choosing one branch
 

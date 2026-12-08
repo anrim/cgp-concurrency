@@ -464,26 +464,22 @@ with a runnable example and test it through the package's public API.
 
 ### Review a site for publication
 
-- [ ] **Combine the public handlers in one runnable example.** Add a
-  runtime-free example in `cgp-concurrency-tests` alongside the
-  [small publishing example](crates/tests/cgp-concurrency-tests/examples/publish_summary.rs).
-  Run `Map` over sections with an outer limit of two. Within each section, use
-  `FilterMap` with a limit of three articles and `Find` to search each
-  article's revisions newest first. Skip articles with no approved revision.
-  Stop searching on an earlier error and leave revisions after a match unread.
-  Pass `None` through as a skip. For `Some(revision)`, run `Validate` and
-  use `BranchHandlers` to select a renderer by format. Return the rendered
-  value in `Some` on success. Forward the publish tag throughout.
-  - Use `Fold` to collect ordered article results into a section report. Keep source
-    identifiers on errors and continue with later articles. Verify report
-    order, both rendering paths and that invalid revisions never render.
-  - Document how the two limits compose. Each active section gets its own
-    three slots, so up to six article calls can overlap. Include the run
-    command and exercise the example in CI.
-  - Start with application code for conversions and the fold seed. If the
-    example exposes a reusable need, check upstream support and record a
-    focused [adapter proposal](#general-handler-adapters) with evidence.
-    Give any resulting public adapter its own branch.
+- [x] **Combine the public handlers in one runnable example.** The
+  [site publisher](crates/tests/cgp-concurrency-tests/examples/publish_site/README.md)
+  forwards `Publish` through `Map`, `FilterMap`, `Find`, `Validate`,
+  `BranchHandlers` and `Fold`. Two active sections can each admit three
+  articles. The [CI workflow](.github/workflows/tests.yml) runs it without
+  runtime features alongside the smaller summary.
+  - The [example tests](crates/tests/cgp-concurrency-tests/examples/publish_site/tests.rs)
+    passed on Rust 1.89. They held six calls open, finished sections out of
+    order and checked ordered reports with both formats, skips and source
+    errors. The first body load failed last. Its issue kept the revision
+    ID and appeared before later pages. Older revisions stayed unread
+    after a match or review error. Invalid revisions never loaded a body.
+    A section containing only drafts kept its name and returned an empty report.
+  - Keep conversions and [fold initialization](#initialize-a-fold) local.
+    See the [design](DESIGN.md#publishing-a-site) and
+    [verification commands](TESTING.md#handler-extension-checks).
 
 - [ ] **Review the new handlers against the next two releases.** Trace a
   validated article through a [bounded stream](#v0100--bounded-streams)
@@ -607,12 +603,11 @@ Propose reusable extensions to upstream `cgp-handler` once callers establish the
 
 #### Initialize a fold
 
-- [ ] **Evaluate a shared seed adapter if callers repeat the same setup.**
-  Compare the [summary initializer](crates/tests/cgp-concurrency-tests/examples/publish_summary.rs)
-  with the [site report](#review-a-site-for-publication). Prefer a local handler
-  that pairs a fresh seed with the inputs when initialization depends on the
-  application. Any shared adapter should preserve the tag, accept owned inputs
-  without cloning and provide a fresh seed for each invocation.
+- [x] **Compare the two fold initializers.** The
+  [summary](crates/tests/cgp-concurrency-tests/examples/publish_summary.rs)
+  starts with empty counters. The [site report](DESIGN.md#publishing-a-site)
+  needs a section name from outside the results. Keep both initializers
+  local. Revisit a shared adapter if another caller repeats the setup.
 
 ### Build application
 
