@@ -22,6 +22,11 @@
   including its runner, with `impl_send_handler!`. The caller can drop the
   submitting context before joining.
   [Worker graph example](crates/main/cgp-concurrency/README.md#fork-a-graph-as-one-owned-job)
+- Connect a cancellable group to its graphs with `GraphScope::from_token(token)`
+  on the child context. `tasks.cancel().await` stops nested admission, drains
+  active nodes and preserves a failure already recorded by the graph. Spare
+  output handles can outlive the run without retaining unused values.
+  [Cancel a worker graph](crates/main/cgp-concurrency/README.md#cancel-a-worker-graph)
 
 ## v0.7.0 — 2026-12-06
 

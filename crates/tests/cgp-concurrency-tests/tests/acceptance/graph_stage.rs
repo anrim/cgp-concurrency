@@ -314,6 +314,28 @@ fn read_closed_pair(app: &App, limit: usize) -> AppError {
 }
 
 #[test]
+fn a_signalled_parent_still_validates_before_skipping_admission() {
+    let parent = CancellationToken::new();
+    parent.request_cancel();
+    let app = App {
+        graph_scope: GraphScope::from_token(parent),
+        ..App::default()
+    };
+    for (limit, expected) in [
+        (0, GraphRunError::Invalid(GraphError::ZeroLimit)),
+        (1, GraphRunError::Cancelled),
+    ] {
+        let error = read_closed_pair(&app, limit);
+        assert_eq!(
+            error.downcast_ref::<GraphRunError<Infallible>>(),
+            Some(&expected)
+        );
+    }
+    assert!(app.state.limits.borrow().is_empty());
+    assert_eq!(app.state.started.get(), 0);
+}
+
+#[test]
 fn dag_raises_validation_error_before_invoking_runner() {
     let app = App::default();
     let error = read_closed_pair(&app, 0);

@@ -161,8 +161,17 @@ async fn submit<R: CanSpawnTask + Send + Sync + 'static>(runtime: Arc<R>, text: 
         graph_scope: GraphScope::default(),
     };
     // Fork owns the coordinator. Each graph still submits its nodes separately.
-    let tasks = Fork::<Jobs>::fork(&parent, product![text]);
+    let tasks = Fork::<Jobs>::fork_cancellable(
+        &parent,
+        |token| Worker {
+            graph_scope: GraphScope::from_token(token),
+            ..parent.clone()
+        },
+        product![text],
+    );
     drop(parent);
+
+    // Use tasks.cancel().await to stop admission and drain both graphs.
     let product![outcome] = tasks.await;
     outcome.into_result().unwrap().unwrap()
 }

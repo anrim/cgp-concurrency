@@ -52,8 +52,20 @@ where
 
     fn bind_owned(app: &App, token: &CancellationToken) -> App {
         let mut bound = app.clone();
-        *bound.get_field_mut(PhantomData) = Self(Some(token.clone()));
+        *bound.get_field_mut(PhantomData) = Self::from_token(token.clone());
         bound
+    }
+}
+
+impl GraphScope {
+    /// Makes `token` the parent of each [`GraphHandlers`](super::GraphHandlers) invocation.
+    ///
+    /// In [`Fork::fork_cancellable`](crate::Fork::fork_cancellable), set the child context's
+    /// `graph_scope` field to `GraphScope::from_token(token)`. Cancelling the group closes
+    /// admission in its graphs and their descendants. Await the join to drain admitted nodes.
+    /// Cancelling an individual graph signals only its own subtree.
+    pub fn from_token(token: CancellationToken) -> Self {
+        Self(Some(token))
     }
 }
 

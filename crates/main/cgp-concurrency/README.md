@@ -484,6 +484,30 @@ runtime or drive the Smol executor on worker threads.
 cargo run --locked -p cgp-concurrency --features tokio,smol --example graph_registration
 ```
 
+#### Cancel a worker graph
+
+Use `Fork::<Jobs>::fork_cancellable` and install the supplied token on the child
+context with `graph_scope: GraphScope::from_token(token)`. The
+[worker example][graph_registration] wires this field. Each `GraphHandlers` call
+creates a child token, so one group request reaches the outer graph and nested
+graphs. Cancelling an individual graph affects only its subtree.
+
+Call `tasks.cancel()` to signal the group immediately. Await the returned join
+to let admitted nodes finish. Each graph validates before checking cancellation,
+stops admitting nodes and releases queued inputs and stored outputs when it
+starts draining. A graph returns its first recorded failure if it has one.
+Otherwise the application raises `GraphRunError::Cancelled`. The group delivers
+that handler result in `TaskOutcome::Completed`. An active handler that needs
+to react to the request can wait on a clone of `graph.cancellation_token()`.
+
+The scheduler keeps each node's task handle through a
+cooperative drain. Dropping the graph future requests abort for pending node
+tasks. Abort takes effect at a poll boundary and cleanup can finish later.
+
+Dropping the group or its pending join requests abort and can interrupt cleanup.
+Keep the executor running to reclaim the task. Spare output handles hold weak
+references. A reader that already received an `Arc<T>` owns its copy.
+
 #### Write a custom graph runner
 
 Both executors use the configured runner. For a runner shared between applications,
@@ -828,7 +852,8 @@ the admission token, pass a clone in the child context or inputs.
 Use `Fork::<Jobs>::fork_cancellable(&app, make_child, inputs)` for a fresh
 token and the unit code tag. The call passes the token to `make_child` once and
 submits immediately. For example, `|cancel| Child { cancel }` lets each handler
-await `cancel.cancelled()` and finish its cleanup.
+await `cancel.cancelled()` and finish its cleanup. For a graph, pass the token
+to [the child context’s graph scope](#cancel-a-worker-graph).
 
 To share a shutdown request, call
 `fork_cancellable_with(&app, token.clone(), code, make_child, inputs)` for each group.

@@ -94,6 +94,11 @@ context before joining and compare readiness, limits, requested order, validatio
 and failure precedence with the same local pipe. The [example](crates/main/cgp-concurrency/examples/graph_registration.rs)
 checks the complete worker future with `impl_send_handler!` and runs as a facade doctest.
 
+The same command exercises [worker graph cancellation](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/lifecycle.rs).
+Gated nodes hold the outer and inner graphs open. Channel closure shows when each
+graph releases an owned or shared payload while spare handles survive. The tests
+also drop a group during an error drain and a pending join during cancellation.
+
 ```sh
 cargo test --locked -p cgp-concurrency-tests --all-features --test acceptance executor
 cargo run --locked -p cgp-concurrency --features tokio,smol --example graph_registration

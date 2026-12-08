@@ -742,6 +742,26 @@ reports termination through `TaskOutcome`. A graph error remains a handler
 result. The submitting context can drop before the caller awaits the group.
 Keep the runtime driving the task through completion or abort.
 
+#### Cancel the group and drain the graph
+
+Pass the token from `Fork::fork_cancellable` or `fork_cancellable_with` to
+`GraphScope::from_token` on the child context. Each graph invocation derives a
+child token. The same one-way link carries a request through a pipe and down
+nested graphs, including a graph entered after the request. Direct
+`HandlerGraph::run` uses the builder's own token.
+
+Each graph applies [failure precedence](#failure-cancellation-and-drop) to the
+errors it has observed. If the outer graph records a failure and starts draining
+a nested node, a later group request stops nested admission and preserves the
+outer failure. Await the group to finish that drain. Dropping the group or join
+requests abort, which can interrupt admitted work.
+
+The graph releases its stored value on the last registered read. Entering a
+drain discards unread values with the job factory. Admitted jobs own their
+inputs until they finish or drop. The [worker lifecycle tests](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/lifecycle.rs)
+retain spare handles and observe release on success, failure, cancellation
+and abort on both runtimes.
+
 #### Register against the application’s executor
 
 [`DefineGraph`](crates/main/cgp-concurrency/src/graph/composite.rs), `HandlerGraph`

@@ -1,4 +1,5 @@
 mod combinators;
+mod lifecycle;
 pub(super) mod parallel;
 
 use core::convert::Infallible;

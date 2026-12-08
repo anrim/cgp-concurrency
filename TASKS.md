@@ -198,8 +198,13 @@ run in the `cgp-concurrency-tests` target `acceptance` with both runtimes enable
   also runs the entire pipe as one local or worker task with inline branches.
   - [`executor::tokio_matches_local_execution`](crates/tests/cgp-concurrency-tests/tests/acceptance/executor.rs)
   - [`executor::smol_matches_local_execution`](crates/tests/cgp-concurrency-tests/tests/acceptance/executor.rs)
-- [ ] **Cancel nested worker graphs and reclaim their outputs.**
-  Propagate the group token, drain admitted work and check spare handles.
+- [x] **Cancel nested worker graphs and reclaim their outputs.**
+  Install the group token with [`GraphScope::from_token`](crates/main/cgp-concurrency/README.md#cancel-a-worker-graph).
+  On both runtimes, nested admission stopped, admitted nodes drained and a
+  previously recorded failure won. Payloads drop on success, cancellation, failure and abort even when
+  callers retain spare handles.
+  - [`executor::lifecycle::tokio_drains_and_aborts_spawned_nodes`](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/lifecycle.rs)
+  - [`executor::lifecycle::smol_drains_and_aborts_spawned_nodes`](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/lifecycle.rs)
 - [ ] **Run the same Hypershell graph locally and on workers.**
   Preserve command bindings, limits, nested dispatch and result order.
 
