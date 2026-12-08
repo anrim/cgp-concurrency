@@ -78,6 +78,27 @@ use crate::{HasAsyncExecutor, Keep};
 /// ```rust
 #[doc = include_str!("../examples/flat_map/main.rs")]
 /// ```
+///
+/// ## Partition by a borrowed predicate
+///
+/// Map the predicate over references, then pair the ordered decisions with
+/// the owned inputs. Each item needs one check. Both groups preserve input
+/// order and each error carries its original zero-based position.
+///
+/// ```rust
+#[doc = include_str!("../examples/partition/main.rs")]
+/// ```
+///
+/// ## Perform an effect for each input
+///
+/// A handler returning `Result<(), E>` can perform an effect such as sending
+/// a notification. The context limit bounds active sends. Deliveries can
+/// finish in any order. Enumerate the results before discarding successes
+/// to identify every failed recipient.
+///
+/// ```rust
+#[doc = include_str!("../examples/for_each/main.rs")]
+/// ```
 pub struct Map<Branch, Limit = UseField<Symbol!("map_limit")>>(PhantomData<(Branch, Limit)>);
 
 impl<Branch, Limit> Map<Branch, Limit> {

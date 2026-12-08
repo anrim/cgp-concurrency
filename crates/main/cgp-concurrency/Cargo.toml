@@ -26,6 +26,14 @@ name = "flat_map"
 test = true
 
 [[example]]
+name = "partition"
+test = true
+
+[[example]]
+name = "for_each"
+test = true
+
+[[example]]
 name = "unblock"
 required-features = ["smol"]
 

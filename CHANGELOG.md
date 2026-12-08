@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Added runtime-free [Partition](crates/main/cgp-concurrency/examples/partition/main.rs)
+  and [ForEach](crates/main/cgp-concurrency/examples/for_each/main.rs) examples.
+  Use `Map` with `InlineExecution` and `map_limit` to group owned items after
+  one check each or bound concurrent sends. Both report failures by input
+  position after the batch finishes.
 - Added runtime-free [Zip](crates/main/cgp-concurrency/examples/zip/main.rs)
   and [FlatMap](crates/main/cgp-concurrency/examples/flat_map/main.rs) examples.
   Both use `Map` with `InlineExecution` and `map_limit`. They show how to

@@ -166,6 +166,16 @@ to verify the output when successful and failed reads finish in reverse order.
 cargo test --locked -p cgp-concurrency --no-default-features --example zip --example flat_map
 ```
 
+The [Partition test](crates/main/cgp-concurrency/examples/partition/tests.rs)
+counts predicate calls and checks both groups when later decisions finish first. The
+[ForEach tests](crates/main/cgp-concurrency/examples/for_each/tests.rs) hold
+sends pending with full inboxes and compare delivery under limits of one and
+two. Both check failures by original input position.
+
+```sh
+cargo test --locked -p cgp-concurrency --no-default-features --example partition --example for_each
+```
+
 Run both filters and the owned predicate pipe on both runtimes. Inspect the
 `Filter` compile-fail diagnostic to confirm the worker check rejects the `Rc`
 held across the predicate's await.

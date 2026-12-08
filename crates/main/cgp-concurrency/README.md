@@ -343,6 +343,22 @@ in order, skips empty batches and keeps each read error between the surrounding
 batches. Carry the original index alongside each input if you need it after
 expansion.
 
+### Group decisions and report effects
+
+For [Partition][partition], run a borrowing predicate once
+per item with `Map`. Keep the input vector until the checks finish. Zip its
+owned items with the ordered decisions and move each successful item into
+the matching or nonmatching group. Both groups keep their input order.
+
+For [ForEach][for_each], map a handler that returns
+`Result<(), E>`. The example sends notifications to inboxes. Each pending
+send occupies one `map_limit` slot. Delivery order can vary, and a closed
+inbox frees a slot for another recipient.
+
+Both examples finish the batch even when individual calls fail. Enumerate
+the complete result vector before separating outcomes to report each error
+at its original zero-based input position.
+
 ### Select results with FilterMap
 
 Use `FilterMap<H>` when a successful handler can skip an input. In the
@@ -1199,6 +1215,8 @@ A provider that submits its own tasks can wrap their join future with `HandlerTa
 [map_limits]: examples/map_limits.rs
 [zip]: examples/zip/main.rs
 [flat_map]: examples/flat_map/main.rs
+[partition]: examples/partition/main.rs
+[for_each]: examples/for_each/main.rs
 [parallel]: examples/parallel.rs
 [fork_pipeline]: examples/fork_pipeline.rs
 [provider_selection]: examples/provider_selection.rs

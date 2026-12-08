@@ -357,11 +357,19 @@ existing handlers.
     adds nothing. The [ordering test](crates/main/cgp-concurrency/examples/flat_map/tests.rs)
     completes successful and failed reads in reverse order and checks the
     exact sequence of lines and errors.
-- [ ] **Group decisions and report effects.** Show `Partition` by mapping a
-  predicate once per non-cloneable item and collecting both groups in order.
-  Show `ForEach` by mapping a unit-returning handler within the context limit.
-  In both examples, report failures by original position and complete the
-  remaining work.
+- [x] **Group decisions and report effects.** Both examples ran without a
+  runtime on Rust 1.89 and passed as [`Map` doctests](crates/main/cgp-concurrency/src/map.rs).
+  Both finish the batch and report errors by original zero-based position.
+  - [Partition](crates/main/cgp-concurrency/examples/partition/main.rs) borrows
+    non-cloneable inputs for the predicate and moves them into two groups.
+    The [test](crates/main/cgp-concurrency/examples/partition/tests.rs) holds
+    back an early match, rejection and error. It checks one call per item,
+    both groups in input order and the original error positions.
+  - [ForEach](crates/main/cgp-concurrency/examples/for_each/main.rs) maps a
+    notification handler that returns unit on success. The
+    [tests](crates/main/cgp-concurrency/examples/for_each/tests.rs) hold sends
+    pending under limits of one and two, deliver past a failed recipient and
+    check the report when the first send fails last.
 
 ### Forward compatibility
 
@@ -495,7 +503,7 @@ Pause a downstream consumer and verify upstream reads stay bounded.
   always-ready one and serve it within one rotation. Drain closing inputs and end
   when none remain, including an initially empty set.
 - [ ] **Route items to bounded outputs.** Reuse the [bounded channels](#connect-handler-stages).
-  Adapt the planned Partition example
+  Adapt the [Partition example](crates/main/cgp-concurrency/examples/partition/main.rs)
   to move each non-cloneable item to its chosen destination after one check.
   Fill one destination and verify that the router holds one item and pauses intake while other outputs
   drain. Free a slot and verify ordered delivery exactly once. Repeat with destination
