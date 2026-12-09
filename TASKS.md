@@ -416,13 +416,21 @@ Keep both providers in `cgp-handler-extra` and preserve its independence from
 executors. Reuse the borrowed predicate contract. Document each provider
 with a runnable example and test it through the package's public API.
 
-- [ ] **Choose a branch without a runtime.** Implement `BranchHandlers<P, Yes, No>`
-  in `cgp-handler-extra`. Await the [predicate](DESIGN.md#choosing-one-branch), then
-  move a non-cloneable input into the selected branch. Route a document to
-  publication or review. Forward the tag and require a common output type.
-  Count calls to prove the predicate runs once, only the selected branch
-  runs and a predicate error starts neither branch. Test both choices and
-  propagation of a selected handler failure.
+- [x] **Choose a branch without a runtime.** [`BranchHandlers<P, Yes, No>`](crates/main/cgp-handler-extra/src/branch.rs)
+  awaits one [borrowed predicate](DESIGN.md#choosing-one-branch) and moves the
+  input to the selected handler. Both branches share the tag and output type.
+  - The [branch tests](crates/main/cgp-handler-extra/tests/branch.rs) passed
+    on Rust 1.89. They check both choices, predicate errors and failures
+    from either branch. Cancelling during the predicate or the selected
+    branch releases the input. The fixture also checks that a local dispatch
+    tag can produce a `Send` future.
+  - The [example and doctest](crates/main/cgp-handler-extra/examples/branch.rs)
+    routed non-cloneable documents to publication or review and rejected
+    a missing title. See the [diagram](README.md#choose-one-branch) and
+    [verification commands](TESTING.md#handler-extension-checks).
+  - The [integer benchmark](crates/tests/cgp-concurrency-tests/benches/README.md#finite-combinators)
+    exercised both routes with zero heap allocations at all four sizes on
+    Rust 1.89.0 and 1.100.1.
 
 #### Validate before starting work
 

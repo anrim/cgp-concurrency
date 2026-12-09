@@ -15,6 +15,9 @@ The [timing](finite.rs) and [heap](map_results.rs) binaries share
 The [composition cases](workloads/examples.rs) run
 the example code itself, including output strings, group vectors and error
 reports. The notification case reuses a warmed inbox allocated before counting.
+The `BranchHandlers` case routes one integer per call. Even inputs pass
+through `ReturnInput` and odd inputs become zero. The loop sums the results
+so it can check both paths without storing a vector.
 
 ### Throughput
 
@@ -47,6 +50,11 @@ Compare the same row across revisions.
 | FlatMap | 17.95 |
 | Partition | 26.29 |
 | ForEach with one / all sends failing | 21.17 / 17.85 |
+
+A separate Rust 1.100.1 run with the same settings measured 277.30 million
+inputs/s for `BranchHandlers` at 131,072 inputs (95% interval 272.72–281.81).
+This includes the loop and sum. Pass `finite/131072/BranchHandlers` after
+`--` to select this case.
 
 Run the same commands at `b1fd1f11238f` to measure the original examples.
 At 131,072 inputs, FlatMap went from 15.97 to 17.95 million logs/s. Partition went from 26.63 to 26.29 million inputs/s.
@@ -87,7 +95,7 @@ own collections can of course allocate.
 
 | Operation | Allocations | Peak bytes | Retained bytes |
 | --- | ---: | ---: | ---: |
-| Fold, Reduce, Find, Any, All (each) | 0 | 0 | 0 |
+| Fold, Reduce, Find, Any, All, BranchHandlers (each) | 0 | 0 | 0 |
 | Map | 131,090 | 2,098,944 | 2,097,152 |
 | FilterMap keeping one | 131,091 | 2,099,232 | 16 |
 | Filter keeping one | 131,091 | 2,099,808 | 16 |

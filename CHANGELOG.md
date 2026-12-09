@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Added [`BranchHandlers<P, Yes, No>`](crates/main/cgp-handler-extra/examples/branch.rs)
+  to `cgp-handler-extra`. Supply a borrowed boolean predicate and two handlers
+  with a common output. The selected handler takes the original input under
+  the same code tag. A predicate error skips both handlers. No executor
+  binding is required.
 - Added runtime-free [Partition](crates/main/cgp-concurrency/examples/partition/main.rs)
   and [ForEach](crates/main/cgp-concurrency/examples/for_each/main.rs) examples.
   Use `Map` with `InlineExecution` and `map_limit` to group owned items after

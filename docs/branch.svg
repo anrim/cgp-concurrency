@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="248" viewBox="0 0 880 248"
+     role="img" aria-labelledby="title desc" font-family="Arial, sans-serif" text-anchor="middle">
+  <title id="title">Choose one handler for each document</title>
+  <desc id="desc">Ready borrows a document. Publish takes Report on true. Review takes Notes on false. A missing title returns an error before either handler starts.</desc>
+  <rect x="1" y="1" width="878" height="246" rx="16" fill="#fafcfe" stroke="#cbd8e3"/>
+  <g font-size="19" font-weight="bold" fill="#142d45">
+    <text x="127" y="35">Document</text>
+    <text x="405" y="35">Ready(&amp;document)</text>
+    <text x="716" y="35">What runs next?</text>
+  </g>
+  <g fill="#e0efff" stroke="#3472af" stroke-width="1.6">
+    <rect x="26" y="55" width="202" height="42" rx="10"/>
+    <rect x="26" y="119" width="202" height="42" rx="10"/>
+    <rect x="26" y="183" width="202" height="42" rx="10"/>
+  </g>
+  <g font-size="19" fill="#163f70">
+    <text x="127" y="83">Report (approved)</text>
+    <text x="127" y="147">Notes (draft)</text>
+    <text x="127" y="211">Untitled</text>
+  </g>
+  <path d="M240 76h52m-8 -6 8 6-8 6 M240 140h52m-8 -6 8 6-8 6 M240 204h52m-8 -6 8 6-8 6
+           M518 76h48m-8 -6 8 6-8 6 M518 140h48m-8 -6 8 6-8 6 M518 204h48m-8 -6 8 6-8 6"
+        fill="none" stroke="#587086" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <g fill="#fff0ce" stroke="#b07817" stroke-width="1.6">
+    <rect x="304" y="55" width="202" height="42" rx="10"/>
+    <rect x="304" y="119" width="202" height="42" rx="10"/>
+  </g>
+  <rect x="304" y="183" width="202" height="42" rx="10" fill="#ffe8e5" stroke="#bc5246" stroke-width="1.6"/>
+  <g font-size="19" fill="#764b06">
+    <text x="405" y="83">Ok(true)</text>
+    <text x="405" y="147">Ok(false)</text>
+    <text x="405" y="211" fill="#922e28">Err("missing title")</text>
+  </g>
+  <g fill="#d8f4e9" stroke="#138569" stroke-width="1.6">
+    <rect x="578" y="55" width="276" height="42" rx="10"/>
+    <rect x="578" y="119" width="276" height="42" rx="10"/>
+  </g>
+  <g font-size="19" fill="#075641">
+    <text x="716" y="83">Publish takes Report</text>
+    <text x="716" y="147">Review takes Notes</text>
+    <text x="716" y="211" fill="#922e28">Neither. Return the error.</text>
+  </g>
+</svg>
