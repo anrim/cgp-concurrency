@@ -30,14 +30,18 @@
 extern crate alloc;
 extern crate cgp_core as cgp;
 
+mod batch;
 mod executor;
 mod fork;
 mod graph;
+mod group;
 pub mod hypershell;
 mod join;
-mod map;
 mod parallel;
+pub mod prelude;
+mod send_handler;
 
+pub use batch::{Filter, FilterMap, Map};
 pub use cgp_concurrency_runtime::{self as runtime, SpawnOnRuntime, UseRuntime};
 #[cfg(feature = "smol")]
 #[doc = concat!(
@@ -62,8 +66,8 @@ pub use executor::{
 pub use fork::{
     CanSpawnCancellableHandlerTasks, CanSpawnHandlerTasks, CanTrySpawnHandlerTasks, Fork,
     ForkConfigProvider, ForkConfigProviderComponent, ForkContext, ForkOutcomes, HandlerTaskSpawner,
-    HandlerTaskSpawnerComponent, HandlerTasks, HasForkConfig, SendHandler, SpawnLocalTasks,
-    SpawnWorkerTasks, TryHandlerTaskSpawner, TryHandlerTaskSpawnerComponent,
+    HandlerTaskSpawnerComponent, HandlerTasks, HasForkConfig, SpawnLocalTasks, SpawnWorkerTasks,
+    TryHandlerTaskSpawner, TryHandlerTaskSpawnerComponent,
 };
 pub use graph::{
     BranchExecutor, CanRunHandlerGraph, DefineGraph, ExecuteGraph, GraphError, GraphHandlers,
@@ -72,46 +76,12 @@ pub use graph::{
     OutputOf, RegisterNode, RunDependencyGraph, ShareOutput, SharedNodeOutput, SharedOf, Supplied,
     ValidatedGraph, WithGraphScope,
 };
+pub use group::ExecutesHandlers;
 pub use join::Join;
-pub use map::{Filter, FilterMap, Map};
 pub use parallel::ParallelHandlers;
+pub use send_handler::SendHandler;
 
-/// Identifies the ordered product of handlers an execution provider runs.
-///
-/// [`ParallelHandlers`] and [`HasForkConfig`] use this marker to check the job
-/// list even when different handlers accept and return the same types.
-/// [`Join`] and the built-in fork spawners implement it for their own product.
-///
-/// Implement this trait for each job list your custom provider supports.
-/// The provider may schedule jobs in any order. It must run the declared
-/// handlers and return each result in its declared position.
-///
-/// Both operations check the result types. Here the parallel job list matches,
-/// but `ReturnInput` must return the original `u8`. A provider that substitutes
-/// a `bool` cannot run this stage.
-///
-/// ```compile_fail,E0277
-/// # extern crate cgp_core as cgp;
-/// # use cgp::prelude::*;
-/// # use cgp_concurrency::prelude::*;
-/// type Jobs = Product![ReturnInput];
-/// impl ExecutesHandlers<Jobs> for WrongOutput {}
-///
-/// #[cgp_impl(new WrongOutput)]
-/// impl AsyncComputer<(), Product![u8]> for ErrorOnly<()> {
-///     type Output = Product![Result<bool, ()>];
-///
-///     async fn compute_async(&self, _: PhantomData<()>, _: Product![u8]) -> Self::Output {
-///         product![Ok(true)]
-///     }
-/// }
-///
-/// type Stage = ParallelHandlers<Jobs, UseType<WrongOutput>>;
-/// fn require_stage<H: Handler<ErrorOnly<()>, (), u8>>() {}
-/// require_stage::<Stage>();
-/// ```
-pub trait ExecutesHandlers<Jobs> {}
-
+// Generated code uses these paths even when consumers rename the facade.
 #[doc(hidden)]
 pub mod __private {
     pub use alloc::sync::Arc;
@@ -119,37 +89,4 @@ pub mod __private {
     pub use cgp::field::traits::FieldGetter;
     pub use cgp::prelude::{HasErrorType, Product, product};
     pub use cgp_handler::{CanHandle, Handler};
-}
-
-/// Common imports for handler composition, task ownership, and provider wiring.
-pub mod prelude {
-    pub use cgp::error::ErrorOnly;
-    pub use cgp_handler::{
-        AsyncComputer, AsyncComputerComponent, CanComputeAsync, Handler, HandlerComponent,
-        ReturnInput,
-    };
-
-    pub use crate::runtime::{
-        BlockOn, BlockOnComponent, CanAbortTask, CanBlockOn, CanRequestTaskCancellation,
-        CanSpawnLocalTask, CanSpawnTask, CanUnblock, CancellationToken, Cancelled, HasRuntime,
-        HasRuntimeType, LocalTaskSpawner, LocalTaskSpawnerComponent, RuntimeGetter,
-        RuntimeGetterComponent, RuntimeOf, RuntimeTypeProvider, RuntimeTypeProviderComponent,
-        SpawnError, TaskAborter, TaskAborterComponent, TaskCancellationRequester,
-        TaskCancellationRequesterComponent, TaskFailure, TaskHandle, TaskOutcome, TaskSpawner,
-        TaskSpawnerComponent, Unblock, UnblockComponent, UseTaskControl,
-    };
-    pub use crate::{
-        AsyncExecutor, AsyncExecutorComponent, BranchExecutor, CanRunHandlerGraph,
-        CanSpawnCancellableHandlerTasks, CanSpawnHandlerTasks, CanTrySpawnHandlerTasks,
-        DefineGraph, ExecuteGraph, ExecutesHandlers, Filter, FilterMap, Fork, ForkConfigProvider,
-        ForkConfigProviderComponent, ForkOutcomes, GraphError, GraphHandlers, GraphNode,
-        GraphOutputs, GraphRun, GraphRunError, GraphScope, GraphScopeBinding, HandlerGraph,
-        HandlerGraphRunner, HandlerGraphRunnerComponent, HandlerTaskSpawner,
-        HandlerTaskSpawnerComponent, HandlerTasks, HasAsyncExecutor, HasForkConfig,
-        InlineExecution, Join, Keep, LocalExecution, Map, NestedGraphScope, NodeId, NodeOutput,
-        OutputOf, ParallelHandlers, RegisterNode, RunDependencyGraph, SendHandler, ShareOutput,
-        SharedNodeOutput, SharedOf, SpawnLocalTasks, SpawnOnRuntime, SpawnWorkerTasks, Supplied,
-        TryHandlerTaskSpawner, TryHandlerTaskSpawnerComponent, UseRuntime, ValidatedGraph,
-        WithGraphScope, WorkerExecution, impl_send_handler,
-    };
 }

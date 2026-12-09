@@ -18,19 +18,22 @@ mod outputs;
 mod registration;
 mod runner;
 mod scope;
+mod storage;
 mod worker;
 
 pub use composite::{DefineGraph, GraphHandlers};
 pub use outputs::{GraphOutputs, Supplied};
 use outputs::{OutputSlot, ReadValues, Ready, VisitNode};
-pub use registration::{BranchExecutor, GraphNode, OutputOf, RegisterNode, ShareOutput, SharedOf};
-use registration::{RcStorage, RegisterWith, Storage};
+use registration::RegisterWith;
+pub use registration::{GraphNode, RegisterNode, ShareOutput};
 pub use runner::{
     CanRunHandlerGraph, GraphRun, GraphRunError, HandlerGraphRunner, HandlerGraphRunnerComponent,
     RunDependencyGraph, ValidatedGraph,
 };
 use runner::{Plan, Readiness};
 pub use scope::{GraphScope, GraphScopeBinding, NestedGraphScope, WithGraphScope};
+pub use storage::{BranchExecutor, OutputOf, SharedOf};
+use storage::{RcStorage, Storage};
 
 use crate::{HasAsyncExecutor, InlineExecution, LocalExecution, WorkerExecution};
 
@@ -145,7 +148,7 @@ impl core::error::Error for GraphError {}
 /// Registration and validation never invoke a handler.
 ///
 /// ```rust
-#[doc = include_str!("../examples/validate_graph.rs")]
+#[doc = include_str!("../../examples/validate_graph.rs")]
 /// ```
 pub struct HandlerGraph<
     'a,

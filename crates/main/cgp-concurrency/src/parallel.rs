@@ -3,7 +3,7 @@ use cgp::prelude::*;
 use cgp::types::TypeProvider;
 use cgp_handler::{AsyncComputer, Handler, HandlerComponent};
 
-use crate::join::HandlerList;
+use crate::group::HandlerList;
 use crate::{ExecutesHandlers, Join};
 
 /// Run a product of handlers on the same input as one fallible pipeline stage.

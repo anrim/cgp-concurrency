@@ -137,7 +137,7 @@ guarantee in storage. All three applications can bind
 `HandlerComponent: GraphHandlers<Report>`. Nested graphs use the same wiring.
 Running a caller on a worker cannot make a future that holds an `Rc` movable.
 
-[Branch dispatch](crates/main/cgp-concurrency/src/executor.rs)
+[Branch dispatch](crates/main/cgp-concurrency/src/executor/mod.rs)
 · [Inline and worker combinators](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/combinators.rs)
 · [Local task tests](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/local.rs)
 
@@ -986,6 +986,32 @@ executor and accepts a borrowed future. Tokio's local executor drives its own `L
 Inside an entered Tokio runtime, the facade's `tokio::spawn` uses the current handle
 and returns the same abort-on-drop task owner.
 
+### Inside the concurrency facade
+
+Applications import from the [crate root](crates/main/cgp-concurrency/src/lib.rs)
+or [prelude](crates/main/cgp-concurrency/src/prelude.rs).
+
+| Module | Responsibility |
+| --- | --- |
+| [executor](crates/main/cgp-concurrency/src/executor/mod.rs) | Bind the context and start calls inline, locally or on workers. |
+| [send_handler](crates/main/cgp-concurrency/src/send_handler.rs) | Check that a worker can move the handler future between threads. |
+| [group](crates/main/cgp-concurrency/src/group/mod.rs) | Check fixed handler lists and collect results in declaration order. |
+| [join](crates/main/cgp-concurrency/src/join.rs) and [parallel](crates/main/cgp-concurrency/src/parallel.rs) | Pass separate inputs to branches or distribute one input across them. |
+| [fork](crates/main/cgp-concurrency/src/fork/mod.rs) | Spawn owned tasks and manage their handles, cancellation and cleanup. |
+| [batch](crates/main/cgp-concurrency/src/batch/mod.rs) | Limit active calls and return a finite, ordered vector. |
+| [graph](crates/main/cgp-concurrency/src/graph/mod.rs) | Register dependencies, schedule ready nodes and store outputs. |
+| [hypershell](crates/main/cgp-concurrency/src/hypershell.rs) | Declare graphs and dispatch commands. |
+
+`HasAsyncExecutor` guarantees `BranchExecutor` so generic graph callers can
+name `OutputOf` and `SharedOf`. Only the graph needs the underlying
+[storage](crates/main/cgp-concurrency/src/graph/storage.rs). Other operations
+can bind a context with `BindBranches` and start each call with `StartBranch`.
+
+Keep [bounded streams](#admit-individual-stream-items) alongside batches in
+v0.10. Both can reuse private executor code. A separate crate would need a
+public dispatch API or its own implementation. Revisit that cost if callers
+need to install stream support independently.
+
 ### Planned packages
 
 Use upstream `cgp-handler` first. If a reusable provider only needs CGP
@@ -1000,7 +1026,7 @@ concrete future at submission.
 
 For example, [`Keep<P>`](crates/main/cgp-handler-extra/src/keep.rs) can make a
 decision on one owned item anywhere a handler is accepted. The facade
-re-exports it and uses it inside [`Filter<P>`](crates/main/cgp-concurrency/src/map.rs).
+re-exports it and uses it inside [`Filter<P>`](crates/main/cgp-concurrency/src/batch/filter.rs).
 Only the batch needs an executor binding, a limit and ordered result storage.
 This distinction also applies to inline batches, which poll several calls
 in the calling task.
@@ -1239,7 +1265,7 @@ handler in a pipe.
 
 ### Shared execution for finite inputs
 
-All three stages share a [private polling loop](crates/main/cgp-concurrency/src/map.rs).
+All three stages share a [private polling loop](crates/main/cgp-concurrency/src/batch/mod.rs).
 Each public combinator reads its limit once using its own stage type as the key.
 It passes the resolved limit and inputs to the shared implementation. The executor
 carries the code tag as a type parameter and constructs its marker at dispatch. This keeps
@@ -1304,7 +1330,7 @@ The [executor tests](crates/tests/cgp-concurrency-tests/tests/acceptance/executo
 check `Keep<P>` on Tokio and Smol. A worker can own a `Cell<u8>` when the
 predicate copies the byte before constructing its future. Only the byte
 enters the predicate future. A predicate holding an `Rc` across an await
-works inline and in local tasks. The [worker check](crates/main/cgp-concurrency/src/map.rs)
+works inline and in local tasks. The [worker check](crates/main/cgp-concurrency/src/batch/filter.rs)
 rejects that future. For a non-`Send` command tag, implement `HandlerRef` directly
 and construct a future that leaves the marker behind. CGP’s `PromoteRef` captures it.
 
@@ -1472,8 +1498,11 @@ across destinations.
 
 #### Admit individual stream items
 
-A caller needing results before a batch ends must change the driver. Reuse
-`Keep<P>` or the handler inside `FilterMap<H>` with the original code tag.
+A stream can run `Keep<P>` or the handler inside `FilterMap<H>` under the
+original tag. The [handoff test](crates/main/cgp-concurrency/src/executor/tests.rs)
+shows why delivery matters. Selection finishes and releases its context,
+but a blocked send still owns the match.
+
 `Ok(None)` frees a slot immediately. A match or error waiting for delivery
 still occupies one. Attach positions before filtering if the caller needs
 source indices or wants to restore input order after completion-order delivery.

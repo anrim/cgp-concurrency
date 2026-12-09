@@ -24,7 +24,7 @@ release the gate, and require a wake before polling again.
 
 Put the caller’s workflow and its expected outcome in one runnable facade example. Embed
 the file with `include_str!` in a rustdoc example so CI tests what callers run.
-[Map doctest](crates/main/cgp-concurrency/src/map.rs) · [Example commands](README.md#run-the-examples)
+[Map doctest](crates/main/cgp-concurrency/src/batch/map.rs) · [Example commands](README.md#run-the-examples)
 
 For `Map`, the acceptance test proves a failed job frees a slot. The example borrows
 a local log and checks that an error keeps its input position. The
@@ -93,7 +93,10 @@ The [executor wiring tests](crates/tests/cgp-concurrency-tests/tests/acceptance/
 run a pipe with parallel branches, a promoted join and a promoted map with the
 same handler types on inline and worker applications. Both worker pools must
 run two branches on distinct threads before either can return. They also check
-task failures and dropping a bounded map with queued input.
+task failures and dropping a bounded map with queued input. The context
+tests count application clones for a two-branch join and a map with one
+slot. Inline calls borrow. Local and worker calls clone once, even when
+the map refills its slot.
 
 The [local task tests](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/local.rs)
 use `Rc` on Tokio and Smol. After one poll admits the branches, the test waits
@@ -157,7 +160,7 @@ The executor wiring tests above exercise a separate worker task per map item.
 
 ```sh
 cargo nextest run --locked -p cgp-concurrency-tests --no-default-features --test acceptance --test facade --test map_collections --test parallel
-cargo test --locked -p cgp-concurrency --no-default-features --lib map::
+cargo test --locked -p cgp-concurrency --no-default-features --lib batch::
 cargo test --locked -p cgp-concurrency --no-default-features --doc
 cargo run --locked -p cgp-concurrency --no-default-features --example map
 cargo run --locked -p cgp-concurrency --no-default-features --example map_limits
@@ -190,7 +193,15 @@ held across the predicate's await.
 
 ```sh
 cargo test --locked -p cgp-concurrency-tests --all-features --test acceptance -- filter input_combinators
-cargo +1.89.0 test --locked -p cgp-concurrency --no-default-features --doc -- map::Filter --show-output
+cargo +1.89.0 test --locked -p cgp-concurrency --no-default-features --doc -- batch::filter::Filter --show-output
+```
+
+The [single-item handoff](crates/main/cgp-concurrency/src/executor/tests.rs)
+checks that a completed call can release its context while a full queue
+holds up delivery. Dropping the send releases only the undelivered item.
+
+```sh
+cargo test --locked -p cgp-concurrency --no-default-features --lib executor::tests
 ```
 
 For `Fork`, check empty admission and fresh tokens without a runtime. On both
