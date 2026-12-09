@@ -1022,7 +1022,7 @@ results to the fold. Each step increments the count of matches or errors.
 | --- | --- | --- |
 | Sequential composition | `cgp-handler` (upstream) | `PipeHandlers`, `ComposeHandlers`, `ReturnInput`, `Promote`, `TryPromote` |
 | Variant dispatch | `cgp-dispatch` (upstream) | Match by payload or by tagged field |
-| General adapters | `cgp-handler-extra` | `Keep` and `BranchHandlers`. Validation is planned for v0.9. Conversion and error lifting remain proposals. |
+| General adapters | `cgp-handler-extra` | `Keep`, `BranchHandlers` and `Validate`. Conversion and error lifting remain proposals. |
 | Group execution | `cgp-concurrency` | `Join`, `Fork`, `HandlerTasks`, local and worker group spawners |
 | Concurrent composition | `cgp-concurrency` | `ParallelHandlers`, `HandlerGraph`, graph runners and `GraphHandlers` |
 | Concurrent combinators | `cgp-concurrency` | `Map`, `FilterMap` and `Filter` |
@@ -1052,8 +1052,8 @@ branch execution and cleanup.
 
 ### General handler adapters
 
-[`BranchHandlers`](crates/main/cgp-handler-extra/src/branch.rs) and the planned
-[validation adapter](TASKS.md#validate-before-starting-work) apply to a single
+[`BranchHandlers`](crates/main/cgp-handler-extra/src/branch.rs) and
+[`Validate`](crates/main/cgp-handler-extra/src/validate.rs) apply to a single
 value and share the borrowed predicate contract with the [collection combinators](#finite-collection-combinators).
 The [publishing pipeline](TASKS.md#review-a-site-for-publication) will select
 a revision, validate it and send it to one renderer. Keep conversions and
@@ -1087,16 +1087,61 @@ After dispatch, recovery depends on the selected handler.
 Check `Send` on the complete future. The [branch tests](crates/main/cgp-handler-extra/tests/branch.rs)
 use a non-`Send` tag that selects providers without entering their futures.
 
-The planned validation adapter uses
-`ReturnInput` for success. On rejection, a synchronous `Computer` named
-`MakeError` consumes the input and produces a source error. The rejecting
-handler raises it through `CanRaiseError`. This preserves request details
-without requiring `Clone`. A later parallel group with multiple branches still
-needs a cloneable value. Pass a reference or a shared owner when appropriate.
-
 Adapt a handler over `&T` with `PromoteRef<H>`. For a pure `Computer` over
 `&T` returning `bool`, use `PromoteRef<Promote<PromoteAsync<C>>>`. Both
 forms work with the same predicate bound.
+
+#### Validating before a pipe continues
+
+`Validate<P, MakeError>` uses `BranchHandlers` with upstream `ReturnInput`
+on success. On rejection, a private handler passes the original tag and
+owned input to the synchronous `MakeError` computer. The context converts
+its output through `CanRaiseError`. A predicate error skips both branches.
+The [pipe test](crates/main/cgp-handler-extra/tests/validate.rs) shows that
+either error stops the next handler.
+
+The [downstream port checks](crates/tests/cgp-concurrency-tests/tests/acceptance/composition/validation.rs)
+use the same validation stage before a parallel group and a graph. Import
+`Validate` from `cgp_handler_extra`, the pipes and promotion adapters from
+`cgp_handler`, and the execution providers from `cgp_concurrency::prelude`.
+Here `Present` is a synchronous boolean computer over a reference.
+
+```rust
+type Check = Validate<PromoteRef<Promote<PromoteAsync<Present>>>, RejectEmpty>;
+type Parallel = PipeHandlers<Product![Check, ParallelHandlers<Product![Spelling, Parse]>]>;
+type Graph = PipeHandlers<Product![Check, GraphHandlers<PortGraph>]>;
+```
+
+An empty port stops both pipes before any job starts or the graph registers.
+For `0443`, both parallel branches see the same string under the `Configure`
+tag. The graph passes the spelling to the parser over an edge. A parse error
+reaches the caller unchanged. A zero graph limit fails after registration
+and reaches the caller through `CanRaiseError<GraphRunError<Infallible>>`.
+
+The caller awaits validation in all three configurations. For the graph,
+derive `Clone` and `HasField` on the context, give it a `graph_scope: GraphScope`
+field and bind `HandlerGraphRunnerComponent` to `WithGraphScope<RunDependencyGraph>`.
+For spawned jobs, bind `RuntimeTypeProviderComponent` to `UseType<R>` and
+implement `HasRuntime` to borrow the executor from its shared owner.
+
+| `AsyncExecutorComponent` | Shared input | Additional bindings |
+| --- | --- | --- |
+| `InlineExecution` | Borrowed `&str` | None |
+| `LocalExecution` | Owned `Rc<str>` | Bind `LocalTaskSpawnerComponent` to `UseRuntime` and raise `TaskFailure` |
+| `WorkerExecution` | Owned `Arc<str>` | Bind `TaskSpawnerComponent` to `UseRuntime`, raise `TaskFailure` and use `impl_send_handler!` for both jobs |
+
+In a stream map, validate each article before rendering. The
+[size check](crates/main/cgp-handler-extra/examples/validate.rs) keeps the
+article in a rejection for retry. A predicate failure drops the input.
+The enclosing map owns admission and delivery. A retained rejection can
+hold as much data as the original article.
+
+Before a router, validate once and move the accepted input to the selected
+destination. Validation has finished by the time a send waits for space.
+If cancellation during validation or delivery must preserve the input, keep
+a shared owner outside the call. A later parallel group can also clone that
+owner or a reference. For worker submission, check `Send` on the complete
+future, including the tag captured by `ReturnInput`.
 
 #### Dispatch by variant
 

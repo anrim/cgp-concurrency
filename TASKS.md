@@ -434,21 +434,33 @@ with a runnable example and test it through the package's public API.
 
 #### Validate before starting work
 
-- [ ] **Validate an input before starting work.** Compose `Validate<P, MakeError>`
-  from `BranchHandlers`, upstream `ReturnInput` and a rejecting branch. Only
-  rejection calls `MakeError` with the original tag and input. Raise its source
-  error through `CanRaiseError`. Verify that success preserves a non-cloneable
-  input, rejection retains request details and predicate errors pass through.
-  Show that either error stops the next handler in a pipe.
-- [ ] **Compose the two packages in a downstream application.** Extend the
-  [composition tests](crates/tests/cgp-concurrency-tests/tests/acceptance/composition.rs)
-  with validation before `ParallelHandlers` in a pipe. Show the imports and context bindings.
-  Adapt a pure boolean computer. Verify that rejection starts no jobs and
-  a valid shared input reaches both branches with the original code tag.
-  Put the same validation stage before one graph. Wire `InlineExecution` for borrowed
-  input, `LocalExecution` for owned local tasks and `WorkerExecution` for
-  transferable tasks on both runtimes. Check that a
-  rejection skips graph registration and that graph errors reach the caller.
+- [x] **Validate an input before starting work.** [`Validate<P, MakeError>`](crates/main/cgp-handler-extra/src/validate.rs)
+  composes `BranchHandlers`, upstream `ReturnInput` and a private rejecting
+  handler. Only rejection calls the tagged `MakeError` computer and raises
+  its source error through `CanRaiseError`.
+  - In the `cgp-handler-extra` target `validate`,
+    [`only_accepted_requests_reach_the_next_handler`](crates/main/cgp-handler-extra/tests/validate.rs)
+    passed on Rust 1.89. The pipe preserved a non-cloneable request on
+    success and its details on rejection. A predicate error passed through
+    unchanged. Both errors skipped processing.
+  - The [example and doctest](crates/main/cgp-handler-extra/examples/validate.rs)
+    recovered an oversized article, retried successfully and reported a
+    missing limit separately. See the [verification commands](TESTING.md#handler-extension-checks)
+    and [ownership review](DESIGN.md#validating-before-a-pipe-continues).
+    Stream cancellation policy remains with the [publishing review](#review-a-site-for-publication).
+- [x] **Compose the two packages in a downstream application.** The
+  [two pipes](DESIGN.md#validating-before-a-pipe-continues) adapt one pure
+  boolean computer for `Validate` before `ParallelHandlers` or `GraphHandlers`.
+  These downstream `acceptance` tests passed on Rust 1.89.
+  - [`composition::validation::inline_borrows_the_configuration`](crates/tests/cgp-concurrency-tests/tests/acceptance/composition/validation.rs)
+    used a borrowed string without a runtime. Both branches received the
+    original allocation under the `Configure` tag.
+  - [`composition::validation::owned::tokio_local_and_worker`](crates/tests/cgp-concurrency-tests/tests/acceptance/composition/validation.rs)
+    and [`composition::validation::owned::smol_local_and_worker`](crates/tests/cgp-concurrency-tests/tests/acceptance/composition/validation.rs)
+    repeated the checks with local `Rc` and transferable `Arc` inputs.
+  - In every case, rejection skipped registration and started no jobs.
+    The caller received distinct parse and graph limit errors.
+    [Run the composition checks](TESTING.md#local-checks-and-ci).
 
 ### Review a site for publication
 

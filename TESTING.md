@@ -41,9 +41,17 @@ with `assert_cmd`. [CLI testing](https://docs.rs/assert_cmd/latest/assert_cmd/)
 
 For composition changes, run the [acceptance tests](crates/tests/cgp-concurrency-tests/tests/acceptance/composition.rs)
 to check how a batch, graph and local fork each report a failed item.
+In the [validation cases](crates/tests/cgp-concurrency-tests/tests/acceptance/composition/validation.rs),
+the caller validates the input in both pipes. Only the parallel branches
+and graph nodes use the selected executor. Test inline execution without
+runtime features and local and worker tasks on both Tokio and Smol.
+Rejection must skip graph registration, job handlers and runtime lookup.
+Accepted inputs exercise both branches, a graph node failure and an invalid
+graph limit.
 
 ```sh
 cargo test --locked -p cgp-concurrency-tests --all-features --test acceptance composition::
+cargo test --locked -p cgp-concurrency-tests --no-default-features --test acceptance composition::validation
 ```
 
 The [parallel tests](crates/tests/cgp-concurrency-tests/tests/parallel.rs) hold
@@ -232,6 +240,12 @@ branch owns it. The fixture requires a `Send` future with a non-`Send` tag.
 The [example](crates/main/cgp-handler-extra/examples/branch.rs) routes one
 document at a time.
 
+The [validation test](crates/main/cgp-handler-extra/tests/validate.rs) records
+the calls in a tagged pipe. Only acceptance starts processing. Only rejection
+builds a source error. A failed predicate returns its own error. The
+[article example](crates/main/cgp-handler-extra/examples/validate.rs) retries
+with the original rejected article and checks the missing-limit error.
+
 The [accumulation tests](crates/main/cgp-handler-extra/tests/accumulate.rs)
 cover the seed, first item, order, pending steps and unread input after failure.
 The [downstream tests](crates/tests/cgp-concurrency-tests/tests/acceptance/accumulate.rs)
@@ -251,6 +265,7 @@ cargo test --locked -p cgp-handler-extra
 cargo test --locked -p cgp-concurrency-tests --all-features --test acceptance -- accumulate input_combinators::search filters_overlap_on_distinct_worker_threads
 cargo run --locked -p cgp-handler-extra --example search
 cargo run --locked -p cgp-handler-extra --example branch
+cargo run --locked -p cgp-handler-extra --example validate
 cargo run --locked -p cgp-concurrency-tests --no-default-features --example publish_summary
 bash scripts/check-facade-features.sh
 cargo package --locked --workspace --exclude cgp-concurrency-tests

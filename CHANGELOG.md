@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Added [`Validate<P, MakeError>`](crates/main/cgp-handler-extra/examples/validate.rs)
+  to `cgp-handler-extra`. A borrowed predicate accepts the original input or
+  rejects it before the next handler runs. Supply a tagged `Computer` to
+  consume rejected inputs and implement `CanRaiseError` for its source error.
+  Predicate errors pass through unchanged. No executor binding is required.
+  The [composition tests](crates/tests/cgp-concurrency-tests/tests/acceptance/composition/validation.rs)
+  show how to validate before starting parallel jobs or registering a graph.
 - Added [`BranchHandlers<P, Yes, No>`](crates/main/cgp-handler-extra/examples/branch.rs)
   to `cgp-handler-extra`. Supply a borrowed boolean predicate and two handlers
   with a common output. The selected handler takes the original input under
