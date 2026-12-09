@@ -10,7 +10,7 @@ use futures_util::future::{Either, FutureExt, join};
 use pin_project_lite::pin_project;
 
 use crate::executor::{Guard, local_handler_task, worker_handler_task};
-use crate::join::{BranchList, HandlerList, JoinBranches, TaskBranches, join_branches};
+use crate::group::{BranchList, HandlerList, JoinBranches, TaskBranches};
 use crate::runtime::{
     BlockOnComponent, CanSpawnLocalTask, CanSpawnTask, CancellationToken, HasRuntime,
     HasRuntimeType, LocalTaskSpawnerComponent, RuntimeGetterComponent,
@@ -478,7 +478,7 @@ where
         inputs: Inputs,
     ) -> HandlerTasks<Self::Join> {
         let tasks = Handlers::spawn(self.runtime(), child, code, inputs);
-        HandlerTasks::new(join_branches(tasks))
+        HandlerTasks::new(JoinBranches::new(tasks))
     }
 }
 
@@ -507,7 +507,7 @@ where
         let inputs = Guard::new(inputs, Handlers::discard_inputs);
         async move {
             match Handlers::try_spawn(self.runtime(), token, child.take(), code, inputs.take()) {
-                Ok(tasks) => Ok(HandlerTasks::new(join_branches(tasks))),
+                Ok(tasks) => Ok(HandlerTasks::new(JoinBranches::new(tasks))),
                 Err(cleanup) => Err(cleanup.await),
             }
         }

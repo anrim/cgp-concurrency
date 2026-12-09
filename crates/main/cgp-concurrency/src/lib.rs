@@ -33,6 +33,7 @@ extern crate cgp_core as cgp;
 mod executor;
 mod fork;
 mod graph;
+mod group;
 pub mod hypershell;
 mod join;
 mod map;
@@ -73,46 +74,11 @@ pub use graph::{
     OutputOf, RegisterNode, RunDependencyGraph, ShareOutput, SharedNodeOutput, SharedOf, Supplied,
     ValidatedGraph, WithGraphScope,
 };
+pub use group::ExecutesHandlers;
 pub use join::Join;
 pub use map::{Filter, FilterMap, Map};
 pub use parallel::ParallelHandlers;
 pub use send_handler::SendHandler;
-
-/// Identifies the ordered product of handlers an execution provider runs.
-///
-/// [`ParallelHandlers`] and [`HasForkConfig`] use this marker to check the job
-/// list even when different handlers accept and return the same types.
-/// [`Join`] and the built-in fork spawners implement it for their own product.
-///
-/// Implement this trait for each job list your custom provider supports.
-/// The provider may schedule jobs in any order. It must run the declared
-/// handlers and return each result in its declared position.
-///
-/// Both operations check the result types. Here the parallel job list matches,
-/// but `ReturnInput` must return the original `u8`. A provider that substitutes
-/// a `bool` cannot run this stage.
-///
-/// ```compile_fail,E0277
-/// # extern crate cgp_core as cgp;
-/// # use cgp::prelude::*;
-/// # use cgp_concurrency::prelude::*;
-/// type Jobs = Product![ReturnInput];
-/// impl ExecutesHandlers<Jobs> for WrongOutput {}
-///
-/// #[cgp_impl(new WrongOutput)]
-/// impl AsyncComputer<(), Product![u8]> for ErrorOnly<()> {
-///     type Output = Product![Result<bool, ()>];
-///
-///     async fn compute_async(&self, _: PhantomData<()>, _: Product![u8]) -> Self::Output {
-///         product![Ok(true)]
-///     }
-/// }
-///
-/// type Stage = ParallelHandlers<Jobs, UseType<WrongOutput>>;
-/// fn require_stage<H: Handler<ErrorOnly<()>, (), u8>>() {}
-/// require_stage::<Stage>();
-/// ```
-pub trait ExecutesHandlers<Jobs> {}
 
 #[doc(hidden)]
 pub mod __private {

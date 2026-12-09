@@ -99,7 +99,7 @@ one handler to a finite batch under a limit supplied by the application.
   A custom provider may run B first and still report A's error first.
   [Two contexts, one pipe](crates/main/cgp-concurrency/examples/parallel.rs)
   · [Job list checks](crates/main/cgp-concurrency/src/parallel.rs)
-  · [Result type check](crates/main/cgp-concurrency/src/lib.rs)
+  · [Result type check](crates/main/cgp-concurrency/src/group/handlers.rs)
   · [Ordering tests](crates/tests/cgp-concurrency-tests/tests/parallel.rs)
 - [x] **Start graph checks as their inputs become ready.** Nest a parallel
   group in `GraphHandlers` and use the graph in a pipe. Smoke starts before
@@ -509,8 +509,10 @@ Use `mod.rs` for directories with child modules. Leave streams to v0.10.
   The [context tests](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/combinators.rs)
   counted zero clones inline and one per join or batch on local and worker
   executors, including a batch refill. Both runtimes passed.
-- [ ] **Share typed handler lists and ordered polling.**
-  Check the declared handlers and result types. Preserve declaration order when branches finish in reverse.
+- [x] **Share typed handler lists and ordered polling.**
+  [Joins](crates/tests/cgp-concurrency-tests/tests/typed_join.rs) preserved
+  declaration order after reverse completion. The [type check](crates/main/cgp-concurrency/src/group/handlers.rs)
+  rejected a provider with the wrong output.
 - [ ] **Separate fork submission from task ownership.**
   Keep accepted children owned through refusal, cancellation and drop.
 - [ ] **Group finite maps and filters around one batch loop.**
@@ -719,7 +721,7 @@ A caller can drive several handlers that borrow local data and collect their typ
 
 - [x] [Join handlers in the caller’s task](crates/main/cgp-concurrency/src/join.rs) with borrowed inputs and non-`Send` futures.
 - [x] [Test branch wakeups and typed result order](crates/tests/cgp-concurrency-tests/tests/typed_join.rs), including application errors.
-- [x] [Bound join storage](crates/main/cgp-concurrency/src/join.rs) to one pending future or completed result per branch.
+- [x] [Bound join storage](crates/main/cgp-concurrency/src/group/branches.rs) to one pending future or completed result per branch.
 - [x] [Test three interleaved branches](crates/tests/cgp-concurrency-tests/tests/typed_join/interleaved.rs) with a borrowed result and distinct errors.
 - [x] [Compose a join with a reporting handler](crates/main/cgp-concurrency/src/join.rs) using `PipeHandlers`.
 - [x] [Check typed joins in CI](.github/workflows/tests.yml) with no runtime, each provider separately, and the full workspace.
