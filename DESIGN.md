@@ -986,6 +986,32 @@ executor and accepts a borrowed future. Tokio's local executor drives its own `L
 Inside an entered Tokio runtime, the facade's `tokio::spawn` uses the current handle
 and returns the same abort-on-drop task owner.
 
+### Inside the concurrency facade
+
+Applications import from the [crate root](crates/main/cgp-concurrency/src/lib.rs)
+or [prelude](crates/main/cgp-concurrency/src/prelude.rs).
+
+| Module | Responsibility |
+| --- | --- |
+| [executor](crates/main/cgp-concurrency/src/executor/mod.rs) | Bind the context and start calls inline, locally or on workers. |
+| [send_handler](crates/main/cgp-concurrency/src/send_handler.rs) | Check that a worker can move the handler future between threads. |
+| [group](crates/main/cgp-concurrency/src/group/mod.rs) | Check fixed handler lists and collect results in declaration order. |
+| [join](crates/main/cgp-concurrency/src/join.rs) and [parallel](crates/main/cgp-concurrency/src/parallel.rs) | Pass separate inputs to branches or distribute one input across them. |
+| [fork](crates/main/cgp-concurrency/src/fork/mod.rs) | Spawn owned tasks and manage their handles, cancellation and cleanup. |
+| [batch](crates/main/cgp-concurrency/src/batch/mod.rs) | Limit active calls and return a finite, ordered vector. |
+| [graph](crates/main/cgp-concurrency/src/graph/mod.rs) | Register dependencies, schedule ready nodes and store outputs. |
+| [hypershell](crates/main/cgp-concurrency/src/hypershell.rs) | Declare graphs and dispatch commands. |
+
+`HasAsyncExecutor` guarantees `BranchExecutor` so generic graph callers can
+name `OutputOf` and `SharedOf`. Only the graph needs the underlying
+[storage](crates/main/cgp-concurrency/src/graph/storage.rs). Other operations
+can bind a context with `BindBranches` and start each call with `StartBranch`.
+
+Keep [bounded streams](#admit-individual-stream-items) alongside batches in
+v0.10. Both can reuse private executor code. A separate crate would need a
+public dispatch API or its own implementation. Revisit that cost if callers
+need to install stream support independently.
+
 ### Planned packages
 
 Use upstream `cgp-handler` first. If a reusable provider only needs CGP

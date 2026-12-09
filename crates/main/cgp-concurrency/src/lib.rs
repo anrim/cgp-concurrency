@@ -38,6 +38,7 @@ mod group;
 pub mod hypershell;
 mod join;
 mod parallel;
+pub mod prelude;
 mod send_handler;
 
 pub use batch::{Filter, FilterMap, Map};
@@ -80,6 +81,7 @@ pub use join::Join;
 pub use parallel::ParallelHandlers;
 pub use send_handler::SendHandler;
 
+// Generated code uses these paths even when consumers rename the facade.
 #[doc(hidden)]
 pub mod __private {
     pub use alloc::sync::Arc;
@@ -87,37 +89,4 @@ pub mod __private {
     pub use cgp::field::traits::FieldGetter;
     pub use cgp::prelude::{HasErrorType, Product, product};
     pub use cgp_handler::{CanHandle, Handler};
-}
-
-/// Common imports for handler composition, task ownership, and provider wiring.
-pub mod prelude {
-    pub use cgp::error::ErrorOnly;
-    pub use cgp_handler::{
-        AsyncComputer, AsyncComputerComponent, CanComputeAsync, Handler, HandlerComponent,
-        ReturnInput,
-    };
-
-    pub use crate::runtime::{
-        BlockOn, BlockOnComponent, CanAbortTask, CanBlockOn, CanRequestTaskCancellation,
-        CanSpawnLocalTask, CanSpawnTask, CanUnblock, CancellationToken, Cancelled, HasRuntime,
-        HasRuntimeType, LocalTaskSpawner, LocalTaskSpawnerComponent, RuntimeGetter,
-        RuntimeGetterComponent, RuntimeOf, RuntimeTypeProvider, RuntimeTypeProviderComponent,
-        SpawnError, TaskAborter, TaskAborterComponent, TaskCancellationRequester,
-        TaskCancellationRequesterComponent, TaskFailure, TaskHandle, TaskOutcome, TaskSpawner,
-        TaskSpawnerComponent, Unblock, UnblockComponent, UseTaskControl,
-    };
-    pub use crate::{
-        AsyncExecutor, AsyncExecutorComponent, BranchExecutor, CanRunHandlerGraph,
-        CanSpawnCancellableHandlerTasks, CanSpawnHandlerTasks, CanTrySpawnHandlerTasks,
-        DefineGraph, ExecuteGraph, ExecutesHandlers, Filter, FilterMap, Fork, ForkConfigProvider,
-        ForkConfigProviderComponent, ForkOutcomes, GraphError, GraphHandlers, GraphNode,
-        GraphOutputs, GraphRun, GraphRunError, GraphScope, GraphScopeBinding, HandlerGraph,
-        HandlerGraphRunner, HandlerGraphRunnerComponent, HandlerTaskSpawner,
-        HandlerTaskSpawnerComponent, HandlerTasks, HasAsyncExecutor, HasForkConfig,
-        InlineExecution, Join, Keep, LocalExecution, Map, NestedGraphScope, NodeId, NodeOutput,
-        OutputOf, ParallelHandlers, RegisterNode, RunDependencyGraph, SendHandler, ShareOutput,
-        SharedNodeOutput, SharedOf, SpawnLocalTasks, SpawnOnRuntime, SpawnWorkerTasks, Supplied,
-        TryHandlerTaskSpawner, TryHandlerTaskSpawnerComponent, UseRuntime, ValidatedGraph,
-        WithGraphScope, WorkerExecution, impl_send_handler,
-    };
 }

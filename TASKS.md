@@ -503,7 +503,8 @@ with a runnable example and test it through the package's public API.
 ### Restructure the concurrency facade
 
 Keep public imports, executor bindings and Rust 1.89 support stable.
-Use `mod.rs` for directories with child modules. Leave streams to v0.10.
+Use `mod.rs` for directories with child modules. The
+[module guide](DESIGN.md#inside-the-concurrency-facade) describes the split.
 
 - [x] **Share executor binding and task construction.**
   The [context tests](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/combinators.rs)
@@ -524,8 +525,10 @@ Use `mod.rs` for directories with child modules. Leave streams to v0.10.
   The [handoff test](crates/main/cgp-concurrency/src/executor/tests.rs)
   dispatched one item without graph storage. The [graph tests](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/lifecycle.rs)
   retained typed outputs through the public executor binding.
-- [ ] **Isolate the prelude and verify public imports.**
-  Keep the root, prelude and generated macro paths stable. Check all runtime combinations and document where stream coordination belongs.
+- [x] **Isolate the prelude and verify public imports.**
+  All-features rustdoc matched `4f632e9` on 109 item paths and 56 prelude
+  declarations. The [feature checks](scripts/check-facade-features.sh) compiled
+  both graph and worker macros with a renamed dependency.
 
 ## v0.10.0 — Bounded streams
 
@@ -535,13 +538,16 @@ closure and cancellation together. Check how existing Rust `Stream` and
 `Sink` interfaces fit before adding public components. Keep finite batch
 behavior stable.
 
+Start with a `stream` module in the [facade](DESIGN.md#inside-the-concurrency-facade).
+Reuse its executor and bound the items held while input stays open.
+
 ### Connect handler stages
 
 Choose capacity per connection independently of map admission limits. Test
 backpressure with a full queue and a failed consumer. Decide which outcome wins
 when cancellation races failure. See [the finite batch boundary](DESIGN.md#extending-beyond-finite-batches).
 
-Keep stage coordination in the facade. Follow the [runtime ownership rules](DESIGN.md#dependency-direction-and-ownership)
+Follow the [runtime ownership rules](DESIGN.md#dependency-direction-and-ownership)
 for any portable channel operations. Exercise blocking and wakeups with controlled stages.
 
 - [ ] **Connect two handlers with bounded capacity.** Read a positive capacity

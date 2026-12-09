@@ -54,5 +54,7 @@ EOF
 mkdir "$consumer/src"
 sed 's/^use cgp_concurrency::/use r#async::/' \
     crates/main/cgp-concurrency/examples/hypershell.rs > "$consumer/src/main.rs"
+# Check the prelude macro and its generated paths under the same alias.
+echo 'impl_send_handler!((App, ReadHost, ()) for ReadConfiguredHost);' >> "$consumer/src/main.rs"
 cargo check --offline --manifest-path "$consumer/Cargo.toml" \
     --target-dir "${CARGO_TARGET_DIR:-target}"
