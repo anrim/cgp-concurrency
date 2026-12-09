@@ -63,6 +63,7 @@ jobs:
         run: rustup toolchain install
       - run: bash scripts/check-facade-features.sh
       - run: cargo run --locked -p cgp-concurrency-tests --no-default-features --example publish_summary
+      - run: cargo run --locked -p cgp-concurrency-tests --no-default-features --example publish_site
       - run: cargo package --locked --workspace --exclude cgp-concurrency-tests
 
   test:

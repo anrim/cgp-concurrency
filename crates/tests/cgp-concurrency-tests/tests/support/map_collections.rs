@@ -2,13 +2,13 @@ use core::cell::Cell;
 use core::future::Future;
 use core::num::NonZeroUsize;
 use core::pin::Pin;
-use core::task::{Context, Poll};
 
-use async_channel::{Receiver, RecvError, Sender, TryRecvError, bounded};
+use async_channel::{Receiver, RecvError, Sender, bounded};
 use cgp::error::ErrorTypeProviderComponent;
 use cgp::prelude::*;
 use cgp_concurrency::prelude::Map;
-use cgp_concurrency_tests::wake_channel;
+use cgp_concurrency_tests::PendingWake;
+pub(super) use cgp_concurrency_tests::try_finish;
 use cgp_handler::{AsyncComputerComponent, CanComputeAsync, Handler, HandlerComponent};
 
 #[derive(HasField)]
@@ -63,7 +63,7 @@ impl App {
         map: Pin<&mut impl Future<Output = Vec<T>>>,
         admitted: usize,
         completed: usize,
-    ) -> MapWake {
+    ) -> PendingWake {
         let wake = match try_finish(map) {
             Ok(results) => panic!(
                 "map returned {} results when only {completed} of {admitted} handlers should have completed",
@@ -141,39 +141,5 @@ delegate_and_check_components! {
         ErrorTypeProviderComponent: UseType<RecvError>,
         #[check_params((ReadInbox, [Receiver<&'static str>; 4]))]
         AsyncComputerComponent: Map<ReceiveItem>,
-    }
-}
-
-// Follow self-wakes on the test thread. A stalled map returns the wake receiver for its next gate.
-#[track_caller]
-pub(super) fn try_finish<F: Future>(mut map: Pin<&mut F>) -> Result<F::Output, MapWake> {
-    let (waker, wake) = wake_channel();
-    let mut cx = Context::from_waker(&waker);
-    loop {
-        match map.as_mut().poll(&mut cx) {
-            Poll::Ready(output) => return Ok(output),
-            Poll::Pending if wake.try_recv().is_ok() => continue,
-            Poll::Pending => break,
-        }
-    }
-    drop(waker);
-    assert!(!wake.is_closed(), "pending map dropped its waker");
-    Err(MapWake(wake))
-}
-
-pub(super) struct MapWake(Receiver<()>);
-
-impl MapWake {
-    #[track_caller]
-    pub(super) fn assert_triggered_by(self, release_gate: impl FnOnce()) {
-        let Self(wake) = self;
-        assert_eq!(
-            wake.try_recv(),
-            Err(TryRecvError::Empty),
-            "expected a live waker with no notification before releasing the gate"
-        );
-        release_gate();
-        wake.try_recv()
-            .expect("releasing the gate did not wake the map");
     }
 }

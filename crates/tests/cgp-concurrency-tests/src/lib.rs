@@ -6,9 +6,9 @@ pub mod executors;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::task::{Context, Wake, Waker};
+use std::task::{Context, Poll, Wake, Waker};
 
-use async_channel::{Receiver, Sender, bounded};
+use async_channel::{Receiver, Sender, TryRecvError, bounded};
 
 struct ChannelWaker(Sender<()>);
 
@@ -33,4 +33,40 @@ pub fn join_notification(join: &mut (impl Future + Unpin)) -> Receiver<()> {
             .is_pending()
     );
     published
+}
+
+/// Follow self-wakes on the test thread until the future finishes or needs an external wake.
+#[track_caller]
+pub fn try_finish<F: Future>(mut future: Pin<&mut F>) -> Result<F::Output, PendingWake> {
+    let (waker, wake) = wake_channel();
+    let mut cx = Context::from_waker(&waker);
+    loop {
+        match future.as_mut().poll(&mut cx) {
+            Poll::Ready(output) => return Ok(output),
+            Poll::Pending if wake.try_recv().is_ok() => continue,
+            Poll::Pending => break,
+        }
+    }
+    drop(waker);
+    assert!(!wake.is_closed(), "pending future dropped its waker");
+    Err(PendingWake(wake))
+}
+
+/// Wake notifications from a stalled test future.
+pub struct PendingWake(Receiver<()>);
+
+impl PendingWake {
+    /// Check that releasing a gate wakes the stalled future.
+    #[track_caller]
+    pub fn assert_triggered_by(self, release_gate: impl FnOnce()) {
+        let Self(wake) = self;
+        assert_eq!(
+            wake.try_recv(),
+            Err(TryRecvError::Empty),
+            "expected a live waker with no notification before releasing the gate"
+        );
+        release_gate();
+        wake.try_recv()
+            .expect("releasing the gate did not wake the future");
+    }
 }
