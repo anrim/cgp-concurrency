@@ -1,57 +1,65 @@
 # Changelog
 
-## Unreleased
+## v0.9.0 — 2026-12-08
 
-- Added a runnable [site publisher](crates/tests/cgp-concurrency-tests/examples/publish_site/README.md).
-  It validates the newest approved revision, selects a renderer and records
-  pages and errors in order. Nested limits allow up to six article calls
-  with `InlineExecution` and no runtime features.
-- Added [`Validate<P, MakeError>`](crates/main/cgp-handler-extra/examples/validate.rs)
-  to `cgp-handler-extra`. A borrowed predicate accepts the original input or
-  rejects it before the next handler runs. Supply a tagged `Computer` to
-  consume rejected inputs and implement `CanRaiseError` for its source error.
-  Predicate errors pass through unchanged. No executor binding is required.
-  The [composition tests](crates/tests/cgp-concurrency-tests/tests/acceptance/composition/validation.rs)
-  show how to validate before starting parallel jobs or registering a graph.
-- Added [`BranchHandlers<P, Yes, No>`](crates/main/cgp-handler-extra/examples/branch.rs)
-  to `cgp-handler-extra`. Supply a borrowed boolean predicate and two handlers
-  with a common output. The selected handler takes the original input under
-  the same code tag. A predicate error skips both handlers. No executor
-  binding is required.
-- Added runtime-free [Partition](crates/main/cgp-concurrency/examples/partition/main.rs)
-  and [ForEach](crates/main/cgp-concurrency/examples/for_each/main.rs) examples.
-  Use `Map` with `InlineExecution` and `map_limit` to group owned items after
-  one check each or bound concurrent sends. Both report failures by input
-  position after the batch finishes.
-- Added runtime-free [Zip](crates/main/cgp-concurrency/examples/zip/main.rs)
-  and [FlatMap](crates/main/cgp-concurrency/examples/flat_map/main.rs) examples.
-  Both use `Map` with `InlineExecution` and `map_limit`. They show how to
-  reject unequal inputs and retain errors when expanding successful batches.
-- Added [`Find<P>`, `Any<P>` and `All<P>`](crates/main/cgp-handler-extra/examples/search.rs)
-  to `cgp-handler-extra`. Reuse a tagged borrowing predicate in the calling
-  task. Searches stop at the first decisive answer or error. Pass a mutable
-  iterator reference to keep the unread tail. `Find` moves out the match.
-- Added `Fold<H>` and `Reduce<H>` to `cgp-handler-extra`. Both await tagged
-  steps in order and stop reading at the first step error. Import the package
-  directly and provide a handler for the accumulator and item pair.
-  No executor binding is required.
-  The [publishing example](crates/tests/cgp-concurrency-tests/examples/publish_summary.rs)
-  combines `Filter` and `Fold` to count matches and predicate errors.
-- Added [`cgp-handler-extra`](crates/main/cgp-handler-extra/README.md) for
-  reusable extensions to upstream CGP handlers. Its `Keep<P>` adapter selects
-  one owned item without any executor binding. The concurrency facade now
-  depends on this crate and re-exports `Keep` at the root and in its prelude.
-- Added [`Filter<P, Limit>`](crates/main/cgp-concurrency/examples/filter.rs)
-  to the facade and prelude. Borrow each input for a predicate,
-  move matches into the result and retain errors in order. Use the same executor
-  and limit options as `Map`, keyed by `Filter` for stage-specific limits.
-  Adapt ordinary borrowed handlers with `PromoteRef`. For workers, check the
-  owned `Keep<P>` handler with `impl_send_handler!`.
-- Added [`FilterMap<H, Limit>`](crates/main/cgp-concurrency/examples/filter_map.rs)
-  to the facade and prelude. Keep selected values and all item errors in input
-  order. Only `Ok(None)` is skipped. Bind `AsyncExecutorComponent` as for `Map`
-  and supply `map_limit` or a selector keyed by the full `FilterMap` stage.
-  Call `filter_map` directly or bind `AsyncComputerComponent` for tagged calls.
+### Combinators
+
+You can now filter a batch, search or summarize its items, and decide which
+handler runs next. The [site preview](crates/tests/cgp-concurrency-tests/examples/publish_site/README.md)
+combines these operations to select approved revisions, validate titles and
+render pages. It processes up to six articles at once and reports pages and
+errors in input order.
+
+### Filter finite batches
+
+- [`Filter<P>`](crates/main/cgp-concurrency/examples/filter.rs) borrows each
+  item to check it and returns matching items without cloning them.
+- [`FilterMap<H>`](crates/main/cgp-concurrency/examples/filter_map.rs) lets
+  the handler transform an item or skip it. Only `Ok(None)` is omitted.
+
+Both keep errors in input order. Use the same `AsyncExecutorComponent`
+binding and `map_limit` as `Map`, or select a limit per stage. The limit
+bounds active calls. The batch collects its results before returning.
+Call `filter` or `filter_map` directly, or bind `AsyncComputerComponent`
+for tagged calls. For worker execution with `Filter`, check `Keep<P>`
+with `impl_send_handler!`.
+
+### Compose handlers in the calling task
+
+The new [`cgp-handler-extra` crate](crates/main/cgp-handler-extra/README.md)
+extends upstream CGP. Its handlers forward the code tag and need no executor
+binding. Add the crate directly to use these operations.
+
+- `Keep<P>` returns `Ok(Some(item))` for a match and `Ok(None)` otherwise.
+  Predicate errors pass through unchanged.
+  Use `PromoteRef` to adapt a handler that takes a reference.
+- [`Fold` and `Reduce`](crates/main/cgp-handler-extra/examples/accumulate.rs)
+  combine items in order. `Fold` starts with a supplied value. `Reduce`
+  starts with the first item and returns `Ok(None)` for empty input.
+- [`Find`, `Any` and `All`](crates/main/cgp-handler-extra/examples/search.rs)
+  stop at the first decisive answer or error. Pass a mutable iterator
+  reference to keep the unread items.
+- [`BranchHandlers`](crates/main/cgp-handler-extra/examples/branch.rs)
+  checks one predicate and moves the input to the selected handler.
+  Both branches return the same output type.
+- [`Validate`](crates/main/cgp-handler-extra/examples/validate.rs) passes
+  accepted inputs through unchanged. Supply a `Computer` and `CanRaiseError`
+  to turn rejected inputs into application errors. Predicate errors pass
+  through unchanged.
+
+### Examples and compatibility
+
+- The [publishing summary](crates/tests/cgp-concurrency-tests/examples/publish_summary.rs)
+  combines `Filter` and `Fold`. Four more examples show how to
+  [pair](crates/main/cgp-concurrency/examples/zip/main.rs),
+  [expand](crates/main/cgp-concurrency/examples/flat_map/main.rs),
+  [partition](crates/main/cgp-concurrency/examples/partition/main.rs) and
+  [process](crates/main/cgp-concurrency/examples/for_each/main.rs) items
+  with existing handlers.
+- The [facade reorganization](DESIGN.md#inside-the-concurrency-facade)
+  preserves existing imports and executor bindings. The crate root and
+  prelude now also export `Filter`, `FilterMap` and `Keep`.
+  Rust 1.89 and upstream CGP v0.8.0 remain supported.
 
 ## v0.8.0 — 2026-12-07
 
