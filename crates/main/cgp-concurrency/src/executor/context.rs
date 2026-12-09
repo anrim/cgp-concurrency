@@ -2,7 +2,7 @@ use alloc::rc::Rc;
 use alloc::sync::Arc;
 use core::borrow::Borrow;
 
-use super::{HasAsyncExecutor, InlineExecution, LocalExecution, WorkerExecution};
+use super::{InlineExecution, LocalExecution, WorkerExecution};
 
 // Inline branches borrow the application. Spawned branches share one owned clone.
 pub trait BranchContext {
@@ -20,9 +20,6 @@ impl BranchContext for LocalExecution {
 impl BranchContext for WorkerExecution {
     type Context<App> = Arc<App>;
 }
-
-pub(crate) type BoundApp<App> =
-    <<App as HasAsyncExecutor>::Executor as BranchContext>::Context<App>;
 
 pub(crate) trait BindBranches<App>: BranchContext {
     fn bind(app: &App) -> impl Borrow<Self::Context<App>>;

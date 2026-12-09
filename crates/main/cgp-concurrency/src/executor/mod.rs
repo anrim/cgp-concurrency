@@ -9,15 +9,18 @@ use crate::{BranchExecutor, SendHandler};
 
 mod context;
 mod task;
+#[cfg(test)]
+mod tests;
 
-pub(crate) use context::{BindBranches, BoundApp, BranchContext};
+pub(crate) use context::{BindBranches, BranchContext};
 pub(crate) use task::{Guard, local_handler_task, worker_handler_task};
 
 /// Selects branch execution for joins, bounded batches, default parallel groups and graphs.
 /// Wire [`AsyncExecutorComponent`] to [`InlineExecution`], [`LocalExecution`] or [`WorkerExecution`].
 #[cgp_component(AsyncExecutor)]
 pub trait HasAsyncExecutor {
-    /// Provider used to start each ready branch.
+    /// Provider used to start each ready branch. Generic graph callers can also
+    /// name its [owned](crate::OutputOf) and [shared](crate::SharedOf) output handles.
     type Executor: BranchExecutor;
 }
 
@@ -144,6 +147,7 @@ pub struct LocalExecution;
 ))]
 pub struct WorkerExecution;
 
+// Dispatch one item. The caller owns admission, ordering and delivery.
 pub(crate) trait StartBranch<App: HasErrorType, Code, H: Handler<App, Code, Input>, Input>:
     BranchContext
 {

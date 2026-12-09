@@ -1472,8 +1472,11 @@ across destinations.
 
 #### Admit individual stream items
 
-A caller needing results before a batch ends must change the driver. Reuse
-`Keep<P>` or the handler inside `FilterMap<H>` with the original code tag.
+A stream can run `Keep<P>` or the handler inside `FilterMap<H>` under the
+original tag. The [handoff test](crates/main/cgp-concurrency/src/executor/tests.rs)
+shows why delivery matters. Selection finishes and releases its context,
+but a blocked send still owns the match.
+
 `Ok(None)` frees a slot immediately. A match or error waiting for delivery
 still occupies one. Attach positions before filtering if the caller needs
 source indices or wants to restore input order after completion-order delivery.

@@ -8,7 +8,6 @@ use cgp::prelude::*;
 use cgp_handler::Handler;
 use futures_util::stream::{FuturesUnordered, StreamExt};
 
-use crate::HasAsyncExecutor;
 use crate::executor::{BindBranches, StartBranch};
 
 mod filter;
@@ -19,19 +18,19 @@ pub use filter::Filter;
 pub use filter_map::FilterMap;
 pub use map::Map;
 
-async fn run_batch<App, Code, Branch, Inputs, T>(
+async fn run_batch<Exec, App, Code, Branch, Inputs, T>(
     app: &App,
     inputs: Inputs,
     limit: NonZeroUsize,
     select: impl Fn(Branch::Output) -> Option<T>,
 ) -> Vec<Result<T, App::Error>>
 where
-    App: HasAsyncExecutor + HasErrorType,
+    App: HasErrorType,
     Inputs: IntoIterator,
     Branch: Handler<App, Code, Inputs::Item>,
-    App::Executor: BindBranches<App> + StartBranch<App, Code, Branch, Inputs::Item>,
+    Exec: BindBranches<App> + StartBranch<App, Code, Branch, Inputs::Item>,
 {
-    let bound = App::Executor::bind(app);
+    let bound = Exec::bind(app);
     let mut inputs = inputs.into_iter().fuse();
     let mut in_flight = FuturesUnordered::new();
     let mut results = Vec::new();
@@ -41,7 +40,7 @@ where
         for input in inputs.by_ref().take(limit.get() - in_flight.len()) {
             let index = results.len();
             results.push(None);
-            let work = App::Executor::start(bound.borrow(), input);
+            let work = Exec::start(bound.borrow(), input);
             in_flight.push(async move { (index, work.await) });
         }
 

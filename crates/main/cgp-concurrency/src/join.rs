@@ -5,7 +5,7 @@ use cgp::base::types::{Cons, Nil};
 use cgp::prelude::*;
 use cgp_handler::{AsyncComputer, AsyncComputerComponent, Handler};
 
-use crate::executor::{BindBranches, BoundApp, StartBranch};
+use crate::executor::{BindBranches, BranchContext, StartBranch};
 use crate::group::{BranchList, Branches, HandlerList, JoinBranches};
 use crate::{ExecutesHandlers, HasAsyncExecutor};
 
@@ -125,7 +125,7 @@ impl<Handlers, Code, Inputs, Outputs> AsyncComputer<Code, Inputs>
 where
     Self: HasAsyncExecutor,
     Self::Executor: BindBranches<Self>,
-    Handlers: StartList<Self, Code, Inputs, Output = Outputs>,
+    Handlers: StartList<Self::Executor, Self, Code, Inputs, Output = Outputs>,
 {
     type Output = Outputs;
 
@@ -143,29 +143,30 @@ where
 }
 
 // Fork also checks the list shape, but owns its child and selects its own spawner.
-trait StartList<App: HasAsyncExecutor, Code, Inputs>: HandlerList<App, Code, Inputs> {
-    fn branches(app: &BoundApp<App>, inputs: Inputs) -> impl BranchList<Output = Self::Output>;
+trait StartList<Exec: BranchContext, App, Code, Inputs>: HandlerList<App, Code, Inputs> {
+    fn branches(app: &Exec::Context<App>, inputs: Inputs)
+    -> impl BranchList<Output = Self::Output>;
 }
 
-impl<App: HasAsyncExecutor, Code> StartList<App, Code, Nil> for Nil {
-    fn branches(_: &BoundApp<App>, _: Nil) -> impl BranchList<Output = Nil> {
+impl<Exec: BranchContext, App, Code> StartList<Exec, App, Code, Nil> for Nil {
+    fn branches(_: &Exec::Context<App>, _: Nil) -> impl BranchList<Output = Nil> {
         Nil
     }
 }
 
-impl<App, Code, Head, Tail, Input, Inputs> StartList<App, Code, Cons<Input, Inputs>>
+impl<Exec, App, Code, Head, Tail, Input, Inputs> StartList<Exec, App, Code, Cons<Input, Inputs>>
     for Cons<Head, Tail>
 where
-    App: HasErrorType + HasAsyncExecutor,
+    App: HasErrorType,
     Head: Handler<App, Code, Input>,
-    App::Executor: StartBranch<App, Code, Head, Input>,
-    Tail: StartList<App, Code, Inputs>,
+    Exec: StartBranch<App, Code, Head, Input>,
+    Tail: StartList<Exec, App, Code, Inputs>,
 {
     fn branches(
-        app: &BoundApp<App>,
+        app: &Exec::Context<App>,
         inputs: Cons<Input, Inputs>,
     ) -> impl BranchList<Output = Self::Output> {
-        let head = <App::Executor as StartBranch<App, Code, Head, Input>>::start(app, inputs.0);
+        let head = Exec::start(app, inputs.0);
         Branches::new(head, Tail::branches(app, inputs.1))
     }
 }

@@ -196,6 +196,14 @@ cargo test --locked -p cgp-concurrency-tests --all-features --test acceptance --
 cargo +1.89.0 test --locked -p cgp-concurrency --no-default-features --doc -- batch::filter::Filter --show-output
 ```
 
+The [single-item handoff](crates/main/cgp-concurrency/src/executor/tests.rs)
+checks that a completed call can release its context while a full queue
+holds up delivery. Dropping the send releases only the undelivered item.
+
+```sh
+cargo test --locked -p cgp-concurrency --no-default-features --lib executor::tests
+```
+
 For `Fork`, check empty admission and fresh tokens without a runtime. On both
 adapters, the [admission tests](crates/tests/cgp-concurrency-tests/tests/fork_handlers/admission.rs)
 exercise partial refusal and interrupted rollback. The

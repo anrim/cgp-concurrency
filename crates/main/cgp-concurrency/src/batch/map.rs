@@ -134,7 +134,7 @@ where
     ) -> impl Future<Output = Self::Output> {
         async move {
             let limit = *Limit::get_field(self, PhantomData);
-            run_batch::<_, Code, Branch, _, _>(self, inputs, limit, Some).await
+            run_batch::<Self::Executor, _, Code, Branch, _, _>(self, inputs, limit, Some).await
         }
     }
 }

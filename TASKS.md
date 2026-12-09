@@ -40,7 +40,7 @@ graph as a handler in a pipe or another graph.
   or an ordered product to `then`. Use `order` for a prerequisite without
   moving a value. Use `share()` when several consumers need the same output.
   [Edges and ownership](DESIGN.md#edges-and-ownership)
-  · [Graph builder](crates/main/cgp-concurrency/src/graph.rs)
+  · [Graph builder](crates/main/cgp-concurrency/src/graph/mod.rs)
 - [x] **Validate before starting work.** Registration starts no handlers. Reject
   zero limits, cycles, unknown nodes and references to another graph before
   invoking the runner. [Validation example](crates/main/cgp-concurrency/examples/validate_graph.rs)
@@ -520,8 +520,10 @@ Use `mod.rs` for directories with child modules. Leave streams to v0.10.
   The [collection tests](crates/tests/cgp-concurrency-tests/tests/acceptance/map_collections.rs)
   and [executor tests](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/combinators.rs)
   covered lazy admission, skips, error order and cleanup on drop.
-- [ ] **Separate item dispatch from graph storage.**
-  Dispatch one item without graph storage or a batch. Verify ownership when delivery blocks and keep graph output types usable.
+- [x] **Separate item dispatch from graph storage.**
+  The [handoff test](crates/main/cgp-concurrency/src/executor/tests.rs)
+  dispatched one item without graph storage. The [graph tests](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/lifecycle.rs)
+  retained typed outputs through the public executor binding.
 - [ ] **Isolate the prelude and verify public imports.**
   Keep the root, prelude and generated macro paths stable. Check all runtime combinations and document where stream coordination belongs.
 

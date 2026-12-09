@@ -1,4 +1,5 @@
 use alloc::vec::Vec;
+use core::convert::identity;
 use core::num::NonZeroUsize;
 
 use cgp::field::impls::UseField;
@@ -67,7 +68,7 @@ where
     ) -> impl Future<Output = Self::Output> {
         async move {
             let limit = *Limit::get_field(self, PhantomData);
-            run_batch::<_, Code, Branch, _, _>(self, inputs, limit, core::convert::identity).await
+            run_batch::<Self::Executor, _, Code, Branch, _, _>(self, inputs, limit, identity).await
         }
     }
 }
