@@ -24,7 +24,7 @@ release the gate, and require a wake before polling again.
 
 Put the caller’s workflow and its expected outcome in one runnable facade example. Embed
 the file with `include_str!` in a rustdoc example so CI tests what callers run.
-[Map doctest](crates/main/cgp-concurrency/src/map.rs) · [Example commands](README.md#run-the-examples)
+[Map doctest](crates/main/cgp-concurrency/src/batch/map.rs) · [Example commands](README.md#run-the-examples)
 
 For `Map`, the acceptance test proves a failed job frees a slot. The example borrows
 a local log and checks that an error keeps its input position. The
@@ -160,7 +160,7 @@ The executor wiring tests above exercise a separate worker task per map item.
 
 ```sh
 cargo nextest run --locked -p cgp-concurrency-tests --no-default-features --test acceptance --test facade --test map_collections --test parallel
-cargo test --locked -p cgp-concurrency --no-default-features --lib map::
+cargo test --locked -p cgp-concurrency --no-default-features --lib batch::
 cargo test --locked -p cgp-concurrency --no-default-features --doc
 cargo run --locked -p cgp-concurrency --no-default-features --example map
 cargo run --locked -p cgp-concurrency --no-default-features --example map_limits
@@ -193,7 +193,7 @@ held across the predicate's await.
 
 ```sh
 cargo test --locked -p cgp-concurrency-tests --all-features --test acceptance -- filter input_combinators
-cargo +1.89.0 test --locked -p cgp-concurrency --no-default-features --doc -- map::Filter --show-output
+cargo +1.89.0 test --locked -p cgp-concurrency --no-default-features --doc -- batch::filter::Filter --show-output
 ```
 
 For `Fork`, check empty admission and fresh tokens without a runtime. On both

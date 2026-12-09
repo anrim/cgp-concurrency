@@ -1000,7 +1000,7 @@ concrete future at submission.
 
 For example, [`Keep<P>`](crates/main/cgp-handler-extra/src/keep.rs) can make a
 decision on one owned item anywhere a handler is accepted. The facade
-re-exports it and uses it inside [`Filter<P>`](crates/main/cgp-concurrency/src/map.rs).
+re-exports it and uses it inside [`Filter<P>`](crates/main/cgp-concurrency/src/batch/filter.rs).
 Only the batch needs an executor binding, a limit and ordered result storage.
 This distinction also applies to inline batches, which poll several calls
 in the calling task.
@@ -1239,7 +1239,7 @@ handler in a pipe.
 
 ### Shared execution for finite inputs
 
-All three stages share a [private polling loop](crates/main/cgp-concurrency/src/map.rs).
+All three stages share a [private polling loop](crates/main/cgp-concurrency/src/batch/mod.rs).
 Each public combinator reads its limit once using its own stage type as the key.
 It passes the resolved limit and inputs to the shared implementation. The executor
 carries the code tag as a type parameter and constructs its marker at dispatch. This keeps
@@ -1304,7 +1304,7 @@ The [executor tests](crates/tests/cgp-concurrency-tests/tests/acceptance/executo
 check `Keep<P>` on Tokio and Smol. A worker can own a `Cell<u8>` when the
 predicate copies the byte before constructing its future. Only the byte
 enters the predicate future. A predicate holding an `Rc` across an await
-works inline and in local tasks. The [worker check](crates/main/cgp-concurrency/src/map.rs)
+works inline and in local tasks. The [worker check](crates/main/cgp-concurrency/src/batch/filter.rs)
 rejects that future. For a non-`Send` command tag, implement `HandlerRef` directly
 and construct a future that leaves the marker behind. CGP’s `PromoteRef` captures it.
 

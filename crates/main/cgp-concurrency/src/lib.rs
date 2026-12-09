@@ -30,16 +30,17 @@
 extern crate alloc;
 extern crate cgp_core as cgp;
 
+mod batch;
 mod executor;
 mod fork;
 mod graph;
 mod group;
 pub mod hypershell;
 mod join;
-mod map;
 mod parallel;
 mod send_handler;
 
+pub use batch::{Filter, FilterMap, Map};
 pub use cgp_concurrency_runtime::{self as runtime, SpawnOnRuntime, UseRuntime};
 #[cfg(feature = "smol")]
 #[doc = concat!(
@@ -76,7 +77,6 @@ pub use graph::{
 };
 pub use group::ExecutesHandlers;
 pub use join::Join;
-pub use map::{Filter, FilterMap, Map};
 pub use parallel::ParallelHandlers;
 pub use send_handler::SendHandler;
 

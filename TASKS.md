@@ -164,7 +164,7 @@ run in the `cgp-concurrency-tests` target `acceptance` with both runtimes enable
   - [`executor::combinators::tokio_runs_wired_combinators`](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/combinators.rs)
   - [`executor::combinators::smol_runs_wired_combinators`](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/combinators.rs)
 - [x] **Run bounded map items through the same executor.**
-  [Map](crates/main/cgp-concurrency/src/map.rs) admits items up to the configured
+  [Map](crates/main/cgp-concurrency/src/batch/map.rs) admits items up to the configured
   limit and collects results in input order. The same two
   [combinator tests](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/combinators.rs)
   also verified maps inside joins, task errors and abort on drop for both
@@ -275,7 +275,7 @@ unread values. Worker panics keep their place alongside handler errors.
 A non-`Send` tag selects the operation for per-item workers and for inline
 items inside a worker job.
 
-- [x] **Select transformed results with `FilterMap<H>`.** The [facade](crates/main/cgp-concurrency/src/map.rs)
+- [x] **Select transformed results with `FilterMap<H>`.** The [facade](crates/main/cgp-concurrency/src/batch/filter_map.rs)
   shares one private loop with `Map`. On Rust 1.89 the runtime-free
   [port reader](crates/main/cgp-concurrency/examples/filter_map.rs) skipped
   comments and blank lines and kept the parse error between two valid ports.
@@ -303,7 +303,7 @@ items inside a worker job.
     checks public `Keep<P>` with `impl_send_handler!` and submits individual
     items on Tokio and Smol. A worker filters owned `Cell<u8>` inputs without
     requiring `Sync`. A predicate holding an `Rc` across an await
-    passes inline and locally. The [`Filter` compile-fail test](crates/main/cgp-concurrency/src/map.rs)
+    passes inline and locally. The [`Filter` compile-fail test](crates/main/cgp-concurrency/src/batch/filter.rs)
     rejects that predicate at the worker boundary because its future lacks `Send`.
   - The [standalone adapter](crates/main/cgp-handler-extra/README.md#keep-one-item)
     selects one owned item using only CGP. The facade re-exports the same
@@ -353,7 +353,7 @@ Use examples to show what callers can already express with iterators and
 existing handlers.
 
 - [x] **Pair and expand inputs.** Both examples ran without a runtime on
-  Rust 1.89 and passed as [`Map` doctests](crates/main/cgp-concurrency/src/map.rs).
+  Rust 1.89 and passed as [`Map` doctests](crates/main/cgp-concurrency/src/batch/map.rs).
   - [Zip](crates/main/cgp-concurrency/examples/zip/main.rs) feeds host and port
     pairs from `Iterator::zip` to `Map`. An empty side produces no pairs.
     The [tests](crates/main/cgp-concurrency/examples/zip/tests.rs) map inputs
@@ -364,7 +364,7 @@ existing handlers.
     completes successful and failed reads in reverse order and checks the
     exact sequence of lines and errors.
 - [x] **Group decisions and report effects.** Both examples ran without a
-  runtime on Rust 1.89 and passed as [`Map` doctests](crates/main/cgp-concurrency/src/map.rs).
+  runtime on Rust 1.89 and passed as [`Map` doctests](crates/main/cgp-concurrency/src/batch/map.rs).
   Both finish the batch and report errors by original zero-based position.
   - [Partition](crates/main/cgp-concurrency/examples/partition/main.rs) borrows
     non-cloneable inputs for the predicate and moves them into two groups.
@@ -516,8 +516,10 @@ Use `mod.rs` for directories with child modules. Leave streams to v0.10.
 - [x] **Separate fork submission from task ownership.**
   The [fork tests](crates/tests/cgp-concurrency-tests/tests/fork_handlers.rs)
   covered refusal, cancellation, panic and drop on both runtimes.
-- [ ] **Group finite maps and filters around one batch loop.**
-  Keep per-stage limits, lazy admission, ordered errors and cleanup on drop.
+- [x] **Group finite maps and filters around one batch loop.**
+  The [collection tests](crates/tests/cgp-concurrency-tests/tests/acceptance/map_collections.rs)
+  and [executor tests](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/combinators.rs)
+  covered lazy admission, skips, error order and cleanup on drop.
 - [ ] **Separate item dispatch from graph storage.**
   Dispatch one item without graph storage or a batch. Verify ownership when delivery blocks and keep graph output types usable.
 - [ ] **Isolate the prelude and verify public imports.**
@@ -750,7 +752,7 @@ The bounded batch example admits two jobs at a time. [Design decision](DESIGN.md
   finite iterator with borrowed inputs and non-`Send` handlers. With both
   slots occupied, leave the third item unread. Empty input returns an empty vector without
   starting a handler. A pending singleton wakes and returns one result. Require a positive limit and release batch resources on drop.
-  The [refill loop](crates/main/cgp-concurrency/src/map.rs) adapts CGP `afa7224a` and keeps one result slot per admitted input. The
+  The [refill loop](crates/main/cgp-concurrency/src/batch/mod.rs) adapts CGP `afa7224a` and keeps one result slot per admitted input. The
   zero-limit doctest produced `E0080`.
   The [facade tests](crates/tests/cgp-concurrency-tests/tests/map_collections.rs) and [iterator counters](crates/tests/cgp-concurrency-tests/tests/support/map_collections.rs) cover the hard cap and wakeup. Dropping an unpolled
   map releases its input with zero reads. Dropping a running map releases retained results,
