@@ -513,8 +513,9 @@ Use `mod.rs` for directories with child modules. Leave streams to v0.10.
   [Joins](crates/tests/cgp-concurrency-tests/tests/typed_join.rs) preserved
   declaration order after reverse completion. The [type check](crates/main/cgp-concurrency/src/group/handlers.rs)
   rejected a provider with the wrong output.
-- [ ] **Separate fork submission from task ownership.**
-  Keep accepted children owned through refusal, cancellation and drop.
+- [x] **Separate fork submission from task ownership.**
+  The [fork tests](crates/tests/cgp-concurrency-tests/tests/fork_handlers.rs)
+  covered refusal, cancellation, panic and drop on both runtimes.
 - [ ] **Group finite maps and filters around one batch loop.**
   Keep per-stage limits, lazy admission, ordered errors and cleanup on drop.
 - [ ] **Separate item dispatch from graph storage.**
