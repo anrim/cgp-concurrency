@@ -92,25 +92,16 @@ async fn nested<R: CanSpawnLocalTask + 'static>(app: &Local<R>, cancel: bool) {
     assert!(events.recv().await.is_err());
 }
 
-fn local_app<R>(runtime: Rc<R>) -> Local<R> {
-    Local {
-        runtime,
-        graph_scope: GraphScope::default(),
-        runs: Arc::default(),
-        arrivals: None,
-    }
-}
-
 #[cfg(feature = "tokio")]
-fn on_tokio(run: impl AsyncFnOnce(&Local<cgp_concurrency::tokio::LocalExecutor>)) {
+pub(super) fn on_tokio(run: impl AsyncFnOnce(&Local<cgp_concurrency::tokio::LocalExecutor>)) {
     let runtime = Rc::new(cgp_concurrency::tokio::LocalExecutor::new().unwrap());
-    runtime.block_on(run(&local_app(runtime.clone())));
+    runtime.block_on(run(&Local::new(runtime.clone())));
 }
 
 #[cfg(feature = "smol")]
-fn on_smol(run: impl AsyncFnOnce(&Local<cgp_concurrency::smol::LocalExecutor>)) {
+pub(super) fn on_smol(run: impl AsyncFnOnce(&Local<cgp_concurrency::smol::LocalExecutor>)) {
     let runtime = Rc::new(cgp_concurrency::smol::LocalExecutor::new());
-    runtime.block_on(run(&local_app(runtime.clone())));
+    runtime.block_on(run(&Local::new(runtime.clone())));
 }
 
 #[test]

@@ -5,18 +5,19 @@ use core::task::{Context, Poll};
 use cgp::base::types::{Cons, Nil};
 use cgp::component::UseFields;
 use cgp::prelude::*;
-use cgp_handler::{Computer, Handler, ReturnInput};
+use cgp_handler::Handler;
 use futures_util::future::{Either, FutureExt, join};
 use pin_project_lite::pin_project;
 
-use crate::ExecutesHandlers;
+use crate::executor::{Guard, local_handler_task, worker_handler_task};
 use crate::join::{BranchList, HandlerList, JoinBranches, TaskBranches, join_branches};
 use crate::runtime::{
     BlockOnComponent, CanSpawnLocalTask, CanSpawnTask, CancellationToken, HasRuntime,
     HasRuntimeType, LocalTaskSpawnerComponent, RuntimeGetterComponent,
-    RuntimeTypeProviderComponent, SpawnError, TaskControl, TaskHandle, TaskOutcome, TaskResult,
+    RuntimeTypeProviderComponent, SpawnError, TaskControl, TaskHandle, TaskOutcome,
     TaskSpawnerComponent, UnblockComponent, UseRuntime, discard,
 };
+use crate::{ExecutesHandlers, SendHandler};
 
 /// Spawns one owned task per configured handler and returns the group immediately.
 ///
@@ -458,145 +459,6 @@ impl<Jobs> SpawnWorkerTasks<Jobs> {
     }
 }
 
-/// Recovers a [`Handler`]'s `Send` future for a worker branch.
-///
-/// [`ReturnInput`] supports workers directly. For a custom handler, use
-/// [`impl_send_handler!`](crate::impl_send_handler) to forward to [`Handler::handle`].
-/// The compiler checks that the forwarded future is `Send`.
-/// The handler's existing output and application error types carry through to the join.
-pub trait SendHandler<App: HasErrorType, Code, Input>: Handler<App, Code, Input> {
-    /// Returns the handler future that the worker will drive.
-    fn handle_send(
-        app: &App,
-        code: PhantomData<Code>,
-        input: Input,
-    ) -> impl Future<Output = Result<Self::Output, App::Error>> + Send;
-}
-
-impl<App: HasErrorType, Code, Input: Send> SendHandler<App, Code, Input> for ReturnInput {
-    fn handle_send(
-        app: &App,
-        code: PhantomData<Code>,
-        input: Input,
-    ) -> impl Future<Output = Result<Input, App::Error>> + Send {
-        // Use the synchronous identity operation so the future holds only the output.
-        let output = Self::compute(app, code, input);
-        async move { Ok(output) }
-    }
-}
-
-/// Implements [`SendHandler`] by returning the provider's [`Handler::handle`] future directly.
-///
-/// Specify `(Child, Code, Input) for Provider`. Put impl parameters in brackets before
-/// the tuple for a generic declaration. A trailing `where` clause can supply bounds.
-///
-/// When one provider handles several commands on the same application, list the
-/// `(Code, Input)` pairs together. Each pair gets its own checked implementation.
-/// Use `[]` for an application with no generic parameters.
-///
-/// ```rust
-/// extern crate cgp_core as cgp;
-/// use cgp::prelude::*;
-/// use cgp_concurrency::prelude::*;
-///
-/// struct App;
-/// impl HasErrorType for App { type Error = (); }
-///
-/// #[cgp_impl(new Echo)]
-/// impl<T> Handler<(), T> for App {
-///     type Output = T;
-///
-///     async fn handle(&self, _: PhantomData<()>, input: T) -> Result<T, ()> {
-///         Ok(input)
-///     }
-/// }
-///
-/// impl_send_handler! {
-///     [] App => Echo {
-///         ((), u32),
-///         ((), String),
-///     }
-/// }
-/// ```
-///
-/// A worker handler can hold an `Arc` across an await and return the value it contains.
-///
-/// ```rust
-/// extern crate cgp_core as cgp;
-/// use cgp::prelude::*;
-/// use cgp_concurrency::{SendHandler, impl_send_handler};
-/// use cgp_handler::{Handler, HandlerComponent};
-/// use std::sync::Arc;
-///
-/// struct Child;
-/// impl HasErrorType for Child { type Error = (); }
-///
-/// #[cgp_impl(new ReadValue)]
-/// impl Handler<(), u32> for Child {
-///     type Output = u32;
-///     async fn handle(&self, _: PhantomData<()>, input: u32) -> Result<u32, ()> {
-///         let value = Arc::new(input);
-///         futures_lite::future::yield_now().await;
-///         Ok(*value)
-///     }
-/// }
-///
-/// impl_send_handler!((Child, (), u32) for ReadValue);
-/// assert_eq!(futures_lite::future::block_on(ReadValue::handle_send(&Child, PhantomData, 7)), Ok(7));
-/// ```
-///
-/// Even with a `u32` input and output, a handler holding an `Rc` across an await can
-/// run inline or in a local task. Rust checks every entry in a group.
-///
-/// ```compile_fail
-/// extern crate cgp_core as cgp;
-/// use cgp::prelude::*;
-/// use cgp_concurrency::impl_send_handler;
-/// use cgp_handler::{Handler, HandlerComponent};
-/// use std::rc::Rc;
-///
-/// struct Child;
-/// impl HasErrorType for Child { type Error = (); }
-///
-/// #[cgp_impl(new ReadValue)]
-/// impl Handler<(), u32> for Child {
-///     type Output = u32;
-///     async fn handle(&self, _: PhantomData<()>, input: u32) -> Result<u32, ()> {
-///         let value = Rc::new(input);
-///         futures_lite::future::yield_now().await;
-///         Ok(*value)
-///     }
-/// }
-///
-/// impl_send_handler! { [] Child => ReadValue { ((), u32) } }
-/// ```
-#[macro_export]
-macro_rules! impl_send_handler {
-    (
-        $([$($param:tt)*])?
-        ($child:ty, $code:ty, $input:ty $(,)?) for $handler:ty
-        $(where $($bounds:tt)+)?
-    ) => {
-        impl $(<$($param)*>)? $crate::SendHandler<$child, $code, $input> for $handler
-        $(where $($bounds)+)?
-        {
-            fn handle_send(
-                child: &$child,
-                code: ::core::marker::PhantomData<$code>,
-                input: $input,
-            ) -> impl ::core::future::Future<Output = ::core::result::Result<
-                Self::Output,
-                <$child as $crate::__private::HasErrorType>::Error,
-            >> + ::core::marker::Send {
-                <Self as $crate::__private::Handler<$child, $code, $input>>::handle(child, code, input)
-            }
-        }
-    };
-    ($params:tt $child:ty => $handler:ty { $(($code:ty, $input:ty)),+ $(,)? }) => {
-        $($crate::impl_send_handler!($params ($child, $code, $input) for $handler);)+
-    };
-}
-
 #[cgp_impl(Fork<Handlers, Spawner>)]
 #[uses(HasRuntime)]
 #[use_type(HasRuntimeType.Runtime)]
@@ -649,68 +511,6 @@ where
                 Err(cleanup) => Err(cleanup.await),
             }
         }
-    }
-}
-
-// An unclaimed value is released by its own cleanup operation, including before first poll.
-struct Guard<T, D: FnOnce(T)>(Option<(T, D)>);
-
-impl<T, D: FnOnce(T)> Guard<T, D> {
-    fn new(value: T, dispose: D) -> Self {
-        Self(Some((value, dispose)))
-    }
-
-    fn get(&self) -> &T {
-        &self.0.as_ref().expect("guard owns its value").0
-    }
-
-    fn take(mut self) -> T {
-        self.0.take().expect("guard owns its value").0
-    }
-}
-
-impl<T, D: FnOnce(T)> Drop for Guard<T, D> {
-    fn drop(&mut self) {
-        if let Some((value, dispose)) = self.0.take() {
-            dispose(value);
-        }
-    }
-}
-
-pub(crate) fn local_handler_task<H, Code, Child, Input>(
-    child: impl core::borrow::Borrow<Child> + 'static,
-    input: Input,
-) -> impl Future<Output = Result<H::Output, Child::Error>> + 'static
-where
-    H: Handler<Child, Code, Input>,
-    Child: HasErrorType + 'static,
-    Input: 'static,
-{
-    let child = Guard::new(child, discard);
-    let input = Guard::new(input, discard);
-    async move {
-        let work =
-            TaskResult::capture(|| H::handle(child.get().borrow(), PhantomData, input.take()));
-        work.run().await.finish(|| drop(child.take()))
-    }
-}
-
-pub(crate) fn worker_handler_task<H, Code, Child, Input>(
-    child: impl core::borrow::Borrow<Child> + 'static,
-    input: Input,
-) -> impl Future<Output = Result<H::Output, Child::Error>> + 'static
-where
-    H: SendHandler<Child, Code, Input>,
-    Child: HasErrorType + 'static,
-    Input: 'static,
-{
-    let child = Guard::new(child, discard);
-    let input = Guard::new(input, discard);
-    async move {
-        // Construct the tag on the worker so only the child and input cross threads.
-        let work =
-            TaskResult::capture(|| H::handle_send(child.get().borrow(), PhantomData, input.take()));
-        work.run().await.finish(|| drop(child.take()))
     }
 }
 

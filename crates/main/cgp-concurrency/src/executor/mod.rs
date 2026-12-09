@@ -1,12 +1,17 @@
 use alloc::rc::Rc;
 use alloc::sync::Arc;
-use core::borrow::Borrow;
 
 use cgp::prelude::*;
 use cgp_handler::Handler;
 
 use crate::runtime::{CanSpawnLocalTask, CanSpawnTask, TaskFailure, TaskOutcome};
 use crate::{BranchExecutor, SendHandler};
+
+mod context;
+mod task;
+
+pub(crate) use context::{BindBranches, BoundApp, BranchContext};
+pub(crate) use task::{Guard, local_handler_task, worker_handler_task};
 
 /// Selects branch execution for joins, bounded batches, default parallel groups and graphs.
 /// Wire [`AsyncExecutorComponent`] to [`InlineExecution`], [`LocalExecution`] or [`WorkerExecution`].
@@ -129,57 +134,15 @@ pub struct LocalExecution;
 /// ```
 #[cfg_attr(all(feature = "tokio", feature = "smol"), doc = concat!(
     "\n## Run two siblings on separate threads\n\n```rust\n",
-    include_str!("../examples/parallel_graph.rs"),
+    include_str!("../../examples/parallel_graph.rs"),
     "```\n",
 ))]
 #[cfg_attr(any(feature = "tokio", feature = "smol"), doc = concat!(
     "\n## Share a definition and fork the coordinator\n\n```rust\n",
-    include_str!("../examples/graph_registration.rs"),
+    include_str!("../../examples/graph_registration.rs"),
     "```\n",
 ))]
 pub struct WorkerExecution;
-
-// Inline branches borrow the application. Spawned branches share one owned clone.
-pub trait BranchContext {
-    type Context<App>;
-}
-
-impl BranchContext for InlineExecution {
-    type Context<App> = App;
-}
-
-impl BranchContext for LocalExecution {
-    type Context<App> = Rc<App>;
-}
-
-impl BranchContext for WorkerExecution {
-    type Context<App> = Arc<App>;
-}
-
-pub(crate) type BoundApp<App> =
-    <<App as HasAsyncExecutor>::Executor as BranchContext>::Context<App>;
-
-pub(crate) trait BindBranches<App>: BranchContext {
-    fn bind(app: &App) -> impl Borrow<Self::Context<App>>;
-}
-
-impl<App> BindBranches<App> for InlineExecution {
-    fn bind(app: &App) -> impl Borrow<App> {
-        app
-    }
-}
-
-impl<App: Clone> BindBranches<App> for LocalExecution {
-    fn bind(app: &App) -> impl Borrow<Rc<App>> {
-        Rc::new(app.clone())
-    }
-}
-
-impl<App: Clone> BindBranches<App> for WorkerExecution {
-    fn bind(app: &App) -> impl Borrow<Arc<App>> {
-        Arc::new(app.clone())
-    }
-}
 
 pub(crate) trait StartBranch<App: HasErrorType, Code, H: Handler<App, Code, Input>, Input>:
     BranchContext
@@ -225,7 +188,7 @@ impl LocalExecution {
         Input: 'static,
         T: 'static,
     {
-        let work = crate::fork::local_handler_task::<H, Code, App, _>(app.clone(), input);
+        let work = local_handler_task::<H, Code, App, _>(app.clone(), input);
         let task = app.spawn_local_task(async move { work.await.map(publish) });
         branch_result::<App, T>(task)
     }
@@ -267,7 +230,7 @@ impl WorkerExecution {
         Input: Send + 'static,
         T: Send + 'static,
     {
-        let work = crate::fork::worker_handler_task::<H, Code, App, _>(app.clone(), input);
+        let work = worker_handler_task::<H, Code, App, _>(app.clone(), input);
         let task = app.spawn_task(async move { work.await.map(publish) });
         branch_result::<App, T>(task)
     }

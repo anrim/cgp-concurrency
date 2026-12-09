@@ -21,17 +21,30 @@ struct App<R = ()> {
     runtime: R,
     graph_scope: GraphScope,
     runs: Arc<AtomicUsize>,
+    clones: CloneCount,
     arrivals: Option<std::sync::mpsc::Sender<parallel::Arrival>>,
+}
+
+// Count application clones independently of the executor's Rc or Arc handles.
+#[derive(Default)]
+struct CloneCount(Arc<AtomicUsize>);
+
+impl Clone for CloneCount {
+    fn clone(&self) -> Self {
+        self.0.fetch_add(1, Ordering::Relaxed);
+        Self(self.0.clone())
+    }
 }
 
 type Worker<R> = App<Arc<R>>;
 
-impl<R> Worker<R> {
-    fn new(runtime: Arc<R>) -> Self {
+impl<R> App<R> {
+    fn new(runtime: R) -> Self {
         Self {
             runtime,
             graph_scope: GraphScope::default(),
             runs: Arc::default(),
+            clones: CloneCount::default(),
             arrivals: None,
         }
     }

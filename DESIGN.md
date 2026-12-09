@@ -137,7 +137,7 @@ guarantee in storage. All three applications can bind
 `HandlerComponent: GraphHandlers<Report>`. Nested graphs use the same wiring.
 Running a caller on a worker cannot make a future that holds an `Rc` movable.
 
-[Branch dispatch](crates/main/cgp-concurrency/src/executor.rs)
+[Branch dispatch](crates/main/cgp-concurrency/src/executor/mod.rs)
 · [Inline and worker combinators](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/combinators.rs)
 · [Local task tests](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/local.rs)
 

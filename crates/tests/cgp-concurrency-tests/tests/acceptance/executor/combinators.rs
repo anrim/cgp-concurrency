@@ -172,6 +172,51 @@ where
     assert!(events.recv().await.is_err());
 }
 
+type EchoResult = Result<u8, String>;
+type EchoPair = Join<Product![ReturnInput, ReturnInput]>;
+type EchoSerial = Map<ReturnInput, cgp::field::impls::UseField<Serial>>;
+
+async fn check_context_binding<R>(app: &App<R>, clones_per_call: usize)
+where
+    EchoPair:
+        AsyncComputer<App<R>, (), Product![u8, u8], Output = Product![EchoResult, EchoResult]>,
+    EchoSerial: AsyncComputer<App<R>, (), [u8; 2], Output = Vec<EchoResult>>,
+{
+    let clones = || app.clones.0.load(Ordering::Relaxed);
+    let join = EchoPair::join(app, product![1, 2]);
+    assert_eq!(clones(), 0);
+    assert_eq!(join.await, product![Ok(1), Ok(2)]);
+    assert_eq!(clones(), clones_per_call);
+
+    // A limit of one forces a refill. It must reuse the same bound context.
+    let batch = EchoSerial::map(app, [3, 4]);
+    assert_eq!(clones(), clones_per_call);
+    assert_eq!(batch.await, [Ok(3), Ok(4)]);
+    assert_eq!(clones(), 2 * clones_per_call);
+}
+
+#[test]
+fn inline_calls_borrow_the_context() {
+    block_on(check_context_binding(&App::new(()), 0));
+}
+
+#[cfg(feature = "tokio")]
+#[test]
+fn tokio_calls_share_one_context_clone() {
+    local::on_tokio(async |app| check_context_binding(app, 1).await);
+    block_on(check_context_binding(
+        &Worker::new(parallel::tokio_pool()),
+        1,
+    ));
+}
+
+#[cfg(feature = "smol")]
+#[test]
+fn smol_calls_share_one_context_clone() {
+    local::on_smol(async |app| check_context_binding(app, 1).await);
+    parallel::with_smol(|pool| block_on(check_context_binding(&Worker::new(pool), 1)));
+}
+
 #[cfg(feature = "tokio")]
 #[test]
 fn tokio_runs_wired_combinators() {

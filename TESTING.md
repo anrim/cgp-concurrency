@@ -93,7 +93,10 @@ The [executor wiring tests](crates/tests/cgp-concurrency-tests/tests/acceptance/
 run a pipe with parallel branches, a promoted join and a promoted map with the
 same handler types on inline and worker applications. Both worker pools must
 run two branches on distinct threads before either can return. They also check
-task failures and dropping a bounded map with queued input.
+task failures and dropping a bounded map with queued input. The context
+tests count application clones for a two-branch join and a map with one
+slot. Inline calls borrow. Local and worker calls clone once, even when
+the map refills its slot.
 
 The [local task tests](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/local.rs)
 use `Rc` on Tokio and Smol. After one poll admits the branches, the test waits

@@ -7,8 +7,8 @@ example when checking it off. Keep open questions with the task and settled cont
 ## Release roadmap
 
 The active release combines finite collection operations with branching and
-validation. The next release connects stages and maps open streams under
-explicit limits.
+validation. The final task [reorganizes the facade](#restructure-the-concurrency-facade).
+The next release connects stages and maps open streams under explicit limits.
 
 | Release | Caller outcome |
 | --- | --- |
@@ -244,6 +244,7 @@ Keep one commit per checklist task.
 | `feat/branch-handlers` | [Choose one branch](#branch-and-validate) using a borrowed predicate | Finite collections |
 | `feat/validate` | [Validate inputs](#validate-before-starting-work) before a parallel group or graph | Branching |
 | `feat/publishing-pipeline` | [Combine the operations and review stream compatibility](#review-a-site-for-publication) | Validation |
+| `feat/facade-modules` | [Restructure the concurrency facade](#restructure-the-concurrency-facade) | Publishing pipeline |
 
 Apply an existing operation to a finite input. The input is an iterable,
 such as a vector of documents. The application supplies the work for one
@@ -499,6 +500,26 @@ with a runnable example and test it through the package's public API.
     released it. The queued document survived both. Coordinating shutdown
     belongs to the [router](#v0110--merge-and-route-streams).
 
+### Restructure the concurrency facade
+
+Keep public imports, executor bindings and Rust 1.89 support stable.
+Use `mod.rs` for directories with child modules. Leave streams to v0.10.
+
+- [x] **Share executor binding and task construction.**
+  The [context tests](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/combinators.rs)
+  counted zero clones inline and one per join or batch on local and worker
+  executors, including a batch refill. Both runtimes passed.
+- [ ] **Share typed handler lists and ordered polling.**
+  Check the declared handlers and result types. Preserve declaration order when branches finish in reverse.
+- [ ] **Separate fork submission from task ownership.**
+  Keep accepted children owned through refusal, cancellation and drop.
+- [ ] **Group finite maps and filters around one batch loop.**
+  Keep per-stage limits, lazy admission, ordered errors and cleanup on drop.
+- [ ] **Separate item dispatch from graph storage.**
+  Dispatch one item without graph storage or a batch. Verify ownership when delivery blocks and keep graph output types usable.
+- [ ] **Isolate the prelude and verify public imports.**
+  Keep the root, prelude and generated macro paths stable. Check all runtime combinations and document where stream coordination belongs.
+
 ## v0.10.0 — Bounded streams
 
 Build [connections](#connect-handler-stages) on `feat/bounded-stages`, then
@@ -715,7 +736,7 @@ A caller can submit handlers as owned child tasks and account for every child, i
 - [x] [Benchmark spawn and join](crates/tests/cgp-concurrency-tests/benches/spawn_join.rs) for one and eight handlers on both runtimes and executor types.
 - [x] Document the public API in the [crate guides](README.md#workspace) and provide a [runnable fork/join example](crates/main/cgp-concurrency/examples/fork.rs).
 - [x] [Submit handlers with `parent.try_spawn(...)`](crates/main/cgp-concurrency/README.md#fallible-submission) and abort and drain accepted children on refusal.
-- [x] [Declare `SendHandler` forwarding](crates/main/cgp-concurrency/src/fork.rs) in one line for custom handlers and [use `ReturnInput` directly on workers](crates/main/cgp-concurrency/examples/fork.rs).
+- [x] [Declare `SendHandler` forwarding](crates/main/cgp-concurrency/src/send_handler.rs) in one line for custom handlers and [use `ReturnInput` directly on workers](crates/main/cgp-concurrency/examples/fork.rs).
 - [x] [Measure and reduce CPU and memory per task](crates/tests/cgp-concurrency-tests/benches/README.md#fork-handlers-baseline) for 1,000 and 10,000 children across spawn, join, cancel-and-drain, and abort-on-drop.
 
 ## v0.4.0 — Map collections

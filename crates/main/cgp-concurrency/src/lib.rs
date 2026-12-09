@@ -37,6 +37,7 @@ pub mod hypershell;
 mod join;
 mod map;
 mod parallel;
+mod send_handler;
 
 pub use cgp_concurrency_runtime::{self as runtime, SpawnOnRuntime, UseRuntime};
 #[cfg(feature = "smol")]
@@ -62,8 +63,8 @@ pub use executor::{
 pub use fork::{
     CanSpawnCancellableHandlerTasks, CanSpawnHandlerTasks, CanTrySpawnHandlerTasks, Fork,
     ForkConfigProvider, ForkConfigProviderComponent, ForkContext, ForkOutcomes, HandlerTaskSpawner,
-    HandlerTaskSpawnerComponent, HandlerTasks, HasForkConfig, SendHandler, SpawnLocalTasks,
-    SpawnWorkerTasks, TryHandlerTaskSpawner, TryHandlerTaskSpawnerComponent,
+    HandlerTaskSpawnerComponent, HandlerTasks, HasForkConfig, SpawnLocalTasks, SpawnWorkerTasks,
+    TryHandlerTaskSpawner, TryHandlerTaskSpawnerComponent,
 };
 pub use graph::{
     BranchExecutor, CanRunHandlerGraph, DefineGraph, ExecuteGraph, GraphError, GraphHandlers,
@@ -75,6 +76,7 @@ pub use graph::{
 pub use join::Join;
 pub use map::{Filter, FilterMap, Map};
 pub use parallel::ParallelHandlers;
+pub use send_handler::SendHandler;
 
 /// Identifies the ordered product of handlers an execution provider runs.
 ///
