@@ -169,7 +169,13 @@ skipped. Each other output is an `Ok` value or an `Err`.
 [Fold and Reduce](crates/main/cgp-handler-extra/README.md#accumulate-in-order)
 await one step at a time in the calling task. Both rows add the same inputs
 `[2, 3, 4]`. On empty input, `Fold` returns the seed and `Reduce` returns
-`Ok(None)`. Either stops at the first error.
+`Ok(None)`. Either stops at the first step error.
+
+For a Rust stream, pass `(seed, StreamInput(stream))` to the same `Fold`.
+It updates the accumulator as each item arrives and returns it when the
+stream ends. The facade and its prelude export both names. The
+[balance example](crates/main/cgp-handler-extra/examples/accumulate.rs)
+uses the same subtraction handler for an array and a stream.
 
 ![Fold starts at 10 and adds 2, 3 and 4 to reach 19. Reduce starts at 2 and adds 3 and 4 to reach Some(9).](docs/accumulate.svg)
 
@@ -240,11 +246,11 @@ branching and validation. `FilterMap` and `Filter` share execution with `Map`.
 The [site publisher](crates/tests/cgp-concurrency-tests/examples/publish_site/README.md) combines both with
 collection handlers under one command tag.
 
-The [v0.10 plan](TASKS.md#v0100--composable-streams) extends `Map` and `Fold`
-to Rust streams. Callers can read results as they become ready or use an
-ordinary application handler to build a report. See the
-[proposed calls](DESIGN.md#composable-streams) and the
-[roadmap](TASKS.md#release-roadmap) for selection and bounded connections.
+The first [v0.10 feature](TASKS.md#fold-streams) lets one step handler
+[fold an iterable or a Rust stream](#accumulate). The next features will build
+streams from handler stages and map items concurrently so callers can read
+results as they become ready. See the [stream design](DESIGN.md#composable-streams)
+and the [roadmap](TASKS.md#release-roadmap) for selection and bounded connections.
 The [package plan](DESIGN.md#planned-packages)
 reserves `cgp-workflow` for shared orchestration.
 

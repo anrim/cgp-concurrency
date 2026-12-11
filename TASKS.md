@@ -7,7 +7,7 @@ example when checking it off. Keep open questions with the task and settled cont
 ## Release roadmap
 
 The v0.9 combinators and [facade reorganization](#restructure-the-concurrency-facade)
-have merged. Start v0.10 by [folding a native stream](#fold-streams).
+have merged. The first v0.10 change lets callers [fold a native stream](#fold-streams).
 Callers can drive an open stream by polling it. Add independent producers
 and queues after mapping, folding and selection have their own contracts.
 
@@ -569,11 +569,14 @@ inside the wrapper. Use `futures-core` with default features disabled and
 concurrent scheduling and runtime providers. See the
 [report example](DESIGN.md#one-pipeline-for-a-live-feed-and-a-report).
 
-- [ ] **Fold a native stream.** Add the single-field `StreamInput<S>` and
-  accept `(seed, StreamInput(s))`. Pin locally and await one step per item.
-  Check a non-cloneable seed, empty input, counted item errors and a failing
-  step that leaves a borrowed tail unread. Use one type implementing both
-  protocols to prove the original iterable call still selects iteration.
+- [x] **Fold a native stream.** [`Fold<Step>`](crates/main/cgp-handler-extra/src/accumulate.rs)
+  pins the wrapped stream locally and awaits one step per item. The
+  [handler tests](crates/main/cgp-handler-extra/tests/accumulate.rs) preserve
+  a non-cloneable seed on empty input, count item errors and resume a borrowed
+  stream after a step fails. The [downstream tests](crates/tests/cgp-concurrency-tests/tests/acceptance/accumulate.rs)
+  use the facade and prelude and show that a dual input still iterates unless
+  wrapped. The [balance example](crates/main/cgp-handler-extra/examples/accumulate.rs)
+  runs the same tagged step on both inputs.
 - [ ] **Preserve transfer with a non-`Send` tag.** Construct the marker at
   step dispatch as in the finite fold. Require both futures to be `Send` in
   a test with an `Rc` tag and otherwise transferable work. Keep a local step

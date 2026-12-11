@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- [`Fold<Step>`](crates/main/cgp-handler-extra/examples/accumulate.rs) now
+  accepts `(seed, StreamInput(stream))`. The step sees each item, including
+  errors in the stream, and finishes before the next read. Existing
+  `(seed, items)` calls still iterate. Import `Fold` and `StreamInput` from
+  `cgp_handler_extra`, `cgp_concurrency` or its prelude. No new provider
+  binding is required.
+
 ## v0.9.0 — 2026-12-08
 
 ### Combinators

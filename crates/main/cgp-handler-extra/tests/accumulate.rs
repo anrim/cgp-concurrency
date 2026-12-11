@@ -5,8 +5,9 @@ use core::pin::pin;
 
 use cgp::prelude::*;
 use cgp_handler::{Handler, HandlerComponent};
-use cgp_handler_extra::{Fold, Reduce};
+use cgp_handler_extra::{Fold, Reduce, StreamInput};
 use futures_lite::future::{block_on, poll_once, yield_now};
+use futures_lite::stream::{self, StreamExt};
 
 #[derive(Default)]
 struct Ledger {
@@ -112,6 +113,79 @@ fn fold_step_error_leaves_the_tail_unread() {
     ));
     assert_eq!(result, Err("overflow"));
     assert_eq!(items.next(), Some(7));
+}
+
+#[test]
+fn stream_fold_waits_for_each_step_and_leaves_the_tail_after_failure() {
+    let app = Ledger::default();
+    let reads = Cell::new(0);
+    let mut charges = stream::iter([1, 2, 7]).inspect(|_| reads.set(reads.get() + 1));
+    {
+        let mut run = pin!(Fold::<Subtract>::handle(
+            &app,
+            PhantomData::<Debit>,
+            (i32::MIN + 1, StreamInput(&mut charges)),
+        ));
+        assert_eq!(reads.get(), 0);
+        assert!(block_on(poll_once(run.as_mut())).is_none());
+        assert_eq!(reads.get(), 1);
+        assert_eq!(block_on(run), Err("overflow"));
+    }
+    assert_eq!(reads.get(), 2);
+    assert_eq!(block_on(charges.next()), Some(7));
+}
+
+struct Statement {
+    balance: i32,
+    errors: usize,
+}
+
+#[cgp_impl(new RecordCharge)]
+impl Handler<Debit, (Statement, Result<i32, &'static str>)> for Ledger {
+    type Output = Statement;
+
+    async fn handle(
+        &self,
+        _: PhantomData<Debit>,
+        (mut statement, charge): (Statement, Result<i32, &'static str>),
+    ) -> Result<Statement, &'static str> {
+        match charge {
+            Ok(amount) => statement.balance -= amount,
+            Err(_) => statement.errors += 1,
+        }
+        Ok(statement)
+    }
+}
+
+#[test]
+fn empty_stream_returns_the_non_cloneable_seed() {
+    let app = Ledger::default();
+    let tag = PhantomData::<Debit>;
+    let seed = Statement {
+        balance: 20,
+        errors: 1,
+    };
+    let empty = (seed, StreamInput(stream::empty()));
+    let seed = block_on(Fold::<RecordCharge>::handle(&app, tag, empty)).unwrap();
+    assert_eq!((seed.balance, seed.errors), (20, 1));
+}
+
+#[test]
+fn stream_fold_counts_an_item_error_and_continues_to_the_next_charge() {
+    // The async block makes this stream non-Unpin and suspends each read.
+    let charges = [Ok(5), Err("invalid"), Ok(3)];
+    let stream = stream::unfold(charges.into_iter(), |mut items| async move {
+        yield_now().await;
+        items.next().map(|item| (item, items))
+    });
+    let seed = Statement {
+        balance: 20,
+        errors: 0,
+    };
+    let app = Ledger::default();
+    let run = Fold::<RecordCharge>::handle(&app, PhantomData::<Debit>, (seed, StreamInput(stream)));
+    let statement = block_on(run).unwrap();
+    assert_eq!((statement.balance, statement.errors), (12, 1));
 }
 
 #[test]

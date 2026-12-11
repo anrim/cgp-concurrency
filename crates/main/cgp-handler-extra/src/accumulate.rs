@@ -1,12 +1,24 @@
+use core::future::poll_fn;
+use core::pin::pin;
+
 use cgp::prelude::*;
 use cgp_handler::{Handler, HandlerComponent};
+use futures_core::Stream;
 
-/// Accumulate an iterable from a supplied seed in the calling task.
+/// Select asynchronous reads for [`Fold`] by passing `(seed, StreamInput(stream))`.
+///
+/// A bare input still selects iteration, even when it also implements [`Stream`].
+/// The fold pins the stream locally, so the stream need not implement `Unpin`.
+pub struct StreamInput<S>(pub S);
+
+/// Accumulate an iterable or a [`StreamInput`] from a supplied seed in the calling task.
 ///
 /// Pass `(seed, items)` to [`Handler::handle`]. For each item, `H` receives
 /// the original tag and `(accumulator, item)`. Return the final accumulator,
 /// the unchanged seed for empty input, or the first step error. Each await
 /// finishes before the next read. Neither input needs to be cloned.
+/// If items are `Result` values, the step receives both variants. Only an
+/// error returned by the step stops the fold early.
 ///
 /// The example subtracts charges from a starting balance and uses [`Reduce`]
 /// when the first number supplies the balance.
@@ -36,6 +48,34 @@ where
         async move {
             let (mut accumulator, items) = input;
             for item in items {
+                accumulator = H::handle(self, PhantomData::<Code>, (accumulator, item)).await?;
+            }
+            Ok(accumulator)
+        }
+    }
+}
+
+#[cgp_impl(Fold<H>)]
+#[use_type(HasErrorType.Error)]
+impl<H, Code, A, S: Stream> Handler<Code, (A, StreamInput<S>)>
+where
+    H: Handler<Self, Code, (A, S::Item), Output = A>,
+{
+    type Output = A;
+
+    #[expect(
+        clippy::manual_async_fn,
+        reason = "Construct the command marker at dispatch"
+    )]
+    fn handle(
+        &self,
+        _: PhantomData<Code>,
+        input: (A, StreamInput<S>),
+    ) -> impl Future<Output = Result<A, Error>> {
+        async move {
+            let (mut accumulator, StreamInput(stream)) = input;
+            let mut stream = pin!(stream);
+            while let Some(item) = poll_fn(|cx| stream.as_mut().poll_next(cx)).await {
                 accumulator = H::handle(self, PhantomData::<Code>, (accumulator, item)).await?;
             }
             Ok(accumulator)

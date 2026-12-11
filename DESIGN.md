@@ -13,8 +13,8 @@ the next stage must see and who owns unfinished work.
 - Read about [graphs on workers](#graphs-on-workers), [composable streams](#composable-streams) and [bounded connections](#admit-individual-stream-items).
 
 The [v0.9 combinators](TASKS.md#v090--combinators) process finite collections.
-The [v0.10 plan](TASKS.md#v0100--composable-streams) extends composition to
-open inputs. The stream APIs below are proposals.
+The [stream fold](#composable-streams) accepts open inputs. Stream construction
+and concurrent mapping are the next features in the [v0.10 plan](TASKS.md#v0100--composable-streams).
 
 ## Design goals
 
@@ -1050,8 +1050,8 @@ results to the fold. Each step increments the count of matches or errors.
 | Group execution | `cgp-concurrency` | `Join`, `Fork`, `HandlerTasks`, local and worker group spawners |
 | Concurrent composition | `cgp-concurrency` | `ParallelHandlers`, `HandlerGraph`, graph runners and `GraphHandlers` |
 | Concurrent combinators | `cgp-concurrency` | `Map`, `FilterMap` and `Filter` |
-| Sequential combinators | `cgp-handler-extra` | `Fold`, `Reduce`, `Find`, `Any` and `All` |
-| Stream composition (planned) | `cgp-handler-extra` | Build a native stream from named stages and let `Fold` consume a wrapped Rust stream. |
+| Sequential combinators | `cgp-handler-extra` | `Fold`, `Reduce`, `Find`, `Any` and `All`. `Fold` also accepts a Rust stream wrapped in `StreamInput`. |
+| Stream construction (planned) | `cgp-handler-extra` | Build a native stream from named stages. |
 | Stream scheduling (planned) | `cgp-concurrency` | Apply the executor, limit admission through delivery and clean up pending calls. Re-export shared adapters. |
 | Orchestration | `cgp-workflow` (planned) | Run history, progress, retries and checkpoint recovery |
 | Graph syntax | `cgp-concurrency-macros` | Expand graph declarations into facade registrations |
@@ -1405,10 +1405,13 @@ operations directly.
 
 ## Composable streams
 
-The [v0.10 proposal](TASKS.md#v0100--composable-streams) starts with a caller
-that already has a Rust `Stream`. Polling the output drives the pipeline.
-A caller can read one result while the source stays open. Independently running
-producers, queues and coordinated shutdown come [later](TASKS.md#connect-handler-stages).
+`Fold<Step>` starts with a seed, updates it as each stream item arrives and
+returns the accumulated value when the stream ends. It runs in the calling
+task.
+
+The [planned stream map](TASKS.md#map-streams) will let a caller read individual
+results while the source stays open. Polling the output will drive the map.
+Independently running producers, queues and coordinated shutdown come [later](TASKS.md#connect-handler-stages).
 
 Rust already supplies the boundaries through the futures traits. A `Stream`
 lets a consumer request the next item. A `Sink` can signal when it can accept
@@ -1430,13 +1433,13 @@ type Samples = Map<ParseSample>;
 ```
 
 Choose the entry point by what the caller already has. The examples use
-the proposed facade prelude, CGP handler traits and `futures_util::StreamExt`.
+the facade prelude, CGP handler traits and `futures_util::StreamExt`.
 
-| Caller | Proposed call |
+| Caller | Call |
 | --- | --- |
-| Read individual results or apply Rust adapters | `Samples::stream(&app, tag, lines)` |
 | Fold an existing Rust stream | `Fold::<Accumulate>::handle(&app, tag, (seed, StreamInput(samples))).await?` |
-| Run an application-wired report from raw logs | `app.handle(PhantomData::<Ingest>, (seed, lines)).await?` with the wiring below |
+| Read individual mapped results or apply Rust adapters (planned) | `Samples::stream(&app, tag, lines)` |
+| Run a report from raw logs through the planned map | `app.handle(PhantomData::<Ingest>, (seed, lines)).await?` with the wiring below |
 
 **Live samples.** Return an ordinary `impl Stream`. An unchanged handler
 accepting `S: Stream<Item = Result<Sample, Issue>>` can consume it. Rust
@@ -1560,10 +1563,9 @@ vector. Pass `stream::iter(items)` to `stream` for incremental output.
    A concrete application can let Rust infer the types.
 4. **Fold.** The new `Fold<Step>` implementation accepts
    `(seed, StreamInput(source))` where the source implements `Stream`.
-   Unwrap it, pin locally and await one step before requesting the next
-   item. The fold can use `futures-core` and `core::future::poll_fn`
-   without adding a direct `futures-util` dependency to the handler crate.
-   Return the seed on empty input. An item error is data for the step.
+   The fold pins the stream locally and uses `core::future::poll_fn` to
+   read one item at a time. Each step finishes before the next read.
+   Empty input returns the seed. An item error is data for the step.
    A step error ends the fold and drops its input. Already admitted work
    follows the map's ownership and drop contract.
 
@@ -1603,9 +1605,9 @@ either entry point, for example `let lines = app.compute(tag, lines);`.
 The test skipped the first line this way. A dereferencing provider also
 worked inside a named pipe. Defer a public forwarder until callers need it.
 
-**Public imports.** Keep `Map` and current imports stable. Expose `Fold`,
-`StreamInput` and the `StreamPipeline` extension trait through the facade
-and its prelude. Keep `IntoStream` and named associated output types
+**Public imports.** The facade and its prelude re-export `Fold` and
+`StreamInput`. The planned `StreamPipeline` extension trait belongs alongside
+them. Keep `IntoStream` and named associated output types
 in documented provider modules. Importing both `IntoStream` and `TryStreamExt`
 made `.into_stream()` ambiguous on result streams. Qualified calls worked.
 Keep executor binding, branch submission and cooperative polling private.
