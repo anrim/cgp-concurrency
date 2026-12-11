@@ -113,8 +113,8 @@ Examples with embedded tests also appear in the example total.
 
 | Inventory | Total | Verified | Pending | Evidence |
 | --- | ---: | ---: | ---: | --- |
-| Runnable examples | 33 | 6 | 27 | [Map](crates/main/cgp-concurrency/examples/map.rs), [accumulation](crates/main/cgp-handler-extra/examples/accumulate.rs), [log preview](crates/main/cgp-handler-extra/examples/log_preview.rs), [wired fold](crates/tests/cgp-concurrency-tests/examples/stream_fold/main.rs), [HTTP logs](crates/tests/cgp-concurrency-tests/examples/http_logs/main.rs) and [site publishing](crates/tests/cgp-concurrency-tests/examples/publish_site/main.rs) ran on Rust 1.89. |
-| Cargo integration-test targets | 13 | 1 | 12 | All three cases in the handler-extra [stream target](crates/main/cgp-handler-extra/tests/stream.rs) exercise native streams. The downstream `acceptance` target passes all 143 cases and still has workflows to migrate. |
+| Runnable examples | 33 | 8 | 25 | [Branch routing](crates/main/cgp-handler-extra/examples/branch.rs), [article validation](crates/main/cgp-handler-extra/examples/validate.rs), [map](crates/main/cgp-concurrency/examples/map.rs), [accumulation](crates/main/cgp-handler-extra/examples/accumulate.rs), [log preview](crates/main/cgp-handler-extra/examples/log_preview.rs), [wired fold](crates/tests/cgp-concurrency-tests/examples/stream_fold/main.rs), [HTTP logs](crates/tests/cgp-concurrency-tests/examples/http_logs/main.rs) and [site publishing](crates/tests/cgp-concurrency-tests/examples/publish_site/main.rs) ran on Rust 1.89. |
+| Cargo integration-test targets | 13 | 3 | 10 | Verified handler-extra [stream composition](crates/main/cgp-handler-extra/tests/stream.rs), [branch selection and cancellation](crates/main/cgp-handler-extra/tests/branch.rs) and [validation on an open feed](crates/main/cgp-handler-extra/tests/validate.rs). The downstream `acceptance` target passes all 143 cases and still has workflows to migrate. |
 | Cargo examples with embedded tests | 8 | 3 | 5 | `http_logs`, `stream_fold` and `publish_site` passed their example tests. The [site regression](crates/tests/cgp-concurrency-tests/examples/publish_site/tests.rs) sends a site on an open receiver and verifies six overlapping loads and ordered results. |
 | Crates with in-source unit tests | 5 | 0 | 5 | Review the macro crate, facade, portable runtime and both runtime providers for corresponding stream-driven regressions. |
 | Benchmark targets | 6 | 0 | 6 | All targets pass the Rust 1.89 build check. Runtime measurements and comparison with the earlier implementations are pending. |
@@ -451,16 +451,17 @@ register `cgp_handler_extra::Keep` and submit items through the facade's
 The [branch tests](crates/main/cgp-handler-extra/tests/branch.rs) record
 each call before its future is polled. They check both choices, predicate
 errors and failures from either branch. Separate cancellation tests drop
-the call while the predicate borrows the input and while the selected
-branch owns it. The fixture requires a `Send` future with a non-`Send` tag.
-The [example](crates/main/cgp-handler-extra/examples/branch.rs) routes one
-document at a time.
+the singleton stream while the predicate borrows the input and while the selected
+branch owns it. The fixture requires a `Send` stream with a non-`Send` tag.
+The [example](crates/main/cgp-handler-extra/examples/branch.rs) adapts an
+iterator once and checks one routing result per document.
 
 The [validation test](crates/main/cgp-handler-extra/tests/validate.rs) records
-the calls in a tagged pipe. Only acceptance starts processing. Only rejection
-builds a source error. A failed predicate returns its own error. The
+the calls in a tagged pipe on an open feed. Only acceptance starts processing.
+Only rejection builds a source error. After a predicate error, the next request
+succeeds, and closing the source ends the output. The
 [article example](crates/main/cgp-handler-extra/examples/validate.rs) retries
-with the original rejected article and checks the missing-limit error.
+the original rejected article through a singleton stream and checks the missing-limit error.
 
 The [accumulation tests](crates/main/cgp-handler-extra/tests/accumulate.rs)
 cover the seed, first item, order, pending steps and unread input after failure.

@@ -71,7 +71,8 @@ moves it into `No`. Both branches must produce the same output type.
 A predicate error skips both branches. A branch error ends the call.
 
 For example, `BranchHandlers<PromoteRef<Ready>, Publish, Review>` publishes
-an approved document and sends a draft for review. If the title is missing,
+each approved document from the [input stream](examples/branch.rs) and sends
+a draft for review. If the title is missing,
 `Ready` returns an error and neither collection changes.
 
 ## Validate before starting work
@@ -87,8 +88,9 @@ Implement `CanRaiseError<Source>` on the context for the computer's output.
 | `Ok(false)` | Moves into `MakeError` | Stop with the raised error |
 | `Err(e)` | Drops without calling `MakeError` | Stop with `e` |
 
-The `validate` example keeps an oversized article in the rejection so the
-caller can retry without cloning it. A missing size limit is a predicate
+The [validation example](examples/validate.rs) checks one article per stream
+item. A rejection returns the oversized article so the caller can retry it
+with a larger limit. A missing size limit is a predicate
 error. If you need the input back in that case too, keep ownership outside
 the call and validate a reference or a shared owner.
 
