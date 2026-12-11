@@ -1,9 +1,12 @@
 extern crate cgp_core as cgp;
 
 use core::convert::Infallible;
+use core::pin::pin;
 
 use cgp::prelude::*;
 use cgp_concurrency::prelude::*;
+use cgp_concurrency::stream;
+use futures_lite::StreamExt;
 
 type Editor = ErrorOnly<Infallible>;
 
@@ -22,9 +25,11 @@ fn main() {
     let (title, body) = draft.split_once('\n').unwrap();
     let editor = Editor::default();
     // ReturnInput keeps the title slice. CountWords reads the body.
-    let summary = Join::<Product![ReturnInput, CountWords]>::join(&editor, product![title, body]);
+    let summaries = stream::once(product![title, body])
+        .then(|draft| Join::<Product![ReturnInput, CountWords]>::join(&editor, draft));
     // Drive both handlers in the caller’s task and unpack their ordered results.
-    let product![title, words] = futures_lite::future::block_on(summary);
+    let product![title, words] =
+        futures_lite::future::block_on(pin!(summaries).next()).expect("one draft");
 
     let (title, words) = (title.unwrap(), words.unwrap());
     assert_eq!((title, words), ("Release notes", 4));

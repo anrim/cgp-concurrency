@@ -1,8 +1,12 @@
 extern crate cgp_core as cgp;
 
+use core::pin::pin;
+
 use cgp::prelude::*;
 use cgp_concurrency::prelude::*;
+use cgp_concurrency::stream;
 use cgp_handler::PipeHandlers;
+use futures_lite::StreamExt;
 use futures_lite::future::block_on;
 
 type Checks = ParallelHandlers<Product![Validate, Analyze]>;
@@ -21,7 +25,9 @@ impl HasErrorType for Child {
 delegate_components! { Child { AsyncExecutorComponent: InlineExecution } }
 
 fn main() {
-    let result = block_on(Pipeline::handle(&Child, PhantomData, String::from("443")));
+    let requests =
+        stream::once(String::from("443")).then(|port| Pipeline::handle(&Child, PhantomData, port));
+    let result = block_on(pin!(requests).next()).expect("one port");
     println!("Direct call: {result:?}");
     assert_eq!(result.unwrap(), EXPECTED);
 

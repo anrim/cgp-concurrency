@@ -166,7 +166,12 @@ fn unblock_transfers_an_owned_closure_and_preserves_its_result() {
         runtime: OffloadApp(queue),
     };
     let bytes = b"owned".to_vec();
-    let mut owner: TestOwner<_> = app.unblock(move || String::from_utf8(bytes));
+    use futures_lite::StreamExt;
+    let mut owner: TestOwner<_> = {
+        let mut requests = cgp_concurrency::stream::once(bytes)
+            .map(|bytes| app.unblock(move || String::from_utf8(bytes)));
+        future::block_on(requests.next()).expect("one conversion")
+    };
     drop(app);
 
     assert!(future::block_on(future::poll_once(owner.drain())).is_none());

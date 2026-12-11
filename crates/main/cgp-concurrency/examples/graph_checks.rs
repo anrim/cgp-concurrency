@@ -11,7 +11,9 @@ use std::task::{Context, Poll, Wake, Waker};
 use async_channel::{Receiver, bounded};
 use cgp::prelude::*;
 use cgp_concurrency::prelude::*;
+use cgp_concurrency::stream;
 use cgp_handler::{CanHandle, PipeHandlers};
+use futures_lite::StreamExt;
 
 // Build once. Smoke needs only the image. Scan also needs the release policy.
 // Keep the image alongside the smoke result so approval can compare receipts.
@@ -158,7 +160,11 @@ fn main() -> Result<(), String> {
         trace: Rc::default(),
     };
 
-    let mut release = pin!(app.handle(PhantomData::<()>, ("demo".into(), policy)));
+    let mut reports = pin!(
+        stream::once((String::from("demo"), policy))
+            .then(|request| app.handle(PhantomData::<()>, request))
+    );
+    let mut release = pin!(reports.next());
 
     // Withhold the policy. Smoke can already use the build.
     assert!(drive(release.as_mut()).is_pending());
@@ -174,7 +180,7 @@ fn main() -> Result<(), String> {
 
     // Only the second receipt lets approval and publication proceed.
     finish_smoke.try_send(true).unwrap();
-    let Poll::Ready(published) = drive(release) else {
+    let Poll::Ready(Some(published)) = drive(release) else {
         panic!("release stalled after both checks");
     };
     let published = published?;

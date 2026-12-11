@@ -6,6 +6,8 @@ use cgp::component::UseFields;
 use cgp::prelude::*;
 use cgp_concurrency::prelude::*;
 use cgp_concurrency::smol::Executor;
+use cgp_concurrency::stream;
+use futures_lite::StreamExt;
 
 #[derive(HasField)]
 struct App {
@@ -76,8 +78,12 @@ fn main() {
             product![name],
         )
     };
-    let logs = watch("logs");
-    let metrics = watch("metrics");
+    let mut watches = stream::iter(["logs", "metrics"]).map(watch);
+    let logs = app.runtime.block_on(watches.next()).expect("logs request");
+    let metrics = app
+        .runtime
+        .block_on(watches.next())
+        .expect("metrics request");
 
     // The application submits both jobs before returning the group.
     type Jobs = Product![ReturnInput, ReturnInput];

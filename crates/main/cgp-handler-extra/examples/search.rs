@@ -1,8 +1,11 @@
 extern crate cgp_core as cgp;
 
+use core::pin::pin;
+
 use cgp::prelude::*;
 use cgp_handler::{Handler, HandlerComponent, PromoteRef};
-use cgp_handler_extra::{All, Any, Find};
+use cgp_handler_extra::{All, Any, Find, stream};
+use futures_lite::StreamExt;
 use futures_lite::future::block_on;
 
 struct App;
@@ -52,17 +55,27 @@ fn main() {
 
     // All three searches decide before reaching the invalid document.
     let mut remaining = docs().into_iter();
-    let first = block_on(Find::<Check>::handle(&App, tag, &mut remaining))
-        .unwrap()
-        .unwrap();
+    let first = {
+        let searches =
+            stream::once(&mut remaining).then(|docs| Find::<Check>::handle(&App, tag, docs));
+        block_on(pin!(searches).next())
+            .expect("one query")
+            .unwrap()
+            .unwrap()
+    };
     assert_eq!(first.title, "Report");
-    assert_eq!(block_on(Any::<Check>::handle(&App, tag, docs())), Ok(true));
-    assert_eq!(block_on(All::<Check>::handle(&App, tag, docs())), Ok(false));
+    let any = stream::once(docs()).then(|docs| Any::<Check>::handle(&App, tag, docs));
+    let all = stream::once(docs()).then(|docs| All::<Check>::handle(&App, tag, docs));
+    assert_eq!(block_on(pin!(any).next()), Some(Ok(true)));
+    assert_eq!(block_on(pin!(all).next()), Some(Ok(false)));
 
     // Resume from the item after the match. Now the missing title matters.
     assert_eq!(
-        block_on(Find::<Check>::handle(&App, tag, remaining)),
-        Err("missing title")
+        block_on(
+            pin!(stream::once(remaining).then(|tail| Find::<Check>::handle(&App, tag, tail)))
+                .next()
+        ),
+        Some(Err("missing title"))
     );
     println!("First ready document: {}", first.title);
 }
