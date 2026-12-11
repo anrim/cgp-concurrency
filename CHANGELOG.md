@@ -11,6 +11,8 @@
   A step holding an `Rc` across an await can run on the calling thread.
   Long stream folds periodically yield before reading the next item, giving
   the executor a chance to run other tasks even when every read and step is ready.
+  One tagged report can now fold, validate and save either input through the
+  same application binding. [Wired report](crates/tests/cgp-concurrency-tests/examples/stream_fold/main.rs)
 
 ## v0.9.0 — 2026-12-08
 

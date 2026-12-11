@@ -383,6 +383,9 @@ cover the seed, first item, order, pending steps and unread input after failure.
 The [downstream tests](crates/tests/cgp-concurrency-tests/tests/acceptance/accumulate.rs)
 check borrowed names, release of owned inputs on drop, local `Rc` values and
 whole worker jobs on Tokio and Smol.
+The `stream_fold` example type-checks one report for vector and stream inputs.
+Its tests run the demo and check the input cutoff, borrowed tail and save counts
+on each failure path. [Report tests](crates/tests/cgp-concurrency-tests/examples/stream_fold/tests.rs)
 The [publishing pipe](crates/tests/cgp-concurrency-tests/examples/publish_summary.rs)
 must report two matches and one error. A draft contributes neither.
 
@@ -414,6 +417,8 @@ cargo run --locked -p cgp-handler-extra --example search
 cargo run --locked -p cgp-handler-extra --example branch
 cargo run --locked -p cgp-handler-extra --example validate
 cargo run --locked -p cgp-concurrency-tests --no-default-features --example publish_summary
+cargo run --locked -p cgp-concurrency-tests --no-default-features --example stream_fold
+cargo test --locked -p cgp-concurrency-tests --no-default-features --example stream_fold
 cargo run --locked -p cgp-concurrency-tests --no-default-features --example publish_site
 cargo test --locked -p cgp-concurrency-tests --no-default-features --example publish_site
 cargo test --locked -p cgp-concurrency-tests --no-default-features --test acceptance input_combinators::publishing

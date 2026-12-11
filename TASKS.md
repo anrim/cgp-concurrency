@@ -573,9 +573,9 @@ concurrent scheduling and runtime providers. See the
   pins the wrapped stream locally and awaits one step per item. The
   [handler tests](crates/main/cgp-handler-extra/tests/accumulate.rs) preserve
   a non-cloneable seed on empty input, count item errors and resume a borrowed
-  stream after a step fails. The [downstream tests](crates/tests/cgp-concurrency-tests/tests/acceptance/accumulate.rs)
-  use the facade and prelude and show that a dual input still iterates unless
-  wrapped. The [balance example](crates/main/cgp-handler-extra/examples/accumulate.rs)
+  stream after a step fails. The [downstream tests](crates/tests/cgp-concurrency-tests/examples/stream_fold/tests.rs)
+  show that a dual input still iterates unless wrapped.
+  The [balance example](crates/main/cgp-handler-extra/examples/accumulate.rs)
   runs the same tagged step on both inputs.
 - [x] **Preserve transfer with a non-`Send` tag.** The [downstream test](crates/tests/cgp-concurrency-tests/tests/acceptance/accumulate.rs)
   requires both iterable and stream fold futures to be `Send` with an `Rc`
@@ -588,10 +588,11 @@ concurrent scheduling and runtime providers. See the
   The downstream tests observe repeated wakes on always-ready input, check
   the full sum after resumption and read the next item after dropping the fold.
   [Yield tests](crates/tests/cgp-concurrency-tests/tests/acceptance/accumulate/yielding.rs)
-- [ ] **Reuse one wired report.** In the downstream crate, feed a vector and
-  `StreamInput(s.take(1000))` to the same tagged pipe of fold, validation
-  and save. Count saves after success and both failure paths. Check a borrowed
-  application, a pinned source and items borrowing an application field.
+- [x] **Reuse one wired report.** A vector and a stack-pinned stream capped at
+  1,000 items use the same `Measure` binding. Both borrow readings from the
+  application and return the same owned summary. Each success saves once.
+  A fold or validation error skips saving, and the borrowed stream resumes
+  at the first unread item. [Runnable report](crates/tests/cgp-concurrency-tests/examples/stream_fold/main.rs) · [Report tests](crates/tests/cgp-concurrency-tests/examples/stream_fold/tests.rs)
 
 ### Construct and consume streams
 

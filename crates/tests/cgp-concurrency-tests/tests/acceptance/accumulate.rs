@@ -67,44 +67,6 @@ fn fold_futures_are_send_with_a_non_send_tag_and_borrowed_input() {
 }
 
 #[test]
-fn wrapping_a_dual_input_selects_stream_polling() {
-    use core::pin::Pin;
-    use core::task::{Context, Poll};
-
-    struct Names(Option<&'static str>);
-
-    impl IntoIterator for Names {
-        type Item = &'static str;
-        type IntoIter = std::iter::Once<Self::Item>;
-
-        fn into_iter(self) -> Self::IntoIter {
-            std::iter::once("iterated")
-        }
-    }
-
-    impl futures_lite::Stream for Names {
-        type Item = &'static str;
-
-        fn poll_next(mut self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-            Poll::Ready(self.0.take())
-        }
-    }
-
-    type Choose = cgp_concurrency::Fold<Longer>;
-    let tag = PhantomData::<ChooseName>;
-    let plain = Names(Some("polled"));
-    let wrapped = cgp_concurrency::StreamInput(Names(Some("polled")));
-    assert_eq!(
-        block_on(Choose::handle(&App, tag, ("", plain))),
-        Ok("iterated")
-    );
-    assert_eq!(
-        block_on(Choose::handle(&App, tag, ("", wrapped))),
-        Ok("polled")
-    );
-}
-
-#[test]
 fn dropping_a_pending_fold_releases_the_accumulator_item_and_unread_tail() {
     use std::pin::pin;
 

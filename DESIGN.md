@@ -1407,7 +1407,9 @@ operations directly.
 
 `Fold<Step>` starts with a seed, updates it as each stream item arrives and
 returns the accumulated value when the stream ends. It runs in the calling
-task.
+task. The [latency report](crates/tests/cgp-concurrency-tests/examples/stream_fold/main.rs)
+uses one `PipeHandlers` binding to fold, validate and save readings from either
+a vector or a borrowed stream.
 
 The [planned stream map](TASKS.md#map-streams) will let a caller read individual
 results while the source stays open. Polling the output will drive the map.

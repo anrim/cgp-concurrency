@@ -1,0 +1,109 @@
+use core::pin::pin;
+
+use futures_lite::stream::StreamExt;
+
+use super::*;
+
+#[test]
+fn example_saves_two_matching_reports() {
+    let saves = Cell::new(0);
+    let app = App {
+        readings: EXAMPLE_READINGS.into(),
+        saves: &saves,
+    };
+    let (batch, streamed) = block_on(measure_both(&app)).unwrap();
+    assert_eq!(batch, streamed);
+    assert_eq!((streamed.count, streamed.total_ms), (2, 200));
+    assert_eq!(saves.get(), 2);
+}
+
+fn check_both_inputs(
+    readings: String,
+    expected: Result<Summary, &'static str>,
+    next: Option<&str>,
+) {
+    let saves = Cell::new(0);
+    let saves_per_run = usize::from(expected.is_ok());
+    let (batch, streamed) = {
+        let app = App {
+            readings,
+            saves: &saves,
+        };
+        let tag = PhantomData::<Measure>;
+        let samples = app.readings.split_whitespace();
+        let batch = samples.clone().take(1000).collect::<Vec<_>>();
+        let batch = block_on(app.handle(tag, (Summary::default(), batch)));
+        assert_eq!(saves.get(), saves_per_run);
+
+        // An async adapter makes the source non-Unpin. Its items borrow the app.
+        let mut source = pin!(stream::iter(samples).then(|sample| async move { sample }));
+        let input = StreamInput(source.as_mut().take(1000));
+        let streamed = block_on(app.handle(tag, (Summary::default(), input)));
+        assert_eq!(saves.get(), 2 * saves_per_run);
+        assert_eq!(block_on(source.next()), next);
+        (batch, streamed)
+    };
+    assert_eq!(batch, expected);
+    assert_eq!(streamed, expected);
+}
+
+#[test]
+fn capped_report_saves_the_first_thousand_readings_and_leaves_the_next_unread() {
+    let readings = "2 ".repeat(999) + "7 invalid";
+    check_both_inputs(
+        readings,
+        Ok(Summary {
+            count: 1000,
+            total_ms: 2005,
+        }),
+        Some("invalid"),
+    );
+}
+
+#[test]
+fn invalid_reading_stops_the_fold_before_saving() {
+    check_both_inputs("2 invalid 7".into(), Err("invalid reading"), Some("7"));
+}
+
+#[test]
+fn empty_report_fails_validation_before_saving() {
+    check_both_inputs(String::new(), Err("empty report"), None);
+}
+
+#[test]
+fn the_wired_report_iterates_a_dual_input_unless_wrapped() {
+    use core::pin::Pin;
+    use core::task::{Context, Poll};
+
+    struct Reading(Option<&'static str>);
+
+    impl IntoIterator for Reading {
+        type Item = &'static str;
+        type IntoIter = core::iter::Once<Self::Item>;
+
+        fn into_iter(self) -> Self::IntoIter {
+            core::iter::once("40")
+        }
+    }
+
+    impl futures_lite::Stream for Reading {
+        type Item = &'static str;
+
+        fn poll_next(mut self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+            Poll::Ready(self.0.take())
+        }
+    }
+
+    let saves = Cell::new(0);
+    let app = App {
+        readings: String::new(),
+        saves: &saves,
+    };
+    let tag = PhantomData::<Measure>;
+    let plain = Reading(Some("160"));
+    let wrapped = StreamInput(Reading(Some("160")));
+    let iterated = block_on(app.handle(tag, (Summary::default(), plain))).unwrap();
+    let polled = block_on(app.handle(tag, (Summary::default(), wrapped))).unwrap();
+    assert_eq!((iterated.total_ms, polled.total_ms), (40, 160));
+    assert_eq!(saves.get(), 2);
+}
