@@ -14,6 +14,7 @@ mod fixture;
 mod graph;
 mod graph_drop;
 mod graph_stage;
+mod handler_streams;
 mod hypershell;
 mod input_combinators;
 mod map_collections;

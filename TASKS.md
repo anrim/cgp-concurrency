@@ -621,15 +621,17 @@ the named pipeline that [stream maps](#map-streams) will use. For the
   applies `take(1)` after the header stage and passes the result to `Fold`
   through `StreamInput` under `Measure`. It saves one 40 ms reading and
   leaves the 160 ms reading in the source.
-- [ ] **Check the public imports and application wiring downstream.** Exercise
-  `StreamPipeline` from the standalone handler crate and from the facade root
-  and prelude with no runtime. Keep `IntoStream` and named stage outputs in
-  documented provider modules. Compile a generic caller that bounds
-  `Computer::Output` by `IntoStream<Item = T>`. With the facade prelude
-  and `TryStreamExt`, call `.into_stream()` on a result stream. In a provider test, import
-  `IntoStream` too and qualify both calls. Run a wired `app.compute(tag, source)`
-  once before `Pipeline::stream`. Observe the skipped first reading and the
-  same tag in the stages without adding wiring for `&App`.
+- [x] **Check the public imports and application wiring downstream.** The
+  [standalone caller](crates/main/cgp-handler-extra/tests/stream.rs) bounds
+  `Computer::Output` by `IntoStream<Item = T>`. Its wired `app.compute` skips
+  the first reading once and the two stages return the second label under
+  the same `Read` tag. The [runnable report](crates/tests/cgp-concurrency-tests/examples/stream_fold/main.rs)
+  imports `StreamPipeline` from the facade root. The [prelude tests](crates/tests/cgp-concurrency-tests/tests/acceptance/handler_streams.rs)
+  use an `Rc` tag with a transferable native stream, call `TryStreamExt`'s
+  `.into_stream()` directly and qualify both conversions
+  on a pipeline built from a stage implementing `cgp_concurrency::stream::IntoStream`.
+  A pending reader wakes on send to receive the item and wakes again on close to receive EOF.
+  All three run without runtime features.
 
 ### Map streams
 

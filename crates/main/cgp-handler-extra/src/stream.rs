@@ -1,4 +1,9 @@
 //! Construction and conversion of named stream stages into native streams.
+//!
+//! Generic callers can bound a pipeline by `Computer<&'a App, Code, Input,
+//! Output: IntoStream<Item = T>>`. Import [`IntoStream`] from this module.
+//! When `futures_util::TryStreamExt` is also in scope, use
+//! `IntoStream::into_stream(stage)` or `TryStreamExt::into_stream(results)`.
 
 use core::marker::PhantomData;
 
@@ -32,6 +37,8 @@ impl<S: Stream> IntoStream for S {
 ///
 /// Call `Pipeline::stream(&app, tag, input)` to build and convert its stages.
 /// The computer runs on `&'a App` so its output can borrow application data.
+/// If `App` wires a source computer, call `app.compute(tag, input)` once
+/// and pass its output to `Pipeline::stream` under the same tag.
 /// Pass the stream directly to a Rust adapter or to a handler accepting a [`Stream`].
 ///
 /// This log preview consumes one warning from an open feed, then resumes for a later arrival.

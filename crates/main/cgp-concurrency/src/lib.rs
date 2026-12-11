@@ -41,6 +41,11 @@ mod parallel;
 pub mod prelude;
 mod send_handler;
 
+/// Conversion of named pipeline outputs for stream providers and generic callers.
+pub mod stream {
+    pub use cgp_handler_extra::stream::IntoStream;
+}
+
 pub use batch::{Filter, FilterMap, Map};
 pub use cgp_concurrency_runtime::{self as runtime, SpawnOnRuntime, UseRuntime};
 #[cfg(feature = "smol")]

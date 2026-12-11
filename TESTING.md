@@ -58,9 +58,10 @@ from a downstream crate so private types cannot hide inference or import problem
   conversion trait separately from the common caller imports. With both
   traits in scope, verify qualified calls select the intended conversion.
 - Give a wired `Computer<App, ...>` an observable effect, such as skipping
-  the first line. Call it once before constructing the map. Verify the
-  application, tag and adjusted input reach the item handlers. Construction
-  through `Computer<&App, ...>` alone does not inherit that wiring.
+  the first line. Call it once before constructing the pipeline. Verify the
+  adjusted input reaches the stages. When testing a concurrent map, also
+  verify its item handlers receive the application, tag and adjusted items.
+  Construction through `Computer<&App, ...>` alone does not inherit that wiring.
 - Run one wired `PipeHandlers` report containing `Fold<Step>`, validation and
   save. Supply a vector and then `StreamInput(s)` over the same samples.
   Check one save per success and none after a fold or validation failure.
@@ -69,11 +70,11 @@ from a downstream crate so private types cannot hide inference or import problem
   fields as stream items. Check the seed on empty input and the unread tail
   after a failing sequential step.
 - Exercise an ordinary application handler that accepts raw logs. Count one
-  construction and conversion per stage. Compare its output with direct
-  report dispatch on the same records. Keep a non-cloneable seed out of item
-  handlers. Test a concrete application and a runtime-generic provider with
-  borrowed data. Catch accidental `'static` requirements with stack-local
-  application fields and a pinned source.
+  build and one conversion of each stage per command invocation. Compare its
+  output with direct report dispatch on the same records. Keep a non-cloneable
+  seed out of item handlers. Test a concrete application and a runtime-generic
+  provider with borrowed data. Catch accidental `'static` requirements with
+  stack-local application fields and a pinned source.
 - Wire the outer command under a different tag. Show that passing this tag
   straight to stages that only implement the original tag fails to compile.
   Pair it with a working handler that explicitly selects the original tag.

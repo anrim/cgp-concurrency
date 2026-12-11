@@ -7,7 +7,8 @@
   streams pass through directly, including streams that borrow local data.
   Import `StreamPipeline` from `cgp_handler_extra`, `cgp_concurrency` or
   its prelude to call `Pipeline::stream(&app, tag, input)`. Pass the stream
-  directly to Rust adapters or a handler. Conversion needs no provider binding.
+  directly to Rust adapters or a handler. Facade users can name the conversion
+  trait as `cgp_concurrency::stream::IntoStream`. Conversion needs no provider binding.
 - [`Fold<Step>`](crates/main/cgp-handler-extra/examples/accumulate.rs) now
   accepts `(seed, StreamInput(stream))`. The step sees each item, including
   errors in the stream, and finishes before the next read. Existing

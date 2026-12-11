@@ -296,6 +296,7 @@ dependencies = [
  "cpu-time",
  "criterion",
  "futures-lite",
+ "futures-util",
  "mod-alloc",
  "proptest",
  "smol",

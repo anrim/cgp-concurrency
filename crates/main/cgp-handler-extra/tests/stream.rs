@@ -11,7 +11,7 @@ use core::task::Poll;
 use std::rc::Rc;
 
 use cgp::prelude::*;
-use cgp_handler::{Computer, ComputerComponent, PipeHandlers};
+use cgp_handler::{CanCompute, Computer, ComputerComponent, PipeHandlers};
 use cgp_handler_extra::StreamPipeline;
 use cgp_handler_extra::stream::IntoStream;
 use futures_core::Stream;
@@ -23,6 +23,18 @@ struct Read;
 struct App {
     labels: [String; 2],
     calls: RefCell<Vec<&'static str>>,
+}
+
+delegate_components! { App { ComputerComponent: SkipFirstReading } }
+
+#[cgp_impl(new SkipFirstReading)]
+impl<S: Stream> Computer<Read, S> for App {
+    type Output = stream::Skip<S>;
+
+    fn compute(&self, _: PhantomData<Read>, source: S) -> Self::Output {
+        self.calls.borrow_mut().push("prepare source");
+        source.skip(1)
+    }
 }
 
 struct Indices<'a, S> {
@@ -85,9 +97,36 @@ async fn first_item<S: Stream>(source: S) -> Option<S::Item> {
     pin!(source).next().await
 }
 
+type Pipeline = PipeHandlers<Product![ToIndex, LookupLabel]>;
+
+fn build_stream<'a, P, Input, T>(
+    app: &'a App,
+    tag: PhantomData<Read>,
+    input: Input,
+) -> impl Stream<Item = T>
+where
+    P: Computer<&'a App, Read, Input, Output: IntoStream<Item = T>>,
+{
+    P::stream(app, tag, input)
+}
+
+#[test]
+fn wired_source_feeds_a_generic_stream_pipeline() {
+    let app = App {
+        labels: ["first".into(), "second".into()],
+        calls: RefCell::default(),
+    };
+    let tag = PhantomData::<Read>;
+    let readings = app.compute(tag, stream::iter([1, 2]));
+    assert_eq!(app.calls.take(), ["prepare source"]);
+
+    let labels = build_stream::<Pipeline, _, _>(&app, tag, readings);
+    assert_eq!(block_on(labels.collect::<Vec<_>>()), ["second"]);
+    assert!(!app.calls.borrow().contains(&"prepare source"));
+}
+
 #[test]
 fn composed_stages_read_only_on_demand_and_yield_an_application_borrow() {
-    type Pipeline = PipeHandlers<Product![ToIndex, LookupLabel]>;
     let app = App {
         labels: ["first".into(), "second".into()],
         calls: RefCell::default(),
