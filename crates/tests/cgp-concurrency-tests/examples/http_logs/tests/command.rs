@@ -5,7 +5,7 @@ use cgp_handler::{Computer, ComputerComponent, PipeHandlers};
 
 use super::*;
 use crate::app::command::IngestLogs;
-use crate::report::{Decode, ToSample};
+use crate::app::report::{Decode, ToSample};
 
 fn seed() -> Summary {
     Summary {

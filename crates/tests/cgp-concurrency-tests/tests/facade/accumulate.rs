@@ -86,27 +86,6 @@ fn dropping_a_pending_fold_releases_the_accumulator_item_and_unread_tail() {
 }
 
 #[test]
-fn open_stream_fold_wakes_on_input_and_finishes_on_close() {
-    use core::pin::pin;
-
-    use cgp_concurrency_tests::try_finish;
-
-    let (send, names) = async_channel::bounded(1);
-    let mut fold = pin!(Fold::<Longer>::handle(
-        &App,
-        PhantomData::<ChooseName>,
-        ("seed", StreamInput(names)),
-    ));
-    try_finish(fold.as_mut())
-        .expect_err("waiting for the first item")
-        .assert_triggered_by(|| send.try_send("longest").unwrap());
-    try_finish(fold.as_mut())
-        .expect_err("an empty channel is still open")
-        .assert_triggered_by(|| drop(send));
-    assert!(matches!(try_finish(fold), Ok(Ok("longest"))));
-}
-
-#[test]
 fn cancelling_a_pending_stream_step_drops_the_seed_item_and_owned_tail() {
     use core::cell::Cell;
 

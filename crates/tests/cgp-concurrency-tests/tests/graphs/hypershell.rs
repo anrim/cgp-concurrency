@@ -251,8 +251,9 @@ fn nested_commands_follow_the_context_binding() {
 
 #[cfg(any(feature = "tokio", feature = "smol"))]
 mod spawned {
+    use cgp_concurrency_tests::executors;
+
     use super::*;
-    use crate::executor::parallel;
 
     type Local<R> = Context<Rc<R>>;
     type Worker<R> = Context<Arc<R>>;
@@ -428,7 +429,7 @@ mod spawned {
     #[test]
     fn tokio_runs_local_and_worker_commands() {
         local(cgp_concurrency::tokio::LocalExecutor::new().unwrap());
-        let pool = parallel::tokio_pool();
+        let pool = executors::tokio_pool();
         block_on(compare(pool.clone()));
     }
 
@@ -436,6 +437,6 @@ mod spawned {
     #[test]
     fn smol_runs_local_and_worker_commands() {
         local(cgp_concurrency::smol::LocalExecutor::new());
-        parallel::with_smol(|pool| block_on(compare(pool.clone())));
+        executors::with_smol(|pool| block_on(compare(pool.clone())));
     }
 }

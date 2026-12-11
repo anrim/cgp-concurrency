@@ -138,8 +138,8 @@ guarantee in storage. All three applications can bind
 Running a caller on a worker cannot make a future that holds an `Rc` movable.
 
 [Branch dispatch](crates/main/cgp-concurrency/src/executor/mod.rs)
-· [Inline and worker combinators](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/combinators.rs)
-· [Local task tests](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/local.rs)
+· [Inline and worker combinators](crates/tests/cgp-concurrency-tests/tests/dispatch/executor/combinators.rs)
+· [Local task tests](crates/tests/cgp-concurrency-tests/tests/dispatch/executor/local.rs)
 
 **Keep scheduling independent of branch execution.** With any executor,
 wire `HandlerGraphRunnerComponent` to the same scheduler. The facade validates
@@ -499,7 +499,7 @@ implements `HasField<Fetches, Value = NonZeroUsize>` and chooses the field to
 return. Direct and delegated calls use the same lookup.
 
 The [nested example](crates/main/cgp-concurrency/examples/map_limits.rs) groups
-sensor readings by batch. The [admission test](crates/tests/cgp-concurrency-tests/tests/acceptance/map_collections.rs)
+sensor readings by batch. The [admission test](crates/tests/cgp-concurrency-tests/tests/map_collections/admission.rs)
 holds every reader pending and observes six starts before releasing them.
 It also checks that refilling slots never reads the limit a second time.
 
@@ -530,7 +530,7 @@ Reuse CGP for the transitions between stages.
 | Translate a synchronous computer's distinct source error into the context error | Proposed `RaiseResult<C>` using `CanRaiseError<SourceError>` |
 | Choose one branch, validate or convert a value | See the [planned handler adapters](#general-handler-adapters) |
 
-The [composition tests](crates/tests/cgp-concurrency-tests/tests/acceptance/composition.rs)
+The [composition tests](crates/tests/cgp-concurrency-tests/tests/facade/composition.rs)
 reuse one fallible pipe in a batch, a graph and an owned fork.
 
 ## Dependency graphs
@@ -697,7 +697,7 @@ Here both readers receive the same `Arc`. Terminal outputs form a product in
 declaration order. A single terminal returns its value directly. Names refer to
 earlier registrations. Use `At<N>` for the zero-based position of a repeated
 command. Rust checks inputs and owned moves. All providers validate the limit
-before starting work. [Comparison with hand-written edges](crates/tests/cgp-concurrency-tests/tests/acceptance/hypershell.rs)
+before starting work. [Comparison with hand-written edges](crates/tests/cgp-concurrency-tests/tests/graphs/hypershell.rs)
 
 ## How handlers run
 
@@ -753,7 +753,7 @@ The scheduler applies the same failure precedence and cooperative drain to
 these errors. Dropping the coordinator drops pending joins and requests abort.
 The executor must keep running for cleanup. No node task is detached.
 
-[Parallel execution tests](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/parallel.rs)
+[Parallel execution tests](crates/tests/cgp-concurrency-tests/tests/dispatch/executor/parallel.rs)
 check simultaneous polls, dependency readiness, ordering and failure handling
 on both runtimes. [Caller guide](crates/main/cgp-concurrency/README.md#run-independent-nodes-on-worker-threads)
 
@@ -772,7 +772,7 @@ local state when only its nodes cross threads.
 The caller can await the worker stage directly. Using `Fork` gives the coordinator
 and formatter their own task and returns a group handle. In either case the
 coordinator submits each admitted node to the worker context's spawner.
-The [worker tests](crates/tests/cgp-concurrency-tests/tests/acceptance/executor.rs)
+The [worker tests](crates/tests/cgp-concurrency-tests/tests/dispatch/executor.rs)
 check execution off the submitting thread on both runtimes.
 
 Moving the graph preserves dependency order, node limits, requested
@@ -797,7 +797,7 @@ requests abort, which can interrupt admitted work.
 
 The graph releases its stored value on the last registered read. Entering a
 drain discards unread values with the job factory. Admitted jobs own their
-inputs until they finish or drop. The [worker lifecycle tests](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/lifecycle.rs)
+inputs until they finish or drop. The [worker lifecycle tests](crates/tests/cgp-concurrency-tests/tests/dispatch/executor/lifecycle.rs)
 retain spare handles and observe release on success, failure, cancellation
 and abort on both runtimes.
 
@@ -827,7 +827,7 @@ a distinct dispatch key to avoid calling the pipe recursively.
 Check the complete pipe with `impl_send_handler!` on the concrete worker context,
 code tag and input. `SpawnWorkerTasks` receives one job for the pipe. The graph
 still counts admitted nodes against its own limit, including a nested run as one
-outer node. [Parity tests](crates/tests/cgp-concurrency-tests/tests/acceptance/executor.rs)
+outer node. [Parity tests](crates/tests/cgp-concurrency-tests/tests/dispatch/executor.rs)
 drive inline, local and worker nodes through the same dependencies, limits and failures.
 
 #### Compatibility with the next releases
@@ -1147,7 +1147,7 @@ its output through `CanRaiseError`. A predicate error skips both branches.
 The [pipe test](crates/main/cgp-handler-extra/tests/validate.rs) shows that
 either error stops the next handler.
 
-The [downstream port checks](crates/tests/cgp-concurrency-tests/tests/acceptance/composition/validation.rs)
+The [downstream port checks](crates/tests/cgp-concurrency-tests/tests/facade/composition/validation.rs)
 use the same validation stage before a parallel group and a graph. Import
 `Validate` from `cgp_handler_extra`, the pipes and promotion adapters from
 `cgp_handler`, and the execution providers from `cgp_concurrency::prelude`.
@@ -1277,7 +1277,7 @@ carries the code tag as a type parameter and constructs its marker at dispatch. 
 the batch future transferable when the tag alone is non-`Send`. A handler
 or wrapper that retains the marker can still require `Code: Send`. For example,
 CGP’s `Promote` captures the marker in its handler future. The
-[worker test](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/combinators.rs)
+[worker test](crates/tests/cgp-concurrency-tests/tests/dispatch/executor/combinators.rs)
 calls `compute_async` directly inside the job for a non-`Send` tag.
 
 For `Filter<P, UseContext>`, one binding to
@@ -1331,7 +1331,7 @@ when `Ready` handles `&Document`. The compiler checks the complete future,
 including the borrow across an await. A shared reference held across an await
 can require `T: Sync`. Leave that check to the concrete operation.
 
-The [executor tests](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/combinators.rs)
+The [executor tests](crates/tests/cgp-concurrency-tests/tests/dispatch/executor/combinators.rs)
 check `Keep<P>` on Tokio and Smol. A worker can own a `Cell<u8>` when the
 predicate copies the byte before constructing its future. Only the byte
 enters the predicate future. A predicate holding an `Rc` across an await
@@ -1343,7 +1343,7 @@ Accumulation and ordered search run in the calling task. A local caller
 can hold an `Rc` across an await. A worker can run the same sequence when
 the enclosing job meets its submission bounds.
 
-The [predicate pipe](crates/tests/cgp-concurrency-tests/tests/acceptance/input_combinators.rs)
+The [predicate pipe](crates/tests/cgp-concurrency-tests/tests/dispatch/input_combinators.rs)
 runs `Filter<PromoteRef<Publishable>>` and passes the ordered results to
 a title extractor. It checks borrowing, tag forwarding and worker compatibility.
 
@@ -1355,7 +1355,7 @@ pipe receives   Ok(first)              Err(error)    Ok(last)
 
 The same pipe runs with borrowed documents in the caller and owned documents
 on both worker adapters. Here the worker owns the entire pipe and `InlineExecution`
-polls the items inside that task. The [combinator tests](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/combinators.rs)
+polls the items inside that task. The [combinator tests](crates/tests/cgp-concurrency-tests/tests/dispatch/executor/combinators.rs)
 wire `WorkerExecution` to submit each item separately. The pipe’s
 `impl_send_handler!` checks the complete pipe for
 the concrete child, tag and input. The outer outcome reports task termination,
@@ -1367,7 +1367,7 @@ the handler result reports pipeline failure and the vector retains item errors.
 implement `Handler` in `cgp-handler-extra`. Each awaits one step before reading
 the next item and constructs the original command marker at dispatch. A tag
 can be non-`Send` when the step future leaves the marker behind. The
-[downstream job tests](crates/tests/cgp-concurrency-tests/tests/acceptance/accumulate.rs)
+[downstream job tests](crates/tests/cgp-concurrency-tests/tests/facade/accumulate.rs)
 check transfer of the whole operation.
 
 For an iterable `I` of items `T`, use ordinary Rust pairs for the seed and
@@ -1392,7 +1392,7 @@ The [ordered searches](crates/main/cgp-handler-extra/examples/search.rs) share
 one loop. `Find` moves out the first match, `Any` tests whether a match exists
 and `All` looks for a rejection. Each call passes the original tag, awaits
 one borrowed predicate at a time and stops on the first decisive answer or
-error. The [publishing tests](crates/tests/cgp-concurrency-tests/tests/acceptance/input_combinators/search.rs)
+error. The [publishing tests](crates/tests/cgp-concurrency-tests/tests/dispatch/input_combinators/search.rs)
 reuse the predicate from `Filter` inline and run whole searches as local or
 worker jobs. Mapping first would visit items the caller expects to leave unread.
 Any future concurrent search needs an explicit rule for speculative work,
@@ -1435,9 +1435,7 @@ Call a named source’s `IntoStream::into_stream` once at entry. In #27,
 custom computers received the input during construction and converted their
 output with `IntoStream`. Port these stages to prepare from `()` or the
 preceding stage and implement `AttachStream<S>` for the prepared output.
-For #28 stages, change the generic source bound from `IntoStream` to
-`Stream`. Named sources need explicit conversion before calling the pipeline.
-Native callers retain the three-argument syntax.
+Map stages accept `S: Stream` under the same contract.
 
 A live `Map` reads its limit at construction, binds the executor on first
 poll and holds each slot through delivery. Errors are items. Closing the
@@ -1628,7 +1626,7 @@ producer when work must progress independently of demand.
 A stream fold counts completed steps against a private budget. When it
 exhausts the budget, it wakes the caller and returns `Pending` before the
 next read. Dropping the fold at that point leaves a borrowed stream at its
-first unread item. The [yield tests](crates/tests/cgp-concurrency-tests/tests/acceptance/accumulate/yielding.rs)
+first unread item. The [yield tests](crates/tests/cgp-concurrency-tests/tests/facade/accumulate/yielding.rs)
 exercise resumption and cancellation on 16,384 always-ready items, which the
 original loop consumed in one poll. The [verification plan](TESTING.md#stream-verification)
 calls for measuring the cost of these yields.
@@ -1646,7 +1644,7 @@ See the [stream checks](TESTING.md#stream-verification).
 
 ## Extending beyond finite batches
 
-Keep the finite filter APIs unchanged. The [publishing checks](crates/tests/cgp-concurrency-tests/tests/acceptance/input_combinators/publishing.rs)
+Keep the finite filter APIs unchanged. The [publishing checks](crates/tests/cgp-concurrency-tests/tests/dispatch/input_combinators/publishing.rs)
 use both public filters with the same `Publish` tag. The predicate borrows a
 document across an await. A match moves the document into the ordered vector,
 a rejection contributes nothing and a failure contributes its error. Each
@@ -1677,7 +1675,7 @@ failed documents have already dropped. While the consumer pauses, the
 iterator still owns the last match. Dropping the stream releases that match
 and closes the sole input receiver. The delivered document stays with the
 caller. No predicate is running at this point. For drop during a batch, the
-[executor checks](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/combinators.rs)
+[executor checks](crates/tests/cgp-concurrency-tests/tests/dispatch/executor/combinators.rs)
 cover retained results, a pending call and unread input.
 
 Both callers choose inline execution. The stream check uses local `Rc`
@@ -1727,7 +1725,7 @@ A full Markdown queue leaves one extra revision in the pending send. The
 plain-text consumer can drain its queue. Enqueue transfers ownership to
 the destination. A later cancellation cannot recall that revision.
 
-The [delivery tests](crates/tests/cgp-concurrency-tests/tests/acceptance/input_combinators/publishing.rs)
+The [delivery tests](crates/tests/cgp-concurrency-tests/tests/dispatch/input_combinators/publishing.rs)
 exercise this boundary with publication and review queues. Closing a full
 destination and awaiting the send returns the unsent document. Dropping
 the pending call releases it without a return value. The queued document

@@ -1,5 +1,8 @@
 extern crate cgp_core as cgp;
 
+#[path = "map_collections/admission.rs"]
+mod admission;
+
 #[path = "support/map_collections.rs"]
 mod fixture;
 
@@ -7,7 +10,8 @@ use core::pin::pin;
 use std::rc::Rc;
 
 use async_channel::{RecvError, bounded};
-use fixture::{App, assert_inbox_released, prefilled_inbox};
+use cgp_concurrency_tests::prefilled_inbox;
+use fixture::{App, assert_inbox_released};
 
 #[test]
 fn pending_singleton_wakes_and_returns_one_result_with_capacity_to_spare() {

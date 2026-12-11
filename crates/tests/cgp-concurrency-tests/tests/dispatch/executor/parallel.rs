@@ -137,15 +137,11 @@ async fn foreign_cache<R: CanSpawnTask + Send + Sync + 'static>(runtime: Arc<R>)
     assert_eq!(app.runs.load(Ordering::Relaxed), 0);
 }
 
-#[cfg(feature = "tokio")]
 #[test]
-fn tokio_rejects_foreign_shared_output() {
+fn rejects_foreign_shared_output_before_dispatch() {
+    #[cfg(feature = "tokio")]
     block_on(foreign_cache(tokio_pool()));
-}
-
-#[cfg(feature = "smol")]
-#[test]
-fn smol_rejects_foreign_shared_output() {
+    #[cfg(all(feature = "smol", not(feature = "tokio")))]
     with_smol(|pool| block_on(foreign_cache(pool)));
 }
 

@@ -7,12 +7,10 @@ use async_channel::{Receiver, Sender, TryRecvError, bounded};
 use cgp::prelude::*;
 use cgp_concurrency::prelude::*;
 use cgp_concurrency::stream::AttachStream;
-use cgp_concurrency_tests::{join_notification, try_finish};
+use cgp_concurrency_tests::{join_notification, prefilled_inbox, try_finish};
 use cgp_handler::Computer;
 use futures_lite::future::block_on;
 use futures_util::stream::{self, LocalBoxStream, Stream, StreamExt};
-
-use crate::fixture::prefilled_inbox;
 
 pub(crate) struct GatedItem {
     started: Sender<()>,

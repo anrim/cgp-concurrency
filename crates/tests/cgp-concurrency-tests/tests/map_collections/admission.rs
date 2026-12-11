@@ -2,8 +2,9 @@ use core::iter::from_fn;
 use core::pin::pin;
 
 use async_channel::{RecvError, bounded};
+use cgp_concurrency_tests::prefilled_inbox;
 
-use crate::fixture::{App, assert_inbox_released, prefilled_inbox};
+use crate::fixture::{App, assert_inbox_released};
 
 #[test]
 fn refills_after_error_and_success_while_first_item_is_pending() {

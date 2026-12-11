@@ -154,8 +154,7 @@ fn filter_reads_the_public_stage_limit_once_and_obeys_it_across_refills() {
     use async_channel::{Receiver, bounded};
     use cgp::component::UseContext;
     use cgp::field::traits::HasField;
-
-    use crate::fixture::try_finish;
+    use cgp_concurrency_tests::try_finish;
 
     struct Limits {
         limit: NonZeroUsize,
@@ -227,8 +226,7 @@ fn filter_releases_rejections_and_failures_before_the_first_match_finishes() {
     use std::rc::Rc;
 
     use async_channel::{Receiver, bounded};
-
-    use crate::fixture::{prefilled_inbox, try_finish};
+    use cgp_concurrency_tests::{prefilled_inbox, try_finish};
 
     #[derive(Debug)]
     struct Item {

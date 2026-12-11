@@ -1,5 +1,15 @@
 extern crate cgp_core as cgp;
 
+#[cfg(any(feature = "tokio", feature = "smol"))]
+#[path = "support/requests.rs"]
+mod requests;
+#[cfg(any(feature = "tokio", feature = "smol"))]
+use requests::first_response;
+
+#[cfg(any(feature = "tokio", feature = "smol"))]
+#[path = "blocking/configuration.rs"]
+mod configuration;
+
 use core::pin::Pin;
 use core::task::{Context, Poll};
 use std::panic::{AssertUnwindSafe, catch_unwind};

@@ -1,8 +1,30 @@
 # Acceptance audit of the stream-input foundation
 
-This snapshot covers the `acceptance` integration target in `cgp-concurrency-tests` at `4693056` on `feat/stream-input-contract`. Its base is `b16d881`. The integration branch also contains bounded-map work and has a separate count of 143. Examples with embedded tests, doctests, other integration targets and unit tests have their own harnesses.
+This snapshot covers the `acceptance` integration target in `cgp-concurrency-tests` at `4693056` on `feat/stream-input-contract`. Its base is `b16d881`. The integration candidate at `824dcf9` had 143 cases after bounded map landed. Examples with embedded tests, doctests, other integration targets and unit tests have their own harnesses.
 
-## What the count measures
+## v0.10 acceptance after migration
+
+| Caller promise | Acceptance case |
+| --- | --- |
+| A tagged handler receives each complete request exactly once from a singleton, an iterator or an open feed. | [`stream_inputs::each_stream_item_is_one_request`](../crates/tests/cgp-concurrency-tests/tests/acceptance/stream_inputs.rs) |
+| A ready sample reaches the caller before EOF while an earlier read waits. Resuming the same feed reveals the read error. | [`http_logs::live_preview_delivers_a_ready_sample_then_resumes_into_the_read_error`](../crates/tests/cgp-concurrency-tests/tests/acceptance/http_logs.rs) |
+| The ordered collector, single map, named pipeline and ingest command agree on the exact buckets and malformed count for one finite window. | [`http_logs::three_drained_windows_have_the_same_event_buckets`](../crates/tests/cgp-concurrency-tests/tests/acceptance/http_logs.rs) |
+
+Of the original 143 cases, one stayed in acceptance. Five suites now own
+140 of the old cases across `dispatch` (60), `graphs` (50), `facade` (23),
+`map_collections` (5) and `blocking` (2). These counts exclude the tests
+those suites already owned. Two overlapping checks were consolidated.
+
+- A [single preflight](../crates/tests/cgp-concurrency-tests/tests/dispatch/executor/parallel.rs) constructs the misplaced shared output and asserts the worker runner was never called. It uses an available worker type in each single-runtime build.
+- The [native fold regression](../crates/tests/cgp-concurrency-tests/tests/facade/accumulate/yielding.rs) checks the item wake, observable consumption, EOF wake and final sum. The [wired report](../crates/tests/cgp-concurrency-tests/examples/stream_fold/tests.rs) separately proves the tagged handler waits for close before saving.
+
+The two HTTP acceptance cases use the runnable example’s workflow. The
+finite report test moved from the example. The former cutoff test split
+into the live preview above and an example regression that counts admissions
+with the cutoff on the source. This leaves three release cases and 13 HTTP
+example regressions. [Workspace inventory](../TESTING.md#stream-migration-coverage)
+
+## How the foundation counted 128 cases
 
 Cargo builds one downstream test binary. Rust's test harness lists one entry per registered test function for the selected feature flags. All 128 entries passed on Rust 1.89. A singleton, an iterator and an open receiver appear in one function and contribute one entry. Twenty shared scenarios have separate Tokio and Smol functions and contribute 40 entries. Some other functions drive both runtimes internally. The two graph properties contribute two entries regardless of the number of generated graphs. The same target lists 77 entries with default features disabled.
 
@@ -30,12 +52,12 @@ The base contained 124 cases. Four cases were added, one existing case was revis
 | Cancelling a finite fold at a cooperative yield leaves its borrowed iterator at the first unread item. | `finite_fold_leaves_the_same_unread_tail_at_a_yield` |
 | The direct native fold consumes a live item, waits for closure and returns the updated seed. | `native_fold_finishes_on_close_after_consuming_a_live_item` |
 
-## Findings for the migration
+## Findings at the foundation revision
 
 1. **Strengthen the three-source caller.** The current helper uses `ReturnInput`. It proves that array boundaries survive and that a live source delivers before EOF. It would still pass if an ordinary per-item handler were accidentally bypassed in a caller. Run a tagged handler with an observable effect under the same three-source test, then assert the call record contains exactly the supplied requests, in order. The existing composed-stage test independently covers lazy polling and an output borrowed from the application. [Three-source caller](../crates/tests/cgp-concurrency-tests/tests/acceptance/stream_inputs.rs) · [Composed stages](../crates/main/cgp-handler-extra/tests/stream.rs)
-2. **Check the other half of unpolled drop.** The first-poll test observes receiver closure and zero attachments. Its prepared stage holds a reference and has no observable destructor. Give that fixture a drop counter and require one release when the caller drops the unpolled pipeline. This checks the documented ownership promise inside the existing case. [Lifecycle test](../crates/tests/cgp-concurrency-tests/tests/acceptance/handler_streams.rs) · [Pipeline contract](../crates/main/cgp-handler-extra/src/stream.rs)
-3. **Run inline regressions in the runtime-free configuration.** The parent module gates three inline-only tests on Tokio or Smol. They cover borrowing the context, preserving `Send` with a dispatch-only tag, and dropping an inline filter. All three disappear from the 77-case runtime-free listing. Put these cases and the inline fixtures they need in an unconditional module. Keep the local and worker variants with their providers. [Module gate](../crates/tests/cgp-concurrency-tests/tests/acceptance/main.rs) · [Inline cases](../crates/tests/cgp-concurrency-tests/tests/acceptance/executor/combinators.rs)
-4. **Consolidate where the executor cannot affect the outcome.** Both worker wrappers for `rejects_foreign_shared_output` create the same misplaced cache and assert that validation rejects it before the runner is called. Preserve that precise input once with a worker-typed graph. Retain both runtimes for sibling overlap, panic propagation, drop and unread-result release, where work actually runs. [Worker graph cases](../crates/tests/cgp-concurrency-tests/tests/acceptance/executor/parallel.rs)
+2. **Check the other half of unpolled drop.** The first-poll test observes receiver closure and zero attachments. Its prepared stage holds a reference and has no observable destructor. Give that fixture a drop counter and require one release when the caller drops the unpolled pipeline. This checks the documented ownership promise inside the existing case. [Lifecycle test](../crates/tests/cgp-concurrency-tests/tests/facade/handler_streams.rs) · [Pipeline contract](../crates/main/cgp-handler-extra/src/stream.rs)
+3. **Run inline regressions in the runtime-free configuration.** The parent module gates three inline-only tests on Tokio or Smol. They cover borrowing the context, preserving `Send` with a dispatch-only tag, and dropping an inline filter. All three disappear from the 77-case runtime-free listing. Put these cases and the inline fixtures they need in an unconditional module. Keep the local and worker variants with their providers. [Module gate](../crates/tests/cgp-concurrency-tests/tests/dispatch/main.rs) · [Inline cases](../crates/tests/cgp-concurrency-tests/tests/dispatch/executor/combinators.rs)
+4. **Consolidate where the executor cannot affect the outcome.** Both worker wrappers for `rejects_foreign_shared_output` create the same misplaced cache and assert that validation rejects it before the runner is called. Preserve that precise input once with a worker-typed graph. Retain both runtimes for sibling overlap, panic propagation, drop and unread-result release, where work actually runs. [Worker graph cases](../crates/tests/cgp-concurrency-tests/tests/dispatch/executor/parallel.rs)
 5. **Report a caller outcome and its configuration coverage separately.** For the foundation, report the three-source caller, the four adjacent dispatch, lifecycle and compatibility checks, and the full regression result. For later migrations, trace a caller entering through a stream and retain direct probes of compatibility APIs, validation and cancellation. A green graph property or a runtime-specific panic test alone supplies no evidence that a stream caller was migrated.
 
 ## All 128 cases by contract

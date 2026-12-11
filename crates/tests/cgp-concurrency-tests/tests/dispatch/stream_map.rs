@@ -13,11 +13,9 @@ use cgp::component::UseContext;
 use cgp::field::traits::HasField;
 use cgp::prelude::*;
 use cgp_concurrency::prelude::*;
-use cgp_concurrency_tests::try_finish;
+use cgp_concurrency_tests::{prefilled_inbox, try_finish};
 use futures_lite::future::{block_on, yield_now};
 use futures_util::stream::{self, Stream, StreamExt};
-
-use crate::fixture::prefilled_inbox;
 
 struct Read;
 type Reads = Map<Job, UseContext>;

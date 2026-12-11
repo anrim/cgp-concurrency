@@ -6,13 +6,12 @@ use std::rc::Rc;
 
 use cgp::field::traits::HasField;
 use cgp_concurrency::stream::AttachStream;
-use cgp_concurrency_tests::join_notification;
+use cgp_concurrency_tests::{join_notification, prefilled_inbox};
 use cgp_handler::Computer;
 use futures_lite::future::poll_once;
 use futures_util::stream::{self, Stream, StreamExt};
 
 use super::*;
-use crate::fixture::prefilled_inbox;
 use crate::stream_map::ownership::{self, GatedItem, WaitForRelease};
 use crate::stream_map::{PlacementMap, PlacementTag, ReadOnThread};
 

@@ -7,11 +7,9 @@ use cgp::field::impls::UseField;
 use cgp::prelude::*;
 use cgp_concurrency::prelude::*;
 use cgp_concurrency::stream::AttachStream;
-use cgp_concurrency_tests::try_finish;
+use cgp_concurrency_tests::{prefilled_inbox, try_finish};
 use cgp_handler::{Computer, ComputerComponent, HandlerRef, HandlerRefComponent, PipeHandlers};
 use futures_util::stream::{self, Stream, StreamExt};
-
-use crate::fixture::prefilled_inbox;
 
 struct Review;
 type Row = (u8, Receiver<bool>);

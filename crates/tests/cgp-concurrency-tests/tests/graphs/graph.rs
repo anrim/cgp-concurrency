@@ -7,9 +7,8 @@ use std::sync::Arc;
 use async_channel::{Receiver, Sender, bounded};
 use cgp::prelude::*;
 use cgp_concurrency::prelude::*;
+use cgp_concurrency_tests::try_finish;
 use futures_lite::future::block_on;
-
-use crate::fixture::try_finish;
 
 mod properties;
 

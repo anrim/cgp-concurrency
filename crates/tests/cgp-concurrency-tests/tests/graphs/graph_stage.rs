@@ -6,10 +6,9 @@ use std::rc::Rc;
 use async_channel::{Receiver, RecvError, bounded};
 use cgp::prelude::*;
 use cgp_concurrency::prelude::*;
+use cgp_concurrency_tests::try_finish;
 use cgp_handler::PipeHandlers;
 use futures_lite::future::block_on;
-
-use crate::fixture::try_finish;
 
 type AppError = Box<dyn std::error::Error + Send + Sync>;
 

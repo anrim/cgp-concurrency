@@ -6,8 +6,7 @@ use std::rc::Rc;
 use async_channel::bounded;
 use cgp::prelude::*;
 use cgp_concurrency::prelude::*;
-
-use crate::fixture::try_finish;
+use cgp_concurrency_tests::try_finish;
 
 #[derive(Debug)]
 struct OnDrop(&'static str, Rc<RefCell<Vec<&'static str>>>);

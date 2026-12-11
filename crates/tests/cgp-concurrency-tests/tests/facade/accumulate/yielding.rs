@@ -85,10 +85,15 @@ fn finite_fold_leaves_the_same_unread_tail_at_a_yield() {
 fn native_fold_finishes_on_close_after_consuming_a_live_item() {
     let app = Tally::default();
     let (sender, source) = async_channel::bounded(1);
-    sender.try_send(1).unwrap();
     let mut fold = pin!(Fold::<Add>::fold_stream(&app, PhantomData, 10, source));
-    assert!(block_on(poll_once(fold.as_mut())).is_none());
+    cgp_concurrency_tests::try_finish(fold.as_mut())
+        .expect_err("waiting for the first item")
+        .assert_triggered_by(|| sender.try_send(1).unwrap());
+    let waiting = cgp_concurrency_tests::try_finish(fold.as_mut()).expect_err("waiting for EOF");
     assert_eq!(app.last.get(), 1);
-    drop(sender);
-    assert_eq!(block_on(fold), Ok(11));
+    waiting.assert_triggered_by(|| drop(sender));
+    assert!(matches!(
+        cgp_concurrency_tests::try_finish(fold),
+        Ok(Ok(11))
+    ));
 }

@@ -3,7 +3,7 @@ use core::future::Future;
 use core::num::NonZeroUsize;
 use core::pin::Pin;
 
-use async_channel::{Receiver, RecvError, Sender, bounded};
+use async_channel::{Receiver, RecvError, Sender};
 use cgp::error::ErrorTypeProviderComponent;
 use cgp::prelude::*;
 use cgp_concurrency::prelude::CollectMap;
@@ -99,12 +99,6 @@ impl App {
 
 pub(super) struct ReadInbox;
 pub(super) struct InboxPanic;
-
-pub(super) fn prefilled_inbox<T>(item: T) -> (Sender<T>, Receiver<T>) {
-    let (sender, inbox) = bounded(1);
-    sender.try_send(item).unwrap();
-    (sender, inbox)
-}
 
 #[track_caller]
 pub(super) fn assert_inbox_released<T>(sender: &Sender<T>) {

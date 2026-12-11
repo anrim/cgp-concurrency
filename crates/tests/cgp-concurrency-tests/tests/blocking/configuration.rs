@@ -9,7 +9,7 @@ use cgp_concurrency::runtime::{BlockingExecutor, BlockingLimit};
 use cgp_concurrency::stream;
 use futures_lite::future;
 
-use crate::blocking_support::slot_is_occupied;
+use crate::support::slot_is_occupied;
 
 // Hold the executor's only slot and return the work its spawned child will drive.
 fn bounded_work<E, P>(executor: &BlockingExecutor<E, P>) -> impl Future<Output = u32> + 'static

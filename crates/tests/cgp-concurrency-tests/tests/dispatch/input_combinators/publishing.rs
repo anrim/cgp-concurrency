@@ -5,12 +5,12 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use async_channel::{Receiver, Sender, bounded};
+use cgp_concurrency_tests::try_finish;
 use cgp_handler::{HandlerRef, HandlerRefComponent};
 use cgp_handler_extra::BranchHandlers;
 use futures_lite::stream::{self, StreamExt};
 
 use super::*;
-use crate::fixture::try_finish;
 
 type Article = Document<Arc<str>>;
 // Only dispatch needs the tag. The complete delivery future can still move.

@@ -3,8 +3,9 @@
 Downstream tests exercise the facade on Tokio and Smol. Shared executor and wake fixtures
 live in `src/`. Keep scenario-specific gates and handlers beside their tests.
 
-The acceptance target includes source-driven composition, graph requests and
-executor ownership scenarios. Count individual harness cases with
+The three v0.10 acceptance tests exercise the three-source caller, the live HTTP
+preview and the finite report. The `dispatch`, `graphs` and other feature suites
+cover scheduling, ownership, cancellation and compatibility. List the release cases with
 `cargo test --locked -p cgp-concurrency-tests --all-features --test acceptance -- --list`.
 The [migration inventory](../../../TESTING.md#stream-migration-coverage) links
 the callers and their checks.
@@ -176,13 +177,13 @@ fn main() {
 
 ## Check fold transfer
 
-The [local fold test](tests/acceptance/accumulate/local_step.rs) sums a stream
+The [local fold test](tests/facade/accumulate/local_step.rs) sums a stream
 of integers. The only `Rc` lives inside the step across an await. The fold
 runs on the calling thread, and Rust rejects moving its future between threads.
 
 ```compile_fail
 # extern crate cgp_core as cgp;
-# include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/acceptance/accumulate/local_step.rs"));
+# include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/facade/accumulate/local_step.rs"));
 fn require_send(_: impl Send) {}
 fn main() { require_send(local_fold(&ErrorOnly::default())); }
 ```

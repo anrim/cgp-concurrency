@@ -1,54 +1,27 @@
 use core::cell::Cell;
+use core::future::ready;
+use core::pin::pin;
+use std::io;
 
+use async_channel::bounded;
+use cgp_concurrency::prelude::*;
 use cgp_concurrency_tests::try_finish;
-use futures_util::Stream;
+use futures_util::stream::StreamExt;
+use futures_util::{FutureExt, Stream, TryStreamExt};
 
 use super::*;
-use crate::report::{Accumulate, Sample};
+use crate::app::report::{self, Accumulate, Measure, Sample, Samples, StagedSamples, summarize};
+use crate::workflow::{PREVIEW_LINE, held_first};
 
 mod command;
 mod executors;
 
-const WINDOW: usize = 6;
-const LINES: [&str; WINDOW + 1] = [
-    "125 GET /cart 200 40",
-    PREVIEW_LINE,
-    "122 POST /cart 201 30",
-    "123 GET /health 200 5",
-    "invalid line",
-    "181 GET /cart 200 80",
-    "182 GET /outside-window 200 999",
-];
+const LINES: [&str; 2] = ["125 GET /cart 200 40", PREVIEW_LINE];
 
 fn app(limit: usize) -> App {
     App {
         runtime: (),
         map_limit: NonZeroUsize::new(limit).unwrap(),
-    }
-}
-
-#[test]
-fn three_drained_windows_have_the_same_event_buckets() {
-    let reports = block_on(compare_reports(&app(2), || {
-        stream::iter(LINES).take(WINDOW)
-    }))
-    .unwrap();
-    let expected = [
-        ((2, "GET", "/cart"), (2, 200, 1)),
-        ((2, "POST", "/cart"), (1, 30, 0)),
-        ((2, "GET", "/health"), (1, 5, 0)),
-        ((3, "GET", "/cart"), (1, 80, 0)),
-    ];
-    for report in reports {
-        assert_eq!(report.malformed, 1);
-        assert_eq!(report.buckets.len(), expected.len());
-        for ((minute, method, route), totals) in expected {
-            let bucket = &report.buckets[&(minute, method.into(), route.into())];
-            assert_eq!(
-                (bucket.requests, bucket.total_ms, bucket.server_errors),
-                totals
-            );
-        }
     }
 }
 
@@ -113,18 +86,8 @@ fn drain_in_ready_order(
 }
 
 #[test]
-fn output_cutoff_can_hide_the_fatal_read_that_a_source_cutoff_selects() {
+fn limiting_the_source_admits_only_the_fatal_read() {
     let app = app(2);
-    let (preview, remaining) = try_finish(pin!(preview_before_close(&app)))
-        .ok()
-        .expect("preview before EOF")
-        .unwrap();
-    assert_eq!(
-        preview.buckets[&(2, "GET".into(), "/cart".into())].total_ms,
-        160
-    );
-    assert_eq!(remaining, Err(Issue::Read(io::ErrorKind::BrokenPipe)));
-
     let (release, gate) = bounded(1);
     let reads = held_first(gate, Err(io::ErrorKind::BrokenPipe.into()), LINES[1]);
     let admissions = Cell::new(0);

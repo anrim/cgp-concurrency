@@ -257,7 +257,8 @@ branching and validation. `FilterMap` and `Filter` share execution with `Map`.
 The [site publisher](crates/tests/cgp-concurrency-tests/examples/publish_site/README.md) combines both with
 collection handlers under one command tag.
 [v0.10 Composable streams](TASKS.md#v0100--composable-streams) uses a native stream
-of requests for folds, named pipelines and bounded maps.
+of requests for folds, named pipelines and bounded maps. The release also
+requires native stream support for [filtering, search and reduction](TASKS.md#stream-combinators).
 The [package plan](DESIGN.md#planned-packages)
 reserves `cgp-workflow` for shared orchestration.
 
