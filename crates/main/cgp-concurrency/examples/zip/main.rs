@@ -5,6 +5,7 @@ use core::num::NonZeroUsize;
 
 use cgp::prelude::*;
 use cgp_concurrency::prelude::*;
+use cgp_concurrency::stream;
 use futures_lite::future::block_on;
 
 #[derive(HasField)]
@@ -54,12 +55,23 @@ fn main() {
 
     // Ordinary zip stops at the shorter input. Map pulls pairs as slots open.
     let pairs = hosts.into_iter().zip(ports);
-    let endpoints = block_on(Map::<Endpoint>::map(&app, pairs));
+    let endpoints = block_on(CollectMap::<Endpoint>::compute_async(
+        &app,
+        PhantomData::<()>,
+        stream::iter(pairs),
+    ));
     assert_eq!(endpoints, [Ok("api:443".into()), Ok("docs:8080".into())]);
     println!("{endpoints:?}");
 
     let no_pairs = hosts.into_iter().zip([]);
-    assert!(block_on(Map::<Endpoint>::map(&app, no_pairs)).is_empty());
+    assert!(
+        block_on(CollectMap::<Endpoint>::compute_async(
+            &app,
+            PhantomData::<()>,
+            stream::iter(no_pairs)
+        ))
+        .is_empty()
+    );
 
     let checked = zip_exact(hosts.into_iter(), ports.into_iter());
     assert_eq!(checked.unwrap_err(), "different input lengths");

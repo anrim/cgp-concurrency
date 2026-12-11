@@ -6,10 +6,12 @@ use core::pin::Pin;
 use async_channel::{Receiver, RecvError, Sender, bounded};
 use cgp::error::ErrorTypeProviderComponent;
 use cgp::prelude::*;
-use cgp_concurrency::prelude::Map;
+use cgp_concurrency::prelude::CollectMap;
+use cgp_concurrency::stream::Stream;
 use cgp_concurrency_tests::PendingWake;
 pub(super) use cgp_concurrency_tests::try_finish;
 use cgp_handler::{AsyncComputerComponent, CanComputeAsync, Handler, HandlerComponent};
+use futures_util::StreamExt;
 
 #[derive(HasField)]
 pub(super) struct App {
@@ -33,11 +35,11 @@ impl App {
 
     pub(super) fn map_inboxes<T>(
         &self,
-        inboxes: impl IntoIterator<Item = Receiver<T>>,
+        inboxes: impl Stream<Item = Receiver<T>>,
     ) -> impl Future<Output = Vec<Result<T, RecvError>>> {
         // Count pulls as well as starts to catch reads ahead of the limit.
         let limit = self.map_limit.get();
-        let inputs = inboxes.into_iter().inspect(move |_| {
+        let inputs = inboxes.inspect(move |_| {
             let pulled = self.pulled.get() + 1;
             let completed = self.completed.get();
             assert!(
@@ -139,7 +141,7 @@ delegate_and_check_components! {
     App {
         cgp_concurrency::AsyncExecutorComponent: cgp_concurrency::InlineExecution,
         ErrorTypeProviderComponent: UseType<RecvError>,
-        #[check_params((ReadInbox, [Receiver<&'static str>; 4]))]
-        AsyncComputerComponent: Map<ReceiveItem>,
+        #[check_params((ReadInbox, Receiver<Receiver<&'static str>>))]
+        AsyncComputerComponent: CollectMap<ReceiveItem>,
     }
 }

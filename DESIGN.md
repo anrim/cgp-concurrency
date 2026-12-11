@@ -1422,7 +1422,9 @@ stage attaches once to a native stream. Existing CGP computers, async
 computers and handlers retain their single-invocation signatures. A fold
 finishes one step before requesting another item. A bounded map can admit
 several calls and deliver ready results while its source stays open. An
-ordered batch additionally retains completed results by input position.
+ordered batch additionally retains completed results by input position. Use
+`CollectMap<H>::compute_async(&app, tag, source)` for that batch. It reads the
+same limit as `Map<H>` and returns its ordered vector on source closure and drain.
 Only operations submitted to workers require transfer.
 
 Use `Pipeline::stream(&app, tag, source)` with a native stream. A

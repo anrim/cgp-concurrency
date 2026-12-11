@@ -13,9 +13,13 @@ use fixture::{App, assert_inbox_released, prefilled_inbox};
 fn pending_singleton_wakes_and_returns_one_result_with_capacity_to_spare() {
     let app = App::new(2);
     let (sender, inbox) = bounded(1);
-    let mut map = pin!(app.map_inboxes([inbox]));
+    let (submit, requests) = bounded(1);
+    submit.try_send(inbox).unwrap();
+    let mut map = pin!(app.map_inboxes(requests));
     let wake = app.expect_pending(map.as_mut(), 1, 0);
     wake.assert_triggered_by(|| sender.try_send("only").unwrap());
+    let wake = app.expect_pending(map.as_mut(), 1, 1);
+    wake.assert_triggered_by(|| drop(submit));
     assert_eq!(app.expect_ready(map, 1), [Ok("only")]);
 }
 
@@ -40,7 +44,7 @@ fn three_pending_items_preserve_their_results_in_every_completion_order() {
             });
             let app = App::new(3);
             let (senders, inputs): (Vec<_>, Vec<_>) = (0..3).map(|_| bounded(1)).unzip();
-            let mut map = pin!(app.map_inboxes(inputs));
+            let mut map = pin!(app.map_inboxes(cgp_concurrency::stream::iter(inputs)));
 
             for (completed, i) in order.into_iter().enumerate() {
                 let wake = app.expect_pending(map.as_mut(), 3, completed);
@@ -65,7 +69,8 @@ fn serial_map_returns_a_mutable_borrow_after_an_error() {
     let (first, first_inbox) = bounded(1);
     let (_, borrowed_inbox) = prefilled_inbox(local.as_mut_str());
     let mut results: Vec<Result<&mut str, RecvError>> = {
-        let mut map = pin!(app.map_inboxes([first_inbox, borrowed_inbox]));
+        let mut map =
+            pin!(app.map_inboxes(cgp_concurrency::stream::iter([first_inbox, borrowed_inbox])));
         let wake = app.expect_pending(map.as_mut(), 1, 0);
         wake.assert_triggered_by(|| drop(first));
         app.expect_ready(map, 2)
@@ -89,7 +94,12 @@ fn dropping_map_releases_retained_results_and_unfinished_inputs() {
     let (second, second_inbox) = bounded(1);
     let (third, third_inbox) = bounded(1);
     let (unread, unread_inbox) = bounded(1);
-    let mut map = Box::pin(app.map_inboxes([ready_inbox, second_inbox, third_inbox, unread_inbox]));
+    let mut map = Box::pin(app.map_inboxes(cgp_concurrency::stream::iter([
+        ready_inbox,
+        second_inbox,
+        third_inbox,
+        unread_inbox,
+    ])));
     app.assert_admitted_and_completed(0, 0);
     app.expect_pending(map.as_mut(), 3, 1);
     assert_inbox_released(&ready);
@@ -128,8 +138,12 @@ fn handler_panic_reaches_the_caller_and_releases_map_resources_on_drop() {
     let (pending, pending_inbox) = bounded(1);
     let (panicking, panic_inbox) = bounded(1);
     let (unread, unread_inbox) = bounded(1);
-    let mut map =
-        Box::pin(app.map_inboxes([ready_inbox, pending_inbox, panic_inbox, unread_inbox]));
+    let mut map = Box::pin(app.map_inboxes(cgp_concurrency::stream::iter([
+        ready_inbox,
+        pending_inbox,
+        panic_inbox,
+        unread_inbox,
+    ])));
 
     let wake = app.expect_pending(map.as_mut(), 3, 1);
     assert_inbox_released(&ready);

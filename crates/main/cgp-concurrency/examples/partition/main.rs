@@ -5,6 +5,7 @@ use std::path::Path;
 
 use cgp::prelude::*;
 use cgp_concurrency::prelude::*;
+use cgp_concurrency::stream;
 use futures_lite::future::block_on;
 
 #[derive(HasField)]
@@ -43,7 +44,8 @@ where
     for<'a> P: Handler<App, (), &'a T, Output = bool>,
 {
     // Map borrows each item once and returns one decision per input, in order.
-    let decisions = Map::<P>::map(app, &items).await;
+    let decisions =
+        CollectMap::<P>::compute_async(app, PhantomData::<()>, stream::iter(&items)).await;
     // Size each group from the completed decisions without running the predicate again.
     let (mut matches, mut others, mut failures) = (0, 0, 0);
     for decision in &decisions {

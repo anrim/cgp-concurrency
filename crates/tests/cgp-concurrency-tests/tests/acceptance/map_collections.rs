@@ -16,7 +16,7 @@ fn refills_after_error_and_success_while_first_item_is_pending() {
     let mut inboxes = [first_inbox, second_inbox, third_inbox, fourth_inbox].into_iter();
     // Discover the input length during admission.
     let inputs = from_fn(move || inboxes.next());
-    let mut map = pin!(app.map_inboxes(inputs));
+    let mut map = pin!(app.map_inboxes(cgp_concurrency::stream::iter(inputs)));
     let wake = app.expect_pending(map.as_mut(), 2, 0);
 
     wake.assert_triggered_by(|| assert!(second.close()));

@@ -27,6 +27,11 @@ Import `StreamPipeline` and call `Map::<Job>::stream(&app, tag, source)`
 for bounded, ready-order results. `Map::<Job>::map(&app, requests)` collects
 finite results in input order. Both use the same executor and admission limit.
 
+Use `CollectMap<H>::compute_async(&app, tag, source)` when a caller needs
+all results in input order. A later completion frees its slot while an earlier
+job waits. Closing the source lets the collector finish once all jobs drain.
+The [zip example](examples/zip/main.rs) collects endpoints in pair order.
+
 ## Installation
 
 From an application next to this checkout, add the facade with the runtime you use.

@@ -37,7 +37,7 @@ fn overlapping_maps_each_use_the_context_limit() {
     delegate_components! {
         App {
             AsyncExecutorComponent: InlineExecution,
-            AsyncComputerComponent: Map<Wait>,
+            AsyncComputerComponent: CollectMap<Wait>,
         }
     }
 
@@ -48,7 +48,9 @@ fn overlapping_maps_each_use_the_context_limit() {
                 retry_limit: NonZeroUsize::new(2).unwrap(),
                 started: Cell::new(0),
             };
-            let mut tagged = core::pin::pin!(app.compute_async(PhantomData::<Read>, [(); 4]));
+            let mut tagged = core::pin::pin!(
+                app.compute_async(PhantomData::<Read>, cgp_concurrency::stream::iter([(); 4]))
+            );
             assert!(poll_once(&mut tagged).await.is_none());
             assert_eq!(app.started.get(), limit);
 

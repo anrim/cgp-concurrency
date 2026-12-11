@@ -14,7 +14,7 @@ fn blocked_sends_count_toward_the_context_limit() {
         let (senders, inboxes): (Vec<_>, Vec<_>) = (0..4).map(|_| bounded(1)).unzip();
         senders[0].try_send("previous").unwrap();
         senders[2].try_send("previous").unwrap();
-        let mut batch = pin!(notify_all(&app, &senders));
+        let mut batch = pin!(notify_all(&app, stream::iter(&senders)));
         assert!(block_on(poll_once(batch.as_mut())).is_none());
         // Only a second slot lets the next delivery pass the first blocked send.
         assert_eq!(inboxes[1].is_empty(), limit == 1);
@@ -40,7 +40,10 @@ fn later_recipients_finish_while_an_earlier_send_is_pending() {
     let (closed, _) = bounded(1);
     let (last, delivered) = bounded(1);
 
-    let mut batch = pin!(notify_all(&app, [&first, &closed, &last, &closed]));
+    let mut batch = pin!(notify_all(
+        &app,
+        stream::iter([&first, &closed, &last, &closed])
+    ));
     assert!(block_on(poll_once(batch.as_mut())).is_none());
     assert_eq!(delivered.try_recv(), Ok("published"));
 

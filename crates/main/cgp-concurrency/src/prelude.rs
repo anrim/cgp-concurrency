@@ -16,8 +16,8 @@ pub use crate::runtime::{
 };
 pub use crate::{
     AsyncExecutor, AsyncExecutorComponent, BranchExecutor, CanRunHandlerGraph,
-    CanSpawnCancellableHandlerTasks, CanSpawnHandlerTasks, CanTrySpawnHandlerTasks, DefineGraph,
-    ExecuteGraph, ExecutesHandlers, Filter, FilterMap, Fold, Fork, ForkConfigProvider,
+    CanSpawnCancellableHandlerTasks, CanSpawnHandlerTasks, CanTrySpawnHandlerTasks, CollectMap,
+    DefineGraph, ExecuteGraph, ExecutesHandlers, Filter, FilterMap, Fold, Fork, ForkConfigProvider,
     ForkConfigProviderComponent, ForkOutcomes, GraphError, GraphHandlers, GraphNode, GraphOutputs,
     GraphRun, GraphRunError, GraphScope, GraphScopeBinding, HandlerGraph, HandlerGraphRunner,
     HandlerGraphRunnerComponent, HandlerTaskSpawner, HandlerTaskSpawnerComponent, HandlerTasks,

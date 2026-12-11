@@ -8,6 +8,7 @@ use cgp::field::impls::UseField;
 use cgp::field::traits::HasField;
 use cgp::prelude::*;
 use cgp_concurrency::prelude::*;
+use cgp_concurrency::stream;
 use cgp_handler::Promote;
 use futures_lite::future::block_on;
 
@@ -47,7 +48,7 @@ impl Handler<(), Receiver<u32>> for App {
 delegate_components! {
     App {
         AsyncExecutorComponent: InlineExecution,
-        AsyncComputerComponent: Batches,
+        AsyncComputerComponent: CollectMap<Promote<Items>, UseContext>,
     }
 }
 
@@ -74,7 +75,7 @@ fn main() {
         })
     });
 
-    let results = block_on(app.compute_async(PhantomData::<()>, inboxes));
+    let results = block_on(app.compute_async(PhantomData::<()>, stream::iter(inboxes)));
     assert_eq!(
         results,
         [

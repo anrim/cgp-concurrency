@@ -47,8 +47,12 @@ fn main() {
     assert_eq!(ready.len(), expected.len());
     assert!(expected.iter().all(|result| ready.contains(result)));
 
-    // The finite adapter also preserves each input's position.
-    let ordered = block_on(Map::<CountLogLines>::map(&runner, logs));
+    // The ordered collector places each result at its input position.
+    let ordered = block_on(CollectMap::<CountLogLines>::compute_async(
+        &runner,
+        PhantomData::<()>,
+        stream::iter(logs),
+    ));
     assert_eq!(ordered, expected);
     println!("{ordered:?}");
 }
