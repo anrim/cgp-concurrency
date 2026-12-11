@@ -589,6 +589,7 @@ concurrent scheduling and runtime providers. See the
   The downstream tests observe repeated wakes on always-ready input, check
   the full sum after resumption and read the next item after dropping the fold.
   [Yield tests](crates/tests/cgp-concurrency-tests/tests/acceptance/accumulate/yielding.rs)
+  The [fold benchmarks](crates/tests/cgp-concurrency-tests/benches/README.md#stream-folds) measure the same addition with and without cooperative yields.
 - [x] **Reuse one wired report.** A vector and a stack-pinned stream capped at
   1,000 items use the same `Measure` binding. Both borrow readings from the
   application and return the same owned summary. Each success saves once.

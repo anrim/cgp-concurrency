@@ -19,6 +19,7 @@
   the executor a chance to run other tasks even when every read and step is ready.
   One tagged report can now fold, validate and save either input through the
   same application binding. [Wired report](crates/tests/cgp-concurrency-tests/examples/stream_fold/main.rs)
+  [Fold benchmarks](crates/tests/cgp-concurrency-tests/benches/README.md#stream-folds)
 
 ## v0.9.0 — 2026-12-08
 

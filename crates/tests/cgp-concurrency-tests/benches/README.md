@@ -2,6 +2,25 @@
 
 Run benchmarks from the workspace root on an idle machine. Compare revisions with the same toolchain, executor configuration, and workload.
 
+## Streams
+
+```sh
+cargo bench --locked -p cgp-concurrency-tests --bench streams
+cargo bench --locked -p cgp-concurrency-tests --features heap-profile --bench streams
+```
+
+The first command writes five warmed samples of wall and process CPU nanoseconds
+to stdout. Divide input count by elapsed seconds for throughput. The second uses
+`mod-alloc` to record allocations, cumulative bytes, peak heap above idle and
+live bytes at delivery. Both runs verify the outputs.
+
+### Stream folds
+
+The [fold workloads](streams.rs) drain lazy integers into a checksum. The native
+fold calls the same addition handler, with a second case yielding every 64 steps to
+match the current stream fold. On arm64 macOS with Rust 1.100.1, the 1,048,576-item
+stream fold allocated nothing.
+
 ## Finite combinators
 
 ```sh
