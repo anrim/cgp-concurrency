@@ -693,12 +693,13 @@ and live site preview belong to the [workflow feature](#validate-stream-workflow
   - **Cost.** Compare throughput, CPU time, allocations and peak heap at two limits.
 
   [Map implementation](crates/main/cgp-concurrency/src/stream.rs) · [Admission tests](crates/tests/cgp-concurrency-tests/tests/acceptance/stream_map.rs) · [Executor tests](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/stream_map.rs) · [Ownership tests](crates/tests/cgp-concurrency-tests/tests/acceptance/stream_map/ownership.rs) · [Map benchmarks](crates/tests/cgp-concurrency-tests/benches/README.md#bounded-stream-maps)
-- [ ] **Compose stream maps with independent limits.** In a named `PipeHandlers`
+- [x] **Compose stream maps with independent limits.** In a named `PipeHandlers`
   pipeline, give the upstream map two slots and the downstream map one using
   a named limit field. Count reads, handoffs and deliveries to show that each
   stage reaches its own limit and stays within it. Pass matches, rejections
   (`Ok(None)`) and errors under the original tag. A borrowed `take(1)` between
   maps passes one result downstream and leaves the upstream map resumable.
+  [Composition tests](crates/tests/cgp-concurrency-tests/tests/acceptance/stream_map/composition.rs)
 
 ### Validate stream workflows
 

@@ -1,3 +1,4 @@
+mod composition;
 pub(super) mod ownership;
 
 use core::cell::Cell;

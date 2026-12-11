@@ -9,7 +9,9 @@
   jobs after the source closes. A borrowed source stays on the caller when
   jobs run on workers. Spawned task failures arrive as item errors. Dropping
   a pending `next()` lets the caller resume the map. An owning `take(1)`
-  retains admitted work through EOF until the adapter drops.
+  retains admitted work through EOF until the adapter drops. Maps composed
+  with `PipeHandlers` use independent limits and pass each tagged handler's
+  full `Result` to the next stage.
   [Map implementation](crates/main/cgp-concurrency/src/stream.rs)
   [Bounded map benchmarks](crates/tests/cgp-concurrency-tests/benches/README.md#bounded-stream-maps)
 - Pass a native stream, `stream::iter(requests)` or `stream::once(request)` to

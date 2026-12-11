@@ -25,6 +25,11 @@ use crate::executor::{BindBranches, StartBranch};
 /// Local tasks can hold owned `Rc` values across awaits. A spawned task failure
 /// yields an application error for that item and the map continues.
 ///
+/// Adjacent maps in a `PipeHandlers` stream each use their own limit. The
+/// handoff releases an upstream slot and occupies a downstream slot. The next
+/// handler receives the whole `Result` under the original tag, including
+/// `Ok(None)` when a [`Keep`](crate::Keep) predicate rejects an item.
+///
 /// Dropping a pending `next()` leaves admitted jobs in the map for the next poll.
 /// An owning `take(1)` keeps the map alive even after returning `None`.
 /// To resume a pinned map after a preview, use `map.as_mut().take(1)` and
