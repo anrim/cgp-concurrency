@@ -660,9 +660,12 @@ Use the [admission and drop contract](DESIGN.md#admission-errors-and-drop) and
 [deterministic stream checks](TESTING.md#admission-and-cleanup). The HTTP report
 and live site preview belong to the [workflow feature](#validate-stream-workflows).
 
-- [ ] **Attach stream sources on the first poll.** Run setup at construction,
+- [x] **Attach stream sources on the first poll.** Run setup at construction,
   starting with `()`. Attach the source exactly once, even if the first poll returns
   pending. Dropping an unpolled stream releases its source without attaching it.
+  The [log preview](crates/main/cgp-handler-extra/examples/log_preview.rs) composes two stages over borrowed lines.
+  The [facade test](crates/tests/cgp-concurrency-tests/tests/acceptance/handler_streams.rs) covers wake and drop.
+  The [construction benchmarks](crates/tests/cgp-concurrency-tests/benches/README.md#stream-construction) time setup and first delivery separately.
 - [ ] **Run bounded stream maps on the selected executor.**
   - **Admission and delivery.** Construct `Map::<Job>::stream(&app, tag, source)`
     with a non-unit tag. Read the `NonZeroUsize` limit once, keyed by the full

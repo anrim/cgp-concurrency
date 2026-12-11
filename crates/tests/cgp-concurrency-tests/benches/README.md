@@ -21,6 +21,13 @@ fold calls the same addition handler, with a second case yielding every 64 steps
 match the current stream fold. On arm64 macOS with Rust 1.100.1, the 1,048,576-item
 stream fold allocated nothing.
 
+### Stream construction
+
+The [construction workloads](streams.rs) compare a native stream and
+`ReturnInput::stream`. Setup ends when the constructor returns. First poll ends at
+delivery, before dropping the stream. Phase timings go to stderr and include
+clock overhead. Both paths allocated nothing through the first ready poll.
+
 ## Finite combinators
 
 ```sh

@@ -1,12 +1,15 @@
-//! Fold a lazy integer stream into a checksum.
+//! Measure stream folding, source preparation, and first poll.
 extern crate cgp_core as cgp;
 
 #[path = "support/stream_cost.rs"]
 mod cost;
 
+use core::cell::Cell;
 use core::hint::black_box;
 use core::num::NonZeroUsize;
 use core::pin::pin;
+use core::task::{Context, Poll, Waker};
+use std::fmt::Debug;
 
 use cgp::prelude::*;
 use cgp_concurrency::prelude::*;
@@ -47,6 +50,69 @@ async fn native_fold(app: &App, n: u64, budget: Option<NonZeroUsize>) -> u64 {
     }
 }
 
+// Stop the first-poll measurement before dropping the paused stream. Compare
+// construction and first poll separately, including attachment on Pending.
+fn phases<S: Stream<Item: Debug + Eq>>(
+    case: &str,
+    build: impl Fn() -> S,
+    expected: Poll<Option<S::Item>>,
+    reads: &Cell<usize>,
+    admitted: usize,
+) {
+    let mut cx = Context::from_waker(Waker::noop());
+    #[cfg(not(feature = "heap-profile"))]
+    let mut elapsed = (std::time::Duration::ZERO, std::time::Duration::ZERO);
+    #[cfg(feature = "heap-profile")]
+    let runs = 1;
+    #[cfg(not(feature = "heap-profile"))]
+    let runs = 4096;
+    for _ in 0..runs {
+        reads.set(0);
+        #[cfg(feature = "heap-profile")]
+        let idle = {
+            cost::HEAP.reset();
+            cost::HEAP.snapshot()
+        };
+        #[cfg(not(feature = "heap-profile"))]
+        let start = std::time::Instant::now();
+        let mut output = pin!(black_box(build()));
+        #[cfg(not(feature = "heap-profile"))]
+        {
+            elapsed.0 += start.elapsed();
+        }
+        assert_eq!(reads.get(), 0);
+        #[cfg(feature = "heap-profile")]
+        let prepared = cost::HEAP.snapshot();
+        #[cfg(not(feature = "heap-profile"))]
+        let start = std::time::Instant::now();
+        let result = black_box(output.as_mut().poll_next(&mut cx));
+        #[cfg(not(feature = "heap-profile"))]
+        {
+            elapsed.1 += start.elapsed();
+        }
+        assert_eq!(result, expected);
+        assert_eq!(reads.get(), admitted);
+        #[cfg(feature = "heap-profile")]
+        {
+            let paused = cost::HEAP.snapshot();
+            eprintln!(
+                "{case}: setup_allocs={} first_poll_allocs={} paused_bytes={} admitted={} delivered={}",
+                prepared.alloc_count,
+                paused.alloc_count - prepared.alloc_count,
+                paused.current_bytes - idle.current_bytes,
+                admitted,
+                usize::from(matches!(result, Poll::Ready(Some(_))))
+            );
+        }
+    }
+    #[cfg(not(feature = "heap-profile"))]
+    eprintln!(
+        "{case}: setup_ns={} first_poll_ns={} ({runs} runs)",
+        elapsed.0.as_nanos() / runs,
+        elapsed.1.as_nanos() / runs
+    );
+}
+
 fn main() {
     cost::header();
     for n in [4096, 1_048_576] {
@@ -82,4 +148,16 @@ fn main() {
             check,
         );
     }
+
+    let app = App;
+    let reads = Cell::new(0);
+    let source = || inputs(1_048_576).inspect(|_| reads.set(reads.get() + 1));
+    phases("native/ready", source, Poll::Ready(Some(0)), &reads, 1);
+    phases(
+        "return_input/ready",
+        || ReturnInput::stream(&app, PhantomData::<()>, source()),
+        Poll::Ready(Some(0)),
+        &reads,
+        1,
+    );
 }
