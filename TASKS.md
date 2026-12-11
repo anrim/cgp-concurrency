@@ -549,12 +549,12 @@ and compatibility review. Link repository evidence before checking a task.
 | Branch | Caller outcome | Depends on |
 | --- | --- | --- |
 | `feat/stream-fold` | [Use the existing fold on an adapted Rust stream](#fold-streams) | v0.9 |
-| `feat/handler-streams` | [Return a native stream for Rust adapters and CGP handlers](#construct-and-consume-streams) | v0.9 |
+| `feat/handler-streams` | [Return a native stream for Rust adapters and CGP handlers](#construct-and-consume-streams) | Stream fold for consumer validation |
 | `feat/stream-map` | [Run a bounded number of item handlers](#map-streams) | Handler streams |
 | `feat/stream-examples` | [Wire a complete report and preview live results](#validate-stream-workflows) | Stream fold and map |
 
-Start with a fold over any native stream. Construction can be reviewed
-independently. Keep named multi-map pipelines and use an ordinary application
+Use the shipped fold to validate construction before adding concurrent mapping.
+Keep named multi-map pipelines and use an ordinary application
 handler to connect them to a report. The [Rust 1.89 experiments](DESIGN.md#what-the-rust-189-experiments-changed)
 support deferring both the [report adapter](#compose-a-named-report) and
 [value binding](#bind-values-to-a-context). Reproduce each result in the
@@ -596,26 +596,37 @@ concurrent scheduling and runtime providers. See the
 
 ### Construct and consume streams
 
-Put the shared operations in `cgp-handler-extra`. Re-export them through
-the facade. Exercise a local example provider before concurrent mapping exists.
+Put construction in `cgp-handler-extra`. Use two local test stages to exercise
+the named pipeline that [stream maps](#map-streams) will use. For the
+[report workflow](#validate-stream-workflows), reuse the
+[wired fold over latency readings](crates/tests/cgp-concurrency-tests/examples/stream_fold/main.rs).
 
-- [ ] **Build a lazy stream from a borrowed input.** Accept native streams
-  through `IntoStream`. Compose two named values with `Computer<&App, Code, Input>`
-  and `PipeHandlers`. Verify construction starts no item calls and the output
-  outlives the temporary reference used to construct it. Avoid boxing the
-  stream and its item futures.
-- [ ] **Return a native stream.** Use `StreamPipeline` to add
-  `Pipeline::stream` returning `impl Stream`. Count one construction and
-  conversion per stage. Pin locally for `next`. Apply `take` and pass the
-  result to an unchanged consumer, a wired consumer and a composed handler.
-  Return borrowed data without dynamic dispatch or a context wrapper.
-- [ ] **Check the public boundary downstream.** Build from the facade with
-  no runtime and from the handler crate alone. Verify inference for a caller
-  that never names the stream type. Run an application-wired `Computer`
-  before `stream` without duplicating wiring. Keep `TryStreamExt` calls
-  unambiguous with the common prelude. Use a qualified conversion call
-  with both traits imported. Keep named stage outputs and conversion
-  machinery in documented provider modules outside the prelude.
+- [x] **Build a lazy stream from borrowed data.** [`IntoStream`](crates/main/cgp-handler-extra/src/stream.rs)
+  converts named stage outputs and passes native streams through unchanged.
+  The [handler tests](crates/main/cgp-handler-extra/tests/stream.rs) compose
+  two `Computer<&App, Read, _>` providers over a stack-pinned source holding
+  an `Rc`. Each stage builds and converts once before any source poll or item
+  call. After the temporary constructor borrow ends, the first item yielded
+  is a label borrowed from the application. The streams and item futures stay
+  unboxed. The [allocation test](crates/tests/cgp-concurrency-tests/README.md#check-native-stream-conversion)
+  measures zero heap allocations when converting an owned native stream.
+- [ ] **Consume the pipeline through native Rust and CGP APIs.** Expose
+  `Pipeline::stream(&app, tag, source)` through `StreamPipeline` and return
+  a native `impl Stream` without a context wrapper. Pass it directly to an
+  unchanged `S: Stream` consumer that pins locally for `next()`. In a second
+  call, apply `take(1)` to the output and pass `(seed, StreamInput(adapted))`
+  to the wired `Fold` report under its existing tag. With two distinct readings,
+  check that the summary contains only the first. Infer the stream type at
+  both call sites.
+- [ ] **Check the public imports and application wiring downstream.** Exercise
+  `StreamPipeline` from the standalone handler crate and from the facade root
+  and prelude with no runtime. Keep `IntoStream` and named stage outputs in
+  documented provider modules. Compile a generic caller that bounds
+  `Computer::Output` by `IntoStream<Item = T>`. With the facade prelude
+  and `TryStreamExt`, call `.into_stream()` on a result stream. In a provider test, import
+  `IntoStream` too and qualify both calls. Run a wired `app.compute(tag, source)`
+  once before `Pipeline::stream`. Observe the skipped first reading and the
+  same tag in the stages without adding wiring for `&App`.
 
 ### Map streams
 

@@ -1552,8 +1552,9 @@ vector. Pass `stream::iter(items)` to `stream` for incremental output.
    of its source without polling it or starting item handlers.
 2. **Convert.** Rust 1.89 needs a name for `Computer::Output`. Each map
    produces a value holding the source, borrow and limit. Existing CGP
-   composition passes those values between stages. The proposed Rust trait
-   `IntoStream` has an item type and a consuming method returning
+   composition passes those values between stages. The
+   [`IntoStream` trait](crates/main/cgp-handler-extra/src/stream.rs)
+   has an item type and a consuming method returning
    `impl Stream<Item = Self::Item>`. A native stream passes through unchanged.
    A mapped value converts its input and adds its operation. Streams and
    handler futures stay unboxed. Scheduling can still allocate.

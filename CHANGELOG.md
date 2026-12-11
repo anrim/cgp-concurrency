@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Stream stage providers can implement [`cgp_handler_extra::stream::IntoStream`](crates/main/cgp-handler-extra/src/stream.rs)
+  on a named `Computer` output and compose stages with `PipeHandlers`. Native
+  streams pass through directly, including streams that borrow local data.
+  Conversion needs no provider binding.
 - [`Fold<Step>`](crates/main/cgp-handler-extra/examples/accumulate.rs) now
   accepts `(seed, StreamInput(stream))`. The step sees each item, including
   errors in the stream, and finishes before the next read. Existing

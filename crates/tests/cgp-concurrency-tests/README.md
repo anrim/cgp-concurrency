@@ -29,6 +29,29 @@ ownership, typed joins, forked groups and blocking. Run the portable blocking te
 `cargo test --locked -p cgp-concurrency-tests --no-default-features --test blocking`.
 [Testing strategy](../../../TESTING.md) · [Benchmark commands and baselines](benches/README.md)
 
+## Check native stream conversion
+
+Converting an owned native stream through `IntoStream` uses zero heap allocations.
+This doctest runs in its own process so the allocator counts only this caller.
+
+```rust,standalone_crate
+use std::hint::black_box;
+
+use cgp_handler_extra::stream::IntoStream;
+use futures_lite::stream;
+use mod_alloc::ModAlloc;
+
+#[global_allocator]
+static HEAP: ModAlloc = ModAlloc::new();
+
+fn main() {
+    let source = stream::iter([40, 160]);
+    let before = HEAP.snapshot().alloc_count;
+    let _output = black_box(IntoStream::into_stream(source));
+    assert_eq!(HEAP.snapshot().alloc_count, before);
+}
+```
+
 ## Check fold transfer
 
 The [local fold test](tests/acceptance/accumulate/local_step.rs) sums a stream

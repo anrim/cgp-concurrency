@@ -8,6 +8,7 @@ mod accumulate;
 mod branch;
 mod keep;
 mod search;
+pub mod stream;
 mod validate;
 
 pub use accumulate::{Fold, Reduce, StreamInput};

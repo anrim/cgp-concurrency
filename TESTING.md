@@ -46,8 +46,8 @@ from a downstream crate so private types cannot hide inference or import problem
 
 ### Composition and borrowing
 
-- Build two transformations over a pinned, non-`Unpin` source borrowed from
-  the stack. Count zero reads and zero item calls at construction. Poll after
+- Start with two local test stages over a stack-pinned, borrowed source.
+  Count builds, conversions, source polls and item calls at construction. Poll after
   the temporary constructor borrow ends. Check an unchanged stream consumer,
   `UseContext` and a composed terminal handler. Apply `take` directly between
   two maps. Import the facade prelude and `TryStreamExt` together and call
