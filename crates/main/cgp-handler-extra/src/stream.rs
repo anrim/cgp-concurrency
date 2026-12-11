@@ -1,10 +1,13 @@
-//! Conversion of named stream stages into native streams.
+//! Construction and conversion of named stream stages into native streams.
 
+use core::marker::PhantomData;
+
+use cgp_handler::Computer;
 use futures_core::Stream;
 
 /// A native stream or a stage that can produce one on demand.
 ///
-/// A [`Computer`](cgp_handler::Computer) can return a named stage holding
+/// A [`Computer`] can return a named stage holding
 /// its input and an application borrow. Implement this trait on the stage
 /// to convert its input and attach a lazy adapter. Polling the returned
 /// stream drives source reads and item calls.
@@ -23,4 +26,34 @@ impl<S: Stream> IntoStream for S {
     fn into_stream(self) -> impl Stream<Item = Self::Item> {
         self
     }
+}
+
+/// Build a native stream from a tagged [`Computer`] or a pipe of computers.
+///
+/// Call `Pipeline::stream(&app, tag, input)` to build and convert its stages.
+/// The computer runs on `&'a App` so its output can borrow application data.
+/// Pass the stream directly to a Rust adapter or to a handler accepting a [`Stream`].
+///
+/// This log preview consumes one warning from an open feed, then resumes for a later arrival.
+///
+/// ```rust
+#[doc = include_str!("../examples/log_preview.rs")]
+/// ```
+pub trait StreamPipeline<'a, App: ?Sized + 'a, Code, Input>:
+    Computer<&'a App, Code, Input, Output: IntoStream>
+{
+    /// Run the computer and convert its output now. Lazy stages read their sources
+    /// and process items when the caller polls the returned stream.
+    fn stream(
+        app: &'a App,
+        tag: PhantomData<Code>,
+        input: Input,
+    ) -> impl Stream<Item = <Self::Output as IntoStream>::Item> {
+        Self::compute(&app, tag, input).into_stream()
+    }
+}
+
+impl<'a, App: ?Sized + 'a, Code, Input, Pipeline> StreamPipeline<'a, App, Code, Input> for Pipeline where
+    Pipeline: Computer<&'a App, Code, Input, Output: IntoStream>
+{
 }

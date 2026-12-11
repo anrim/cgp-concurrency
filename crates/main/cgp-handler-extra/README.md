@@ -1,9 +1,10 @@
 # cgp-handler-extra
 
-This crate extends upstream `cgp-handler` with reusable providers for
-`Handler`. They use CGP contracts directly and are candidates for upstream
-contribution. Each runs in the calling task, forwards the code tag and needs
-no executor binding. The library uses `cgp-core`, `cgp-handler` and the
+This crate extends upstream `cgp-handler` with reusable handler providers
+and stream construction for `Computer` pipelines. The providers use CGP
+contracts directly and are candidates for upstream contribution. Each runs
+in the calling task, forwards the code tag and needs no executor binding.
+The library uses `cgp-core`, `cgp-handler` and the
 `Stream` trait from `futures-core`.
 
 Import these providers from `cgp_handler_extra`. For bounded batches, parallel
@@ -91,6 +92,43 @@ caller can retry without cloning it. A missing size limit is a predicate
 error. If you need the input back in that case too, keep ownership outside
 the call and validate a reference or a shared owner.
 
+## Build a native stream
+
+Implement `cgp_handler_extra::stream::IntoStream` on a named stage output.
+Import `StreamPipeline` to call `Pipeline::stream` on a computer or a
+`PipeHandlers` composition. Here `ReturnInput` returns `Lines` as its stage
+output. The resulting stream yields slices of the caller's text.
+
+```rust
+use core::marker::PhantomData;
+use core::pin::pin;
+
+use cgp_handler::ReturnInput;
+use cgp_handler_extra::StreamPipeline;
+use cgp_handler_extra::stream::IntoStream;
+use futures_lite::future::block_on;
+use futures_lite::stream::{self, Stream, StreamExt};
+
+struct Lines<'a>(&'a str);
+
+impl<'a> IntoStream for Lines<'a> {
+    type Item = &'a str;
+
+    fn into_stream(self) -> impl Stream<Item = Self::Item> {
+        stream::iter(self.0.lines())
+    }
+}
+
+let text = String::from("first\nsecond");
+let lines = ReturnInput::stream(&(), PhantomData::<()>, Lines(&text));
+assert_eq!(block_on(pin!(lines).next()), Some("first"));
+```
+
+The [log preview](examples/log_preview.rs) composes `ParseLines` and `SelectLevel`
+with `PipeHandlers`. All three queued lines remain unread at construction.
+A native `take(1)` reads through the first warning and leaves one line queued.
+The same stream then delivers a warning sent after the preview.
+
 ## Accumulate in order
 
 | Provider | Input | Step input and output | Empty input |
@@ -138,4 +176,5 @@ cargo run --locked -p cgp-handler-extra --example branch
 cargo run --locked -p cgp-handler-extra --example validate
 cargo run --locked -p cgp-handler-extra --example accumulate
 cargo run --locked -p cgp-handler-extra --example search
+cargo run --locked -p cgp-handler-extra --example log_preview
 ```

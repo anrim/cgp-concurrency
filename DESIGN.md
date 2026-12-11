@@ -1051,7 +1051,7 @@ results to the fold. Each step increments the count of matches or errors.
 | Concurrent composition | `cgp-concurrency` | `ParallelHandlers`, `HandlerGraph`, graph runners and `GraphHandlers` |
 | Concurrent combinators | `cgp-concurrency` | `Map`, `FilterMap` and `Filter` |
 | Sequential combinators | `cgp-handler-extra` | `Fold`, `Reduce`, `Find`, `Any` and `All`. `Fold` also accepts a Rust stream wrapped in `StreamInput`. |
-| Stream construction (planned) | `cgp-handler-extra` | Build a native stream from named stages. |
+| Stream construction | `cgp-handler-extra` | `StreamPipeline` builds a pipeline and uses `IntoStream` to convert its output to a native stream. |
 | Stream scheduling (planned) | `cgp-concurrency` | Apply the executor, limit admission through delivery and clean up pending calls. Re-export shared adapters. |
 | Orchestration | `cgp-workflow` (planned) | Run history, progress, retries and checkpoint recovery |
 | Graph syntax | `cgp-concurrency-macros` | Expand graph declarations into facade registrations |
@@ -1609,8 +1609,8 @@ The test skipped the first line this way. A dereferencing provider also
 worked inside a named pipe. Defer a public forwarder until callers need it.
 
 **Public imports.** The facade and its prelude re-export `Fold` and
-`StreamInput`. The planned `StreamPipeline` extension trait belongs alongside
-them. Keep `IntoStream` and named associated output types
+`StreamInput` alongside the `StreamPipeline` extension trait.
+Keep `IntoStream` and named associated output types
 in documented provider modules. Importing both `IntoStream` and `TryStreamExt`
 made `.into_stream()` ambiguous on result streams. Qualified calls worked.
 Keep executor binding, branch submission and cooperative polling private.

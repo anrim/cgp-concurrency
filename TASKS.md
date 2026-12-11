@@ -610,14 +610,17 @@ the named pipeline that [stream maps](#map-streams) will use. For the
   is a label borrowed from the application. The streams and item futures stay
   unboxed. The [allocation test](crates/tests/cgp-concurrency-tests/README.md#check-native-stream-conversion)
   measures zero heap allocations when converting an owned native stream.
-- [ ] **Consume the pipeline through native Rust and CGP APIs.** Expose
-  `Pipeline::stream(&app, tag, source)` through `StreamPipeline` and return
-  a native `impl Stream` without a context wrapper. Pass it directly to an
-  unchanged `S: Stream` consumer that pins locally for `next()`. In a second
-  call, apply `take(1)` to the output and pass `(seed, StreamInput(adapted))`
-  to the wired `Fold` report under its existing tag. With two distinct readings,
-  check that the summary contains only the first. Infer the stream type at
-  both call sites.
+- [x] **Consume the pipeline through native Rust and CGP APIs.** [`StreamPipeline`](crates/main/cgp-handler-extra/src/stream.rs)
+  exposes `Pipeline::stream(&app, tag, source)`. A [native consumer](crates/main/cgp-handler-extra/tests/stream.rs)
+  pins the inferred stream locally and reads a borrowed label with `next()`.
+  The [log preview example](crates/main/cgp-handler-extra/examples/log_preview.rs)
+  leaves the source queue intact at construction, consumes one warning with
+  `take(1)`, and resumes the same stream for a warning sent after the preview.
+  The allocation test also covers the native stream returned by `ReturnInput::stream`.
+  The [wired report test](crates/tests/cgp-concurrency-tests/examples/stream_fold/tests.rs)
+  applies `take(1)` after the header stage and passes the result to `Fold`
+  through `StreamInput` under `Measure`. It saves one 40 ms reading and
+  leaves the 160 ms reading in the source.
 - [ ] **Check the public imports and application wiring downstream.** Exercise
   `StreamPipeline` from the standalone handler crate and from the facade root
   and prelude with no runtime. Keep `IntoStream` and named stage outputs in

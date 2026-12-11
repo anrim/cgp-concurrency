@@ -18,6 +18,7 @@ cgp-handler = { workspace = true }
 futures-core = { version = "0.3", default-features = false }
 
 [dev-dependencies]
+async-channel = "2.5"
 futures-lite = "2.6"
 
 [lints]

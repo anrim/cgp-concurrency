@@ -12,6 +12,7 @@ use std::rc::Rc;
 
 use cgp::prelude::*;
 use cgp_handler::{Computer, ComputerComponent, PipeHandlers};
+use cgp_handler_extra::StreamPipeline;
 use cgp_handler_extra::stream::IntoStream;
 use futures_core::Stream;
 use futures_lite::future::block_on;
@@ -80,6 +81,10 @@ impl<'a, S: IntoStream<Item = usize>> IntoStream for Labels<'a, S> {
     }
 }
 
+async fn first_item<S: Stream>(source: S) -> Option<S::Item> {
+    pin!(source).next().await
+}
+
 #[test]
 fn composed_stages_read_only_on_demand_and_yield_an_application_borrow() {
     type Pipeline = PipeHandlers<Product![ToIndex, LookupLabel]>;
@@ -97,11 +102,7 @@ fn composed_stages_read_only_on_demand_and_yield_an_application_borrow() {
     // The async item future makes the borrowed source require pinning.
     .then(|reading| async move { reading });
     let mut source = pin!(source);
-    let stages = {
-        let context = &app;
-        Pipeline::compute(&context, PhantomData::<Read>, source.as_mut())
-    };
-    let mut output = pin!(stages.into_stream());
+    let output = Pipeline::stream(&app, PhantomData::<Read>, source.as_mut());
     assert_eq!(polls.get(), 0);
     // Providers may record conversion before or after converting their input.
     let mut construction = app.calls.take();
@@ -116,10 +117,11 @@ fn composed_stages_read_only_on_demand_and_yield_an_application_borrow() {
         ]
     );
 
-    let label = block_on(output.next()).unwrap();
+    let label = block_on(first_item(output)).unwrap();
     assert!(core::ptr::eq(label, app.labels[1].as_str()));
     assert_eq!(polls.get(), 1);
     assert_eq!(app.calls.take(), ["index item", "label item"]);
+    assert_eq!(block_on(source.next()), Some(1));
 }
 
 #[test]

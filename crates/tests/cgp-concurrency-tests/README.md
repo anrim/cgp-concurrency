@@ -31,12 +31,16 @@ ownership, typed joins, forked groups and blocking. Run the portable blocking te
 
 ## Check native stream conversion
 
-Converting an owned native stream through `IntoStream` uses zero heap allocations.
+Converting an owned native stream and passing it through a `ReturnInput`
+pipeline uses zero heap allocations.
 This doctest runs in its own process so the allocator counts only this caller.
 
 ```rust,standalone_crate
+use core::marker::PhantomData;
 use std::hint::black_box;
 
+use cgp_handler::ReturnInput;
+use cgp_handler_extra::StreamPipeline;
 use cgp_handler_extra::stream::IntoStream;
 use futures_lite::stream;
 use mod_alloc::ModAlloc;
@@ -47,7 +51,8 @@ static HEAP: ModAlloc = ModAlloc::new();
 fn main() {
     let source = stream::iter([40, 160]);
     let before = HEAP.snapshot().alloc_count;
-    let _output = black_box(IntoStream::into_stream(source));
+    let native = black_box(IntoStream::into_stream(source));
+    let _output = black_box(ReturnInput::stream(&(), PhantomData::<()>, native));
     assert_eq!(HEAP.snapshot().alloc_count, before);
 }
 ```

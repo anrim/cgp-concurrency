@@ -47,10 +47,13 @@ from a downstream crate so private types cannot hide inference or import problem
 ### Composition and borrowing
 
 - Start with two local test stages over a stack-pinned, borrowed source.
-  Count builds, conversions, source polls and item calls at construction. Poll after
-  the temporary constructor borrow ends. Check an unchanged stream consumer,
-  `UseContext` and a composed terminal handler. Apply `take` directly between
-  two maps. Import the facade prelude and `TryStreamExt` together and call
+  Count builds, conversions, source polls and item calls at construction.
+  Poll after the temporary constructor borrow ends. Hand the result to a
+  generic stream consumer. Use `UseContext` to dispatch the adapted result
+  to the [wired fold report](crates/tests/cgp-concurrency-tests/examples/stream_fold/main.rs)
+  as `(seed, StreamInput(output.take(1)))`. Once concurrent mapping exists,
+  also apply `take` between two maps.
+- Import the facade prelude and `TryStreamExt` together and call
   `.into_stream()` on a result stream. Check the public
   conversion trait separately from the common caller imports. With both
   traits in scope, verify qualified calls select the intended conversion.
