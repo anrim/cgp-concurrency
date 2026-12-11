@@ -1,3 +1,5 @@
+mod local_step;
+
 use std::rc::Rc;
 
 use cgp::prelude::*;
@@ -40,20 +42,26 @@ impl<T: AsRef<str>> Handler<ChooseName, (T, T)> for App {
 }
 
 #[test]
-fn inline_steps_can_return_a_borrow_from_the_input() {
+fn reduce_can_return_a_borrow_from_the_input() {
+    let text = String::from("a longest another");
+    let reduced =
+        Reduce::<Longer>::handle(&App, PhantomData::<ChooseName>, text.split_whitespace());
+    assert_eq!(block_on(reduced), Ok(Some("longest")));
+}
+
+#[test]
+fn fold_futures_are_send_with_a_non_send_tag_and_borrowed_input() {
+    fn require_send(_: &impl Send) {}
+
     let text = String::from("a longest another");
     let tag = PhantomData::<ChooseName>;
-    let folded = block_on(Fold::<Longer>::handle(
-        &App,
-        tag,
-        ("b", text.split_whitespace()),
-    ));
-    let reduced = block_on(Reduce::<Longer>::handle(&App, tag, text.split_whitespace()));
-    assert_eq!(folded, Ok("longest"));
-    assert_eq!(reduced, Ok(Some("longest")));
+    let folded = Fold::<Longer>::handle(&App, tag, ("b", text.split_whitespace()));
+    require_send(&folded);
+    assert_eq!(block_on(folded), Ok("longest"));
 
     let names = futures_lite::stream::iter(text.split_whitespace());
     let streamed = Fold::<Longer>::handle(&App, tag, ("b", StreamInput(names)));
+    require_send(&streamed);
     assert_eq!(block_on(streamed), Ok("longest"));
 }
 

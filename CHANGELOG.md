@@ -7,7 +7,8 @@
   errors in the stream, and finishes before the next read. Existing
   `(seed, items)` calls still iterate. Import `Fold` and `StreamInput` from
   `cgp_handler_extra`, `cgp_concurrency` or its prelude. No new provider
-  binding is required.
+  binding is required. A non-`Send` tag can select a transferable fold.
+  A step holding an `Rc` across an await can run on the calling thread.
 
 ## v0.9.0 — 2026-12-08
 

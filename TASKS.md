@@ -577,10 +577,12 @@ concurrent scheduling and runtime providers. See the
   use the facade and prelude and show that a dual input still iterates unless
   wrapped. The [balance example](crates/main/cgp-handler-extra/examples/accumulate.rs)
   runs the same tagged step on both inputs.
-- [ ] **Preserve transfer with a non-`Send` tag.** Construct the marker at
-  step dispatch as in the finite fold. Require both futures to be `Send` in
-  a test with an `Rc` tag and otherwise transferable work. Keep a local step
-  holding an `Rc` across an await usable without a transfer bound.
+- [x] **Preserve transfer with a non-`Send` tag.** The [downstream test](crates/tests/cgp-concurrency-tests/tests/acceptance/accumulate.rs)
+  requires both iterable and stream fold futures to be `Send` with an `Rc`
+  tag and borrowed input. A [local step](crates/tests/cgp-concurrency-tests/tests/acceptance/accumulate/local_step.rs)
+  holds an `Rc` across an await and completes on the calling thread. The
+  [compile-fail test](crates/tests/cgp-concurrency-tests/README.md#check-fold-transfer)
+  checks that Rust rejects transfer of that same future.
 - [ ] **Give long folds a chance to yield.** After a bounded number of steps,
   arrange a wake and return control before reading again. On always-ready
   input, resume to the same answer and drop at a yield without reading ahead.

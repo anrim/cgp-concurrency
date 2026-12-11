@@ -20,6 +20,10 @@ pub struct StreamInput<S>(pub S);
 /// If items are `Result` values, the step receives both variants. Only an
 /// error returned by the step stops the fold early.
 ///
+/// Both forms construct the code marker when calling `H`, so a non-`Send`
+/// tag alone does not prevent the fold future from being `Send`. A step
+/// that holds thread-local state across an await can still run locally.
+///
 /// The example subtracts charges from a starting balance and uses [`Reduce`]
 /// when the first number supplies the balance.
 ///

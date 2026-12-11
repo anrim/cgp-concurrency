@@ -29,6 +29,19 @@ ownership, typed joins, forked groups and blocking. Run the portable blocking te
 `cargo test --locked -p cgp-concurrency-tests --no-default-features --test blocking`.
 [Testing strategy](../../../TESTING.md) · [Benchmark commands and baselines](benches/README.md)
 
+## Check fold transfer
+
+The [local fold test](tests/acceptance/accumulate/local_step.rs) sums a stream
+of integers. The only `Rc` lives inside the step across an await. The fold
+runs on the calling thread, and Rust rejects moving its future between threads.
+
+```compile_fail
+# extern crate cgp_core as cgp;
+# include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/acceptance/accumulate/local_step.rs"));
+fn require_send(_: impl Send) {}
+fn main() { require_send(local_fold(&ErrorOnly::default())); }
+```
+
 ## Check the `ForkOutcomes` boundary
 
 Generic callers can name `Jobs::Outcomes`. They cannot use that bound to
