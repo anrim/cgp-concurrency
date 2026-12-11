@@ -169,7 +169,20 @@ skipped. Each other output is an `Ok` value or an `Err`.
 [Fold and Reduce](crates/main/cgp-handler-extra/README.md#accumulate-in-order)
 await one step at a time in the calling task. Both rows add the same inputs
 `[2, 3, 4]`. On empty input, `Fold` returns the seed and `Reduce` returns
-`Ok(None)`. Either stops at the first error.
+`Ok(None)`. Either stops at the first step error.
+
+For a Rust stream, pass `(seed, StreamInput(stream))` to the same `Fold`.
+It updates the accumulator as each item arrives and returns it when the
+stream ends. The facade and its prelude export both names. The
+[balance example](crates/main/cgp-handler-extra/examples/accumulate.rs)
+uses the same subtraction handler for an array and a stream.
+
+To save a report from either input, bind the command tag to one
+`PipeHandlers<Product![Fold<Accumulate>, ValidateReport, SaveReport]>`.
+Then call `app.handle(tag, (seed, samples))` with a vector, or pass
+`(seed, StreamInput(source.take(1000)))` for a report over the first 1,000
+stream items. Saving runs once after validation succeeds.
+[Runnable report](crates/tests/cgp-concurrency-tests/examples/stream_fold/main.rs) · [Failure cases](crates/tests/cgp-concurrency-tests/examples/stream_fold/tests.rs)
 
 ![Fold starts at 10 and adds 2, 3 and 4 to reach 19. Reduce starts at 2 and adds 3 and 4 to reach Some(9).](docs/accumulate.svg)
 
@@ -204,6 +217,7 @@ Run these from the workspace root.
 | [Validate an article](crates/main/cgp-handler-extra/examples/validate.rs) | Recover an oversized article from a rejection and retry with a larger limit. | `cargo run --locked -p cgp-handler-extra --example validate` |
 | [Ordered search](crates/main/cgp-handler-extra/examples/search.rs) | Reuse a document predicate with `Find`, `Any` and `All`, then resume the iterator after a match. | `cargo run --locked -p cgp-handler-extra --example search` |
 | [Fold and Reduce](crates/main/cgp-handler-extra/examples/accumulate.rs) | Subtract charges in order using a supplied balance or the first amount. | `cargo run --locked -p cgp-handler-extra --example accumulate` |
+| [Stream fold](crates/tests/cgp-concurrency-tests/examples/stream_fold/main.rs) | Validate and save the same latency report from a vector and a stream. | `cargo run --locked -p cgp-concurrency-tests --example stream_fold` |
 | [Publish summary](crates/tests/cgp-concurrency-tests/examples/publish_summary.rs) | Filter documents and count matches and errors under one command tag. | `cargo run --locked -p cgp-concurrency-tests --no-default-features --example publish_summary` |
 | [Preview a site](crates/tests/cgp-concurrency-tests/examples/publish_site/README.md) | Print pages and issues in order while limiting how many sections and articles can run at once. | `cargo run --locked -p cgp-concurrency-tests --no-default-features --example publish_site` |
 | [Nested map limits](crates/main/cgp-concurrency/examples/map_limits.rs) | Admit two batches with up to three readers each on the same context. | `cargo run --locked -p cgp-concurrency --no-default-features --example map_limits` |
@@ -239,8 +253,12 @@ branching and validation. `FilterMap` and `Filter` share execution with `Map`.
 [`BranchHandlers` and `Validate`](#choose-one-branch) act on a single input.
 The [site publisher](crates/tests/cgp-concurrency-tests/examples/publish_site/README.md) combines both with
 collection handlers under one command tag.
-[v0.10 Bounded streams](TASKS.md#v0100--bounded-streams) will connect stages
-and map open streams with limits on queued work and undelivered results.
+
+The first [v0.10 feature](TASKS.md#fold-streams) lets the same report
+[fold a vector or a Rust stream](#accumulate). The next features will build
+streams from handler stages and map items concurrently so callers can read
+results as they become ready. See the [stream design](DESIGN.md#composable-streams)
+and the [roadmap](TASKS.md#release-roadmap) for selection and bounded connections.
 The [package plan](DESIGN.md#planned-packages)
 reserves `cgp-workflow` for shared orchestration.
 

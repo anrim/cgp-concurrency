@@ -10,7 +10,7 @@ mod keep;
 mod search;
 mod validate;
 
-pub use accumulate::{Fold, Reduce};
+pub use accumulate::{Fold, Reduce, StreamInput};
 pub use branch::BranchHandlers;
 pub use keep::Keep;
 pub use search::{All, Any, Find};

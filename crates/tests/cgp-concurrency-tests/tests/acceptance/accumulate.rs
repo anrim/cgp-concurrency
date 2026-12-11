@@ -1,8 +1,11 @@
+mod local_step;
+mod yielding;
+
 use std::rc::Rc;
 
 use cgp::prelude::*;
 use cgp_concurrency::prelude::*;
-use cgp_handler_extra::{Fold, Reduce};
+use cgp_handler_extra::Reduce;
 use futures_lite::future::{block_on, yield_now};
 
 #[derive(Clone)]
@@ -40,17 +43,27 @@ impl<T: AsRef<str>> Handler<ChooseName, (T, T)> for App {
 }
 
 #[test]
-fn inline_steps_can_return_a_borrow_from_the_input() {
+fn reduce_can_return_a_borrow_from_the_input() {
+    let text = String::from("a longest another");
+    let reduced =
+        Reduce::<Longer>::handle(&App, PhantomData::<ChooseName>, text.split_whitespace());
+    assert_eq!(block_on(reduced), Ok(Some("longest")));
+}
+
+#[test]
+fn fold_futures_are_send_with_a_non_send_tag_and_borrowed_input() {
+    fn require_send(_: &impl Send) {}
+
     let text = String::from("a longest another");
     let tag = PhantomData::<ChooseName>;
-    let folded = block_on(Fold::<Longer>::handle(
-        &App,
-        tag,
-        ("b", text.split_whitespace()),
-    ));
-    let reduced = block_on(Reduce::<Longer>::handle(&App, tag, text.split_whitespace()));
-    assert_eq!(folded, Ok("longest"));
-    assert_eq!(reduced, Ok(Some("longest")));
+    let folded = Fold::<Longer>::handle(&App, tag, ("b", text.split_whitespace()));
+    require_send(&folded);
+    assert_eq!(block_on(folded), Ok("longest"));
+
+    let names = futures_lite::stream::iter(text.split_whitespace());
+    let streamed = Fold::<Longer>::handle(&App, tag, ("b", StreamInput(names)));
+    require_send(&streamed);
+    assert_eq!(block_on(streamed), Ok("longest"));
 }
 
 #[test]
@@ -68,6 +81,45 @@ fn dropping_a_pending_fold_releases_the_accumulator_item_and_unread_tail() {
         assert!(owned.iter().all(|item| item.upgrade().is_some()));
     }
     assert!(owned.iter().all(|item| item.upgrade().is_none()));
+}
+
+#[test]
+fn open_stream_fold_wakes_on_input_and_finishes_on_close() {
+    use core::pin::pin;
+
+    use cgp_concurrency_tests::try_finish;
+
+    let (send, names) = async_channel::bounded(1);
+    let mut fold = pin!(Fold::<Longer>::handle(
+        &App,
+        PhantomData::<ChooseName>,
+        ("seed", StreamInput(names)),
+    ));
+    try_finish(fold.as_mut())
+        .expect_err("waiting for the first item")
+        .assert_triggered_by(|| send.try_send("longest").unwrap());
+    try_finish(fold.as_mut())
+        .expect_err("an empty channel is still open")
+        .assert_triggered_by(|| drop(send));
+    assert!(matches!(try_finish(fold), Ok(Ok("longest"))));
+}
+
+#[test]
+fn cancelling_a_pending_stream_step_drops_the_seed_item_and_owned_tail() {
+    use core::cell::Cell;
+
+    use futures_lite::future::poll_once;
+    use futures_lite::stream::{self, StreamExt};
+
+    let [seed, first, tail] = ["seed", "first", "tail"].map(Rc::<str>::from);
+    let owned = [&seed, &first, &tail].map(Rc::downgrade);
+    let reads = Cell::new(0);
+    let names = stream::iter([first, tail]).inspect(|_| reads.set(reads.get() + 1));
+    let fold = Fold::<Longer>::handle(&App, PhantomData::<ChooseName>, (seed, StreamInput(names)));
+    // poll_once drops the fold while Longer is suspended with the seed and first item.
+    assert!(block_on(poll_once(fold)).is_none());
+    assert_eq!(reads.get(), 1);
+    assert!(owned.iter().all(|name| name.upgrade().is_none()));
 }
 
 #[cfg(any(feature = "tokio", feature = "smol"))]

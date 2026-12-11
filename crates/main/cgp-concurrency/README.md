@@ -11,10 +11,10 @@ spawn tasks that stay on the thread driving the local executor, or
 Smol support both spawning modes. You can also fork a whole pipeline or
 offload blocking work.
 
-Use `cgp-handler-extra` for general handler extensions such as `Keep`,
-`Fold` and `Find`. They run in the calling task without any concurrency
-binding. This facade adds execution policy, including how many calls can
-run together and what happens when a caller drops pending work.
+The facade and its prelude re-export `Keep`, `Fold` and `StreamInput` from
+`cgp-handler-extra`. Pass `(seed, items)` to `Fold<Step>` for an iterable
+or `(seed, StreamInput(stream))` for a Rust stream. Both run each step in
+the calling task without an executor binding.
 
 ## Installation
 

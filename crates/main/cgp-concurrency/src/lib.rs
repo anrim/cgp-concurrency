@@ -59,6 +59,8 @@ pub use cgp_concurrency_tokio as tokio;
 ///
 #[doc(inline)]
 pub use cgp_handler_extra::Keep;
+#[doc(inline)]
+pub use cgp_handler_extra::{Fold, StreamInput};
 pub use executor::{
     AsyncExecutor, AsyncExecutorComponent, HasAsyncExecutor, InlineExecution, LocalExecution,
     WorkerExecution,

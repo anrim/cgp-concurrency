@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+- [`Fold<Step>`](crates/main/cgp-handler-extra/examples/accumulate.rs) now
+  accepts `(seed, StreamInput(stream))`. The step sees each item, including
+  errors in the stream, and finishes before the next read. Existing
+  `(seed, items)` calls still iterate. Import `Fold` and `StreamInput` from
+  `cgp_handler_extra`, `cgp_concurrency` or its prelude. No new provider
+  binding is required. A non-`Send` tag can select a transferable fold.
+  A step holding an `Rc` across an await can run on the calling thread.
+  Long stream folds periodically yield before reading the next item, giving
+  the executor a chance to run other tasks even when every read and step is ready.
+  One tagged report can now fold, validate and save either input through the
+  same application binding. [Wired report](crates/tests/cgp-concurrency-tests/examples/stream_fold/main.rs)
+
 ## v0.9.0 — 2026-12-08
 
 ### Combinators

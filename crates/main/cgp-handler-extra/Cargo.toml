@@ -15,6 +15,7 @@ readme = "README.md"
 [dependencies]
 cgp-core = { workspace = true }
 cgp-handler = { workspace = true }
+futures-core = { version = "0.3", default-features = false }
 
 [dev-dependencies]
 futures-lite = "2.6"

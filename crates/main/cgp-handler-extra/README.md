@@ -3,8 +3,8 @@
 This crate extends upstream `cgp-handler` with reusable providers for
 `Handler`. They use CGP contracts directly and are candidates for upstream
 contribution. Each runs in the calling task, forwards the code tag and needs
-no executor binding. The only library dependencies are `cgp-core` and
-`cgp-handler`.
+no executor binding. The library uses `cgp-core`, `cgp-handler` and the
+`Stream` trait from `futures-core`.
 
 Import these providers from `cgp_handler_extra`. For bounded batches, parallel
 groups or task ownership, use `cgp-concurrency`. It builds on this crate.
@@ -98,10 +98,14 @@ the call and validate a reference or a shared owner.
 | `Fold<H>` | `(seed, items)` | `H` takes `(A, T)` and returns the next `A` | `Ok(seed)` |
 | `Reduce<H>` | `items` | `H` takes `(T, T)` and returns the next `T` | `Ok(None)` |
 
-Use ordinary Rust pairs for the inputs.
-Each step consumes its arguments. The next item stays unread until the step
-succeeds. An error stops the operation and becomes the caller's error.
-Dropping the future releases its iterator and pending step.
+Pass `(seed, items)` to iterate or `(seed, StreamInput(stream))` to poll a
+Rust stream. The wrapper selects polling even if the source also implements
+`IntoIterator`. The fold pins the stream locally and accepts borrowed streams.
+
+Each step consumes its arguments. If an item is a `Result`, the step decides
+how to handle either variant. The next item stays unread until the step
+succeeds. A step error ends the fold. Dropping the future releases its
+input and pending step.
 
 `Reduce` starts with the first item. A singleton returns `Ok(Some(item))`
 without invoking the handler. For subtraction, reducing `[20, 5, 3]` gives
