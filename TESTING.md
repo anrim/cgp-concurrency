@@ -110,6 +110,8 @@ Count a caller after reviewing its stream entry and running its checks on the
 candidate that includes `main` at `b16d881`. A suite with a mixture of migrated
 and unaudited regressions stays open. Counts below are by target or guide.
 Examples with embedded tests also appear in the example total.
+The [acceptance audit](docs/acceptance-audit.md) maps the focused branch's 128
+harness cases to caller contracts and identifies the five changed by that branch.
 
 | Inventory | Total | Verified | Pending | Evidence |
 | --- | ---: | ---: | ---: | --- |
