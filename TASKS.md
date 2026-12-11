@@ -583,10 +583,11 @@ concurrent scheduling and runtime providers. See the
   holds an `Rc` across an await and completes on the calling thread. The
   [compile-fail test](crates/tests/cgp-concurrency-tests/README.md#check-fold-transfer)
   checks that Rust rejects transfer of that same future.
-- [ ] **Give long folds a chance to yield.** After a bounded number of steps,
-  arrange a wake and return control before reading again. On always-ready
-  input, resume to the same answer and drop at a yield without reading ahead.
-  Keep the interval private and independent of map limits.
+- [x] **Give long folds a chance to yield.** After a bounded number of steps,
+  the streaming fold wakes the caller and yields before its next read.
+  The downstream tests observe repeated wakes on always-ready input, check
+  the full sum after resumption and read the next item after dropping the fold.
+  [Yield tests](crates/tests/cgp-concurrency-tests/tests/acceptance/accumulate/yielding.rs)
 - [ ] **Reuse one wired report.** In the downstream crate, feed a vector and
   `StreamInput(s.take(1000))` to the same tagged pipe of fold, validation
   and save. Count saves after success and both failure paths. Check a borrowed

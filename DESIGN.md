@@ -1692,11 +1692,14 @@ An inline call only progresses when polled. A consumer waiting for another
 inline item's side effect before polling again can stall. Use a separate
 producer when work must progress independently of demand.
 
-A fold also needs to give its executor a chance to run other work. With an
-always-ready source and step, the original loop consumed 16,384 items in
-one poll. The experiment periodically woke the caller and returned
-`Pending` before reading again. Cancellation there left the borrowed tail
-unread. Give the streaming fold a private work budget and measure its cost.
+A stream fold counts completed steps against a private budget. When it
+exhausts the budget, it wakes the caller and returns `Pending` before the
+next read. Dropping the fold at that point leaves a borrowed stream at its
+first unread item. The [yield tests](crates/tests/cgp-concurrency-tests/tests/acceptance/accumulate/yielding.rs)
+exercise resumption and cancellation on 16,384 always-ready items, which the
+original loop consumed in one poll. The [verification plan](TESTING.md#stream-verification)
+calls for measuring the cost of these yields.
+
 A model of a long run of skipped items also yielded and resumed at the next
 match. Apply the same rule when adding stream selection. This gives the
 executor a scheduling opportunity. It cannot preempt a blocking step or

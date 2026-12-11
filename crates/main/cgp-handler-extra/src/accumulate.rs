@@ -1,9 +1,12 @@
 use core::future::poll_fn;
 use core::pin::pin;
+use core::task::Poll;
 
 use cgp::prelude::*;
 use cgp_handler::{Handler, HandlerComponent};
 use futures_core::Stream;
+
+const STREAM_FOLD_BUDGET: u8 = 64;
 
 /// Select asynchronous reads for [`Fold`] by passing `(seed, StreamInput(stream))`.
 ///
@@ -19,6 +22,9 @@ pub struct StreamInput<S>(pub S);
 /// finishes before the next read. Neither input needs to be cloned.
 /// If items are `Result` values, the step receives both variants. Only an
 /// error returned by the step stops the fold early.
+///
+/// A stream fold periodically wakes the caller and yields before polling the
+/// next item. Dropping it there leaves a borrowed stream at the first unread item.
 ///
 /// Both forms construct the code marker when calling `H`, so a non-`Send`
 /// tag alone does not prevent the fold future from being `Send`. A step
@@ -79,8 +85,19 @@ where
         async move {
             let (mut accumulator, StreamInput(stream)) = input;
             let mut stream = pin!(stream);
-            while let Some(item) = poll_fn(|cx| stream.as_mut().poll_next(cx)).await {
+            let mut remaining = STREAM_FOLD_BUDGET;
+            while let Some(item) = poll_fn(|cx| {
+                if remaining == 0 {
+                    remaining = STREAM_FOLD_BUDGET;
+                    cx.waker().wake_by_ref();
+                    return Poll::Pending;
+                }
+                stream.as_mut().poll_next(cx)
+            })
+            .await
+            {
                 accumulator = H::handle(self, PhantomData::<Code>, (accumulator, item)).await?;
+                remaining -= 1;
             }
             Ok(accumulator)
         }

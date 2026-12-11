@@ -9,6 +9,8 @@
   `cgp_handler_extra`, `cgp_concurrency` or its prelude. No new provider
   binding is required. A non-`Send` tag can select a transferable fold.
   A step holding an `Rc` across an await can run on the calling thread.
+  Long stream folds periodically yield before reading the next item, giving
+  the executor a chance to run other tasks even when every read and step is ready.
 
 ## v0.9.0 — 2026-12-08
 
