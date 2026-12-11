@@ -47,13 +47,13 @@ The checkboxes below track caller verification on the integration candidate.
 
 ### Map streams
 
-- [ ] **Receive ready results while earlier work is pending.** Bring the
-  bounded map forward against #28. With A blocked and B ready, a live caller
-  receives B before EOF and admits C on its next poll. The finite adapter
-  refills while A waits and returns results in input order. Verify limits,
-  close, drop and task ownership inline and on Tokio and Smol local and worker
-  executors. Compare finite and live costs with the original implementations
-  at matching input sizes and limits. [Performance checks](TESTING.md#stream-verification)
+- [x] **Receive ready results while earlier work is pending.** The
+  [live-map regressions](crates/tests/cgp-concurrency-tests/tests/acceptance/stream_map.rs)
+  exercise admission, wakeup, close and drop inline and on Tokio and Smol.
+  The [ordered caller](crates/tests/cgp-concurrency-tests/tests/map_collections.rs)
+  waits for EOF, retains input positions and releases resources on cancellation.
+  The HTTP example passed all 14 cases. The [matched benchmark results](crates/tests/cgp-concurrency-tests/benches/README.md#bounded-map-comparison)
+  compare `d560bfd` with v0.9 and #28, including first poll, drain and retained heap.
 
 ### Workspace migration
 
