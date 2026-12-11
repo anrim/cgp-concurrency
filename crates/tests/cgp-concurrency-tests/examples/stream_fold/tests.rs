@@ -1,8 +1,26 @@
 use core::pin::pin;
 
-use futures_lite::stream::StreamExt;
+use cgp::component::UseContext;
 
 use super::*;
+
+#[test]
+fn wired_report_saves_only_the_first_pipeline_reading() {
+    let saves = Cell::new(0);
+    let app = App {
+        readings: EXAMPLE_READINGS.into(),
+        saves: &saves,
+    };
+    let tag = PhantomData::<Measure>;
+    let mut source = stream::iter(app.readings.split_whitespace());
+    let readings = SkipHeader::stream(&app, tag, &mut source);
+    let input = (Summary::default(), StreamInput(readings.take(1)));
+    let summary = block_on(<UseContext as Handler<_, _, _>>::handle(&app, tag, input)).unwrap();
+
+    assert_eq!((summary.count, summary.total_ms), (1, 40));
+    assert_eq!(saves.get(), 1);
+    assert_eq!(block_on(source.next()), Some("160"));
+}
 
 #[test]
 fn example_saves_two_matching_reports() {

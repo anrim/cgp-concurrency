@@ -4,15 +4,18 @@ extern crate cgp_core as cgp;
 use core::cell::Cell;
 
 use cgp::prelude::*;
-use cgp_concurrency::{Fold, StreamInput};
-use cgp_handler::{CanHandle, Handler, HandlerComponent, PipeHandlers};
+use cgp_concurrency::{Fold, StreamInput, StreamPipeline};
+use cgp_handler::{
+    CanHandle, Computer, ComputerComponent, Handler, HandlerComponent, PipeHandlers,
+};
+use futures_lite::Stream;
 use futures_lite::future::block_on;
-use futures_lite::stream;
+use futures_lite::stream::{self, StreamExt};
 
 #[cfg(test)]
 mod tests;
 
-const EXAMPLE_READINGS: &str = "40 160";
+const EXAMPLE_READINGS: &str = "latency_ms 40 160";
 
 struct Measure;
 
@@ -33,14 +36,21 @@ impl HasErrorType for App<'_> {
 
 type Report = PipeHandlers<Product![Fold<Accumulate>, ValidateReport, SaveReport]>;
 
-type Samples<'a> = stream::Iter<core::str::SplitWhitespace<'a>>;
+#[cgp_impl(new SkipHeader)]
+impl<S: Stream> Computer<Measure, S> for &App<'_> {
+    type Output = stream::Skip<S>;
 
-// Check at compile time that Measure selects Report for both input types.
+    fn compute(&self, _: PhantomData<Measure>, source: S) -> Self::Output {
+        source.skip(1)
+    }
+}
+
+// Check the Measure binding with representative vector and stream inputs.
 delegate_and_check_components! {
     <'a> App<'a> {
         #[check_params(
             (Measure, (Summary, Vec<&'a str>)),
-            (Measure, (Summary, StreamInput<Samples<'a>>)),
+            (Measure, (Summary, StreamInput<stream::Empty<&'a str>>)),
         )]
         HandlerComponent: UseDelegate<new Commands {
             Measure: Report,
@@ -99,11 +109,11 @@ async fn measure_both(app: &App<'_>) -> Result<(Summary, Summary), &'static str>
     let tag = PhantomData::<Measure>;
     let readings = app.readings.split_whitespace();
 
-    let vector = readings.clone().collect::<Vec<_>>();
+    let vector = readings.clone().skip(1).collect::<Vec<_>>();
     let batch = app.handle(tag, (Summary::default(), vector)).await?;
 
     // StreamInput tells Fold to poll the source. Validation and saving still receive a Summary.
-    let samples: Samples<'_> = stream::iter(readings);
+    let samples = SkipHeader::stream(app, tag, stream::iter(readings));
     let streamed = app
         .handle(tag, (Summary::default(), StreamInput(samples)))
         .await?;
@@ -119,7 +129,7 @@ fn main() -> Result<(), &'static str> {
     };
     let (batch, streamed) = block_on(measure_both(&app))?;
 
-    println!("Latency readings (ms)  {}", app.readings);
+    println!("Source                 {}", app.readings);
     println!(
         "Vector report          {} readings, {} ms total",
         batch.count, batch.total_ms
