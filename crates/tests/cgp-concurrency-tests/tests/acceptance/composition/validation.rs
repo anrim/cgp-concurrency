@@ -162,36 +162,57 @@ where
     };
     let tag = PhantomData::<Configure>;
     assert_eq!(
-        Parallel::handle(&app, tag, empty.clone())
-            .await
-            .unwrap_err(),
+        crate::first_response(cgp_concurrency::stream::once(empty.clone()), |input| {
+            Parallel::handle(&app, tag, input)
+        })
+        .await
+        .unwrap_err(),
         Error::Missing
     );
     app.calls.assert_and_reset(0, 0, false);
-    assert_eq!(Graph::handle(&app, tag, empty).await, Err(Error::Missing));
+    assert_eq!(
+        crate::first_response(cgp_concurrency::stream::once(empty), |input| Graph::handle(
+            &app, tag, input
+        ))
+        .await,
+        Err(Error::Missing)
+    );
     app.calls.assert_and_reset(0, 0, false);
 
     let product![original, (parsed, port)] =
-        Parallel::handle(&app, tag, valid.clone()).await.unwrap();
+        crate::first_response(cgp_concurrency::stream::once(valid.clone()), |input| {
+            Parallel::handle(&app, tag, input)
+        })
+        .await
+        .unwrap();
     assert!(core::ptr::eq(original.as_ref(), valid.as_ref()));
     assert!(core::ptr::eq(parsed.as_ref(), valid.as_ref()));
     assert_eq!(port, 443);
     app.calls.assert_and_reset(0, 2, expect_spawn);
 
     assert_eq!(
-        Graph::handle(&app, tag, valid.clone()).await,
+        crate::first_response(cgp_concurrency::stream::once(valid.clone()), |input| {
+            Graph::handle(&app, tag, input)
+        })
+        .await,
         Ok((valid.clone(), 443))
     );
     app.calls.assert_and_reset(1, 2, expect_spawn);
     assert_eq!(
-        Graph::handle(&app, tag, invalid).await,
+        crate::first_response(cgp_concurrency::stream::once(invalid), |input| {
+            Graph::handle(&app, tag, input)
+        })
+        .await,
         Err(Error::InvalidPort)
     );
     app.calls.assert_and_reset(1, 2, expect_spawn);
 
     app.limit = 0;
     assert_eq!(
-        Graph::handle(&app, tag, valid).await,
+        crate::first_response(cgp_concurrency::stream::once(valid), |input| Graph::handle(
+            &app, tag, input
+        ))
+        .await,
         Err(Error::Graph(GraphRunError::Invalid(GraphError::ZeroLimit)))
     );
     app.calls.assert_and_reset(1, 0, false);

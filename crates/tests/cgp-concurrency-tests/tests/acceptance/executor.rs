@@ -260,7 +260,9 @@ async fn compare<R: CanSpawnTask + Send + Sync + 'static>(
 ) {
     let inline = App::<()>::default();
     let (send, events) = unbounded();
-    let run = Pipeline::handle(&inline, PhantomData, (limit, send));
+    let run = crate::first_response(cgp_concurrency::stream::once((limit, send)), |request| {
+        Pipeline::handle(&inline, PhantomData, request)
+    });
     let (expected, ()) = zip(run, drive(events, false, limit, fail)).await;
     assert_eq!(expected, expected_result(limit, fail));
 

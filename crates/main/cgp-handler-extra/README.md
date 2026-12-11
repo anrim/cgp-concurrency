@@ -27,7 +27,8 @@ original draft back when the title is ready for publication.
 extern crate cgp_core as cgp;
 use cgp::prelude::*;
 use cgp_handler::{Handler, HandlerComponent, PromoteRef};
-use cgp_handler_extra::Keep;
+use cgp_handler_extra::{Keep, stream};
+use futures_lite::StreamExt;
 use futures_lite::future::{block_on, yield_now};
 
 struct App;
@@ -54,11 +55,11 @@ impl Handler<Publish, &Draft<'_>> for App {
 
 fn main() {
     type Select = Keep<PromoteRef<Ready>>;
-    let select = |draft| block_on(Select::handle(&App, PhantomData::<Publish>, draft));
     let title = String::from("Release notes");
-    assert_eq!(select(Draft(&title)), Ok(Some(Draft(&title))));
-    assert_eq!(select(Draft("private")), Ok(None));
-    assert_eq!(select(Draft("")), Err("missing title"));
+    let selected = stream::iter([Draft(&title), Draft("private"), Draft("")])
+        .then(|draft| Select::handle(&App, PhantomData::<Publish>, draft));
+    assert_eq!(block_on(selected.collect::<Vec<_>>()),
+        [Ok(Some(Draft(&title))), Ok(None), Err("missing title")]);
 }
 ```
 

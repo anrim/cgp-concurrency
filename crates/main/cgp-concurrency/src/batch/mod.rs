@@ -68,7 +68,7 @@ mod tests {
     use alloc::rc::Rc;
     use alloc::vec::Vec;
     use core::convert::Infallible;
-    use core::iter::{empty, from_fn, once};
+    use core::iter::{from_fn, once};
     use core::num::NonZeroUsize;
 
     use cgp::prelude::{HasErrorType, HasField};
@@ -96,7 +96,12 @@ mod tests {
 
     #[test]
     fn empty_input_finishes_on_the_first_poll() {
-        let map = Map::<ReturnInput>::map(&APP, empty::<Infallible>());
+        use cgp_handler::AsyncComputer;
+        let map = super::CollectMap::<ReturnInput>::compute_async(
+            &APP,
+            core::marker::PhantomData::<()>,
+            futures_lite::stream::empty::<Infallible>(),
+        );
         assert_eq!(block_on(poll_once(map)), Some(Vec::new()));
     }
 

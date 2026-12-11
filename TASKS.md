@@ -10,7 +10,7 @@ example when checking it off. Keep open questions with the task and settled cont
 streams are on `main` (#26 and #27). The stream-first refactor was built and
 tested on `feat/stream-inputs` from v0.9 (`699b0d5`), with the bounded map
 from #28 as a reference. The local integration candidate now includes main
-through #27 (`b16d881`). The stream-input contract passes on this candidate.
+through #27 (`b16d881`). All three v0.10 outcomes passed local verification on this candidate.
 The focused branch `feat/stream-input-contract` at `4693056` carries the
 source, fold and named-stage changes against that base for review.
 The v0.10 migration covers every example, test suite and regression workflow.
@@ -18,7 +18,7 @@ HTTP logs is the single end-to-end demonstration.
 
 | When | Caller outcome |
 | --- | --- |
-| **Now · [v0.10 Composable streams](#v0100--composable-streams)** | Use one pipeline for a singleton, an iterator or an open feed. Preview a ready HTTP sample and produce a report for a finite window. |
+| **Ready for review · [v0.10 Composable streams](#v0100--composable-streams)** | Use one pipeline for a singleton, an iterator or an open feed. Preview a ready HTTP sample and produce a report for a finite window. |
 | **Next · [v0.11 Stream combinators](#v0110--stream-combinators)** | Select, search or reduce incoming items. Run one graph per request. |
 | [v0.12 Bounded connections](#v0120--bounded-connections) | Connect independently running stages with bounded queues. |
 | [v0.13 Merge and route](#v0130--merge-and-route-streams) | Merge ready inputs fairly and route items to bounded outputs. |
@@ -57,25 +57,24 @@ The checkboxes below track caller verification on the integration candidate.
 
 ### Workspace migration
 
-- [ ] **Run every example and regression workflow from a native stream.**
-  Migrate the entry point for each workflow, including publication and
-  single-request examples. Use `stream::once(request)` for one invocation,
-  `stream::iter(requests)` for finite input, or pass an open stream directly.
-  Inside the workflow, existing computers and handlers still take one item per
-  call. This also lets callers use today's finite combinator or graph handler
-  as a stage while its v0.11 stream operation is developed.
-  Preserve the expected outcomes for each existing test and regression.
-  Trace every example and suite to its stream-entry checks in the
-  [migration inventory](TESTING.md#stream-migration-coverage). The [progress counts](TESTING.md#migration-progress-on-the-integration-candidate) identify targets still awaiting migration or verification.
+- [x] **Run every example and regression workflow from a native stream.**
+  All 33 example binaries, eight embedded example suites, 13 integration
+  targets, five crates with unit tests and six benchmark targets ran. The
+  [migration inventory](TESTING.md#migration-progress-on-the-integration-candidate)
+  links the callers, retained primitive and compatibility checks, and the
+  12 reviewed guides. Each graph request owns its run. Each article history
+  or other collection-valued request stays intact for its handler.
+  [Graph isolation](crates/tests/cgp-concurrency-tests/tests/acceptance/graph_stage.rs) · [Site publishing](crates/tests/cgp-concurrency-tests/examples/publish_site/tests.rs)
 
-  Demonstrate the migration in `http_logs`. Deliver a sample before an earlier
-  read finishes, resume to observe the read error, and separately compare
-  all three reports over the same finite window. Verify identical buckets and
-  malformed-record counts. [Runnable caller](crates/tests/cgp-concurrency-tests/examples/http_logs/main.rs) · [Acceptance tests](crates/tests/cgp-concurrency-tests/examples/http_logs/tests.rs)
+  The [HTTP caller](crates/tests/cgp-concurrency-tests/examples/http_logs/main.rs)
+  delivers a ready sample before EOF and exposes the stalled read error on
+  resumption. Its ordered collector, single map and named two-map pipeline
+  agree on all buckets and malformed records over the same source window.
+  [All 14 HTTP cases](crates/tests/cgp-concurrency-tests/examples/http_logs/tests.rs)
 
-Run the [workspace checks](TESTING.md#local-checks-and-ci) on the v0.10
-integration candidate. Link the completed workspace inventory, measurements
-and HTTP workflow results here for release review.
+The local candidate is ready for review. Rust 1.89, the runtime feature
+matrix, doctests, lint and documentation checks passed.
+[Workspace checks](TESTING.md#local-checks-and-ci) · [Bounded map measurements](crates/tests/cgp-concurrency-tests/benches/README.md#bounded-map-comparison)
 
 ## v0.11.0 — Stream combinators
 

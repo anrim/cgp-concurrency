@@ -3,6 +3,12 @@
 Downstream tests exercise the facade on Tokio and Smol. Shared executor and wake fixtures
 live in `src/`. Keep scenario-specific gates and handlers beside their tests.
 
+The acceptance target includes source-driven composition, graph requests and
+executor ownership scenarios. Count individual harness cases with
+`cargo test --locked -p cgp-concurrency-tests --all-features --test acceptance -- --list`.
+The [migration inventory](../../../TESTING.md#stream-migration-coverage) links
+the callers and their checks.
+
 ## Publish without a runtime
 
 `publish_summary` combines bounded filtering from `cgp-concurrency` with

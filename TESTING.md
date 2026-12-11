@@ -88,39 +88,38 @@ through a stream-driven caller. Share fixtures across both paths. Apply this
 to the publishing workflows as well as the `http_logs` demonstration. Update public
 snippets and benchmark callers alongside their examples and suites.
 
-| Affected surface | Examples and regression checks |
-| --- | --- |
-| Sources, pipelines and folds | Use `log_preview`, `stream_fold` and `accumulate`. Run the handler-extra `stream` and `accumulate` tests and downstream `acceptance` cases for array requests, borrowed non-`Unpin` sources, wakeups and cancellation. |
-| Bounded maps and adapters | Cover code tags and stage limits in `map`, `provider_selection` and `map_limits`. Preserve pair lengths in `zip`, borrowed lines and error positions in `flat_map`, failed recipients in `for_each` and ordered groups in `partition`. Use the `facade` and `map_collections` tests for gated ready and ordered delivery. |
-| Selection and search | Use `filter_map`, `filter`, `search` and the handler-extra `search` tests. The existing `publish_site` and `publish_summary` cases cover article histories as single requests, skips, early exit and ordered publication. |
-| Single-operation composition | Run the `branch` and `validate` examples and handler-extra tests. Check `join` and `parallel` with the `typed_join` and `parallel` test targets. |
-| Ownership and blocking | Use `fork`, `fork_pipeline`, `spawn` and `unblock` with `fork_handlers`, `task_ownership` and `blocking`. Use `spawn_join` and `task_batches` as executor baselines when dispatch changes. |
-| Graph requests | Exercise `graph_checks`, `run_graph`, `validate_graph`, `cancel_graph` and `graph_stage` with graph property and cleanup tests. Check `graph_registration`, `parallel_graph` and `hypershell` with worker and compile-fail tests. Treat `build` as one release request using its local-registry procedure. |
-
-Before closing the workspace migration, refresh the target list with
-`cargo metadata --locked --no-deps --format-version 1` on the integration
-base. Also review in-source tests, nested regression modules and doctests.
-For each example and suite, link the migrated entry or corresponding
-stream-driven test and record its result. Run the [CI matrix](.github/workflows/tests.yml)
-for Rust 1.89, Clippy, nextest, doctests, rustdoc and [facade features](scripts/check-facade-features.sh).
-
 #### Migration progress on the integration candidate
 
-Count a caller after reviewing its stream entry and running its checks on the
-candidate that includes `main` at `b16d881`. A suite with a mixture of migrated
-and unaudited regressions stays open. Counts below are by target or guide.
-Examples with embedded tests also appear in the example total.
-The [acceptance audit](docs/acceptance-audit.md) maps the focused branch's 128
-harness cases to caller contracts and identifies the five changed by that branch.
+The local v0.10 candidate includes `main` through `b16d881`. The counts
+come from `cargo metadata --locked --no-deps --format-version 1`, checked
+against the source for embedded tests, doctests and nested regression modules.
+The eight example suites are also counted among the 33 runnable examples.
 
-| Inventory | Total | Verified | Pending | Evidence |
-| --- | ---: | ---: | ---: | --- |
-| Runnable examples | 33 | 8 | 25 | [Branch routing](crates/main/cgp-handler-extra/examples/branch.rs), [article validation](crates/main/cgp-handler-extra/examples/validate.rs), [map](crates/main/cgp-concurrency/examples/map.rs), [accumulation](crates/main/cgp-handler-extra/examples/accumulate.rs), [log preview](crates/main/cgp-handler-extra/examples/log_preview.rs), [wired fold](crates/tests/cgp-concurrency-tests/examples/stream_fold/main.rs), [HTTP logs](crates/tests/cgp-concurrency-tests/examples/http_logs/main.rs) and [site publishing](crates/tests/cgp-concurrency-tests/examples/publish_site/main.rs) ran on Rust 1.89. |
-| Cargo integration-test targets | 13 | 3 | 10 | Verified handler-extra [stream composition](crates/main/cgp-handler-extra/tests/stream.rs), [branch selection and cancellation](crates/main/cgp-handler-extra/tests/branch.rs) and [validation on an open feed](crates/main/cgp-handler-extra/tests/validate.rs). The downstream `acceptance` target passes all 143 cases and still has workflows to migrate. |
-| Cargo examples with embedded tests | 8 | 3 | 5 | `http_logs`, `stream_fold` and `publish_site` passed their example tests. The [site regression](crates/tests/cgp-concurrency-tests/examples/publish_site/tests.rs) sends a site on an open receiver and verifies six overlapping loads and ordered results. |
-| Crates with in-source unit tests | 5 | 0 | 5 | Review the macro crate, facade, portable runtime and both runtime providers for corresponding stream-driven regressions. |
-| Benchmark targets | 6 | 0 | 6 | All targets pass the Rust 1.89 build check. Runtime measurements and comparison with the earlier implementations are pending. |
-| Caller and verification guides | 12 | 1 | 11 | Count the ten tracked READMEs plus DESIGN.md and TESTING.md. The [site guide](crates/tests/cgp-concurrency-tests/examples/publish_site/README.md) covers the ordered and live entries. Both commands ran and the expected-output regression passed. Review included rustdoc examples with their owning crate. |
+| Inventory | Verified | Evidence |
+| --- | ---: | --- |
+| Runnable examples | 33/33 | All 24 facade, five handler-extra and four downstream binaries ran. The [example catalogue](README.md#run-the-examples) links each entry and its command. The [release example](crates/main/cgp-concurrency/examples/build/README.md) built, signed and verified an image in a disposable loopback registry. |
+| Examples with embedded tests | 8/8 | `zip`, `flat_map`, `partition` and `for_each` checked lengths, borrowed output, order and errors. `build` passed the approval and Docker preview cases. `stream_fold`, `publish_site` and [HTTP logs](crates/tests/cgp-concurrency-tests/examples/http_logs/tests.rs) passed, including all 14 HTTP cases. |
+| Integration-test targets | 13/13 | All five handler-extra and eight downstream suites passed. The table below maps them to caller outcomes. |
+| Crates with in-source unit tests | 5/5 | The facade exercises [batch dispatch](crates/main/cgp-concurrency/src/batch/mod.rs). The [Tokio](crates/rtes/cgp-concurrency-tokio/src/task.rs) and [Smol](crates/rtes/cgp-concurrency-smol/src/task.rs) suites exercise task ownership. Portable runtime tests directly probe token wakeups, offload and outcomes, paired with [stream-driven task ownership](crates/tests/cgp-concurrency-tests/tests/task_ownership/scenarios.rs) and [blocking](crates/tests/cgp-concurrency-tests/tests/acceptance/blocking.rs). Macro parser and diagnostic tests are paired with [generated graphs run from requests](crates/tests/cgp-concurrency-tests/tests/acceptance/hypershell.rs). |
+| Benchmark targets | 6/6 | `finite` and `map_results` share finite baselines and migrated example callers. `streams` and `stream_reports` measure first delivery, drain and memory. `spawn_join` ran eight executor cases. `task_batches` ran 240 timing samples across submission, join, cancellation and drop. [Workloads and measured results](crates/tests/cgp-concurrency-tests/benches/README.md) |
+| Caller and verification guides | 12/12 | Reviewed the root, facade, handler-extra, runtime, Tokio, Smol, downstream, benchmark, build and site READMEs, plus DESIGN.md and this guide. Workspace doctests and warning-denying rustdoc passed. [Stream contract](DESIGN.md#stream-inputs) · [Article workflow](crates/tests/cgp-concurrency-tests/examples/publish_site/README.md) |
+
+| Caller outcome | Passing integration suites |
+| --- | --- |
+| Construct and fold one stream, including a borrowed source and an open feed | Handler-extra [stream](crates/main/cgp-handler-extra/tests/stream.rs) and [accumulate](crates/main/cgp-handler-extra/tests/accumulate.rs). Downstream [acceptance](crates/tests/cgp-concurrency-tests/tests/acceptance/main.rs) covers the three-source caller, first-poll attachment, cooperative fold, bounded delivery and per-request graph state. |
+| Route, validate or search a request and preserve early exit | Handler-extra [branch](crates/main/cgp-handler-extra/tests/branch.rs), [validate](crates/main/cgp-handler-extra/tests/validate.rs) and [search](crates/main/cgp-handler-extra/tests/search.rs). The [publication regression](crates/tests/cgp-concurrency-tests/tests/acceptance/input_combinators/publishing.rs) exercises delivery and cancellation. |
+| Collect in input order and limit outstanding work | Downstream [facade](crates/tests/cgp-concurrency-tests/tests/facade.rs) checks tagged dispatch and finite compatibility. [map_collections](crates/tests/cgp-concurrency-tests/tests/map_collections.rs) covers a live source, EOF, errors, borrowing and release on drop. |
+| Run a typed group and recover each outcome | Downstream [typed_join](crates/tests/cgp-concurrency-tests/tests/typed_join.rs), [parallel](crates/tests/cgp-concurrency-tests/tests/parallel.rs) and [fork_handlers](crates/tests/cgp-concurrency-tests/tests/fork_handlers.rs) cover borrowed and owned requests, placement and cancellation. |
+| Retain ownership of submitted or offloaded work | Downstream [task_ownership](crates/tests/cgp-concurrency-tests/tests/task_ownership/main.rs) and [blocking](crates/tests/cgp-concurrency-tests/tests/blocking.rs) cover join, abort and resource release on both providers. |
+
+The all-feature nextest run passed 293 cases. The Docker preview that nextest
+skips by default passed in the separate registry-backed run. The portable,
+downstream no-runtime, Tokio-only and Smol-only configurations also passed.
+The downstream acceptance binary contributed 143 cases to the all-feature
+run. The earlier [128-case audit](docs/acceptance-audit.md) covers the focused
+foundation at `4693056`. Counts include runtime variants and historical
+regressions for several features. The source contract itself has one
+[three-source caller test](crates/tests/cgp-concurrency-tests/tests/acceptance/stream_inputs.rs).
 
 ### Composition and borrowing
 
@@ -218,8 +217,8 @@ open until a result reaches the caller.
    ready step. Use a counting waker. Require a pending poll with a wake
    before exhaustion. Resume to the expected total. Separately cancel there
    and check the borrowed tail starts just after the last processed item.
-   Avoid tying public tests to a particular yield interval. For v0.11,
-   repeat with a long run of skipped items followed by one match. Verify
+   Avoid tying public tests to a particular yield interval. For the v0.10 stream
+   filter, repeat with a long run of skipped items followed by one match. Verify
    wake, exact resumption and the unread tail after cancellation. A
    sequential polling model alone cannot establish concurrent cleanup.
 

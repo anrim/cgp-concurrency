@@ -117,7 +117,10 @@ fn rejects_before_root(
     assert_eq!(graph.validate(limit), Err(error));
     let app = App::default();
     assert_eq!(
-        block_on(graph.run(&app, limit, product![])),
+        block_on(crate::first_response(
+            cgp_concurrency::stream::once(graph),
+            |graph| graph.run(&app, limit, product![])
+        )),
         Err(GraphRunError::Invalid(error))
     );
     assert_eq!(app.runner_calls.get(), 0);

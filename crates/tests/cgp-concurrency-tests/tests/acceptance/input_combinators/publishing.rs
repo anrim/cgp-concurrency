@@ -66,7 +66,9 @@ impl Inboxes {
         &self,
         title: impl Into<Arc<str>>,
     ) -> impl Future<Output = Result<(), Article>> + Send {
-        Route::handle_send(self, PhantomData::<Submit>, Document(title.into()))
+        crate::first_response(stream::once(Document(title.into())), |doc| {
+            Route::handle_send(self, PhantomData::<Submit>, doc)
+        })
     }
 }
 
@@ -121,7 +123,9 @@ fn closing_a_full_inbox_returns_the_unsent_match_and_leaves_the_batch_tail() {
         map_limit: NonZeroUsize::new(2).unwrap(),
     };
     let docs = ["queued", "draft", "unsent", "", "last"].map(Document);
-    let batch = block_on(Decisions::compute_async(&app, PhantomData::<Publish>, docs));
+    let batch = block_on(crate::first_response(stream::once(docs), |batch| {
+        Decisions::compute_async(&app, PhantomData::<Publish>, batch)
+    }));
     let mut remaining = batch.into_iter();
 
     let (tx, rx) = bounded(1);

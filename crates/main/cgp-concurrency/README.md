@@ -66,6 +66,7 @@ Start with the inputs and the result the next stage needs.
 | Pass each success to the next handler | [`PipeHandlers`][graph_stage] | Final output or the error that stopped the pipe |
 | Give several branches the same input | [`ParallelHandlers`](#run-parallel-branches-in-a-pipe) | After all finish, a product of outputs or the first error in declaration order |
 | Give each handler its own input | [`Join::join`][join] | One `Result` per handler in declaration order |
+| Collect one ordered result per stream item | [`CollectMap::compute_async`][map] | A complete vector when the source closes and outstanding calls finish |
 | Apply one handler to a finite batch | [`Map::map`][map] | One `Result` per item in input order |
 | Apply a tagged handler to an open source | [`Map::<Job>::stream(&app, tag, source)`][map] | One `Result` per admitted item, delivered as it becomes ready |
 | Select transformed values from a batch | [`FilterMap::filter_map`][filter_map] | Selected values and every error in relative input order |
@@ -288,8 +289,8 @@ forward the original code tag and return results in declaration order.
 
 ### Map collections
 
-The `Map` combinator takes a finite iterable as input and applies one handler to each item.
-Pass a context and the inputs to `Map::<Branch>::map`. By default each invocation
+Use `CollectMap<Branch>` for an ordered report over a native stream.
+Its finite compatibility entry is `Map::<Branch>::map(&app, inputs)`. By default each invocation
 reads `map_limit` from the context once. Each item uses the application’s executor.
 Inline inputs may borrow caller data. Here the map drives up to two `ParsePort`
 calls at once and returns every result in input order, including parse errors.
@@ -325,12 +326,13 @@ impl<'a> Handler<(), &'a str> {
 
 futures_lite::future::block_on(async {
     let app = App { map_limit: NonZeroUsize::new(2).unwrap() };
-    type Ports = Map<ParsePort>;
+    type Ports = CollectMap<ParsePort>;
     let inputs = ["80", "invalid", "443"];
-    let ports = Ports::map(&app, inputs).await;
+    let source = || cgp_concurrency::stream::iter(inputs);
+    let ports = Ports::compute_async(&app, PhantomData::<()>, source()).await;
     assert!(matches!(ports.as_slice(), [Ok(80), Err(_), Ok(443)]));
 
-    let stage = cgp_handler::Promote::<Ports>::handle(&app, PhantomData::<()>, inputs).await;
+    let stage = cgp_handler::Promote::<Ports>::handle(&app, PhantomData::<()>, source()).await;
     assert_eq!(stage, Ok(ports));
 });
 ```
@@ -388,13 +390,13 @@ next stage needs from a successful call.
 
 ### Pair inputs and expand batches
 
-For [Zip][zip], pass `hosts.into_iter().zip(ports)` to `Map`.
+For [Zip][zip], adapt the paired inputs once with `stream::iter(hosts.into_iter().zip(ports))` and pass them to `CollectMap`.
 The shorter iterator determines how many pairs reach the handler.
 If every item needs a partner, compare the lengths before starting work.
 The example does this for two `ExactSizeIterator` inputs.
 
 For [FlatMap][flat_map], let each read return a borrowed log.
-`ComposeHandlers<Promote<Map<ReadLog>>, ExpandLines>` waits for the whole map
+`ComposeHandlers<Promote<CollectMap<ReadLog>>, ExpandLines>` waits for the whole map
 and passes its ordered results to `ExpandLines`. The handler writes lines
 directly into the output, saving a temporary vector per log. Empty logs
 contribute nothing. Each read error keeps its place between logs. Carry the
@@ -403,7 +405,7 @@ original index alongside each input if you need it after expansion.
 ### Group decisions and report effects
 
 For [Partition][partition], run a borrowing predicate once
-per item with `Map`. Keep the input vector until the checks finish. Count the
+per item with `CollectMap` over `stream::iter(&items)`. Keep the input vector until the checks finish. Count the
 decisions to reserve space for each group. Zip the owned items with the
 ordered decisions and move each successful item into the matching or
 nonmatching group. Both groups keep their input order.
@@ -1188,7 +1190,7 @@ The `runtime` module re-exports the full `cgp-concurrency-runtime` API.
 | `CanHandle::handle` | `HandlerComponent` | `PipeHandlers<Stages>`, `ParallelHandlers<Jobs>` or `GraphHandlers<Definition>` |
 | `HasAsyncExecutor::Executor` | `AsyncExecutorComponent` | `InlineExecution`, `LocalExecution` or `WorkerExecution` |
 | `CanRunHandlerGraph::run_validated_graph` | `HandlerGraphRunnerComponent` | `RunDependencyGraph` or a runner wrapped in `WithGraphScope` for nested DAGs |
-| `CanComputeAsync::compute_async` | `AsyncComputerComponent` | `Join<Jobs>`, `Map<Branch, Limit>`, `FilterMap<Branch, Limit>` or `Filter<P, Limit>` |
+| `CanComputeAsync::compute_async` | `AsyncComputerComponent` | `Join<Jobs>`, `CollectMap<Branch, Limit>`, `Map<Branch, Limit>`, `FilterMap<Branch, Limit>` or `Filter<P, Limit>` |
 | `HasForkConfig::fork_child` | `ForkConfigProviderComponent` | Application choice of group spawner and child context |
 | `CanSpawnHandlerTasks::spawn` | `HandlerTaskSpawnerComponent` | `SpawnLocalTasks<Jobs>` or `SpawnWorkerTasks<Jobs>` |
 | `CanTrySpawnHandlerTasks::try_spawn` | `TryHandlerTaskSpawnerComponent` | Same local or worker provider |

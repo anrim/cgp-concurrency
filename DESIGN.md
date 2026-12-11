@@ -1700,8 +1700,8 @@ complete submitted future and on values transferred across threads.
 
 **Live preview.** In v0.10, `Map<PublishArticle>` delivers every outcome.
 The display ignores `Ok(None)`, prints pages and reports issues as they arrive.
-The finite section report retains its input order. In v0.11, stream selection
-can discard a skip inside the stage and release its slot immediately. A page
+The finite section report retains its input order. The planned v0.10 stream
+filter will discard a skip inside the stage and release its slot immediately. A page
 or issue waiting for delivery still counts, so a full map stops reading.
 
 **Later handoff.** If the map sends directly to a full queue, the pending send keeps

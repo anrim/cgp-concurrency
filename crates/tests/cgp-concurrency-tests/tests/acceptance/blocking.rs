@@ -6,6 +6,7 @@ use cgp::field::traits::HasField;
 use cgp::prelude::*;
 use cgp_concurrency::prelude::*;
 use cgp_concurrency::runtime::{BlockingExecutor, BlockingLimit};
+use cgp_concurrency::stream;
 use futures_lite::future;
 
 use crate::blocking_support::slot_is_occupied;
@@ -44,8 +45,10 @@ fn check_worker(
     executor: &(impl CanBlockOn + CanSpawnTask),
     work: impl Future<Output = u32> + Send + 'static,
 ) {
-    let child = executor.spawn_task(work);
-    assert_eq!(executor.block_on(child), TaskOutcome::Completed(42));
+    let outcome = executor.block_on(crate::first_response(stream::once(work), |work| {
+        executor.spawn_task(work)
+    }));
+    assert_eq!(outcome, TaskOutcome::Completed(42));
 }
 
 fn check_local(
@@ -54,11 +57,11 @@ fn check_local(
 ) {
     let value = Rc::new(String::from("local"));
     let local = value.clone();
-    let child = executor.spawn_local_task(async move {
-        let result = work.await;
-        (local, result)
-    });
-    let (local, result) = executor.block_on(child).into_result().unwrap();
+    let outcome = executor.block_on(crate::first_response(
+        stream::once((local, work)),
+        |(local, work)| executor.spawn_local_task(async move { (local, work.await) }),
+    ));
+    let (local, result) = outcome.into_result().unwrap();
     assert!(Rc::ptr_eq(&local, &value));
     assert_eq!(result, 42);
 }

@@ -5,6 +5,7 @@ use std::rc::Rc;
 
 use cgp::prelude::*;
 use cgp_concurrency::prelude::*;
+use cgp_concurrency::stream;
 use cgp_handler_extra::Reduce;
 use futures_lite::future::{block_on, yield_now};
 
@@ -45,8 +46,9 @@ impl<T: AsRef<str>> Handler<ChooseName, (T, T)> for App {
 #[test]
 fn reduce_can_return_a_borrow_from_the_input() {
     let text = String::from("a longest another");
-    let reduced =
-        Reduce::<Longer>::handle(&App, PhantomData::<ChooseName>, text.split_whitespace());
+    let reduced = crate::first_response(stream::once(text.split_whitespace()), |names| {
+        Reduce::<Longer>::handle(&App, PhantomData::<ChooseName>, names)
+    });
     assert_eq!(block_on(reduced), Ok(Some("longest")));
 }
 
@@ -135,8 +137,10 @@ mod jobs {
         let names = ["a", "longest", "another"].map(Rc::<str>::from);
         let expected = names[1].clone();
         let inputs = product![(Rc::<str>::from("b"), names.clone()), names];
-        let tasks = parent.spawn(PhantomData::<ChooseName>, App, inputs);
-        let product![folded, reduced] = tasks.await;
+        let product![folded, reduced] = crate::first_response(stream::once(inputs), |inputs| {
+            parent.spawn(PhantomData::<ChooseName>, App, inputs)
+        })
+        .await;
         let TaskOutcome::Completed(Ok(folded)) = folded else {
             panic!("expected a completed fold, got {folded:?}");
         };
@@ -154,8 +158,10 @@ mod jobs {
         let parent = SpawnWorkerTasks::<Jobs>::on(runtime);
         let names = ["a", "longest", "another"].map(String::from);
         let inputs = product![(String::from("b"), names.clone()), names];
-        let tasks = parent.spawn(PhantomData::<ChooseName>, App, inputs);
-        let product![folded, reduced] = tasks.await;
+        let product![folded, reduced] = crate::first_response(stream::once(inputs), |inputs| {
+            parent.spawn(PhantomData::<ChooseName>, App, inputs)
+        })
+        .await;
         assert_eq!(folded, TaskOutcome::Completed(Ok(String::from("longest"))));
         assert_eq!(
             reduced,

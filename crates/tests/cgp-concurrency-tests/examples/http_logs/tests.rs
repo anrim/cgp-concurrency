@@ -4,7 +4,7 @@ use cgp_concurrency_tests::try_finish;
 use futures_util::Stream;
 
 use super::*;
-use crate::report::Sample;
+use crate::report::{Accumulate, Sample};
 
 mod command;
 mod executors;
@@ -29,7 +29,10 @@ fn app(limit: usize) -> App {
 
 #[test]
 fn three_drained_windows_have_the_same_event_buckets() {
-    let reports = block_on(compare_reports(&app(2), LINES.into_iter().take(WINDOW))).unwrap();
+    let reports = block_on(compare_reports(&app(2), || {
+        stream::iter(LINES).take(WINDOW)
+    }))
+    .unwrap();
     let expected = [
         ((2, "GET", "/cart"), (2, 200, 1)),
         ((2, "POST", "/cart"), (1, 30, 0)),

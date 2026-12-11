@@ -8,6 +8,7 @@ use core::num::NonZeroUsize;
 
 use cgp::prelude::*;
 use cgp_concurrency::prelude::*;
+use cgp_concurrency::stream;
 use cgp_handler::{PipeHandlers, Promote, PromoteRef};
 use futures_lite::future::{block_on, yield_now};
 
@@ -64,7 +65,9 @@ fn filter_allows_an_inline_predicate_to_hold_rc_across_await() {
     let app = App {
         map_limit: NonZeroUsize::MIN,
     };
-    let run = Filter::<PromoteRef<LocalMinimum>>::filter(&app, [0, 1]);
+    let run = crate::first_response(stream::once([0, 1]), |items| {
+        Filter::<PromoteRef<LocalMinimum>>::filter(&app, items)
+    });
     assert_eq!(block_on(run), [Ok(1)]);
 }
 
@@ -94,7 +97,10 @@ fn borrowed_predicate_moves_matches_and_keeps_errors_in_the_pipe() {
         map_limit: NonZeroUsize::new(2).unwrap(),
     };
     let docs = titles.split(',').map(Document);
-    let selected = block_on(Review::handle(&app, PhantomData::<Publish>, docs)).unwrap();
+    let selected = block_on(crate::first_response(stream::once(docs), |docs| {
+        Review::handle(&app, PhantomData::<Publish>, docs)
+    }))
+    .unwrap();
     assert_eq!(selected, [Ok("first"), Err("missing title"), Ok("last")]);
 }
 
@@ -116,8 +122,10 @@ mod workers {
             Document(String::new()),
             Document("last".to_owned()),
         ];
-        let product![outcome] = parent
-            .spawn(PhantomData::<Publish>, child, product![docs])
+        let product![outcome] =
+            crate::first_response(stream::once((child, docs)), |(child, docs)| {
+                parent.spawn(PhantomData::<Publish>, child, product![docs])
+            })
             .await;
         assert_eq!(
             outcome,
@@ -196,7 +204,9 @@ fn filter_reads_the_public_stage_limit_once_and_obeys_it_across_refills() {
             reads.set(reads.get() + 1);
             gate.clone()
         });
-        let mut run = pin!(app.compute_async(PhantomData::<Publish>, inputs));
+        let mut run = pin!(crate::first_response(stream::once(inputs), |batch| {
+            app.compute_async(PhantomData::<Publish>, batch)
+        }));
         assert_eq!((app.lookups.get(), reads.get()), (0, 0));
         let wake = try_finish(run.as_mut()).unwrap_err();
         assert_eq!((app.lookups.get(), reads.get()), (1, slots));
@@ -248,7 +258,9 @@ fn filter_releases_rejections_and_failures_before_the_first_match_finishes() {
     let app = App {
         map_limit: NonZeroUsize::new(2).unwrap(),
     };
-    let mut run = pin!(Filter::<PromoteRef<Decide>>::filter(&app, items));
+    let mut run = pin!(crate::first_response(stream::once(items), |batch| {
+        Filter::<PromoteRef<Decide>>::filter(&app, batch)
+    }));
     let wake = try_finish(run.as_mut()).unwrap_err();
     assert!(rejected.upgrade().is_none());
     assert!(failed.upgrade().is_none());

@@ -16,7 +16,7 @@ use futures_lite::future::block_on;
 use futures_util::stream::{self, StreamExt};
 use futures_util::{FutureExt, TryStreamExt};
 
-use crate::report::{Accumulate, Issue, Measure, Samples, StagedSamples, Summary, summarize};
+use crate::report::{Issue, Measure, ParseSample, Samples, StagedSamples, Summary, summarize};
 
 mod app;
 #[cfg(test)]
@@ -25,17 +25,17 @@ mod tests;
 const LOG: &str = include_str!("requests.log");
 const PREVIEW_LINE: &str = "121 GET /cart 503 160";
 
-async fn compare_reports<'a>(
+async fn compare_reports<'a, S: stream::Stream<Item = &'a str>>(
     app: &App,
-    lines: impl Iterator<Item = &'a str> + Clone,
+    lines: impl Fn() -> S,
 ) -> Result<[Summary; 3], Issue> {
     let tag = PhantomData::<Measure>;
-    let window = || lines.clone().map(|line| ready(Ok(line)));
+    let window = || lines().map(|line| ready(Ok(line)));
 
-    let batch = Samples::compute_async(app, tag, window()).await;
-    let finite = Fold::<Accumulate>::handle(app, tag, (Summary::default(), batch)).await?;
-    let single = summarize(app, Samples::stream(app, tag, stream::iter(window()))).await?;
-    let staged = summarize(app, StagedSamples::stream(app, tag, stream::iter(window()))).await?;
+    let batch = CollectMap::<ParseSample>::compute_async(app, tag, window()).await;
+    let finite = summarize(app, stream::iter(batch)).await?;
+    let single = summarize(app, Samples::stream(app, tag, window())).await?;
+    let staged = summarize(app, StagedSamples::stream(app, tag, window())).await?;
     Ok([finite, single, staged])
 }
 
@@ -86,7 +86,7 @@ fn main() -> Result<(), Issue> {
         let command = app
             .handle(PhantomData::<Ingest>, (Summary::default(), LOG))
             .await?;
-        let [finite, single, staged] = compare_reports(&app, LOG.lines()).await?;
+        let [finite, single, staged] = compare_reports(&app, || stream::iter(LOG.lines())).await?;
         assert_eq!(finite, single);
         assert_eq!(finite, staged);
         assert_eq!(command, finite);
