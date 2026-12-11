@@ -26,7 +26,7 @@ Put the caller’s workflow and its expected outcome in one runnable facade exam
 the file with `include_str!` in a rustdoc example so CI tests what callers run.
 [Map doctest](crates/main/cgp-concurrency/src/batch/map.rs) · [Example commands](README.md#run-the-examples)
 
-For `Map`, the acceptance test proves a failed job frees a slot. The example borrows
+For finite `Map`, the acceptance test proves a failed job frees a slot. The example borrows
 a local log and checks that an error keeps its input position. The
 [facade test](crates/tests/cgp-concurrency-tests/tests/facade.rs) varies the context
 limit and holds a tagged call pending while a direct call fills its own slots.
@@ -36,6 +36,127 @@ against the caller’s workload. [Acceptance test](crates/tests/cgp-concurrency-
 
 For a supported CLI, exercise the command as a user, then check its exit status and output
 with `assert_cmd`. [CLI testing](https://docs.rs/assert_cmd/latest/assert_cmd/)
+
+## Stream verification
+
+Use these scenarios for the [v0.10 plan](TASKS.md#v0100--composable-streams).
+They describe acceptance tests to add. Link each result in the owning task.
+Keep general handler tests runnable without a runtime. Exercise public calls
+from a downstream crate so private types cannot hide inference or import problems.
+
+### Composition and borrowing
+
+- Build two transformations over a pinned, non-`Unpin` source borrowed from
+  the stack. Count zero reads and zero item calls at construction. Poll after
+  the temporary constructor borrow ends. Check an unchanged stream consumer,
+  `UseContext` and a composed terminal handler. Apply `take` directly between
+  two maps. Import the facade prelude and `TryStreamExt` together and call
+  `.into_stream()` on a result stream. Check the public
+  conversion trait separately from the common caller imports. With both
+  traits in scope, verify qualified calls select the intended conversion.
+- Give a wired `Computer<App, ...>` an observable effect, such as skipping
+  the first line. Call it once before constructing the map. Verify the
+  application, tag and adjusted input reach the item handlers. Construction
+  through `Computer<&App, ...>` alone does not inherit that wiring.
+- Run one wired `PipeHandlers` report containing `Fold<Step>`, validation and
+  save. Supply a vector and then `StreamInput(s)` over the same samples.
+  Check one save per success and none after a fold or validation failure.
+  Repeat with a source implementing both protocols whose paths yield
+  distinguishable values. Return an owned summary after borrowing application
+  fields as stream items. Check the seed on empty input and the unread tail
+  after a failing sequential step.
+- Exercise an ordinary application handler that accepts raw logs. Count one
+  construction and conversion per stage. Compare its output with direct
+  report dispatch on the same records. Keep a non-cloneable seed out of item
+  handlers. Test a concrete application and a runtime-generic provider with
+  borrowed data. Catch accidental `'static` requirements with stack-local
+  application fields and a pinned source.
+- Wire the outer command under a different tag. Show that passing this tag
+  straight to stages that only implement the original tag fails to compile.
+  Pair it with a working handler that explicitly selects the original tag.
+- Check `Send` on both finite and streaming fold futures using a non-`Send`
+  code tag. Isolate the tag by using a step that discards its marker before
+  constructing a transferable future. Separately allow a genuinely local
+  step to retain an `Rc` across an await and reject its transfer.
+
+### Choose the records before comparing reports
+
+Use the same finite source window for the batch, single map and named
+multi-map pipe. Limit the source before the first map and drain each run.
+Compare an order-insensitive summary. Separately force reverse completion
+and verify that the finite vector still follows input order.
+
+Test output selection independently. Hold A, which will fail, and let B
+succeed. With `take(1)` after the map, deliver B and stop. A report can save
+without observing A's failure. With `take(1)` before the map, only A enters.
+Release it and verify the fatal error prevents saving. Also exercise
+`take(1000)` over a longer successful feed and count 1,000 fold steps.
+Track admissions separately from deliveries.
+
+### Admission and cleanup
+
+Use gates, wake observations, drop guards and counters. Count successful
+upstream reads separately from polls returning `Pending`. Keep the source
+open until a result reaches the caller.
+
+1. With limit two, admit A and B. Block A. Let B finish. Require B to reach
+   the caller before A. Repeat with B returning an error. Pause the consumer
+   and check that the source still owns C. Where tasks progress independently,
+   also hold B complete but undelivered and verify no refill. In a separate
+   run, leave capacity available and the source pending. Completing an
+   admitted call must wake the consumer without another source event.
+2. Poll again and admit C. Close the source with work outstanding. Release
+   the remaining calls and check each result arrives once before EOF.
+   Repeat with two stages and independent limits. Include any intermediate
+   storage in the count for its owner.
+3. Drop a pending `next()`, resume and check the same call completes once.
+   Separately drop the stream or return early from its consumer. Track
+   pending, retained, unread and delivered values. Drive local and worker
+   executors until drop guards confirm cleanup. Preserve delivered values.
+4. Hold A behind a gate, deliver B through `take(1)` and observe `None`.
+   Keep the owning adapter alive and verify A is still retained. Drop the
+   owner and observe cleanup. Repeat with `map.as_mut().take(1)` on a pinned
+   map. Dropping the borrowed adapter leaves the original map resumable.
+   Test resumption and dropping the original owner separately. A temporary
+   pin handle alone does not own stack-pinned storage.
+5. Run the shared cases inline and on Tokio and Smol local and worker tasks.
+   Check placement, application clone counts, panic conversion for spawned
+   work and a borrowed source feeding owned worker items. Check the composed
+   log job with one `impl_send_handler!` declaration. Omit it in a negative
+   case and confirm the missing bound is on the submitted pipe. Pair a rejected
+   worker future with a transferable example. Check `Send` on the complete
+   coordinator only when the source, application and consumer permit it.
+   Pass a converted concrete stream through a generic `Stream + Send`
+   function. A `Send` source alone cannot guarantee transfer after conversion.
+6. Give the fold a long, finite, always-ready source and an immediately
+   ready step. Use a counting waker. Require a pending poll with a wake
+   before exhaustion. Resume to the expected total. Separately cancel there
+   and check the borrowed tail starts just after the last processed item.
+   Avoid tying public tests to a particular yield interval. For v0.11,
+   repeat with a long run of skipped items followed by one match. Verify
+   wake, exact resumption and the unread tail after cancellation. A
+   sequential polling model alone cannot establish concurrent cleanup.
+
+For [bounded connections](TASKS.md#connect-handler-stages), extend the same
+trace with queued values and blocked sends. Verify peer wakeups, ownership on
+closure and the outcome of awaited shutdown separately from dropping the owner.
+
+### Compare stream costs
+
+Use the [benchmark guide](crates/tests/cgp-concurrency-tests/benches/README.md).
+Compare an inline stream map with ordinary Rust `map` and `buffer_unordered`
+using the same work, limit and consumer. Measure time to first result and
+steady throughput separately. For spawned comparisons, match submission
+and cleanup on the same runtime. Report the executor and workload. Compare
+one map around the full log handler with two maps, including the extra task
+submissions. Measure the overhead of periodic yields on an always-ready fold.
+
+Pause delivery at a fixed limit and increase input length using a lazy
+source and fixed-size payloads. Record peak admitted items, retained results,
+allocations and peak live bytes. Keep the sink constant in size. Measure
+growing report state separately. Distinguish scheduler allocations from
+boxing a stream or future. Record observations and explain regressions
+before setting any numerical performance target.
 
 ## Local checks and CI
 

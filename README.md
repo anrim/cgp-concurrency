@@ -239,8 +239,12 @@ branching and validation. `FilterMap` and `Filter` share execution with `Map`.
 [`BranchHandlers` and `Validate`](#choose-one-branch) act on a single input.
 The [site publisher](crates/tests/cgp-concurrency-tests/examples/publish_site/README.md) combines both with
 collection handlers under one command tag.
-[v0.10 Bounded streams](TASKS.md#v0100--bounded-streams) will connect stages
-and map open streams with limits on queued work and undelivered results.
+
+The [v0.10 plan](TASKS.md#v0100--composable-streams) extends `Map` and `Fold`
+to Rust streams. Callers can read results as they become ready or use an
+ordinary application handler to build a report. See the
+[proposed calls](DESIGN.md#composable-streams) and the
+[roadmap](TASKS.md#release-roadmap) for selection and bounded connections.
 The [package plan](DESIGN.md#planned-packages)
 reserves `cgp-workflow` for shared orchestration.
 

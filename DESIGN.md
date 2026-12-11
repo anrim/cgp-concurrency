@@ -10,12 +10,11 @@ the next stage must see and who owns unfinished work.
 - [Compare a pipe with a graph](#when-a-graph-adds-something) and check [graph failure rules](#failure-cancellation-and-drop).
 - [Fork owned jobs](#fork-owned-tasks), [request cancellation](#cancellation-and-outcomes) or [offload blocking work](#blocking-work).
 - [Find the owning crate](#where-each-operation-belongs) and review [planned adapters](#general-handler-adapters) and [combinators](#combinators).
-- Read about [graphs on workers](#graphs-on-workers) and plans for [bounded streaming](#extending-beyond-finite-batches).
+- Read about [graphs on workers](#graphs-on-workers), [composable streams](#composable-streams) and [bounded connections](#admit-individual-stream-items).
 
-The [active release](TASKS.md#v090--combinators) applies handlers to finite
-collections. Filters share the execution policy of `Map`. Accumulation and
-search visit items in order in the calling task.
-The [roadmap](TASKS.md#release-roadmap) tracks proposals separately.
+The [v0.9 combinators](TASKS.md#v090--combinators) process finite collections.
+The [v0.10 plan](TASKS.md#v0100--composable-streams) extends composition to
+open inputs. The stream APIs below are proposals.
 
 ## Design goals
 
@@ -475,7 +474,7 @@ work left when the caller drops the future.
 
 | Policy | What occupies one slot | Who shares the limit |
 | --- | --- | --- |
-| Map stage limit | One active item, including all its nested checks | One map call |
+| Finite map limit | One active item, including all its nested checks | One map call |
 | Graph definition | One active node, including a nested graph | One graph run |
 | Blocking pool | One queued or running closure | All submissions using the same pool |
 | Planned connection capacity | One queued item, until a receiver takes it | One connection, across its senders |
@@ -1007,10 +1006,9 @@ name `OutputOf` and `SharedOf`. Only the graph needs the underlying
 [storage](crates/main/cgp-concurrency/src/graph/storage.rs). Other operations
 can bind a context with `BindBranches` and start each call with `StartBranch`.
 
-Keep [bounded streams](#admit-individual-stream-items) alongside batches in
-v0.10. Both can reuse private executor code. A separate crate would need a
-public dispatch API or its own implementation. Revisit that cost if callers
-need to install stream support independently.
+Put concurrent [stream mapping](#composable-streams) in a facade `stream`
+module alongside `batch`. Both can reuse private executor code. Keep source
+conversion, consumer composition and folding usable without the facade.
 
 ### Planned packages
 
@@ -1053,6 +1051,8 @@ results to the fold. Each step increments the count of matches or errors.
 | Concurrent composition | `cgp-concurrency` | `ParallelHandlers`, `HandlerGraph`, graph runners and `GraphHandlers` |
 | Concurrent combinators | `cgp-concurrency` | `Map`, `FilterMap` and `Filter` |
 | Sequential combinators | `cgp-handler-extra` | `Fold`, `Reduce`, `Find`, `Any` and `All` |
+| Stream composition (planned) | `cgp-handler-extra` | Build a native stream from named stages and let `Fold` consume a wrapped Rust stream. |
+| Stream scheduling (planned) | `cgp-concurrency` | Apply the executor, limit admission through delivery and clean up pending calls. Re-export shared adapters. |
 | Orchestration | `cgp-workflow` (planned) | Run history, progress, retries and checkpoint recovery |
 | Graph syntax | `cgp-concurrency-macros` | Expand graph declarations into facade registrations |
 | Task lifecycle | `cgp-concurrency-runtime` | Portable spawn, blocking, cancellation, abort and outcome contracts |
@@ -1123,7 +1123,7 @@ tag. A predicate error skips both. The selected branch's result passes through
 unchanged, including an error. There is no fallback or executor binding.
 
 A [stream map](TASKS.md#map-streams) can select a handler per item and
-count the call until it delivers the result. A [router](TASKS.md#v0110--merge-and-route-streams)
+count the call until it delivers the result. A [router](TASKS.md#v0130--merge-and-route-streams)
 can await the chosen send before reading again. The caller owns admission
 and cancellation. Dropping a call during the predicate releases the input.
 After dispatch, recovery depends on the selected handler. The
@@ -1403,7 +1403,310 @@ operations directly.
 | `Partition` | Map each item to its decision, then collect two ordered groups and report failures by input position. |
 | `ForEach` | Map a unit-returning handler and report failures by input position. |
 
-### Extending beyond finite batches
+## Composable streams
+
+The [v0.10 proposal](TASKS.md#v0100--composable-streams) starts with a caller
+that already has a Rust `Stream`. Polling the output drives the pipeline.
+A caller can read one result while the source stays open. Independently running
+producers, queues and coordinated shutdown come [later](TASKS.md#connect-handler-stages).
+
+Rust already supplies the boundaries through the futures traits. A `Stream`
+lets a consumer request the next item. A `Sink` can signal when it can accept
+another, flush and close. A caller can use either with existing adapters.
+CGP supplies the tagged handlers, application wiring and choice of executor.
+The new work is to keep those choices available as items arrive and to limit
+how many calls and results the pipeline owns.
+
+### One pipeline for a live feed and a report
+
+Consider HTTP logs. Each line contains an event time, method, route, status
+and latency. Start with one ordinary handler pipeline per line. A failed
+read skips parsing. A failed parse skips sample construction. One map gives
+the entire operation one admission limit and delivers one result per line.
+
+```rust
+type ParseSample = PipeHandlers<Product![ReadLine, Parse, SampleRequest]>;
+type Samples = Map<ParseSample>;
+```
+
+Choose the entry point by what the caller already has. The examples use
+the proposed facade prelude, CGP handler traits and `futures_util::StreamExt`.
+
+| Caller | Proposed call |
+| --- | --- |
+| Read individual results or apply Rust adapters | `Samples::stream(&app, tag, lines)` |
+| Fold an existing Rust stream | `Fold::<Accumulate>::handle(&app, tag, (seed, StreamInput(samples))).await?` |
+| Run an application-wired report from raw logs | `app.handle(PhantomData::<Ingest>, (seed, lines)).await?` with the wiring below |
+
+**Live samples.** Return an ordinary `impl Stream`. An unchanged handler
+accepting `S: Stream<Item = Result<Sample, Issue>>` can consume it. Rust
+adapters can appear before or after any map. Pin locally when using `next()`.
+
+```rust
+let samples = Samples::stream(&app, tag, lines);
+PrintLive::handle(&app, tag, samples.take(1000)).await?;
+```
+
+This limits **delivered results**. Other calls may already have started.
+For a report over the first 1,000 **source records**, put `take(1000)` on
+`lines` before mapping and drain the map. An output cutoff can change which
+records count. If A will fail but B finishes first, taking one output can
+produce a successful report without ever observing A's error.
+
+**A reusable report.** The existing `Fold` gains one input form. Wrap any
+stream in `StreamInput` to select asynchronous reads. The same report pipe
+accepts a collected vector directly. Only the fold sees the initial metrics.
+
+```rust
+type SaveMetrics = PipeHandlers<Product![
+    Fold<Accumulate>, ValidateReport, SaveReport,
+]>;
+
+let samples = Samples::stream(&app, tag, lines.take(1000));
+let input = (Metrics::default(), StreamInput(samples));
+SaveMetrics::handle(&app, tag, input).await?;
+```
+
+The step can count malformed lines, stop on a delivered read error and group
+successes by event minute, method and route. Two requests taking 40 and 160 ms
+in the same bucket give a mean of 100 ms even if they finish in reverse order.
+A fold or validation error skips saving. An open source needs a cutoff for
+the report to finish.
+
+**A single application call.** Package the two calls in an ordinary
+application handler when callers always supply raw logs. In this example
+`SaveReport` returns a count. The outer command is `Ingest`. The handler
+explicitly selects `Measure` for the existing item and report providers.
+
+```rust
+#[cgp_impl(new SaveLogs)]
+impl<S: Stream<Item = Line>> Handler<Ingest, (Metrics, S)> for App {
+    type Output = u64;
+
+    fn handle(
+        &self,
+        _: PhantomData<Ingest>,
+        (seed, lines): (Metrics, S),
+    ) -> impl Future<Output = Result<u64, Issue>> {
+        async move {
+            let tag = PhantomData::<Measure>;
+            let samples = Samples::stream(self, tag, lines);
+            SaveMetrics::handle(self, tag, (seed, StreamInput(samples))).await
+        }
+    }
+}
+```
+
+An application exposing both commands can add this entry to its delegation.
+
+```rust
+HandlerComponent: UseDelegate<new Commands {
+    Ingest: SaveLogs,
+    Measure: SaveMetrics,
+}>,
+```
+
+Callers with raw logs can then use the application directly.
+
+```rust
+app.handle(PhantomData::<Ingest>, (Metrics::default(), lines)).await?;
+```
+
+Changing a delegation key alone leaves the inner providers expecting their
+original tag. Either select it explicitly as above or implement the stages
+for the new tag. An application with a single command can forward the same
+tag throughout. The seed stays inside the report operation in both cases.
+
+### Where to compose
+
+Start with one map around an ordinary per-item pipe. Use two maps when the
+stages need independent limits or an intermediate result matters. A caller
+can also put a Rust adapter between maps without naming its type.
+
+```rust
+type Decode = ComposeHandlers<ReadLine, Parse>;
+let requests = Map::<Decode>::stream(&app, tag, lines);
+let samples = Map::<ToSample>::stream(&app, tag, requests.take(1000));
+```
+
+Here `ToSample` receives each `Result<Request, Issue>` and decides how to
+handle a decode failure. Without the cutoff the one-map and two-map versions
+produced the same report on the fixture. Admission, order, task count and
+side effects can differ. Name the two stages with `PipeHandlers` when the
+intermediate stream stays inside CGP.
+
+For finite iterables, `Samples::compute_async` still collects an ordered
+vector. Pass `stream::iter(items)` to `stream` for incremental output.
+
+### Build once and handle each item
+
+1. **Build.** Each stage runs its `Computer` once. The `stream` extension
+   hides the extra reference in `Computer<&'a App, Code, Input>`. Putting
+   the application's lifetime in the provider parameters lets the output
+   borrow it. Construction can read configuration. A map takes ownership
+   of its source without polling it or starting item handlers.
+2. **Convert.** Rust 1.89 needs a name for `Computer::Output`. Each map
+   produces a value holding the source, borrow and limit. Existing CGP
+   composition passes those values between stages. The proposed Rust trait
+   `IntoStream` has an item type and a consuming method returning
+   `impl Stream<Item = Self::Item>`. A native stream passes through unchanged.
+   A mapped value converts its input and adds its operation. Streams and
+   handler futures stay unboxed. Scheduling can still allocate.
+3. **Hand off a native stream.** `Pipeline::stream` converts the last value
+   once. Callers can pass it directly to an unchanged consumer, apply Rust
+   adapters or return it within the application borrow. A generic provider
+   may need a bound such as `for<'a> Samples: Computer<&'a App, Measure, S,
+   Output: IntoStream<Item = Result<Sample, Issue>>>` for the log example.
+   A concrete application can let Rust infer the types.
+4. **Fold.** The new `Fold<Step>` implementation accepts
+   `(seed, StreamInput(source))` where the source implements `Stream`.
+   Unwrap it, pin locally and await one step before requesting the next
+   item. The fold can use `futures-core` and `core::future::poll_fn`
+   without adding a direct `futures-util` dependency to the handler crate.
+   Return the seed on empty input. An item error is data for the step.
+   A step error ends the fold and drops its input. Already admitted work
+   follows the map's ownership and drop contract.
+
+### What the Rust 1.89 experiments changed
+
+A separate downstream test crate exercised these alternatives in a temporary
+workspace. Repeat the [checks](TESTING.md#stream-verification) in the repository
+before stabilizing the API.
+
+**Select the input explicitly.** Rust rejected overlapping iterable and
+stream implementations of `Fold` with E0119. Use the single-field wrapper
+`pub struct StreamInput<S>(pub S)` and leave `IntoIterator` unimplemented on
+it. In the test, one type supported both protocols with different values.
+The plain input selected iteration and the wrapped input selected polling.
+
+**Keep the native path small.** A plain stream, a context-bound stream and
+a marked stream all worked with native consumers. Applying `take` produced a
+new type in every case. Returning the plain stream avoids forwarding polls
+and carrying an extra binding through Rust adapters. A `.seeded(seed)`
+extension saved the explicit wrapper but added a trait import for a single
+pair construction. Start with the explicit pair.
+
+**Keep named stages and ordinary consumers.** A map-only prototype lost
+the ability to name several maps with `PipeHandlers`. Keeping construction
+through `Computer` preserved that composition, including items borrowing
+application fields. The experimental `WithStreamInput` saved a short handler
+body but passed an unconverted stage to the consumer. That forced the fold
+to understand stage construction and excluded some native consumers.
+The application handler worked across all executors. Defer the
+[report adapter](TASKS.md#compose-a-named-report) until several applications
+need the same forwarding code.
+
+**Reuse application wiring.** Item and terminal handlers run on `App`.
+Construction uses `Computer<&App, ...>`, which does not inherit
+`Computer<App, ...>` wiring. A wired source computer can run once before
+either entry point, for example `let lines = app.compute(tag, lines);`.
+The test skipped the first line this way. A dereferencing provider also
+worked inside a named pipe. Defer a public forwarder until callers need it.
+
+**Public imports.** Keep `Map` and current imports stable. Expose `Fold`,
+`StreamInput` and the `StreamPipeline` extension trait through the facade
+and its prelude. Keep `IntoStream` and named associated output types
+in documented provider modules. Importing both `IntoStream` and `TryStreamExt`
+made `.into_stream()` ambiguous on result streams. Qualified calls worked.
+Keep executor binding, branch submission and cooperative polling private.
+
+### Bind a value to its context
+
+Track [general value binding](TASKS.md#bind-values-to-a-context) independently.
+The prototype's `Bound<'a, App, Code, Value>` borrowed the application and
+retained the tag while `through` changed the value. It also supported
+`handle`, `map_value` and `into_inner`. This can help a sequence of ad hoc
+calls. Revisit it with a separate caller that benefits from retaining the
+binding across value changes. Stream construction and named reports work
+without it.
+
+### Admission, errors and drop
+
+Read the [positive map limit](#choosing-a-map-limit) once per invocation.
+Reuse the private [`BindBranches`](crates/main/cgp-concurrency/src/executor/context.rs)
+once per map and [`StartBranch`](crates/main/cgp-concurrency/src/executor/mod.rs)
+once per item. Each call uses the application's existing `Handler<App, Code, Item>`
+wiring. Make the bound handle cloneable privately. Inline
+work shares a borrow. Local and worker tasks share one application clone through
+`Rc` or `Arc`. The source stays with the caller and can borrow even on a worker
+map. Local submissions own their inputs. Require `SendHandler` and transferable
+data at worker submission. The downstream log pipe ran inline and on Tokio
+and Smol local and worker executors. It kept the source and fold in the
+calling task, including when parsing happened on workers.
+
+**Worker setup.** Reuse the [existing executor wiring](#how-handlers-run).
+Select `WorkerExecution` for `AsyncExecutorComponent`. The test bound
+`RuntimeTypeProviderComponent` to `UseType<R>`, exposed the executor through
+`HasRuntime`, bound `TaskSpawnerComponent` to `UseRuntime` and raised
+`TaskFailure` into the application error. The worker application must be `Clone` and
+`Send + Sync + 'static`. Submitted items, outputs and errors must be
+`Send + 'static`. For a concrete `WorkerApp`, check the submitted pipe once.
+
+```rust
+impl_send_handler!((WorkerApp, Measure, Line) for ParseSample);
+```
+
+Removing that declaration failed the `SendHandler` bound for the composed
+pipe. The macro checks the whole handler future. The individual parsing steps, source,
+fold, validation and save need no separate forwarding declarations. With
+two maps, check each submitted provider. Moving the entire report to a
+worker would impose additional requirements on that operation.
+
+Check transfer of the coordinator separately. A concrete transferable stream
+can cross a generic `S: Stream + Send` boundary. A generic
+`S: IntoStream + Send` alone gives no guarantee about the converted stream.
+Convert before that boundary when possible. Preserve local and borrowed use.
+
+Follow the [finite fold](crates/main/cgp-handler-extra/src/accumulate.rs)
+when the tag only selects code. Discard the incoming marker before building
+the future and construct `PhantomData::<Code>` at each dispatch. Capturing
+the marker in an `async fn` made an otherwise transferable streaming fold
+fail with an `Rc` tag. A step that itself retains a non-transferable value
+can still prevent transfer.
+
+The existing [batch loop](crates/main/cgp-concurrency/src/batch/mod.rs) refills
+on completion and stores results in input order. For streams, start with
+`futures_util`'s `buffer_unordered` over one dispatch future per item. It polls
+up to the positive stage limit and yields ready results in observed completion
+order. Ties have no specified order. No background collector is needed.
+
+| Event | Stream map contract |
+| --- | --- |
+| Input admitted | Reserve one slot until delivery or disposal. Active calls plus undelivered results stay within the limit for this invocation. |
+| Handler finishes | Yield one `Result`. Include raised task failures as item errors. Continue after an error. Completed but unconsumed results still count. |
+| Consumer pauses | Stop reading when full. Inline calls need polling to progress. Submitted tasks can finish while the consumer waits. |
+| Source closes | Drain admitted calls and deliver remaining results before ending. |
+| A limiting adapter returns `None` | Its owner can still hold the underlying map, inputs, results and tasks. |
+| Caller drops a pending borrowed `next()` | Keep the stream resumable, including work already admitted. |
+| Caller drops the stream | Stop intake, release owned input and retained results, drop inline futures and request abort of outstanding tasks. Spawned cleanup can finish later. Delivered values stay with the caller. |
+
+On both runtimes, a retained `take(1)` kept a blocked worker task alive
+even after `next()` returned `None`. Dropping the owning adapter released
+the map and requested abort. If the adapter borrows a pinned map, the caller
+can resume the map or drop its owner. For a stack-pinned map, end the scope
+of the storage to release it. Dropping a temporary pin handle leaves it alive.
+
+An inline call only progresses when polled. A consumer waiting for another
+inline item's side effect before polling again can stall. Use a separate
+producer when work must progress independently of demand.
+
+A fold also needs to give its executor a chance to run other work. With an
+always-ready source and step, the original loop consumed 16,384 items in
+one poll. The experiment periodically woke the caller and returned
+`Pending` before reading again. Cancellation there left the borrowed tail
+unread. Give the streaming fold a private work budget and measure its cost.
+A model of a long run of skipped items also yielded and resumed at the next
+match. Apply the same rule when adding stream selection. This gives the
+executor a scheduling opportunity. It cannot preempt a blocking step or
+force arbitrary application consumers to yield.
+
+Each nested map owns its limit. This bounds item counts within a stage.
+Account separately for source buffers, downstream storage and item sizes.
+A report over an open feed needs a policy for retiring old buckets. Explicit
+cancellation with an awaitable shutdown belongs to the connection design.
+See the [stream checks](TESTING.md#stream-verification).
+
+## Extending beyond finite batches
 
 Keep the finite filter APIs unchanged. The [publishing checks](crates/tests/cgp-concurrency-tests/tests/acceptance/input_combinators/publishing.rs)
 use both public filters with the same `Publish` tag. The predicate borrows a
@@ -1411,7 +1714,7 @@ document across an await. A match moves the document into the ordered vector,
 a rejection contributes nothing and a failure contributes its error. Each
 completion frees a `map_limit` slot even if the vector still holds the result.
 
-#### Hand a completed batch to a bounded receiver
+### Hand a completed batch to a bounded receiver
 
 The publisher awaits `Filter<PromoteRef<Publishable>>` and sends each
 `Result<Document, E>` in order. In the capacity-one check, the queue owns
@@ -1427,7 +1730,7 @@ must decide how peers shut down and which failure wins a cancellation race.
 Queue capacity cannot limit a vector the publisher already built. To pause
 intake earlier, feed smaller batches or hand off individual results.
 
-#### Stop consuming a stream of batches
+### Stop consuming a stream of batches
 
 A caller can take finite batches from an open input, run
 `FilterMap<Keep<PromoteRef<Publishable>>>` on each and iterate its results.
@@ -1444,7 +1747,7 @@ titles. Moving work to a worker requires checking the owned item operation
 at the [worker boundary](#borrowing-errors-and-worker-boundaries). Sending a
 result across threads separately requires a transferable payload.
 
-#### Publish into a stream or router
+### Publish into a stream or router
 
 A stream map and a router can reuse the article handlers from the
 [site publisher](#publishing-a-site) under the same `Publish` tag.
@@ -1457,9 +1760,13 @@ releases the revision. Acceptance moves it intact to `BranchHandlers`.
 The caller chooses execution. Worker dispatch requires `Send` on the
 complete submitted future and on values transferred across threads.
 
-**Bounded stream.** Run `PublishArticle` per history. A skip releases its
-slot. A page or issue waiting for delivery still counts, so a full map stops
-reading. If the map sends directly to a full queue, the pending send keeps
+**Live preview.** In v0.10, `Map<PublishArticle>` delivers every outcome.
+The display ignores `Ok(None)`, prints pages and reports issues as they arrive.
+The finite section report retains its input order. In v0.11, stream selection
+can discard a skip inside the stage and release its slot immediately. A page
+or issue waiting for delivery still counts, so a full map stops reading.
+
+**Later handoff.** If the map sends directly to a full queue, the pending send keeps
 that slot until enqueue or disposal. If a separate producer takes the
 result first, count its pending send separately. After enqueue, the queue
 owns the result.
@@ -1491,25 +1798,24 @@ A router that supports retry on closure needs an error that can carry the
 unsent revision or a separate owner. Recovery on cancellation also needs
 that owner or a shutdown path that awaits the failed send.
 
-Keep the finite APIs unchanged. The [stream driver](TASKS.md#map-streams)
-must decide how errors and cancellation affect buffered results. The
-[router](TASKS.md#v0110--merge-and-route-streams) must coordinate shutdown
-across destinations.
+The [map contract](#admission-errors-and-drop) covers items up to delivery.
+The [router](TASKS.md#v0130--merge-and-route-streams) must also coordinate
+shutdown across destinations.
 
-#### Admit individual stream items
+### Admit individual stream items
 
 A stream can run `Keep<P>` or the handler inside `FilterMap<H>` under the
 original tag. The [handoff test](crates/main/cgp-concurrency/src/executor/tests.rs)
 shows why delivery matters. Selection finishes and releases its context,
 but a blocked send still owns the match.
 
-`Ok(None)` frees a slot immediately. A match or error waiting for delivery
+In a [selecting stage](TASKS.md#select-stream-results), observing `Ok(None)`
+frees a slot immediately. A match or error waiting for delivery
 still occupies one. Attach positions before filtering if the caller needs
 source indices or wants to restore input order after completion-order delivery.
-The [stream task](TASKS.md#map-streams) will decide whether errors end
-the stream and what cancellation does with buffered results.
+Keep errors as items, just as in the stream map.
 
-For streaming, **bound both queued work and undelivered results**. The
+When connecting stages, **bound both queued work and undelivered results**. The
 application sets positive limits per connection and map stage. Count items,
 including errors. A byte limit would also need bounds on individual payloads.
 
@@ -1531,8 +1837,8 @@ queued                       <= connection capacity
 active + undelivered results <= stream map limit
 ```
 
-Here B finishing frees no admission capacity. Delivering B lets the map take
-C, which lets the producer enqueue D. Deliver in completion order so B can
+Here B finishing frees no admission capacity. Once B is delivered, the next
+poll can take C, which lets the producer enqueue D. Deliver ready results so B can
 pass A. Any future input-ordered mode must count results waiting for earlier
 items against the same limit.
 
@@ -1542,9 +1848,9 @@ Include any prefetch or intermediate buffers in the accounting. Each stage
 owns its limit. Values already delivered to the caller leave that budget.
 
 On normal input closure, drain admitted work and deliver its results.
-On shutdown, stop intake, wake blocked peers and release reservations for
-discarded items. Test cancellation and drop with both limits full. Keep the
-finite batch API unchanged.
+On explicit pipeline shutdown, stop intake, wake blocked peers and release
+reservations for discarded items. The connection owner must let the caller
+await termination. Test cancellation and drop with both limits full.
 
 ## Extending the design
 
