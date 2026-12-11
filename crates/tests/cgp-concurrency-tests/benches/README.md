@@ -28,6 +28,16 @@ The [construction workloads](streams.rs) compare a native stream and
 delivery, before dropping the stream. Phase timings go to stderr and include
 clock overhead. Both paths allocated nothing through the first ready poll.
 
+### Bounded stream maps
+
+The [map workloads](streams.rs) compare native and CGP buffering with the same
+identity handler and checksum. With 1,048,576 inputs and eight slots, both maps
+made 1,048,578 allocations. The native buffer
+peaked at 928 bytes and the CGP map at 1,216 bytes. At limit 64 the peaks were
+6,304 and 8,384 bytes. All four peaks were the same with 4,096 inputs. At limit
+eight the CGP constructor allocated nothing. Its first ready poll averaged 128 ns
+and admitted eight items. A first poll on an empty pending source averaged 28 ns.
+
 ## Finite combinators
 
 ```sh

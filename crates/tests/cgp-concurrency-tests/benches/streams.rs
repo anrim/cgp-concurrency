@@ -1,10 +1,11 @@
-//! Measure stream folding, source preparation, and first poll.
+//! Stream setup, fold, and inline map over a lazy integer source and constant-size sink.
 extern crate cgp_core as cgp;
 
 #[path = "support/stream_cost.rs"]
 mod cost;
 
 use core::cell::Cell;
+use core::future::ready;
 use core::hint::black_box;
 use core::num::NonZeroUsize;
 use core::pin::pin;
@@ -16,7 +17,11 @@ use cgp_concurrency::prelude::*;
 use futures_lite::future::{block_on, yield_now};
 use futures_util::stream::{self, Stream, StreamExt};
 
-struct App;
+#[derive(HasField)]
+struct App {
+    map_limit: NonZeroUsize,
+}
+delegate_components! { App { AsyncExecutorComponent: InlineExecution } }
 impl HasErrorType for App {
     type Error = ();
 }
@@ -48,6 +53,12 @@ async fn native_fold(app: &App, n: u64, budget: Option<NonZeroUsize>) -> u64 {
         sum = Add::handle(app, PhantomData, (sum, value)).await.unwrap();
         steps += 1;
     }
+}
+
+async fn drain(samples: impl Stream<Item = Result<u64, ()>>) -> u64 {
+    samples
+        .fold(0, |sum, item| ready(sum + item.unwrap()))
+        .await
 }
 
 // Stop the first-poll measurement before dropping the paused stream. Compare
@@ -117,7 +128,9 @@ fn main() {
     cost::header();
     for n in [4096, 1_048_576] {
         let check = |sum| assert_eq!(sum, n * (n - 1) / 2);
-        let app = App;
+        let app = App {
+            map_limit: NonZeroUsize::MIN,
+        };
         cost::measure(
             "native_fold",
             0,
@@ -147,9 +160,49 @@ fn main() {
             },
             check,
         );
+        cost::measure(
+            "native_map",
+            1,
+            n,
+            || block_on(drain(inputs(n).map(Ok))),
+            check,
+        );
+        for limit in [8, 64] {
+            let app = App {
+                map_limit: NonZeroUsize::new(limit).unwrap(),
+            };
+            cost::measure(
+                "native_buffer",
+                limit,
+                n,
+                || {
+                    block_on(drain(
+                        inputs(n)
+                            .map(|i| ReturnInput::handle(&app, PhantomData::<()>, i))
+                            .buffer_unordered(limit),
+                    ))
+                },
+                check,
+            );
+            cost::measure(
+                "stream_map",
+                limit,
+                n,
+                || {
+                    block_on(drain(Map::<ReturnInput>::stream(
+                        &app,
+                        PhantomData::<()>,
+                        inputs(n),
+                    )))
+                },
+                check,
+            );
+        }
     }
 
-    let app = App;
+    let app = App {
+        map_limit: NonZeroUsize::new(8).unwrap(),
+    };
     let reads = Cell::new(0);
     let source = || inputs(1_048_576).inspect(|_| reads.set(reads.get() + 1));
     phases("native/ready", source, Poll::Ready(Some(0)), &reads, 1);
@@ -159,5 +212,19 @@ fn main() {
         Poll::Ready(Some(0)),
         &reads,
         1,
+    );
+    phases(
+        "map/ready",
+        || Map::<ReturnInput>::stream(&app, PhantomData::<()>, source()),
+        Poll::Ready(Some(Ok(0))),
+        &reads,
+        8,
+    );
+    phases(
+        "map/pending",
+        || Map::<ReturnInput>::stream(&app, PhantomData::<()>, stream::pending::<u64>()),
+        Poll::Pending,
+        &reads,
+        0,
     );
 }

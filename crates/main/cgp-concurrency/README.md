@@ -54,6 +54,7 @@ Start with the inputs and the result the next stage needs.
 | Give several branches the same input | [`ParallelHandlers`](#run-parallel-branches-in-a-pipe) | After all finish, a product of outputs or the first error in declaration order |
 | Give each handler its own input | [`Join::join`][join] | One `Result` per handler in declaration order |
 | Apply one handler to a finite batch | [`Map::map`][map] | One `Result` per item in input order |
+| Apply a tagged handler to an open source | [`Map::<Job>::stream(&app, tag, source)`][map] | One `Result` per admitted item, delivered as it becomes ready |
 | Select transformed values from a batch | [`FilterMap::filter_map`][filter_map] | Selected values and every error in relative input order |
 | Keep matching inputs | [`Filter::filter`][filter] | Original matches and every predicate error in relative input order |
 | Use a graph as a handler in a pipe or another graph | [`GraphHandlers<Definition>`][graph_checks] | The requested outputs or an application error |

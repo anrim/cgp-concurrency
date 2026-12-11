@@ -666,7 +666,7 @@ and live site preview belong to the [workflow feature](#validate-stream-workflow
   The [log preview](crates/main/cgp-handler-extra/examples/log_preview.rs) composes two stages over borrowed lines.
   The [facade test](crates/tests/cgp-concurrency-tests/tests/acceptance/handler_streams.rs) covers wake and drop.
   The [construction benchmarks](crates/tests/cgp-concurrency-tests/benches/README.md#stream-construction) time setup and first delivery separately.
-- [ ] **Run bounded stream maps on the selected executor.**
+- [x] **Run bounded stream maps on the selected executor.**
   - **Admission and delivery.** Construct `Map::<Job>::stream(&app, tag, source)`
     with a non-unit tag. Read the `NonZeroUsize` limit once, keyed by the full
     `Map<Job, Limit>`. Missing wiring fails to compile. With unwinding enabled,
@@ -691,6 +691,8 @@ and live site preview belong to the [workflow feature](#validate-stream-workflow
     futures. Drive each spawned executor until cleanup finishes. A result
     already delivered stays usable.
   - **Cost.** Compare throughput, CPU time, allocations and peak heap at two limits.
+
+  [Map implementation](crates/main/cgp-concurrency/src/stream.rs) · [Admission tests](crates/tests/cgp-concurrency-tests/tests/acceptance/stream_map.rs) · [Executor tests](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/stream_map.rs) · [Ownership tests](crates/tests/cgp-concurrency-tests/tests/acceptance/stream_map/ownership.rs) · [Map benchmarks](crates/tests/cgp-concurrency-tests/benches/README.md#bounded-stream-maps)
 - [ ] **Compose stream maps with independent limits.** In a named `PipeHandlers`
   pipeline, give the upstream map two slots and the downstream map one using
   a named limit field. Count reads, handoffs and deliveries to show that each

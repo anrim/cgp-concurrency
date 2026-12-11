@@ -19,3 +19,4 @@ mod hypershell;
 mod input_combinators;
 mod map_collections;
 mod stream_inputs;
+mod stream_map;

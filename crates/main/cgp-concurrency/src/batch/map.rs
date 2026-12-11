@@ -10,8 +10,27 @@ use super::run_batch;
 use crate::HasAsyncExecutor;
 use crate::executor::{BindBranches, StartBranch};
 
-/// An input combinator that applies one [`Handler`] to each item in a finite iterable.
+/// Apply one [`Handler`] to each item in a finite iterable or stream.
 /// The application selects an [executor](crate::AsyncExecutorComponent) and an admission limit.
+///
+/// For a stream, import [`StreamPipeline`](crate::StreamPipeline) and call
+/// `Map::<Job>::stream(&app, tag, source)`. Construction reads the limit once.
+/// The first poll binds the executor and starts reading input. Each admitted item
+/// occupies one slot until the caller receives its result or drops the stream.
+/// Results arrive in readiness order. Ties may arrive in any order. After a
+/// success or error, the next poll can admit another input. When the source
+/// closes, the map delivers all outstanding results before ending.
+/// The caller polls the source even with worker execution, so a borrowed,
+/// non-`Send` source can feed owned items to a [`SendHandler`](crate::SendHandler).
+/// Local tasks can hold owned `Rc` values across awaits. A spawned task failure
+/// yields an application error for that item and the map continues.
+///
+/// Dropping a pending `next()` leaves admitted jobs in the map for the next poll.
+/// An owning `take(1)` keeps the map alive even after returning `None`.
+/// To resume a pinned map after a preview, use `map.as_mut().take(1)` and
+/// drop the borrowed adapter. Dropping the map releases unread input, retained
+/// results and inline futures. It requests abort for pending tasks. Keep the
+/// executor running for spawned cleanup. Delivered values belong to the caller.
 ///
 /// Call [`Self::map`] directly with the unit code tag, or wire this provider to
 /// [`AsyncComputerComponent`] to pass a custom tag. Inline branches borrow the caller's
@@ -23,10 +42,10 @@ use crate::executor::{BindBranches, StartBranch};
 /// The second parameter can be any [`FieldGetter`] keyed by the full map stage.
 /// With `UseContext`, implement `HasField<Stage, Value = NonZeroUsize>` on the application.
 /// Each invocation reads the limit once and runs at most that many handlers at a time.
-/// A success or error frees one slot. When mapping [`ParallelHandlers`](crate::ParallelHandlers),
+/// In a finite batch, a success or error frees one slot. When mapping [`ParallelHandlers`](crate::ParallelHandlers),
 /// all branches for an input share its slot until the last branch finishes.
 ///
-/// Results accumulate in input order and use space proportional to the batch size.
+/// Finite results accumulate in input order and use space proportional to the batch size.
 /// Dropping the map releases the iterator, inline futures and results and requests
 /// abort for pending tasks. Inline panics unwind through the caller when enabled.
 /// A spawned task failure becomes an application error at that input position.
