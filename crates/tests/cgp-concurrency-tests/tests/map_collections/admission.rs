@@ -2,8 +2,9 @@ use core::iter::from_fn;
 use core::pin::pin;
 
 use async_channel::{RecvError, bounded};
+use cgp_concurrency_tests::prefilled_inbox;
 
-use crate::fixture::{App, assert_inbox_released, prefilled_inbox};
+use crate::fixture::{App, assert_inbox_released};
 
 #[test]
 fn refills_after_error_and_success_while_first_item_is_pending() {
@@ -16,7 +17,7 @@ fn refills_after_error_and_success_while_first_item_is_pending() {
     let mut inboxes = [first_inbox, second_inbox, third_inbox, fourth_inbox].into_iter();
     // Discover the input length during admission.
     let inputs = from_fn(move || inboxes.next());
-    let mut map = pin!(app.map_inboxes(inputs));
+    let mut map = pin!(app.map_inboxes(cgp_concurrency::stream::iter(inputs)));
     let wake = app.expect_pending(map.as_mut(), 2, 0);
 
     wake.assert_triggered_by(|| assert!(second.close()));
@@ -106,7 +107,7 @@ fn nested_maps_read_each_stage_limit_once_per_invocation() {
     };
     let started = [const { Cell::new(0) }; 3];
     let batches = started.each_ref().map(|count| [count; 4]);
-    let mut run = pin!(Batches::map(&app, batches));
+    let mut run = pin!(Batches::map(&app, stream::iter(batches.map(stream::iter))));
 
     let wake = try_finish(run.as_mut()).unwrap_err();
     assert_eq!(started.each_ref().map(Cell::get), [3, 3, 0]);
@@ -124,7 +125,7 @@ fn filter_map_keeps_a_selected_none() {
 
     let app = App::new(2);
     let inputs = [None, Some(None), Some(Some(7)), None];
-    let run = FilterMap::<ReturnInput>::filter_map(&app, inputs);
+    let run = FilterMap::<ReturnInput>::filter_map(&app, cgp_concurrency::stream::iter(inputs));
     assert_eq!(futures_lite::future::block_on(run), [Ok(None), Ok(Some(7))]);
 }
 
@@ -139,7 +140,7 @@ fn filter_map_drains_an_all_skipped_batch_with_one_slot() {
     let inputs = [None::<u8>; 3]
         .into_iter()
         .inspect(|_| reads.set(reads.get() + 1));
-    let run = FilterMap::<ReturnInput>::filter_map(&app, inputs);
+    let run = FilterMap::<ReturnInput>::filter_map(&app, cgp_concurrency::stream::iter(inputs));
     assert!(futures_lite::future::block_on(run).is_empty());
     assert_eq!(reads.get(), 3);
 }
@@ -202,7 +203,7 @@ fn filter_map_reads_its_own_limit_once_and_refills_after_skips() {
     let inputs = [pending, second, third, last]
         .into_iter()
         .inspect(|_| reads.set(reads.get() + 1));
-    let mut run = pin!(app.compute_async(tag, inputs));
+    let mut run = pin!(app.compute_async(tag, stream::iter(inputs)));
     assert_eq!((app.0.get(), reads.get()), (0, 0));
     let wake = try_finish(run.as_mut()).unwrap_err();
     assert_eq!((app.0.get(), reads.get()), (1, 2));
@@ -217,7 +218,18 @@ fn filter_map_reads_its_own_limit_once_and_refills_after_skips() {
     );
     assert_eq!(app.0.get(), 1);
 
-    let empty = core::iter::empty::<Receiver<Decision>>();
+    let empty = futures_lite::stream::empty::<Receiver<Decision>>();
     assert!(futures_lite::future::block_on(app.compute_async(tag, empty)).is_empty());
     assert_eq!(app.0.get(), 2);
+
+    let live = Stage::stream(
+        &app,
+        tag,
+        futures_lite::stream::empty::<Receiver<Decision>>(),
+    );
+    assert_eq!(app.0.get(), 3);
+    assert!(
+        futures_lite::future::block_on(futures_lite::StreamExt::collect::<Vec<_>>(live)).is_empty()
+    );
+    assert_eq!(app.0.get(), 3);
 }

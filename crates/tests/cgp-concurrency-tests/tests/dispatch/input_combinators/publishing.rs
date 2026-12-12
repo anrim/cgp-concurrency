@@ -123,9 +123,11 @@ fn closing_a_full_inbox_returns_the_unsent_match_and_leaves_the_batch_tail() {
         map_limit: NonZeroUsize::new(2).unwrap(),
     };
     let docs = ["queued", "draft", "unsent", "", "last"].map(Document);
-    let batch = block_on(crate::first_response(stream::once(docs), |batch| {
-        Decisions::compute_async(&app, PhantomData::<Publish>, batch)
-    }));
+    let batch = block_on(Decisions::compute_async(
+        &app,
+        PhantomData::<Publish>,
+        stream::iter(docs),
+    ));
     let mut remaining = batch.into_iter();
 
     let (tx, rx) = bounded(1);
@@ -160,7 +162,11 @@ fn dropping_a_batch_stream_releases_only_undelivered_matches() {
     let mut results = Box::pin(
         batches
             .then(|docs| {
-                FilterMap::<KeepDocument>::compute_async(&app, PhantomData::<Publish>, docs)
+                cgp_concurrency::stream::FilterMap::<KeepDocument>::compute_async(
+                    &app,
+                    PhantomData::<Publish>,
+                    stream::iter(docs),
+                )
             })
             .flat_map(stream::iter),
     );

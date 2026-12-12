@@ -7,7 +7,7 @@ example when checking it off. Keep open questions with the task and settled cont
 ## Release roadmap
 
 The [stream-native combinators and pipelines in v0.10](#v0100--stream-native-combinators-and-pipelines)
-are in progress. The upcoming releases are grouped below by feature. Each feature
+are implemented. The upcoming releases are grouped below by feature. Each feature
 links to its acceptance criteria.
 
 | Release | Feature | Tasks |
@@ -48,19 +48,27 @@ For other work, see the [package backlog](#independent-work-by-package) and
 
 ### Map streams
 
-- [ ] **Map and filter streams concurrently.** Bound admission through delivery
-  and stream ready results. Collect finite reports in input order. Cover
-  errors, borrowing, executor ownership, cancellation, and cooperative progress.
+- [x] **Map and filter streams concurrently.** Map, FilterMap and Filter deliver
+  ready values and errors with bounded admission. Their tagged async computers
+  accept raw streams and return ordered results after closure and drain. Long ready collections and
+  runs of skipped values yield so the caller can cancel. The live site preview
+  receives pages before earlier revisions finish. The [nested limit example](crates/main/cgp-concurrency/examples/map_limits.rs)
+  keys its limit by the stage it wires. The [port reader](crates/main/cgp-concurrency/examples/filter_map.rs)
+  preserves source line numbers through selection. [Bounded dispatch](crates/tests/cgp-concurrency-tests/tests/dispatch/stream_map.rs) · [Selection and cancellation](crates/tests/cgp-concurrency-tests/tests/dispatch/stream_map/selection.rs) · [Article preview](crates/tests/cgp-concurrency-tests/examples/publish_site/live.rs)
 
 ### Workspace migration
 
-Graph, task, fork and branch callers use streams of requests. Exercise the
-article publisher with one revision history per request. Compare the four HTTP report paths on identical
-input, including an optional header. Verify that a long, immediately ready
-input still allows cancellation during ordered collection.
+The downstream tests cover ordinary graph, task, fork and branch requests,
+as well as the collection-valued article histories. The HTTP reports share the
+ingest command’s source conversion and agree on event buckets and malformed rows.
+The ordered collector and optional HTTP header regressions both failed against the
+earlier implementation. [Ordered collection](crates/tests/cgp-concurrency-tests/tests/map_collections.rs) · [HTTP acceptance](crates/tests/cgp-concurrency-tests/tests/acceptance/http_logs.rs) · [Migration inventory](TESTING.md#stream-migration-coverage) · [Benchmark results](crates/tests/cgp-concurrency-tests/benches/README.md#release-series-measurements)
 
 `cgp-handler-extra` owns stream sources, stage attachment, folds and searches.
 `cgp-concurrency` owns bounded dispatch, filtering and ordered collection.
+The three feature commits follow v0.9.0 (`699b0d5`) directly. They incorporate
+the stream work from #26, #27, #29 and #28 and the migration candidate at
+`6ce5360`, plus direct stream search, reduction, selection and two regression fixes.
 
 ## v0.11.0 — Run a dependency graph per stream item
 
@@ -270,7 +278,7 @@ the next result. Exercise each feature with an in-memory recorder.
   `IgnoreEvents`, and one recording in-memory metrics. Report setup and first-result
   latency, drain throughput, CPU time, allocations, and peak and retained heap. Verify
   the no-op path preserves the baseline’s zero-allocation cases.
-  [Benchmark guide](crates/tests/cgp-concurrency-tests/benches/README.md)
+  [Benchmark method](TESTING.md#compare-stream-costs)
 
   Validate outputs outside the timing window. Check fold steps, admissions, and
   deliveries against independent fixture counts. Dropping an unpolled pipeline
@@ -315,7 +323,7 @@ Propose reusable extensions to upstream `cgp-handler` once callers establish the
 
 - [ ] **Revisit `WithStreamInput`** if several
   applications repeat the same forwarding handler. Compare with the
-  ordinary log command planned for the HTTP example.
+  [ordinary log command](DESIGN.md#one-pipeline-for-a-live-feed-and-a-report).
   The prototype passed a named stage to the consumer, which excluded handlers
   requiring native streams. Check whether an adapter can preserve native
   consumers, borrowing, tag selection and transfer without widening `Fold`
@@ -325,7 +333,7 @@ Propose reusable extensions to upstream `cgp-handler` once callers establish the
 
 - [ ] **Evaluate general binding** when a separate
   caller needs repeated ad hoc dispatch under one tag. Compare the
-  binding prototype with direct
+  [binding prototype](DESIGN.md#bind-a-value-to-its-context) with direct
   calls and fixed CGP composition. Test borrowed outputs, tag selection,
   failure propagation, value changes and transfer of a compatible binding.
   Keep this independent of the stream return type. Consider upstream CGP
