@@ -1,21 +1,30 @@
 # Changelog
 
-## Unreleased
+## v0.10.0 — 2026-12-12
 
-- Accept a native stream in a tagged pipeline. Supply one request with
-  `stream::once`, adapt iterables with `stream::iter`, or pass an open feed.
-  Named sources convert once. Prepared stages attach on first poll.
-  [Source and stage example](crates/main/cgp-handler-extra/examples/log_preview.rs)
-- Fold, reduce and search native streams one item at a time. Wire the providers from the
-  facade prelude to pass a source directly to the tagged handler. Existing iterable pipes
-  can import their providers from the crate root.
-  An early decision or error leaves a borrowed tail unread. Long ready runs
-  yield before the next read. [Wired fold](crates/tests/cgp-concurrency-tests/examples/stream_fold/main.rs) · [Search](crates/main/cgp-handler-extra/examples/search.rs)
-- Map and filter streams with bounded admission on inline, local and worker
-  executors. `Map`, `Filter` and `FilterMap` deliver ready values and errors.
-  Their `stream` bindings also collect ordered vectors after closure and drain. Long skip
-  runs and immediately ready ordered collections yield to the caller.
-  [HTTP report](crates/tests/cgp-concurrency-tests/examples/http_logs/main.rs) · [Live site preview](crates/tests/cgp-concurrency-tests/examples/publish_site/README.md)
+### Stream-native combinators and pipelines
+
+A tagged pipeline can now process one request, a batch of requests, or an open
+feed with the same handler. Pass `stream::once(request)`, `stream::iter(requests)`,
+or a stream directly. Each item is one request, even when the item is itself a
+collection. Named sources convert once and prepared stages attach on the first
+poll. [Source and stage example](crates/main/cgp-handler-extra/examples/log_preview.rs)
+
+- Fold and reduce inputs in order. `Find`, `Any`, and `All` can return while the
+  feed is open. An early decision or error leaves the tail of a borrowed source
+  available to its caller. Long runs of immediately ready items yield before
+  the next read. [Wired fold](crates/tests/cgp-concurrency-tests/examples/stream_fold/main.rs) · [Search](crates/main/cgp-handler-extra/examples/search.rs)
+- Use `Map`, `Filter`, or `FilterMap` with a concurrency limit on inline, local,
+  or worker executors. Call `stream` to receive ready values and errors, or
+  `compute_async` to collect results in input order after the source closes and
+  admitted work drains. `CollectMap` names the ordered map use case. Long runs
+  of skipped items and immediately ready ordered collections yield so the
+  caller can cancel. [HTTP report](crates/tests/cgp-concurrency-tests/examples/http_logs/main.rs) · [Live site preview](crates/tests/cgp-concurrency-tests/examples/publish_site/README.md)
+
+The facade prelude now selects stream-input providers. To keep an existing
+iterable pipeline, import its providers from the crate root. Ordinary
+`Computer`, `AsyncComputer`, and `Handler` nodes still process one request per
+invocation. [Stream input and migration](DESIGN.md#stream-inputs)
 
 ## v0.9.0 — 2026-12-08
 
