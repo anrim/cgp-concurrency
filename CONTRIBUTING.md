@@ -12,9 +12,11 @@
    include the relevant tests and docs. Describe user-visible changes and required provider bindings
    under `Unreleased`, creating the heading with the first entry. Reserve version bumps and
    dated notes for the release PR. [Changelog](CHANGELOG.md)
-4. Push with `git push -u origin HEAD` and open a PR against `main`. Link the task, report
-   check results, and identify risks. If you rebase, compare the series with `git range-diff`
-   and push with `--force-with-lease`.
+4. Push with `git push -u origin HEAD` and open a PR against `main`. Keep the description
+   short. Explain what changed and why it matters in plain language. Include a small example
+   when it helps readers see the change in use. Link the task, report check results, and
+   identify risks. If you rebase, compare the series with `git range-diff` and push with
+   `--force-with-lease`.
 5. Resolve review comments and wait for CI on the reviewed commit to pass. Use a merge
    commit to preserve the task history, then delete the branch.
 

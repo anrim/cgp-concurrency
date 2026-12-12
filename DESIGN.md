@@ -478,7 +478,7 @@ work left when the caller drops the future.
 | Graph definition | One active node, including a nested graph | One graph run |
 | Blocking pool | One queued or running closure | All submissions using the same pool |
 | Planned connection capacity | One queued item, until a receiver takes it | One connection, across its senders |
-| Planned stream map limit | One admitted item, through delivery of its success or error | One stream map invocation |
+| Stream map limit | One admitted item, through delivery of its success or error | One stream map invocation |
 
 #### Choosing a map limit
 
@@ -1052,7 +1052,7 @@ results to the fold. Each step increments the count of matches or errors.
 | Concurrent combinators | `cgp-concurrency` | `Map`, `FilterMap` and `Filter` |
 | Sequential combinators | `cgp-handler-extra` | `Fold`, `Reduce`, `Find`, `Any` and `All`. `Fold` also accepts a Rust stream wrapped in `StreamInput`. |
 | Stream construction | `cgp-handler-extra` | `StreamPipeline` builds a pipeline and attaches its prepared output to a native source on first poll. |
-| Stream scheduling (planned) | `cgp-concurrency` | Apply the executor, limit admission through delivery and clean up pending calls. Re-export shared adapters. |
+| Stream scheduling | `cgp-concurrency` | Apply the executor, limit admission through delivery and clean up pending calls. Re-export shared adapters. |
 | Orchestration | `cgp-workflow` (planned) | Run history, progress, retries and checkpoint recovery |
 | Graph syntax | `cgp-concurrency-macros` | Expand graph declarations into facade registrations |
 | Task lifecycle | `cgp-concurrency-runtime` | Portable spawn, blocking, cancellation, abort and outcome contracts |
@@ -1265,7 +1265,10 @@ handler in a pipe.
 
 ### Shared execution for finite inputs
 
-All three stages share a [private polling loop](crates/main/cgp-concurrency/src/batch/mod.rs).
+Finite inputs are adapted once to a stream. All three stages share the
+[bounded dispatcher](crates/main/cgp-concurrency/src/stream.rs) with live maps.
+The [batch collector](crates/main/cgp-concurrency/src/batch/mod.rs) keeps each
+result at its input position and returns the ordered vector after the source drains.
 Each public combinator reads its limit once using its own stage type as the key.
 It passes the resolved limit and inputs to the shared implementation. The executor
 carries the code tag as a type parameter and constructs its marker at dispatch. This keeps
@@ -1411,8 +1414,8 @@ task. The [latency report](crates/tests/cgp-concurrency-tests/examples/stream_fo
 uses one `PipeHandlers` binding to fold, validate and save readings from either
 a vector or a borrowed stream.
 
-The [planned stream map](TASKS.md#map-streams) will let a caller read individual
-results while the source stays open. Polling the output will drive the map.
+The [stream map](TASKS.md#map-streams) lets a caller read individual results
+while the source stays open. Polling the output drives the map.
 Independently running producers, queues and coordinated shutdown come [later](TASKS.md#connect-handler-stages).
 
 Rust already supplies the boundaries through the futures traits. A `Stream`
@@ -1440,8 +1443,8 @@ the facade prelude, CGP handler traits and `futures_util::StreamExt`.
 | Caller | Call |
 | --- | --- |
 | Fold an existing Rust stream | `Fold::<Accumulate>::handle(&app, tag, (seed, StreamInput(samples))).await?` |
-| Read individual mapped results or apply Rust adapters (planned) | `Samples::stream(&app, tag, lines)` |
-| Run a report from raw logs through the planned map | `app.handle(PhantomData::<Ingest>, (seed, lines)).await?` with the wiring below |
+| Read individual mapped results or apply Rust adapters | `Samples::stream(&app, tag, lines)` |
+| Run a report from raw logs through the map | `app.handle(PhantomData::<Ingest>, (seed, lines)).await?` with the wiring below |
 
 **Live samples.** Return an ordinary `impl Stream`. An unchanged handler
 accepting `S: Stream<Item = Result<Sample, Issue>>` can consume it. Rust
@@ -1630,11 +1633,12 @@ without it.
 
 ### Admission, errors and drop
 
-Read the [positive map limit](#choosing-a-map-limit) once per invocation.
-Reuse the private [`BindBranches`](crates/main/cgp-concurrency/src/executor/context.rs)
-once per map and [`StartBranch`](crates/main/cgp-concurrency/src/executor/mod.rs)
-once per item. Each call uses the application's existing `Handler<App, Code, Item>`
-wiring. Make the bound handle cloneable privately. Inline
+[Map construction](crates/main/cgp-concurrency/src/stream.rs) reads the
+[positive map limit](#choosing-a-map-limit) once. On first poll, the map attaches
+its predecessor and calls the private [`BindBranches`](crates/main/cgp-concurrency/src/executor/context.rs)
+once. Each admission passes a copy of the reference or shared handle to
+[`StartBranch`](crates/main/cgp-concurrency/src/executor/mod.rs) for the
+application's existing `Handler<App, Code, Item>` wiring. Inline
 work shares a borrow. Local and worker tasks share one application clone through
 `Rc` or `Arc`. The source stays with the caller and can borrow even on a worker
 map. Local submissions own their inputs. Require `SendHandler` and transferable

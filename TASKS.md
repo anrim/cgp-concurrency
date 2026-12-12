@@ -22,15 +22,17 @@ and queues after mapping, folding and selection have their own contracts.
 | [v0.7 Composable concurrency](#v070--composable-concurrency) | Compose parallel branches, map a stage over a batch and fork owned jobs. |
 | [v0.8 Graphs on workers](#v080--graphs-on-workers) | Run independent nodes of one graph simultaneously on different Tokio or Smol worker threads. |
 | [v0.9 Combinators](#v090--combinators) | Filter, accumulate and search finite inputs. Choose a branch or validate a value before starting work. |
-| **[v0.10 Composable streams](#v0100--composable-streams) · active plan** | Reuse handlers on an open Rust stream. Bound work through delivery, consume ready results or fold them into a report. |
+| **[v0.10 Composable streams](#v0100--composable-streams) · active plan** | Reuse handlers on an open stream and bound work through delivery. [Summarize HTTP logs and preview site articles as they finish](#validate-stream-workflows). |
 | [v0.11 Stream combinators](#v0110--stream-combinators) | Select results, search until an answer is known and reduce a stream. |
 | [v0.12 Bounded connections](#v0120--bounded-connections) | Run stages independently, limit queued items and await shutdown. |
 | [v0.13 Merge and route](#v0130--merge-and-route-streams) | Merge ready inputs fairly and route items to bounded outputs. |
 | [v0.14 or later · Worker distribution](#distribute-jobs-across-workers) | Balance jobs by capacity or preserve order by key. |
 
-The [package plan](DESIGN.md#planned-packages) separates handler extensions,
-concurrency and workflow orchestration. The [independent backlog](#independent-work-by-package)
-tracks additional adapters, application examples and workflow orchestration.
+After the stream examples, the proposed [stream observability feature](#stream-observability)
+lets an application wire its observer at compile time and configure metrics,
+log filtering and trace sampling per instance at runtime.
+The [independent backlog](#independent-work-by-package) also tracks additional
+adapters, application examples and workflow orchestration. [Package plan](DESIGN.md#planned-packages)
 
 ## v0.6.0 — Graph Handlers
 
@@ -589,6 +591,7 @@ concurrent scheduling and runtime providers. See the
   The downstream tests observe repeated wakes on always-ready input, check
   the full sum after resumption and read the next item after dropping the fold.
   [Yield tests](crates/tests/cgp-concurrency-tests/tests/acceptance/accumulate/yielding.rs)
+  The [fold benchmarks](crates/tests/cgp-concurrency-tests/benches/README.md#stream-folds) measure the same addition with and without cooperative yields.
 - [x] **Reuse one wired report.** A vector and a stack-pinned stream capped at
   1,000 items use the same `Measure` binding. Both borrow readings from the
   application and return the same owned summary. Each success saves once.
@@ -651,33 +654,64 @@ the named pipeline that [stream maps](#map-streams) will use. For the
 
 ### Map streams
 
-Put concurrent mapping in a facade `stream` module. Follow the
-[admission and drop contract](DESIGN.md#admission-errors-and-drop). Keep
-the existing ordered batch loop and positive limit lookup.
+Keep first-poll attachment in `cgp-handler-extra` and bounded scheduling in
+the facade. The finite map keeps its [ordered batch behavior](crates/tests/cgp-concurrency-tests/tests/acceptance/map_collections.rs).
+Use the [admission and drop contract](DESIGN.md#admission-errors-and-drop) and
+[deterministic stream checks](TESTING.md#admission-and-cleanup). The HTTP report
+and live site preview belong to the [workflow feature](#validate-stream-workflows).
 
-- [ ] **Share executor binding with stream calls.** Let dispatch copy the
-  bound reference or shared handle per admission. Verify zero application
-  clones inline and one per spawned map, including refill. Keep dispatch private.
-- [ ] **Deliver results from an open source.** Extend `Map` through the
-  streaming entry point. At limit two, hold A, deliver B, admit C on demand.
-  Repeat with an error. Drain after closure, including an empty source.
-  Exercise `Map<Keep<P>>` with a non-unit tag. Deliver `Ok(None)` as data.
-- [ ] **Verify placement and transfer.** Run one pipeline inline and on
-  Tokio and Smol local and worker executors. Check borrowed inline values,
-  local `Rc`, a caller-owned non-`Send` source with owned worker inputs,
-  raised task failures and transfer of a compatible coordinator.
-- [ ] **Exercise backpressure and cleanup.** Count reads and retained results
-  while delivery pauses. Cancel a borrowed `next()` and resume. Drop with
-  pending work, a completed result and unread input. Check eventual spawned
-  cleanup and early exit from a terminal handler. Repeat across two maps
-  with different limits.
-- [ ] **Check ownership at an output cutoff.** Exhaust `take(1)` while
-  another item waits. Keep the adapter alive, then drop it and observe
-  cleanup inline and on both runtimes. Repeat with a borrowed map. Resume
-  it after dropping the adapter and verify that dropping the owner releases
-  the remaining work. Document the difference between EOF and drop.
+- [x] **Attach stream sources on the first poll.** Run setup at construction,
+  starting with `()`. Attach the source exactly once, even if the first poll returns
+  pending. Dropping an unpolled stream releases its source without attaching it.
+  The [log preview](crates/main/cgp-handler-extra/examples/log_preview.rs) composes two stages over borrowed lines.
+  The [facade test](crates/tests/cgp-concurrency-tests/tests/acceptance/handler_streams.rs) covers wake and drop.
+  The [construction benchmarks](crates/tests/cgp-concurrency-tests/benches/README.md#stream-construction) time setup and first delivery separately.
+- [x] **Run bounded stream maps on the selected executor.**
+  - **Admission and delivery.** Construct `Map::<Job>::stream(&app, tag, source)`
+    with a non-unit tag. Read the `NonZeroUsize` limit once, keyed by the full
+    `Map<Job, Limit>`. Missing wiring fails to compile. With unwinding enabled,
+    a getter panic reaches the constructor. At limit one, a tagged map reads
+    no input and submits no jobs before its first poll. Keep the second input
+    queued until the first result is delivered and the caller polls again.
+    At limit two, keep A pending and deliver B's success or error. Even if B finishes early, C stays
+    unread through delivery and enters on the next poll. A ready job can wake
+    the caller while the source is pending. Drain admitted jobs after close.
+    An empty closed source starts none.
+  - **Execution.** Bind the executor on the first poll. Borrow input and return
+    a borrow inline. On Tokio and Smol, keep an owned `Rc` across a local await
+    and send owned items to workers from a borrowed, non-`Send` source. Check
+    thread placement, overlapping worker jobs, and zero application clones
+    inline or one per spawned map across refills. A spawned panic raises
+    `TaskFailure` as an item error and later results still arrive. A compatible map with
+    a non-`Send` tag can cross threads.
+  - **Ownership.** Cancel a pending `next()` and resume the same job once.
+    After a borrowed `take(1)`, resume or drop the original map. An owning
+    `take(1)` keeps admitted work alive through EOF until the adapter drops.
+    Dropping the map releases unread inputs, undelivered results and inline
+    futures. Drive each spawned executor until cleanup finishes. A result
+    already delivered stays usable.
+  - **Cost.** Compare throughput, CPU time, allocations and peak heap at two limits.
+
+  [Map implementation](crates/main/cgp-concurrency/src/stream.rs) · [Admission tests](crates/tests/cgp-concurrency-tests/tests/acceptance/stream_map.rs) · [Executor tests](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/stream_map.rs) · [Ownership tests](crates/tests/cgp-concurrency-tests/tests/acceptance/stream_map/ownership.rs) · [Map benchmarks](crates/tests/cgp-concurrency-tests/benches/README.md#bounded-stream-maps)
+- [x] **Compose stream maps with independent limits.** In a named `PipeHandlers`
+  pipeline, give the upstream map two slots and the downstream map one using
+  a named limit field. Count reads, handoffs and deliveries to show that each
+  stage reaches its own limit and stays within it. Pass matches, rejections
+  (`Ok(None)`) and errors under the original tag. A borrowed `take(1)` between
+  maps passes one result downstream and leaves the upstream map resumable.
+  [Composition tests](crates/tests/cgp-concurrency-tests/tests/acceptance/stream_map/composition.rs)
+
+- [x] **Keep finite map results in input order.** Adapt the iterator at entry and
+  share admission with the live map. With the first item blocked, later successes
+  and errors free slots. Return every result in its original position.
+  [Ordered refill](crates/tests/cgp-concurrency-tests/tests/acceptance/map_collections.rs)
+  · [Ordering, borrowing and drop](crates/tests/cgp-concurrency-tests/tests/map_collections.rs)
 
 ### Validate stream workflows
+
+Develop the HTTP report, live site preview and benchmark comparison on
+`feat/stream-examples`. After `feat/stream-map` merges, rebase the examples
+onto `origin/main` and submit them for review.
 
 - [ ] **Extract a time series from HTTP logs.** Add a runnable facade example.
   Emit a sample before EOF. Group by event minute, method and route across
@@ -696,6 +730,8 @@ the existing ordered batch loop and positive limit lookup.
   local and worker executors. Show the one worker declaration for the
   composed job. Keep a borrowed, non-`Send` source on the caller and verify
   actual job placement. Check transfer of a compatible complete report.
+  Panic one spawned read while a sibling waits. Check the original task failure
+  reaches the fold and the pending sibling is released on both runtimes.
 - [ ] **Preview articles as they become ready.** Extend the downstream
   [site example](crates/tests/cgp-concurrency-tests/examples/publish_site/README.md).
   Reuse `PublishArticle` and the `Publish` tag. Pause one body, display a later
@@ -703,7 +739,9 @@ the existing ordered batch loop and positive limit lookup.
 - [ ] **Measure and document the trade-offs.** Record the
   [stream comparison](TESTING.md#stream-verification), including first-result
   latency, throughput and retained memory. Explain per-item pipes versus
-  separate map stages in the public guide. Link runnable examples and results.
+  separate map stages in the public guide. Use a paused-delivery
+  benchmark to report admissions and retained results. Link runnable examples and results.
+  This baseline can ship before the opt-in [observability feature](#stream-observability).
 
 **Release criteria.** Complete the four features, link downstream evidence
 and run the [workspace checks](TESTING.md#local-checks-and-ci). Compare public
@@ -823,6 +861,87 @@ These proposals can proceed independently of the release schedule.
 **Task API.** Revisit single-task `spawn_cancellable` if callers still repeat token
 setup after the fork refactor. Preserve explicit token sharing.
 
+### Stream observability
+
+Proposed branch `feat/stream-observability`, after the v0.10 stream examples.
+An application should be able to tell why intake paused and where a report
+failed. Use the [planned HTTP log report](#validate-stream-workflows)
+to exercise the same handlers with different instrumentation.
+
+**Compile-time wiring.** Follow the [executor wiring](DESIGN.md#graphs-on-workers).
+In a proposed `App<R, O>`, select the executor through `R`.
+`HasObserverType` selects `O` via `UseType<O>`, and the `HasObserver`
+getter borrows the `observer` field via `UseFields`.
+Only instrumented operations require the getter and a `CanRecord<Event>`
+bound on the observer for each event they emit.
+
+**Runtime configuration.** Each application instance supplies the observer's
+state, metric settings, log filter and trace sampling policy. The application
+chooses the subscriber and exporter. A stage records a typed transition
+synchronously with `app.observer().record(&event)`, preserving backpressure
+and ownership.
+
+- [ ] **Account for a paused map.** Wire an in-memory observer into the
+  downstream test application. Give a single map two slots on a local
+  executor. Gate A, let B finish while delivery is paused, and leave C unread.
+  Take a snapshot showing two admissions, one running handler, one completed
+  result awaiting delivery and zero deliveries. Deliver B and poll again
+  to admit C. Drain the map and reconcile three admissions with three
+  deliveries and zero occupied slots. Check against independent gates and
+  source-read counts. Repeat with a statically wired no-op observer and check
+  the same reads and results. Add a compile-fail case for a recorder missing
+  `CanRecord<Admitted>`. The ordinary map must still compile on an application
+  with no observer wiring. Record completion in the job while the reader is
+  idle. Record admission and delivery at the map boundary in `cgp-concurrency`.
+- [ ] **Explain a failed report.** Let the application select structured
+  logging and tracing providers individually or together. With both enabled,
+  link the failure log to the trace of the run, stage and item that produced
+  it. Feed the report a malformed line it counts and a later read that fails
+  with `BrokenPipe`.
+  Assert that the trace shows processing continued after the malformed line,
+  identifies the failed read and shows the fold ending with the original
+  `Issue::Read`. Repeat with a worker panic and check `Issue::Task` retains
+  its `TaskFailure`. Capture structured fields in memory and show one rendered
+  diagnosis. Use bounded labels such as stage, executor and outcome for metrics.
+  Keep per-run and per-item IDs in diagnostics and omit raw log lines by default.
+  Give two instances of the same observer type different log filters. Sample
+  every trace on one and none on the other. Assert the expected logs and spans
+  for each, identical metric counts with counters enabled, and the same report error.
+- [ ] **Follow work across executors and drop.** Interleave two reports with
+  the same tag. Capture the parent for each submission and verify each item
+  keeps its report's trace across an await, inline and on Tokio and Smol local
+  and worker executors. Check transfer bounds at worker submission and exercise
+  a local observer holding an `Rc`. Drop a pending `next()` with one item
+  admitted, resume and trace its delivery once.
+  Then drop the map with work outstanding. For spawned jobs, distinguish the
+  abort request from later cleanup confirmed by a drop guard. Close each report
+  span once on success, failure or owner drop. Compare enabled and disabled
+  runs for the same results, admissions and cleanup. Preserve Rust 1.89, CGP
+  v0.8, the `no_std` facade, borrowed sources and local non-`Send` values.
+- [ ] **Quantify the cost of observation.** Run three paths through the
+  [planned construction, fold, map and HTTP benchmarks](TESTING.md#compare-stream-costs)
+  on the same revision, with matching inputs, executor, limits and consumer.
+
+  | Path | What is measured |
+  | --- | --- |
+  | Uninstrumented | Run the original v0.10 pipeline without observer hooks. This is the baseline. |
+  | No-op | Run the instrumented pipeline with a statically selected observer whose `record` does nothing. The difference from baseline includes any eager timestamp reads or event construction. |
+  | Enabled | Run the same instrumented pipeline with an in-memory metrics provider counting each event. The difference from no-op measures the added cost of recording. |
+
+  Validate all three outputs outside the timing window. Cross-check enabled
+  counters against independent fixture counts for fold steps, map admissions
+  and deliveries. Verify zero source attachments on unpolled drop and one
+  after a pending first poll. Keep collection inside the measured operation
+  and format or export afterward.
+  Report setup and first-result latency, drain throughput and process CPU.
+  Profile allocations, peak and retained heap separately. Check that the
+  static no-op preserves the baseline's zero-allocation cases.
+
+When [bounded connections](#connect-handler-stages) land, extend the paused-map
+case with a full queue and a blocked sender. Show which limit stopped intake
+and which dequeue or delivery allowed it to resume. Keep durable run history,
+retries and checkpoints with [workflow orchestration](#workflow-orchestration).
+
 ### General handler adapters
 
 Schedule these proposals with the application or handler change that needs
@@ -917,7 +1036,8 @@ across attempts or runs. Schedule its first release with a caller and tests.
 Keep domain decisions and storage bindings in the application.
 
 - [ ] **Observe a run.** Report start, progress and one terminal outcome per
-  run. Exercise overlapping runs and verify their histories stay separate.
+  workflow run. Reuse [stream diagnostics](#stream-observability) when a step
+  consumes a stream. Exercise overlapping runs and verify their histories stay separate.
 - [ ] **Retry a failed operation.** Let the application classify failures and
   set an attempt limit. Verify success after a retry, immediate propagation
   of a permanent error and cancellation before the next attempt.

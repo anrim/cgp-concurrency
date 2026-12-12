@@ -33,6 +33,10 @@ name = "map_results"
 harness = false
 required-features = ["heap-profile"]
 
+[[bench]]
+name = "streams"
+harness = false
+
 [features]
 default = []
 smol = ["dep:cgp-concurrency", "cgp-concurrency/smol", "dep:smol"]

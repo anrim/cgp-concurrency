@@ -2,6 +2,42 @@
 
 Run benchmarks from the workspace root on an idle machine. Compare revisions with the same toolchain, executor configuration, and workload.
 
+## Streams
+
+```sh
+cargo bench --locked -p cgp-concurrency-tests --bench streams
+cargo bench --locked -p cgp-concurrency-tests --features heap-profile --bench streams
+```
+
+The first command writes five warmed samples of wall and process CPU nanoseconds
+to stdout. Divide input count by elapsed seconds for throughput. The second uses
+`mod-alloc` to record allocations, cumulative bytes, peak heap above idle and
+live bytes at delivery. Both runs verify the outputs.
+
+### Stream folds
+
+The [fold workloads](streams.rs) drain lazy integers into a checksum. The native
+fold calls the same addition handler, with a second case yielding every 64 steps to
+match the current stream fold. On arm64 macOS with Rust 1.100.1, the 1,048,576-item
+stream fold allocated nothing.
+
+### Stream construction
+
+The [construction workloads](streams.rs) compare a native stream and
+`ReturnInput::stream`. Setup ends when the constructor returns. First poll ends at
+delivery, before dropping the stream. Phase timings go to stderr and include
+clock overhead. Both paths allocated nothing through the first ready poll.
+
+### Bounded stream maps
+
+The [map workloads](streams.rs) compare native and CGP buffering with the same
+identity handler and checksum. With 1,048,576 inputs and eight slots, both maps
+made 1,048,578 allocations. The native buffer
+peaked at 928 bytes and the CGP map at 1,216 bytes. At limit 64 the peaks were
+6,304 and 8,384 bytes. All four peaks were the same with 4,096 inputs. At limit
+eight the CGP constructor allocated nothing. Its first ready poll averaged 128 ns
+and admitted eight items. A first poll on an empty pending source averaged 28 ns.
+
 ## Finite combinators
 
 ```sh

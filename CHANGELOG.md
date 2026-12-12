@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- `Map::<Job>::stream(&app, tag, source)` runs the tagged job on items from
+  an open source using the same executor and positive limit bindings as a finite
+  map. Construction reads the limit once. The stream delivers successes and
+  errors as they become ready, refills on the next poll and drains admitted
+  jobs after the source closes. A borrowed source stays on the caller when
+  jobs run on workers. Spawned task failures arrive as item errors. Dropping
+  a pending `next()` lets the caller resume the map. An owning `take(1)`
+  retains admitted work through EOF until the adapter drops. Maps composed
+  with `PipeHandlers` use independent limits and pass each tagged handler's
+  full `Result` to the next stage.
+  [Map implementation](crates/main/cgp-concurrency/src/stream.rs)
+  [Bounded map benchmarks](crates/tests/cgp-concurrency-tests/benches/README.md#bounded-stream-maps)
 - Pass a native stream, `stream::iter(requests)` or `stream::once(request)` to
   `StreamPipeline::stream`. Custom computers prepare their stages at construction.
   Implement `AttachStream<S>` on the prepared output to connect its source on
@@ -19,6 +31,7 @@
   the executor a chance to run other tasks even when every read and step is ready.
   One tagged report can now fold, validate and save either input through the
   same application binding. [Wired report](crates/tests/cgp-concurrency-tests/examples/stream_fold/main.rs)
+  [Fold benchmarks](crates/tests/cgp-concurrency-tests/benches/README.md#stream-folds)
 
 ## v0.9.0 — 2026-12-08
 

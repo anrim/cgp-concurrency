@@ -40,11 +40,7 @@ mod join;
 mod parallel;
 pub mod prelude;
 mod send_handler;
-
-/// Native request streams, source adapters and prepared pipeline stages.
-pub mod stream {
-    pub use cgp_handler_extra::stream::{AttachStream, IntoStream, Stream, iter, once};
-}
+pub mod stream;
 
 pub use batch::{Filter, FilterMap, Map};
 pub use cgp_concurrency_runtime::{self as runtime, SpawnOnRuntime, UseRuntime};

@@ -1,14 +1,15 @@
 //! Bounded maps and filters share admission, ordered collection and task cleanup.
 
 use alloc::vec::Vec;
-use core::borrow::Borrow;
 use core::num::NonZeroUsize;
+use core::pin::pin;
 
 use cgp::prelude::*;
 use cgp_handler::Handler;
-use futures_util::stream::{FuturesUnordered, StreamExt};
+use futures_util::{FutureExt, StreamExt};
 
 use crate::executor::{BindBranches, StartBranch};
+use crate::stream::{dispatch_bounded, iter};
 
 mod filter;
 mod filter_map;
@@ -31,22 +32,19 @@ where
     Exec: BindBranches<App> + StartBranch<App, Code, Branch, Inputs::Item>,
 {
     let bound = Exec::bind(app);
-    let mut inputs = inputs.into_iter().fuse();
-    let mut in_flight = FuturesUnordered::new();
+    let requests = iter(inputs.into_iter().enumerate());
+    let mut ready = pin!(dispatch_bounded(
+        bound,
+        requests,
+        limit,
+        |bound, (index, input)| { Exec::start(bound, input).map(move |result| (index, result)) }
+    ));
     let mut results = Vec::new();
     let mut skipped = false;
-
-    loop {
-        for input in inputs.by_ref().take(limit.get() - in_flight.len()) {
-            let index = results.len();
-            results.push(None);
-            let work = Exec::start(bound.borrow(), input);
-            in_flight.push(async move { (index, work.await) });
+    while let Some((index, result)) = ready.next().await {
+        if index >= results.len() {
+            results.resize_with(index + 1, || None);
         }
-
-        let Some((index, result)) = in_flight.next().await else {
-            break;
-        };
         let selected = result.map(&select).transpose();
         skipped |= selected.is_none();
         results[index] = selected;
