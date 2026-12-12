@@ -81,3 +81,73 @@ impl<'a, App: ?Sized + 'a, Code, S: Stream, Pipeline> StreamPipeline<'a, App, Co
     Pipeline: Computer<&'a App, Code, (), Output: AttachStream<S>>
 {
 }
+
+/// Select native stream polling when wiring a multi-item provider.
+pub struct Native;
+
+/// The input consumed by a multi-item provider in the selected mode.
+/// The [`Native`] mode polls its argument directly. The unit mode converts
+/// iterables on first poll or unwraps an explicitly supplied [`crate::StreamInput`].
+pub trait PipelineInput<Mode> {
+    /// One request for the item handler.
+    type Item;
+    /// Open the source without reading an item.
+    fn into_items(self) -> impl Stream<Item = Self::Item>;
+}
+
+impl<S: Stream> PipelineInput<Native> for S {
+    type Item = S::Item;
+    fn into_items(self) -> impl Stream<Item = Self::Item> {
+        self
+    }
+}
+
+impl<I: IntoIterator> PipelineInput<()> for I {
+    type Item = I::Item;
+    fn into_items(self) -> impl Stream<Item = Self::Item> {
+        iter(self)
+    }
+}
+
+impl<S: Stream> PipelineInput<()> for crate::StreamInput<S> {
+    type Item = S::Item;
+    fn into_items(self) -> impl Stream<Item = Self::Item> {
+        self.0
+    }
+}
+
+/// [`crate::Fold`] binding for a tagged handler receiving a seed and a raw stream.
+pub type Fold<H> = crate::Fold<H, Native>;
+
+/// [`crate::Reduce`] binding for a tagged handler receiving a raw stream.
+pub type Reduce<H> = crate::Reduce<H, Native>;
+
+/// [`crate::Find`] binding for a tagged handler receiving a raw stream.
+pub type Find<P> = crate::Find<P, Native>;
+
+/// [`crate::Any`] binding for a tagged handler receiving a raw stream.
+pub type Any<P> = crate::Any<P, Native>;
+
+/// [`crate::All`] binding for a tagged handler receiving a raw stream.
+pub type All<P> = crate::All<P, Native>;
+
+// Yield before the next source poll so cancellation leaves its tail unread.
+pub(crate) fn cooperative_reads<S: Stream>(
+    mut source: core::pin::Pin<&mut S>,
+) -> impl Stream<Item = S::Item> + Unpin {
+    use core::task::Poll;
+    const BUDGET: usize = 64;
+    let mut remaining = BUDGET;
+    futures_lite::stream::poll_fn(move |cx| {
+        if remaining == 0 {
+            remaining = BUDGET;
+            cx.waker().wake_by_ref();
+            return Poll::Pending;
+        }
+        let next = source.as_mut().poll_next(cx);
+        if matches!(next, Poll::Ready(Some(_))) {
+            remaining -= 1;
+        }
+        next
+    })
+}

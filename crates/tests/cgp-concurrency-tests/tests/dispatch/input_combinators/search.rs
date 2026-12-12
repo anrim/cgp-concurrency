@@ -1,6 +1,6 @@
 //! Reuse the publishing pipe's predicate under the same tag for each ordered search.
 
-use cgp_handler_extra::{All, Any, Find};
+use cgp_concurrency::stream::{All, Any, Find, iter};
 
 use super::*;
 
@@ -19,24 +19,15 @@ fn inline_searches_borrow_titles_across_the_predicate_await() {
     let tag = PhantomData::<Publish>;
     let app = app();
     assert_eq!(
-        block_on(crate::first_response(
-            cgp_concurrency::stream::once(docs()),
-            |docs| Find::<Ready>::handle(&app, tag, docs)
-        )),
+        block_on(Find::<Ready>::handle(&app, tag, iter(docs()))),
         Ok(Some(Document("first")))
     );
     assert_eq!(
-        block_on(crate::first_response(
-            cgp_concurrency::stream::once(docs()),
-            |docs| Any::<Ready>::handle(&app, tag, docs)
-        )),
+        block_on(Any::<Ready>::handle(&app, tag, iter(docs()))),
         Ok(true)
     );
     assert_eq!(
-        block_on(crate::first_response(
-            cgp_concurrency::stream::once(docs()),
-            |docs| All::<Ready>::handle(&app, tag, docs)
-        )),
+        block_on(All::<Ready>::handle(&app, tag, iter(docs()))),
         Ok(false)
     );
 }
@@ -64,7 +55,7 @@ mod jobs {
         let tasks = parent.spawn(
             PhantomData::<Publish>,
             app(),
-            product![docs(), docs(), docs()],
+            product![iter(docs()), iter(docs()), iter(docs())],
         );
         let product![found, any, all] = tasks.await;
         let TaskOutcome::Completed(Ok(Some(Document(title)))) = found else {
@@ -75,7 +66,7 @@ mod jobs {
         assert_eq!(all, TaskOutcome::Completed(Ok(false)));
     }
 
-    type Batch = [Document<String>; 3];
+    type Batch = futures_lite::stream::Iter<std::array::IntoIter<Document<String>, 3>>;
     impl_send_handler!((App, Publish, Batch) for Find<Ready>);
     impl_send_handler!((App, Publish, Batch) for Any<Ready>);
     impl_send_handler!((App, Publish, Batch) for All<Ready>);
@@ -86,7 +77,7 @@ mod jobs {
         let tasks = parent.spawn(
             PhantomData::<Publish>,
             app(),
-            product![docs(), docs(), docs()],
+            product![iter(docs()), iter(docs()), iter(docs())],
         );
         let product![found, any, all] = tasks.await;
         assert_eq!(

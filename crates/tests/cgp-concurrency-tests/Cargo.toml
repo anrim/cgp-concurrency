@@ -10,6 +10,14 @@ publish = false
 name = "publish_site"
 test = true
 
+[[example]]
+name = "stream_fold"
+test = true
+
+[[bench]]
+name = "streams"
+harness = false
+
 [[bench]]
 name = "spawn_join"
 harness = false

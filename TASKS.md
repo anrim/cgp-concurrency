@@ -40,10 +40,11 @@ For other work, see the [package backlog](#independent-work-by-package) and
 
 ### Stream combinators
 
-- [ ] **Fold and search streams.** Process fold and reduction steps in order.
-  On an open feed, return the first decisive search result or error and leave
-  the tail of a borrowed source readable. Check empty input, cooperative
-  progress and cancellation with a pending step.
+- [x] **Fold and search streams.** Fold and Reduce await each step in order.
+  Find, Any and All stop on a decisive value or error while the feed is open.
+  Tagged bindings in the `stream` module take the source directly. A caller
+  can resume a borrowed tail. Finite handlers adapt their iterators on
+  first poll. [Open-feed regressions](crates/tests/cgp-concurrency-tests/tests/facade/sequential.rs) · [Cooperative fold](crates/tests/cgp-concurrency-tests/tests/facade/accumulate/yielding.rs) · [Wired report](crates/tests/cgp-concurrency-tests/examples/stream_fold/main.rs)
 
 ### Map streams
 

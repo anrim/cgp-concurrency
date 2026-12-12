@@ -112,7 +112,8 @@ where
             published: 0,
             text: String::new(),
         };
-        Fold::<AddToReport>::handle(self, tag, (report, results)).await
+        Fold::<AddToReport>::fold_stream(self, tag, report, cgp_concurrency::stream::iter(results))
+            .await
     }
 }
 
@@ -129,7 +130,10 @@ where
         tag: PhantomData<Publish>,
         revisions: History,
     ) -> Result<Option<Page>, Issue> {
-        let Some(revision) = LatestApproved::handle(self, tag, revisions).await? else {
+        let Some(revision) =
+            LatestApproved::find_stream(self, tag, cgp_concurrency::stream::iter(revisions))
+                .await?
+        else {
             return Ok(None);
         };
         ValidateAndRender::handle(self, tag, revision)
