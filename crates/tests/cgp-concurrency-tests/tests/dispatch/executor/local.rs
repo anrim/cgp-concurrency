@@ -52,7 +52,11 @@ async fn groups<R: CanSpawnLocalTask + 'static>(app: &Local<R>) {
     assert!(Rc::ptr_eq(&a, &b));
 
     let error = TaskFailure::Panicked(Some("bad item".into())).to_string();
-    let results = Batch::map(app, [Rc::new(0), item.clone()]).await;
+    let results = Batch::map(
+        app,
+        cgp_concurrency::stream::iter([Rc::new(0), item.clone()]),
+    )
+    .await;
     assert_eq!(results, [Err(error), Ok(item.clone())]);
 
     let mut graph = HandlerGraph::<Local<R>>::new();

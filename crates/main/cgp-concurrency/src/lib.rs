@@ -40,7 +40,9 @@ mod join;
 mod parallel;
 pub mod prelude;
 mod send_handler;
-pub use batch::{Filter, FilterMap, Map};
+pub mod stream;
+
+pub use batch::{CollectMap, Filter, FilterMap, Map};
 pub use cgp_concurrency_runtime::{self as runtime, SpawnOnRuntime, UseRuntime};
 #[cfg(feature = "smol")]
 #[doc = concat!(
@@ -58,7 +60,8 @@ pub use cgp_concurrency_tokio as tokio;
 ///
 #[doc(inline)]
 pub use cgp_handler_extra::Keep;
-pub use cgp_handler_extra::{All, Any, Find, Fold, Reduce, StreamInput, StreamPipeline, stream};
+#[doc(inline)]
+pub use cgp_handler_extra::{All, Any, Find, Fold, Reduce, StreamInput, StreamPipeline};
 pub use executor::{
     AsyncExecutor, AsyncExecutorComponent, HasAsyncExecutor, InlineExecution, LocalExecution,
     WorkerExecution,

@@ -15,6 +15,7 @@ fn overlapping_maps_each_use_the_context_limit() {
     use core::future::pending;
     use core::num::NonZeroUsize;
 
+    use cgp::component::UseContext;
     use cgp::field::impls::UseField;
     use cgp::prelude::*;
     use cgp_concurrency::prelude::*;
@@ -46,7 +47,16 @@ fn overlapping_maps_each_use_the_context_limit() {
     delegate_components! {
         App {
             AsyncExecutorComponent: InlineExecution,
-            AsyncComputerComponent: Map<Wait>,
+            AsyncComputerComponent: CollectMap<Wait>,
+        }
+    }
+
+    type Finite = cgp_concurrency::Map<Wait, UseContext>;
+    impl cgp::field::traits::HasField<Finite> for App {
+        type Value = NonZeroUsize;
+
+        fn get_field(&self, _: PhantomData<Finite>) -> &NonZeroUsize {
+            &self.map_limit
         }
     }
 
@@ -57,19 +67,34 @@ fn overlapping_maps_each_use_the_context_limit() {
                 retry_limit: NonZeroUsize::new(2).unwrap(),
                 started: Cell::new(0),
             };
-            let mut tagged = core::pin::pin!(app.compute_async(PhantomData::<Read>, [(); 4]));
+            let mut tagged = core::pin::pin!(
+                app.compute_async(PhantomData::<Read>, cgp_concurrency::stream::iter([(); 4]))
+            );
             assert!(poll_once(&mut tagged).await.is_none());
             assert_eq!(app.started.get(), limit);
 
             // Keep the first call pending. The second has its own admission slots.
-            let direct = cgp_concurrency::Map::<Wait>::map(&app, [(); 4]);
+            let direct = Finite::map(&app, [(); 4]);
             assert!(poll_once(direct).await.is_none());
             assert_eq!(app.started.get(), 2 * limit);
 
             // The same handler can use a separate limit for retries on this context.
             type Retry = Map<Wait, UseField<Symbol!("retry_limit")>>;
-            assert!(poll_once(Retry::map(&app, [(); 4])).await.is_none());
+            assert!(
+                poll_once(Retry::map(&app, cgp_concurrency::stream::iter([(); 4])))
+                    .await
+                    .is_none()
+            );
             assert_eq!(app.started.get(), 2 * limit + 2);
+
+            // The crate-root ordered collector shares the finite map's typed limit.
+            let ordered = cgp_concurrency::CollectMap::<Wait, UseContext>::compute_async(
+                &app,
+                PhantomData::<Read>,
+                stream::iter([(); 4]),
+            );
+            assert!(poll_once(ordered).await.is_none());
+            assert_eq!(app.started.get(), 3 * limit + 2);
         }
     });
 }

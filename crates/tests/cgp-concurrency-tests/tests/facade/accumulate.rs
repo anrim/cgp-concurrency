@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use cgp::prelude::*;
 use cgp_concurrency::prelude::*;
-use cgp_concurrency::stream;
+use cgp_concurrency::{Fold as IterableFold, stream};
 use futures_lite::future::{block_on, yield_now};
 
 #[derive(Clone)]
@@ -59,7 +59,7 @@ fn fold_futures_are_send_with_a_non_send_tag_and_borrowed_input() {
 
     let text = String::from("a longest another");
     let tag = PhantomData::<ChooseName>;
-    let folded = Fold::<Longer>::handle(&App, tag, ("b", text.split_whitespace()));
+    let folded = IterableFold::<Longer>::handle(&App, tag, ("b", text.split_whitespace()));
     require_send(&folded);
     assert_eq!(block_on(folded), Ok("longest"));
 
@@ -77,7 +77,8 @@ fn dropping_a_pending_fold_releases_the_accumulator_item_and_unread_tail() {
 
     let [seed, first, last] = ["seed", "first", "last"].map(Rc::<str>::from);
     let owned = [&seed, &first, &last].map(Rc::downgrade);
-    let fold = Fold::<Longer>::handle(&App, PhantomData::<ChooseName>, (seed, [first, last]));
+    let fold =
+        IterableFold::<Longer>::handle(&App, PhantomData::<ChooseName>, (seed, [first, last]));
     {
         let mut pending = pin!(fold);
         assert!(block_on(poll_once(pending.as_mut())).is_none());

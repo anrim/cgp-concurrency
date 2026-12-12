@@ -33,7 +33,7 @@ impl Handler<(), (u32, u32)> for Tally {
 #[test]
 fn long_ready_stream_wakes_and_resumes_to_the_full_sum() {
     let app = Tally::default();
-    let input = StreamInput(stream::iter(1..=ITEMS));
+    let input = stream::iter(1..=ITEMS);
     let mut fold = pin!(Fold::<Add>::handle(&app, PhantomData, (0, input)));
     let (waker, wakes) = wake_channel();
     let mut cx = Context::from_waker(&waker);
@@ -62,7 +62,7 @@ fn long_ready_stream_wakes_and_resumes_to_the_full_sum() {
 fn dropping_at_a_yield_leaves_the_next_item_in_the_stream() {
     let app = Tally::default();
     let mut items = stream::iter(1..=ITEMS);
-    let fold = Fold::<Add>::handle(&app, PhantomData, (0, StreamInput(&mut items)));
+    let fold = Fold::<Add>::handle(&app, PhantomData, (0, &mut items));
     assert!(block_on(poll_once(fold)).is_none());
 
     let last = app.last.get();
@@ -74,7 +74,7 @@ fn dropping_at_a_yield_leaves_the_next_item_in_the_stream() {
 fn finite_fold_leaves_the_same_unread_tail_at_a_yield() {
     let app = Tally::default();
     let mut items = 1..=ITEMS;
-    let fold = Fold::<Add>::handle(&app, PhantomData, (0, &mut items));
+    let fold = cgp_concurrency::Fold::<Add>::handle(&app, PhantomData, (0, &mut items));
     assert!(block_on(poll_once(fold)).is_none());
     let last = app.last.get();
     assert!((1..ITEMS).contains(&last));

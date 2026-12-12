@@ -8,13 +8,14 @@ use cgp::field::impls::UseField;
 use cgp::field::traits::HasField;
 use cgp::prelude::*;
 use cgp_concurrency::prelude::*;
+use cgp_concurrency::stream;
 use cgp_handler::Promote;
 use futures_lite::future::block_on;
 
 // Each active batch gets its own reader slots. Promote keeps individual read
 // errors in the batch so the caller can inspect every result.
-type Items = Map<Read, UseField<Symbol!("items_per_batch")>>;
-type Batches = Map<Promote<Items>, UseContext>;
+type Items = CollectMap<Read, UseField<Symbol!("items_per_batch")>>;
+type Batches = CollectMap<Promote<Items>, UseContext>;
 
 #[derive(HasField)]
 struct App {
@@ -74,7 +75,8 @@ fn main() {
         })
     });
 
-    let results = block_on(app.compute_async(PhantomData::<()>, inboxes));
+    let results =
+        block_on(app.compute_async(PhantomData::<()>, stream::iter(inboxes.map(stream::iter))));
     assert_eq!(
         results,
         [

@@ -71,10 +71,10 @@ fn a_map_slot_stays_occupied_until_all_parallel_branches_finish() {
     };
     let (release_first, first) = bounded(1);
     let (release_second, second) = bounded(1);
-    let mut run = std::pin::pin!(Map::<UseContext>::compute_async(
+    let mut run = std::pin::pin!(CollectMap::<UseContext>::compute_async(
         &app,
         PhantomData::<Run>,
-        [(0, first), (1, second)],
+        stream::iter([(0, first), (1, second)]),
     ));
 
     // On the first item, branch 1 fails while branch 0 waits. The slot stays occupied.

@@ -14,9 +14,9 @@ test = true
 name = "stream_fold"
 test = true
 
-[[bench]]
-name = "streams"
-harness = false
+[[example]]
+name = "http_logs"
+test = true
 
 [[bench]]
 name = "spawn_join"
@@ -36,6 +36,15 @@ harness = false
 name = "map_results"
 harness = false
 required-features = ["heap-profile"]
+
+[[bench]]
+name = "streams"
+harness = false
+
+[[bench]]
+name = "stream_reports"
+harness = false
+required-features = ["smol", "tokio"]
 
 [features]
 default = []

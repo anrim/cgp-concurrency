@@ -4,8 +4,9 @@ use core::num::NonZeroUsize;
 
 use cgp::prelude::*;
 use cgp_concurrency::prelude::*;
+use cgp_concurrency::stream::{All, Any, Filter, FilterMap, Find, Fold, Map, Reduce, iter};
 use cgp_handler::{PromoteRef, ReturnInput};
-use cgp_handler_extra::{All, Any, BranchHandlers, Find, Fold, Reduce};
+use cgp_handler_extra::BranchHandlers;
 
 mod examples;
 
@@ -70,12 +71,12 @@ fn batches(m: &mut impl Measure, n: u64) {
         stride: 1,
     };
     let check = |items: Vec<Result<u64, ()>>| assert!(items.into_iter().eq((0..n).map(Ok)));
-    m.run("Map", || Map::<ReturnInput>::map(&app, 0..n), check);
+    m.run("Map", || Map::<ReturnInput>::map(&app, iter(0..n)), check);
     // Model an opt-in trim at the caller without changing Map's allocation policy.
     m.run(
         "Map shrink",
         || async {
-            let mut items = Map::<ReturnInput>::map(&app, 0..n).await;
+            let mut items = Map::<ReturnInput>::map(&app, iter(0..n)).await;
             items.shrink_to_fit();
             items
         },
@@ -95,13 +96,13 @@ fn batches(m: &mut impl Measure, n: u64) {
             &format!("FilterMap {selection}"),
             || {
                 let decisions = (0..n).map(|i| i.is_multiple_of(stride).then_some(i));
-                FilterMap::<ReturnInput>::filter_map(&app, decisions)
+                FilterMap::<ReturnInput>::filter_map(&app, iter(decisions))
             },
             check,
         );
         m.run(
             &format!("Filter {selection}"),
-            || Filter::<Predicate>::filter(&app, 0..n),
+            || Filter::<Predicate>::filter(&app, iter(0..n)),
             check,
         );
     }
@@ -118,28 +119,28 @@ fn sequential(m: &mut impl Measure, n: u64) {
     let sum = n * (n + 1) / 2;
     m.run(
         "Fold",
-        || Fold::<Add>::handle(&app, tag, (0, inputs())),
+        || Fold::<Add>::handle(&app, tag, (0, iter(inputs()))),
         |v| assert_eq!(v, Ok(sum)),
     );
     m.run(
         "Reduce",
-        || Reduce::<Add>::handle(&app, tag, inputs()),
+        || Reduce::<Add>::handle(&app, tag, iter(inputs())),
         |v| assert_eq!(v, Ok(Some(sum))),
     );
     m.run(
         "Find last",
-        || Find::<Predicate>::handle(&app, tag, inputs()),
+        || Find::<Predicate>::handle(&app, tag, iter(inputs())),
         |v| assert_eq!(v, Ok(Some(n))),
     );
     m.run(
         "Any last",
-        || Any::<Predicate>::handle(&app, tag, inputs()),
+        || Any::<Predicate>::handle(&app, tag, iter(inputs())),
         |v| assert_eq!(v, Ok(true)),
     );
     app.stride = 1;
     m.run(
         "All match",
-        || All::<Predicate>::handle(&app, tag, inputs()),
+        || All::<Predicate>::handle(&app, tag, iter(inputs())),
         |v| assert_eq!(v, Ok(true)),
     );
     app.stride = 2;

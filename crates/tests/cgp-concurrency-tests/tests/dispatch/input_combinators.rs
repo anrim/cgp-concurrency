@@ -65,9 +65,7 @@ fn filter_allows_an_inline_predicate_to_hold_rc_across_await() {
     let app = App {
         map_limit: NonZeroUsize::MIN,
     };
-    let run = crate::first_response(stream::once([0, 1]), |items| {
-        Filter::<PromoteRef<LocalMinimum>>::filter(&app, items)
-    });
+    let run = stream::Filter::<PromoteRef<LocalMinimum>>::filter(&app, stream::iter([0, 1]));
     assert_eq!(block_on(run), [Ok(1)]);
 }
 
@@ -87,7 +85,7 @@ impl<T> Handler<Publish, Vec<Result<Document<T>, &'static str>>> for App {
     }
 }
 
-type Decisions = Filter<PromoteRef<Publishable>>;
+type Decisions = stream::Filter<PromoteRef<Publishable>>;
 type Review = PipeHandlers<Product![Promote<Decisions>, Titles]>;
 
 #[test]
@@ -97,9 +95,11 @@ fn borrowed_predicate_moves_matches_and_keeps_errors_in_the_pipe() {
         map_limit: NonZeroUsize::new(2).unwrap(),
     };
     let docs = titles.split(',').map(Document);
-    let selected = block_on(crate::first_response(stream::once(docs), |docs| {
-        Review::handle(&app, PhantomData::<Publish>, docs)
-    }))
+    let selected = block_on(Review::handle(
+        &app,
+        PhantomData::<Publish>,
+        stream::iter(docs),
+    ))
     .unwrap();
     assert_eq!(selected, [Ok("first"), Err("missing title"), Ok("last")]);
 }
@@ -110,7 +110,8 @@ mod workers {
 
     use super::*;
 
-    impl_send_handler!((App, Publish, Vec<Document<String>>) for Review);
+    type Documents = futures_lite::stream::Iter<std::vec::IntoIter<Document<String>>>;
+    impl_send_handler!((App, Publish, Documents) for Review);
 
     async fn check(runtime: impl CanSpawnTask) {
         let parent = SpawnWorkerTasks::<Product![Review]>::on(runtime);
@@ -124,7 +125,7 @@ mod workers {
         ];
         let product![outcome] =
             crate::first_response(stream::once((child, docs)), |(child, docs)| {
-                parent.spawn(PhantomData::<Publish>, child, product![docs])
+                parent.spawn(PhantomData::<Publish>, child, product![stream::iter(docs)])
             })
             .await;
         assert_eq!(
@@ -160,7 +161,7 @@ fn filter_reads_the_public_stage_limit_once_and_obeys_it_across_refills() {
         limit: NonZeroUsize,
         lookups: Cell<usize>,
     }
-    type Stage = Filter<PromoteRef<Wait>, UseContext>;
+    type Stage = stream::Filter<PromoteRef<Wait>, UseContext>;
 
     delegate_components! {
         Limits {
@@ -203,9 +204,7 @@ fn filter_reads_the_public_stage_limit_once_and_obeys_it_across_refills() {
             reads.set(reads.get() + 1);
             gate.clone()
         });
-        let mut run = pin!(crate::first_response(stream::once(inputs), |batch| {
-            app.compute_async(PhantomData::<Publish>, batch)
-        }));
+        let mut run = pin!(app.compute_async(PhantomData::<Publish>, stream::iter(inputs)));
         assert_eq!((app.lookups.get(), reads.get()), (0, 0));
         let wake = try_finish(run.as_mut()).unwrap_err();
         assert_eq!((app.lookups.get(), reads.get()), (1, slots));
@@ -217,6 +216,12 @@ fn filter_reads_the_public_stage_limit_once_and_obeys_it_across_refills() {
         wake.assert_triggered_by(|| assert!(release.close()));
         assert!(block_on(run).is_empty());
         assert_eq!((app.lookups.get(), reads.get()), (1, 4));
+
+        let source = futures_lite::stream::empty::<Receiver<()>>();
+        let live = Stage::stream(&app, PhantomData::<Publish>, source);
+        assert_eq!(app.lookups.get(), 2);
+        assert!(block_on(futures_lite::StreamExt::collect::<Vec<_>>(live)).is_empty());
+        assert_eq!(app.lookups.get(), 2);
     }
 }
 
@@ -256,14 +261,19 @@ fn filter_releases_rejections_and_failures_before_the_first_match_finishes() {
     let app = App {
         map_limit: NonZeroUsize::new(2).unwrap(),
     };
-    let mut run = pin!(crate::first_response(stream::once(items), |batch| {
-        Filter::<PromoteRef<Decide>>::filter(&app, batch)
-    }));
+    let (feed, source) = bounded(items.len());
+    for item in items {
+        feed.try_send(item).unwrap();
+    }
+    let mut run = pin!(stream::Filter::<PromoteRef<Decide>>::filter(&app, source));
     let wake = try_finish(run.as_mut()).unwrap_err();
     assert!(rejected.upgrade().is_none());
     assert!(failed.upgrade().is_none());
 
     wake.assert_triggered_by(|| release.try_send(Ok(true)).unwrap());
+    // Every decision is ready, but the open source can still add a match.
+    let wake = try_finish(run.as_mut()).unwrap_err();
+    wake.assert_triggered_by(|| assert!(feed.close()));
     let results = block_on(run);
     let [Ok(a), Err("invalid"), Ok(b)] = results.as_slice() else {
         panic!("expected the predicate error between the original matches");
