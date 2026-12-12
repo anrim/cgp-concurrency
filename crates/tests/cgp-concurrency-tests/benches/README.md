@@ -68,8 +68,9 @@ retaining 1,088 bytes. A single input on the new path used three allocations
 and peaked at 320 bytes.
 
 The HTTP report used 4,096 records and eight slots per map. Each cell gives
-one map / two maps. Compare the same workload with the recorded results at
-`ab3f0b4` using `git show ab3f0b4:crates/tests/cgp-concurrency-tests/benches/README.md`.
+one map / two maps. On the same workload, the earlier prototype at
+`ab3f0b4` drained 4.76 million records/s inline with one map and 3.95 million
+with two. The `stream_reports` command above runs the workload on this branch.
 
 | Executor | First delivery (µs) | Drain (million records/s) | Process CPU (ns/record) | Peak bytes |
 | --- | ---: | ---: | ---: | ---: |

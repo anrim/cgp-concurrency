@@ -134,7 +134,7 @@ Each test below belongs to one row of the area totals above. Paired runtime wrap
 
 ## Reproduce the inventory
 
-Run in the focused checkout at `4693056`. Removing `-- --list` executes the listed tests. Substituting `--no-default-features` for `--all-features` selects the runtime-free configuration.
+Run the command below at the merged [stream-input foundation](https://github.com/anrim/cgp-concurrency/commit/c4a0fbb79214bc5099a8880822aa48b354750fed) to list the same 128 cases. With `--no-default-features` it lists 77. On the migration branch it lists the three release cases in the table above. Remove `-- --list` to run them.
 
 ```sh
 cargo +1.89.0 test --locked -p cgp-concurrency-tests --all-features --test acceptance -- --list
