@@ -52,6 +52,18 @@ Before review, run the CI checks locally for formatting, linting, compiler and r
 compatibility, tests, benchmark builds, and documentation.
 [Local checks](TESTING.md#local-checks-and-ci) · [CI commands and tool versions](.github/workflows/tests.yml)
 
+### Acceptance summary for feature PRs
+
+Use one row per distinct caller goal in the feature's scope. Group the acceptance tests for
+that use case in one module. Separate tests can cover different criteria for the same goal.
+Input forms and runtime configurations count as coverage within the row.
+
+For each row, state what the caller should observe, record the result, and link the test
+module or runnable example. Count a use case as validated when all its criteria pass on
+the PR head. Include failed or pending cases in the total and name the outstanding criterion.
+Summarize the rows as **N of M use cases validated**, for example **2 of 2 use cases validated**.
+Report regression-suite totals under verification.
+
 ## Release
 
 1. When `main` meets the [release criteria](TASKS.md), fetch `origin` and create

@@ -3,6 +3,7 @@
 ## Orient first
 
 Read [the design](DESIGN.md) and the active release in [TASKS.md](TASKS.md).
+For feature PRs, follow the [acceptance summary guidance](CONTRIBUTING.md#acceptance-summary-for-feature-prs).
 
 This workspace targets CGP v0.8.0 and versions itself independently. Do not describe manifest
 pre-release suffixes in prose.
