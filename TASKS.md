@@ -12,7 +12,7 @@ links to its acceptance criteria.
 
 | Release | Feature | Tasks |
 | --- | --- | --- |
-| [v0.11 · Run a dependency graph per stream item](#v0110--run-a-dependency-graph-per-stream-item) | [Run several request graphs at once](#run-several-request-graphs-at-once) | 1. Match a direct graph run for one request.<br>2. Deliver a later result while the first request waits.<br>3. Measure singleton latency and allocations, then throughput with overlapping runs. |
+| [v0.11 · Run a dependency graph per stream item](#v0110--run-a-dependency-graph-per-stream-item) | [Run several request graphs at once](#run-several-request-graphs-at-once) | 1. Match a direct approval.<br>2. Deliver B while A waits.<br>3. Vary request and node limits independently.<br>4. Measure singleton latency and allocations.<br>5. Measure throughput under overlap. |
 | v0.11 | [Isolate graph failures and clean up outstanding runs](#isolate-graph-failures-and-clean-up-outstanding-runs) | 1. Fail one graph and let a peer finish.<br>2. Drain on source closure and verify cancellation cleanup on inline, local, and worker executors. |
 | [v0.12 · Connect stream stages and merge their outputs](#v0120--connect-stream-stages-and-merge-their-outputs) | [Connect handler stages](#connect-handler-stages) | 1. Fill a queue, pause upstream reads, and resume ordered delivery when a slot opens.<br>2. Deliver one result from a full map and verify it admits one more input. |
 | v0.12 | [Drain or stop connected stages together](#drain-or-stop-connected-stages-together) | 1. Drain accepted values on normal closure and preserve the originating error on failure.<br>2. Cancel with a full or empty queue, wake blocked stages, and await cleanup. |
@@ -73,21 +73,37 @@ the stream work from #26, #27, #29 and #28 and the migration candidate at
 ## v0.11.0 — Run a dependency graph per stream item
 
 The [release checks example](crates/main/cgp-concurrency/examples/graph_checks.rs)
-already sends one request through a graph. Run the same graph for several
-incoming requests and return outcomes while the source is still open.
+approves a build after smoke and scan pass. Run that graph per request and
+deliver ready outcomes while the source is open.
 
 ### Run several request graphs at once
 
-- [ ] **Match a direct run.** Compose `Map<GraphHandlers<Definition>>` over a
-  one-item stream. Verify that its approval uses the same build, smoke, and
-  scan results as a direct invocation.
-- [ ] **Return the first ready outcome.** Hold the first request at its smoke
-  check and deliver a later request’s approval. Verify that each graph uses
-  its own dependencies. Vary the map’s request limit independently of each
-  graph’s node limit.
-- [ ] **Measure the cost of overlapping runs.** Compare a direct invocation
-  with one mapped request for latency and allocations. Record throughput with
-  several requests in flight as a baseline for the [graph performance follow-ups](#graph-performance-follow-ups).
+Use the facade example for the caller workflow and `cgp-concurrency-tests`
+for acceptance tests, limit checks, and benchmarks.
+
+- [x] **Match a direct approval (small).** A direct `GraphHandlers<Checks>` call
+  and a singleton `Map::<GraphHandlers<Checks>>::stream` each build once and
+  approve the image used by smoke and scan. The singleton yields the same build
+  name as the direct call, then ends. Verified inline on Rust 1.89.
+  [Runnable example](crates/main/cgp-concurrency/examples/graph_checks.rs) · [Acceptance test](crates/tests/cgp-concurrency-tests/tests/acceptance/graph_checks.rs)
+- [ ] **Deliver B’s approval while A waits (medium).** Give A and B distinct
+  builds, matching policies, and separate smoke gates. Submit A then B on an
+  open feed. With A waiting at smoke, release B and read B’s approval. Release
+  A and read A’s approval from the same stream.
+- [ ] **Bound requests and nodes independently (medium).** Queue A, B, and C
+  with [two gated roots each](crates/tests/cgp-concurrency-tests/tests/graphs/graph_stage.rs).
+  With request and node limits of (1, 2), both roots start in A alone. Repeat
+  with (2, 2) for two roots each in A and B, then (2, 1) for one each.
+  C stays unread while the admitted requests wait.
+- [ ] **Measure singleton latency and allocations (medium).** Compare a direct
+  call with a singleton map on the same inline graph and input. Measure from
+  invocation or map construction through approval, including graph registration.
+  Count allocations in a separate `heap-profile` run. [Benchmark harness](crates/tests/cgp-concurrency-tests/benches/support/stream_cost.rs)
+- [ ] **Measure throughput under overlap (small).** Reuse the inline benchmark
+  with a node that suspends. Drain the same batch at request limits one and two,
+  keeping the node limit and sink fixed. Outside timing, check every approval
+  and observe two graphs in flight at limit two. Record the limits and completed
+  requests per second for the [graph performance follow-ups](#graph-performance-follow-ups).
 
 ### Isolate graph failures and clean up outstanding runs
 

@@ -1,6 +1,7 @@
 extern crate cgp_core as cgp;
 
 use core::convert::Infallible;
+use core::num::NonZeroUsize;
 use core::pin::{Pin, pin};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -8,12 +9,13 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::{Context, Poll, Wake, Waker};
 
-use async_channel::{Receiver, bounded};
+use async_channel::{Receiver, Sender, bounded};
 use cgp::prelude::*;
 use cgp_concurrency::prelude::*;
 use cgp_concurrency::stream;
 use cgp_handler::{CanHandle, PipeHandlers};
 use futures_lite::StreamExt;
+use futures_lite::future::block_on;
 
 // Build once. Smoke needs only the image. Scan also needs the release policy.
 // Keep the image alongside the smoke result so approval can compare receipts.
@@ -29,6 +31,7 @@ type Receipts = Product![Product![Arc<Image>, ()], Arc<Image>];
 #[derive(Clone, HasField)]
 struct App {
     graph_scope: GraphScope,
+    map_limit: NonZeroUsize,
     smoke_result: Receiver<bool>,
     trace: Rc<RefCell<Vec<&'static str>>>,
 }
@@ -151,19 +154,63 @@ impl Handler<(), Approved> for App {
     }
 }
 
-fn main() -> Result<(), String> {
+fn request(source: &str) -> (App, Request, Sender<String>, Sender<bool>) {
     let (send_policy, policy) = bounded(1);
     let (finish_smoke, smoke_result) = bounded(1);
     let app = App {
         graph_scope: GraphScope::default(),
+        map_limit: NonZeroUsize::MIN,
         smoke_result,
         trace: Rc::default(),
     };
+    (app, (source.into(), policy), send_policy, finish_smoke)
+}
 
-    let mut reports = pin!(
-        stream::once((String::from("demo"), policy))
-            .then(|request| app.handle(PhantomData::<()>, request))
-    );
+async fn compare_singleton_approval() -> Result<(), String> {
+    let ready_request = || {
+        let (app, request, policy, smoke) = request("demo");
+        policy.try_send("demo:candidate".into()).unwrap();
+        smoke.try_send(true).unwrap();
+        (app, request)
+    };
+    let tag = PhantomData::<()>;
+    let (direct_app, direct_request) = ready_request();
+    let Approved(direct) =
+        GraphHandlers::<Checks>::handle(&direct_app, tag, direct_request).await?;
+
+    let (mapped_app, mapped_request) = ready_request();
+    let mut approvals = pin!(Map::<GraphHandlers<Checks>>::stream(
+        &mapped_app,
+        tag,
+        stream::once(mapped_request),
+    ));
+    let Approved(mapped) = approvals.next().await.expect("one approval")?;
+    assert!(approvals.next().await.is_none());
+    assert_eq!(direct.0, "demo:candidate");
+    assert_eq!(mapped.0, direct.0);
+    for app in [&direct_app, &mapped_app] {
+        // Both checks must pass. Either can finish first on a ready request.
+        let mut events = app.trace.take();
+        events.sort_unstable();
+        assert_eq!(
+            events,
+            [
+                "approved",
+                "build",
+                "scan passed",
+                "smoke passed",
+                "smoke started"
+            ]
+        );
+    }
+    println!("Direct and singleton runs both approved {}", mapped.0);
+    Ok(())
+}
+
+fn main() -> Result<(), String> {
+    let (app, request, send_policy, finish_smoke) = request("demo");
+    let mut reports =
+        pin!(stream::once(request).then(|request| app.handle(PhantomData::<()>, request)));
     let mut release = pin!(reports.next());
 
     // Withhold the policy. Smoke can already use the build.
@@ -196,7 +243,7 @@ fn main() -> Result<(), String> {
     );
     assert_eq!(published, "published demo:candidate");
     println!("{} → {published}", app.trace.borrow().join(" → "));
-    Ok(())
+    block_on(compare_singleton_approval())
 }
 
 // The only external events are the two responses supplied above. Poll through
