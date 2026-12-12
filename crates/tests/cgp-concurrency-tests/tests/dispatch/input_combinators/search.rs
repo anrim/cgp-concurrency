@@ -19,11 +19,26 @@ fn inline_searches_borrow_titles_across_the_predicate_await() {
     let tag = PhantomData::<Publish>;
     let app = app();
     assert_eq!(
-        block_on(Find::<Ready>::handle(&app, tag, docs())),
+        block_on(crate::first_response(
+            cgp_concurrency::stream::once(docs()),
+            |docs| Find::<Ready>::handle(&app, tag, docs)
+        )),
         Ok(Some(Document("first")))
     );
-    assert_eq!(block_on(Any::<Ready>::handle(&app, tag, docs())), Ok(true));
-    assert_eq!(block_on(All::<Ready>::handle(&app, tag, docs())), Ok(false));
+    assert_eq!(
+        block_on(crate::first_response(
+            cgp_concurrency::stream::once(docs()),
+            |docs| Any::<Ready>::handle(&app, tag, docs)
+        )),
+        Ok(true)
+    );
+    assert_eq!(
+        block_on(crate::first_response(
+            cgp_concurrency::stream::once(docs()),
+            |docs| All::<Ready>::handle(&app, tag, docs)
+        )),
+        Ok(false)
+    );
 }
 
 #[cfg(any(feature = "tokio", feature = "smol"))]

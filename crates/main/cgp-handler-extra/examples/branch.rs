@@ -5,6 +5,8 @@ use std::cell::RefCell;
 use cgp::prelude::*;
 use cgp_handler::{Handler, HandlerComponent, PromoteRef};
 use cgp_handler_extra::BranchHandlers;
+use cgp_handler_extra::stream::{self, Stream};
+use futures_lite::StreamExt;
 use futures_lite::future::block_on;
 
 struct Submit;
@@ -56,20 +58,25 @@ impl Handler<Submit, Document> for Site {
     }
 }
 
-fn main() {
+fn route(
+    site: &Site,
+    documents: impl Stream<Item = Document>,
+) -> impl Stream<Item = Result<(), &'static str>> {
     type Route = BranchHandlers<PromoteRef<Ready>, Publish, Review>;
-    let site = Site::default();
-    let submit = |title: &str, approved| {
-        let doc = Document {
-            title: title.into(),
-            approved,
-        };
-        block_on(Route::handle(&site, PhantomData::<Submit>, doc))
-    };
+    documents.then(move |doc| Route::handle(site, PhantomData::<Submit>, doc))
+}
 
-    assert_eq!(submit("Report", true), Ok(()));
-    assert_eq!(submit("Notes", false), Ok(()));
-    assert_eq!(submit("", true), Err("missing title"));
+fn main() {
+    let site = Site::default();
+    let documents =
+        stream::iter([("Report", true), ("Notes", false), ("", true)]).map(|(title, approved)| {
+            Document {
+                title: title.into(),
+                approved,
+            }
+        });
+    let results = block_on(route(&site, documents).collect::<Vec<_>>());
+    assert_eq!(results, [Ok(()), Ok(()), Err("missing title")]);
 
     let published = site.published.into_inner();
     let pending = site.pending.into_inner();

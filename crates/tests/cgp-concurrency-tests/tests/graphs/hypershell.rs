@@ -152,7 +152,10 @@ fn the_same_graph_reads_its_limit_once_per_call_and_bounds_ready_roots() {
             reads: reads.clone(),
             gate,
         });
-        let mut run = std::pin::pin!(app.handle(PhantomData::<Configured>, ()));
+        let mut run = std::pin::pin!(crate::first_response(
+            cgp_concurrency::stream::once(()),
+            |request| app.handle(PhantomData::<Configured>, request)
+        ));
         assert!(block_on(poll_once(&mut run)).is_none());
         assert_eq!(app.roots.load(Ordering::Relaxed), limit);
         release.try_send(()).unwrap();
@@ -190,7 +193,10 @@ fn shared_terminals_keep_their_declaration_order() {
 fn composite_validation_rejects_zero_before_a_command_starts() {
     let app = App::default();
     assert_eq!(
-        block_on(app.handle(PhantomData::<ZeroLimit>, ())),
+        block_on(crate::first_response(
+            cgp_concurrency::stream::once(()),
+            |request| app.handle(PhantomData::<ZeroLimit>, request)
+        )),
         Err(GraphError::ZeroLimit.to_string())
     );
     assert_eq!(app.roots.load(Ordering::Relaxed), 0);
@@ -205,7 +211,11 @@ fn shared_fan_out_matches_the_rust_builder() {
     let pair = graph.then::<ReturnInput, _>(product![first.clone(), other]);
     let relay = graph.then::<ReturnInput, _>(first);
     let expected = block_on(graph.run(&app, 2, product![pair, relay])).unwrap();
-    let actual = block_on(app.handle(PhantomData::<FanOut>, ())).unwrap();
+    let actual = block_on(crate::first_response(
+        cgp_concurrency::stream::once(()),
+        |request| app.handle(PhantomData::<FanOut>, request),
+    ))
+    .unwrap();
     assert_eq!(actual, expected);
     let product![product![a, _], b] = actual;
     assert!(Arc::ptr_eq(&a, &b));
@@ -223,7 +233,11 @@ fn repeated_command_edges_select_the_specified_registration() {
     let reversed = graph.then::<ReturnInput, _>(product![second, first]);
     let expected = block_on(graph.run(&app, 1, reversed)).unwrap();
     assert_eq!(
-        block_on(app.handle(PhantomData::<Repeat>, ())).unwrap(),
+        block_on(crate::first_response(
+            cgp_concurrency::stream::once(()),
+            |request| app.handle(PhantomData::<Repeat>, request)
+        ))
+        .unwrap(),
         expected
     );
     assert_eq!(expected, product![3, 7]);
@@ -237,8 +251,9 @@ fn nested_commands_follow_the_context_binding() {
 
 #[cfg(any(feature = "tokio", feature = "smol"))]
 mod spawned {
+    use cgp_concurrency_tests::executors;
+
     use super::*;
-    use crate::executor::parallel;
 
     type Local<R> = Context<Rc<R>>;
     type Worker<R> = Context<Arc<R>>;
@@ -274,7 +289,10 @@ mod spawned {
             release.try_send(()).unwrap();
             release.try_send(()).unwrap();
             assert_eq!(
-                app.handle(PhantomData::<Configured>, ()).await.unwrap(),
+                crate::first_response(cgp_concurrency::stream::once(()), |request| app
+                    .handle(PhantomData::<Configured>, request))
+                .await
+                .unwrap(),
                 product![7, 3]
             );
             assert_eq!(reads.swap(0, Ordering::Relaxed), 1);
@@ -292,7 +310,12 @@ mod spawned {
         };
         runtime.block_on(async {
             check_limits(&mut app).await;
-            let product![product![a, _], b] = app.handle(PhantomData::<FanOut>, ()).await.unwrap();
+            let product![product![a, _], b] =
+                crate::first_response(cgp_concurrency::stream::once(()), |request| {
+                    app.handle(PhantomData::<FanOut>, request)
+                })
+                .await
+                .unwrap();
             assert!(Arc::ptr_eq(&a, &b));
             let parent = SpawnLocalTasks::<Product![Nested]>::on(app.clone());
             let product![outcome] = parent
@@ -359,20 +382,32 @@ mod spawned {
         };
         let inline = App::default();
         assert_eq!(
-            worker.handle(PhantomData::<ZeroLimit>, ()).await,
+            crate::first_response(cgp_concurrency::stream::once(()), |request| worker
+                .handle(PhantomData::<ZeroLimit>, request))
+            .await,
             Err(GraphError::ZeroLimit.to_string())
         );
         assert_eq!(worker.roots.load(Ordering::Relaxed), 0);
-        let actual = worker.handle(PhantomData::<FanOut>, ()).await.unwrap();
+        let actual = crate::first_response(cgp_concurrency::stream::once(()), |request| {
+            worker.handle(PhantomData::<FanOut>, request)
+        })
+        .await
+        .unwrap();
         assert_eq!(
             actual,
-            inline.handle(PhantomData::<FanOut>, ()).await.unwrap()
+            crate::first_response(cgp_concurrency::stream::once(()), |request| inline
+                .handle(PhantomData::<FanOut>, request))
+            .await
+            .unwrap()
         );
         let product![product![a, _], b] = actual;
         assert!(Arc::ptr_eq(&a, &b));
         assert_eq!(worker.roots.load(Ordering::Relaxed), 2);
         assert_eq!(
-            worker.handle(PhantomData::<Repeat>, ()).await.unwrap(),
+            crate::first_response(cgp_concurrency::stream::once(()), |request| worker
+                .handle(PhantomData::<Repeat>, request))
+            .await
+            .unwrap(),
             product![3, 7]
         );
         assert_eq!(
@@ -394,7 +429,7 @@ mod spawned {
     #[test]
     fn tokio_runs_local_and_worker_commands() {
         local(cgp_concurrency::tokio::LocalExecutor::new().unwrap());
-        let pool = parallel::tokio_pool();
+        let pool = executors::tokio_pool();
         block_on(compare(pool.clone()));
     }
 
@@ -402,6 +437,6 @@ mod spawned {
     #[test]
     fn smol_runs_local_and_worker_commands() {
         local(cgp_concurrency::smol::LocalExecutor::new());
-        parallel::with_smol(|pool| block_on(compare(pool.clone())));
+        executors::with_smol(|pool| block_on(compare(pool.clone())));
     }
 }

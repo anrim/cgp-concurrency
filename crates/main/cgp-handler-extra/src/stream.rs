@@ -1,0 +1,83 @@
+//! Native inputs for pipelines that handle one request per stream item.
+//!
+//! Pass a live stream directly, use [`iter`] for an iterable, or use [`once`]
+//! for one request. For example, `once([1, 2])` supplies one array to a stage.
+
+use core::marker::PhantomData;
+
+use cgp_handler::Computer;
+pub use futures_lite::stream::{Stream, iter, once};
+use futures_util::future::{FutureExt, lazy};
+
+/// A source that can produce a native stream on demand.
+///
+/// Implement this trait on a named source to expose its items to Rust stream consumers.
+/// Any [`Stream`] already supports this conversion by returning itself.
+pub trait IntoStream {
+    /// The values yielded by the converted stream.
+    type Item;
+
+    /// Convert the source without reading its items.
+    fn into_stream(self) -> impl Stream<Item = Self::Item>;
+}
+
+impl<S: Stream> IntoStream for S {
+    type Item = S::Item;
+
+    fn into_stream(self) -> impl Stream<Item = Self::Item> {
+        self
+    }
+}
+
+/// A configured stage that connects its adapters to a native input stream.
+pub trait AttachStream<S: Stream> {
+    /// The items yielded by this stage.
+    type Item;
+
+    /// Connect this stage to its source without consuming any items.
+    fn attach(self, source: S) -> impl Stream<Item = Self::Item>;
+}
+
+/// The initial stage passes each request through intact.
+impl<S: Stream> AttachStream<S> for () {
+    type Item = S::Item;
+
+    fn attach(self, source: S) -> impl Stream<Item = Self::Item> {
+        source
+    }
+}
+
+/// Build a native stream from a tagged [`Computer`] or a pipe of computers.
+///
+/// Calling `Pipeline::stream(&app, tag, source)` runs setup immediately with
+/// `()` as the initial input. The returned stream holds the source until its
+/// first poll and then calls [`AttachStream::attach`] on the prepared output.
+/// Dropping the stream before that poll drops both values without attaching.
+/// The computer runs on `&'a App` so its output can borrow application data.
+/// If `App` wires a source computer, call `app.compute(tag, input)` once
+/// and pass its output to `Pipeline::stream` under the same tag.
+/// Pass the stream directly to a Rust adapter or to a handler accepting a [`Stream`].
+///
+/// This log preview consumes one warning from an open feed, then resumes for a later arrival.
+///
+/// ```rust
+#[doc = include_str!("../examples/log_preview.rs")]
+/// ```
+pub trait StreamPipeline<'a, App: ?Sized + 'a, Code, S: Stream>:
+    Computer<&'a App, Code, (), Output: AttachStream<S>>
+{
+    /// Prepare the stages now and attach the source once, on the first poll.
+    fn stream(
+        app: &'a App,
+        tag: PhantomData<Code>,
+        source: S,
+    ) -> impl Stream<Item = <Self::Output as AttachStream<S>>::Item> {
+        let plan = Self::compute(&app, tag, ());
+        lazy(move |_| plan.attach(source)).flatten_stream()
+    }
+}
+
+impl<'a, App: ?Sized + 'a, Code, S: Stream, Pipeline> StreamPipeline<'a, App, Code, S> for Pipeline where
+    Pipeline: Computer<&'a App, Code, (), Output: AttachStream<S>>
+{
+}

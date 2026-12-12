@@ -150,3 +150,6 @@ fn handler_panic_reaches_the_caller_and_releases_map_resources_on_drop() {
     assert_inbox_released(&unread);
     app.assert_admitted_and_completed(3, 1);
 }
+
+#[path = "map_collections/admission.rs"]
+mod admission;

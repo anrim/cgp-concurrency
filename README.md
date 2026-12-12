@@ -202,6 +202,7 @@ Run these from the workspace root.
 | --- | --- | --- |
 | [Choose a branch](crates/main/cgp-handler-extra/examples/branch.rs) | Move each document to publication or review after one borrowed check. | `cargo run --locked -p cgp-handler-extra --example branch` |
 | [Validate an article](crates/main/cgp-handler-extra/examples/validate.rs) | Recover an oversized article from a rejection and retry with a larger limit. | `cargo run --locked -p cgp-handler-extra --example validate` |
+| [Log preview](crates/main/cgp-handler-extra/examples/log_preview.rs) | Preview one warning from an open feed, leave later lines queued, and resume when a new warning arrives. | `cargo run --locked -p cgp-handler-extra --example log_preview` |
 | [Ordered search](crates/main/cgp-handler-extra/examples/search.rs) | Reuse a document predicate with `Find`, `Any` and `All`, then resume the iterator after a match. | `cargo run --locked -p cgp-handler-extra --example search` |
 | [Fold and Reduce](crates/main/cgp-handler-extra/examples/accumulate.rs) | Subtract charges in order using a supplied balance or the first amount. | `cargo run --locked -p cgp-handler-extra --example accumulate` |
 | [Publish summary](crates/tests/cgp-concurrency-tests/examples/publish_summary.rs) | Filter documents and count matches and errors under one command tag. | `cargo run --locked -p cgp-concurrency-tests --no-default-features --example publish_summary` |
@@ -239,8 +240,8 @@ branching and validation. `FilterMap` and `Filter` share execution with `Map`.
 [`BranchHandlers` and `Validate`](#choose-one-branch) act on a single input.
 The [site publisher](crates/tests/cgp-concurrency-tests/examples/publish_site/README.md) combines both with
 collection handlers under one command tag.
-[v0.10 Bounded streams](TASKS.md#v0100--bounded-streams) will connect stages
-and map open streams with limits on queued work and undelivered results.
+The [stream roadmap](TASKS.md#release-roadmap) schedules bounded mapping first,
+then connections that propagate backpressure between stages.
 The [package plan](DESIGN.md#planned-packages)
 reserves `cgp-workflow` for shared orchestration.
 

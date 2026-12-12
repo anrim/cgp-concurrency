@@ -12,9 +12,12 @@ use cgp_concurrency_smol::{LocalExecutor, runtime::TaskOutcome};
 use std::rc::Rc;
 
 let executor = LocalExecutor::new();
-let value = Rc::new(42);
-let task = executor.spawn(async move { value });
-assert_eq!(executor.block_on(task), TaskOutcome::Completed(Rc::new(42)));
+use smol::stream::{self, StreamExt};
+
+let requests = stream::iter([Rc::new(21), Rc::new(42)]);
+let outcomes = requests.then(|value| executor.spawn(async move { value }));
+assert_eq!(executor.block_on(outcomes.collect::<Vec<_>>()),
+    [TaskOutcome::Completed(Rc::new(21)), TaskOutcome::Completed(Rc::new(42))]);
 ```
 
 ## Blocking work

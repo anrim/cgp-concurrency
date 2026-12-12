@@ -28,20 +28,20 @@ the file with `include_str!` in a rustdoc example so CI tests what callers run.
 
 For `Map`, the acceptance test proves a failed job frees a slot. The example borrows
 a local log and checks that an error keeps its input position. The
-[facade test](crates/tests/cgp-concurrency-tests/tests/facade.rs) varies the context
+[facade test](crates/tests/cgp-concurrency-tests/tests/facade/main.rs) varies the context
 limit and holds a tagged call pending while a direct call fills its own slots.
 
 Record local results and downstream feedback separately. For performance targets, validate the budget
-against the caller’s workload. [Acceptance test](crates/tests/cgp-concurrency-tests/tests/acceptance/map_collections.rs) · [Caller example](crates/main/cgp-concurrency/examples/map.rs)
+against the caller’s workload. [Acceptance test](crates/tests/cgp-concurrency-tests/tests/map_collections/admission.rs) · [Caller example](crates/main/cgp-concurrency/examples/map.rs)
 
 For a supported CLI, exercise the command as a user, then check its exit status and output
 with `assert_cmd`. [CLI testing](https://docs.rs/assert_cmd/latest/assert_cmd/)
 
 ## Local checks and CI
 
-For composition changes, run the [acceptance tests](crates/tests/cgp-concurrency-tests/tests/acceptance/composition.rs)
+For composition changes, run the [acceptance tests](crates/tests/cgp-concurrency-tests/tests/facade/composition.rs)
 to check how a batch, graph and local fork each report a failed item.
-In the [validation cases](crates/tests/cgp-concurrency-tests/tests/acceptance/composition/validation.rs),
+In the [validation cases](crates/tests/cgp-concurrency-tests/tests/facade/composition/validation.rs),
 the caller validates the input in both pipes. Only the parallel branches
 and graph nodes use the selected executor. Test inline execution without
 runtime features and local and worker tasks on both Tokio and Smol.
@@ -79,7 +79,7 @@ cargo test --locked -p cgp-concurrency --no-default-features --doc
 
 The [parallel graph example](crates/main/cgp-concurrency/examples/parallel_graph.rs)
 exchanges thread IDs inside two simultaneous polls on both runtimes. The timeout
-bounds a broken rendezvous. The [node tests](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/parallel.rs)
+bounds a broken rendezvous. The [node tests](crates/tests/cgp-concurrency-tests/tests/dispatch/executor/parallel.rs)
 exercise `HandlerGraph::run` directly under both worker spawners, check dependency
 limits and pause the coordinator after admission to verify an
 unrequested result drops before the join is polled again.
@@ -89,7 +89,7 @@ cargo test --locked -p cgp-concurrency-tests --all-features --test acceptance ex
 cargo run --locked -p cgp-concurrency --features tokio,smol --example parallel_graph
 ```
 
-The [executor wiring tests](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/combinators.rs)
+The [executor wiring tests](crates/tests/cgp-concurrency-tests/tests/dispatch/executor/combinators.rs)
 run a pipe with parallel branches, a promoted join and a promoted map with the
 same handler types on inline and worker applications. Both worker pools must
 run two branches on distinct threads before either can return. They also check
@@ -98,19 +98,19 @@ tests count application clones for a two-branch join and a map with one
 slot. Inline calls borrow. Local and worker calls clone once, even when
 the map refills its slot.
 
-The [local task tests](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/local.rs)
+The [local task tests](crates/tests/cgp-concurrency-tests/tests/dispatch/executor/local.rs)
 use `Rc` on Tokio and Smol. After one poll admits the branches, the test waits
 for them on the same thread without polling the owner. It checks cancellation,
 abort on drop, task errors and shared outputs.
 
-The [graph tests](crates/tests/cgp-concurrency-tests/tests/acceptance/executor.rs)
+The [graph tests](crates/tests/cgp-concurrency-tests/tests/dispatch/executor.rs)
 compare readiness, limits, requested order and validation with the same inline
 pipe. All three providers invoke the configured runner. The
 [example](crates/main/cgp-concurrency/examples/graph_registration.rs) exercises
 each binding, checks the complete worker future with `impl_send_handler!` and
 runs as a facade doctest.
 
-The same command exercises [worker graph cancellation](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/lifecycle.rs).
+The same command exercises [worker graph cancellation](crates/tests/cgp-concurrency-tests/tests/dispatch/executor/lifecycle.rs).
 Gated nodes hold the outer and inner graphs open. Channel closure shows when each
 graph releases an owned or shared payload while spare handles survive. The tests
 also drop a group during an error drain and a pending join during cancellation.
@@ -120,7 +120,7 @@ cargo test --locked -p cgp-concurrency-tests --all-features --test acceptance ex
 cargo run --locked -p cgp-concurrency --features tokio,smol --example graph_registration
 ```
 
-The [Hypershell tests](crates/tests/cgp-concurrency-tests/tests/acceptance/hypershell.rs)
+The [Hypershell tests](crates/tests/cgp-concurrency-tests/tests/graphs/hypershell.rs)
 use the same command table with all three providers. They compare
 inline and worker results with hand-written fan-out and repeated-command edges.
 They check the original limit key and submit a nested graph on Tokio and Smol.
@@ -133,7 +133,7 @@ cargo test --locked -p cgp-concurrency-tests --all-features --test acceptance hy
 cargo run --locked -p cgp-concurrency --no-default-features --example hypershell
 ```
 
-The [graph property tests](crates/tests/cgp-concurrency-tests/tests/acceptance/graph/properties.rs)
+The [graph property tests](crates/tests/cgp-concurrency-tests/tests/graphs/graph/properties.rs)
 run in the normal acceptance suite. One checks cycle rejection against reachability,
 then releases handlers in generated orders on valid graphs. After each completion,
 the runner must fill available slots with eligible nodes. The other moves a vector
@@ -152,8 +152,8 @@ subsequent runs replay the failure. For a CI failure, copy the seed line from th
 test output into the same file locally.
 
 For `Map`, `FilterMap` and `Filter`, run these checks from the workspace root without runtime features.
-The [nested map test](crates/tests/cgp-concurrency-tests/tests/acceptance/map_collections.rs)
-checks independent stage limits and counts lookups across refills. The [predicate pipe](crates/tests/cgp-concurrency-tests/tests/acceptance/input_combinators.rs)
+The [nested map test](crates/tests/cgp-concurrency-tests/tests/map_collections/admission.rs)
+checks independent stage limits and counts lookups across refills. The [predicate pipe](crates/tests/cgp-concurrency-tests/tests/dispatch/input_combinators.rs)
 checks borrowed inputs, a custom code tag and item errors. Repeat it with both
 adapters to run the whole pipe as one owned task with `InlineExecution` inside it.
 The executor wiring tests above exercise a separate worker task per map item.
@@ -239,7 +239,7 @@ Verify any cross-target support claim by checking the dependency chain on that t
 ### Handler extension checks
 
 The [Keep doctest](crates/main/cgp-handler-extra/README.md#keep-one-item)
-selects one owned item using only CGP. The [worker tests](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/combinators.rs)
+selects one owned item using only CGP. The [worker tests](crates/tests/cgp-concurrency-tests/tests/dispatch/executor/combinators.rs)
 register `cgp_handler_extra::Keep` and submit items through the facade's
 `Filter` on Tokio and Smol. This requires both crates to use the same type.
 
@@ -259,7 +259,7 @@ with the original rejected article and checks the missing-limit error.
 
 The [accumulation tests](crates/main/cgp-handler-extra/tests/accumulate.rs)
 cover the seed, first item, order, pending steps and unread input after failure.
-The [downstream tests](crates/tests/cgp-concurrency-tests/tests/acceptance/accumulate.rs)
+The [downstream tests](crates/tests/cgp-concurrency-tests/tests/facade/accumulate.rs)
 check borrowed names, release of owned inputs on drop, local `Rc` values and
 whole worker jobs on Tokio and Smol.
 The [publishing pipe](crates/tests/cgp-concurrency-tests/examples/publish_summary.rs)
@@ -275,14 +275,14 @@ An unread revision and a body that fails if polled detect searches past a
 decision and attempts to render invalid input. Dropping a pending render
 must close its body receiver.
 
-The [delivery tests](crates/tests/cgp-concurrency-tests/tests/acceptance/input_combinators/publishing.rs)
+The [delivery tests](crates/tests/cgp-concurrency-tests/tests/dispatch/input_combinators/publishing.rs)
 drain the review queue while publication waits for space. Closing the full
 destination returns the unsent document. Dropping the pending call releases
 it. Both leave the queued document available.
 
 The [search tests](crates/main/cgp-handler-extra/tests/search.rs) inspect the
 remaining iterator after a decision, an error or drop during a pending predicate.
-The [downstream searches](crates/tests/cgp-concurrency-tests/tests/acceptance/input_combinators/search.rs)
+The [downstream searches](crates/tests/cgp-concurrency-tests/tests/dispatch/input_combinators/search.rs)
 reuse the publishing predicate with borrowed titles, local `Rc` values and
 owned worker jobs on both runtimes.
 

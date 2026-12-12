@@ -296,6 +296,7 @@ dependencies = [
  "cpu-time",
  "criterion",
  "futures-lite",
+ "futures-util",
  "mod-alloc",
  "proptest",
  "smol",
@@ -308,6 +309,7 @@ version = "0.9.0"
 dependencies = [
  "cgp-concurrency-runtime",
  "cgp-core",
+ "futures-lite",
  "tokio",
 ]
 
@@ -362,9 +364,11 @@ dependencies = [
 name = "cgp-handler-extra"
 version = "0.9.0"
 dependencies = [
+ "async-channel",
  "cgp-core",
  "cgp-handler",
  "futures-lite",
+ "futures-util",
 ]
 
 [[package]]

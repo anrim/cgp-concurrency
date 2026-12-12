@@ -6,8 +6,7 @@ use std::rc::Rc;
 use async_channel::bounded;
 use cgp::prelude::*;
 use cgp_concurrency::prelude::*;
-
-use crate::fixture::try_finish;
+use cgp_concurrency_tests::try_finish;
 
 #[derive(Debug)]
 struct OnDrop(&'static str, Rc<RefCell<Vec<&'static str>>>);
@@ -171,7 +170,10 @@ fn dropping_a_pending_run_releases_active_handlers_and_retained_values_once() {
             graph.order(active.id(), queued.id());
         }
 
-        let mut run = Box::pin(graph.run(&App, 3, product![owned, shared.clone(), copy]));
+        let request = cgp_concurrency::stream::once((graph, product![owned, shared.clone(), copy]));
+        let mut run = Box::pin(crate::first_response(request, |(graph, outputs)| {
+            graph.run(&App, 3, outputs)
+        }));
         let wake = try_finish(run.as_mut()).expect_err("active siblings are pending");
         assert!(log.borrow().is_empty());
         if during_drain {

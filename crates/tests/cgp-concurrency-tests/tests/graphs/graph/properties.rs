@@ -128,7 +128,8 @@ proptest! {
         }
 
         let validation = graph.validate(limit);
-        let mut run = pin!(graph.run(&app, limit, product![]));
+        let request = cgp_concurrency::stream::once((graph, limit));
+        let mut run = pin!(crate::first_response(request, |(graph, limit)| graph.run(&app, limit, product![])));
         if has_cycle(n, &edges) {
             prop_assert_eq!(validation, Err(GraphError::Cycle));
             let result = try_finish(run.as_mut()).ok().expect("a cycle must fail immediately");
@@ -171,7 +172,8 @@ proptest! {
 
         // Request the producers in reverse order and check every read against its source.
         let app = App::default();
-        let run = graph.run(&app, limit, product![values, yes, no]);
+        let request = cgp_concurrency::stream::once((graph, product![values, yes, no]));
+        let run = crate::first_response(request, |(graph, outputs)| graph.run(&app, limit, outputs));
         let result = try_finish(pin!(run)).ok().expect("all handlers are immediately ready");
         let product![values, yes, no] = result.unwrap();
         prop_assert!(*yes && !*no);

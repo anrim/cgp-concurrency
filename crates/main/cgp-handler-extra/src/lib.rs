@@ -8,6 +8,8 @@ mod accumulate;
 mod branch;
 mod keep;
 mod search;
+pub mod stream;
+pub use stream::StreamPipeline;
 mod validate;
 
 pub use accumulate::{Fold, Reduce};

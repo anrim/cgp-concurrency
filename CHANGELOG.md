@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Accept a native stream in a tagged pipeline. Supply one request with
+  `stream::once`, adapt iterables with `stream::iter`, or pass an open feed.
+  Named sources convert once. Prepared stages attach on first poll.
+  [Source and stage example](crates/main/cgp-handler-extra/examples/log_preview.rs)
+
 ## v0.9.0 — 2026-12-08
 
 ### Combinators

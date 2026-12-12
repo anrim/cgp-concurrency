@@ -1,6 +1,8 @@
 //! Local executors run on the calling thread. Worker fixtures drive the caller and the
 //! spawned tasks on separate threads.
 
+use std::sync::Arc;
+
 #[cfg(feature = "smol")]
 use cgp_concurrency::smol::{SmolLocalSpawner, SmolSpawner};
 #[cfg(feature = "tokio")]
@@ -61,4 +63,30 @@ pub fn smol_workers<T>(workers: usize, run: impl AsyncFnOnce(SmolSpawner<'_, '_>
         drop(shutdown);
         result
     })
+}
+
+#[cfg(feature = "tokio")]
+/// Creates the shared two-worker Tokio test pool.
+pub fn tokio_pool() -> Arc<cgp_concurrency::tokio::Executor> {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .build()
+        .unwrap();
+    Arc::new(runtime.into())
+}
+
+#[cfg(feature = "smol")]
+/// Drives an owned Smol executor on two worker threads.
+pub fn with_smol(run: impl FnOnce(Arc<cgp_concurrency::smol::Executor>)) {
+    let executor = Arc::new(cgp_concurrency::smol::Executor::new());
+    std::thread::scope(|scope| {
+        let (stop, stopped) = async_channel::bounded::<()>(1);
+        for _ in 0..2 {
+            let stopped = stopped.clone();
+            let executor = &executor;
+            scope.spawn(move || executor.block_on(stopped.recv()));
+        }
+        run(executor.clone());
+        drop(stop);
+    });
 }

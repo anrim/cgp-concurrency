@@ -1,10 +1,11 @@
 # cgp-handler-extra
 
-This crate extends upstream `cgp-handler` with reusable providers for
-`Handler`. They use CGP contracts directly and are candidates for upstream
-contribution. Each runs in the calling task, forwards the code tag and needs
-no executor binding. The only library dependencies are `cgp-core` and
-`cgp-handler`.
+This crate extends upstream `cgp-handler` with reusable handler providers
+and stream construction for `Computer` pipelines. The providers use CGP
+contracts directly and are candidates for upstream contribution. Each runs
+in the calling task, forwards the code tag and needs no executor binding.
+The library uses `cgp-core`, `cgp-handler` and the native stream
+adapters in `futures-lite` with default features disabled.
 
 Import these providers from `cgp_handler_extra`. For bounded batches, parallel
 groups or task ownership, use `cgp-concurrency`. It builds on this crate.
@@ -26,7 +27,8 @@ original draft back when the title is ready for publication.
 extern crate cgp_core as cgp;
 use cgp::prelude::*;
 use cgp_handler::{Handler, HandlerComponent, PromoteRef};
-use cgp_handler_extra::Keep;
+use cgp_handler_extra::{Keep, stream};
+use futures_lite::StreamExt;
 use futures_lite::future::{block_on, yield_now};
 
 struct App;
@@ -53,11 +55,11 @@ impl Handler<Publish, &Draft<'_>> for App {
 
 fn main() {
     type Select = Keep<PromoteRef<Ready>>;
-    let select = |draft| block_on(Select::handle(&App, PhantomData::<Publish>, draft));
     let title = String::from("Release notes");
-    assert_eq!(select(Draft(&title)), Ok(Some(Draft(&title))));
-    assert_eq!(select(Draft("private")), Ok(None));
-    assert_eq!(select(Draft("")), Err("missing title"));
+    let selected = stream::iter([Draft(&title), Draft("private"), Draft("")])
+        .then(|draft| Select::handle(&App, PhantomData::<Publish>, draft));
+    assert_eq!(block_on(selected.collect::<Vec<_>>()),
+        [Ok(Some(Draft(&title))), Ok(None), Err("missing title")]);
 }
 ```
 
@@ -70,7 +72,8 @@ moves it into `No`. Both branches must produce the same output type.
 A predicate error skips both branches. A branch error ends the call.
 
 For example, `BranchHandlers<PromoteRef<Ready>, Publish, Review>` publishes
-an approved document and sends a draft for review. If the title is missing,
+each approved document from the [input stream](examples/branch.rs) and sends
+a draft for review. If the title is missing,
 `Ready` returns an error and neither collection changes.
 
 ## Validate before starting work
@@ -86,10 +89,49 @@ Implement `CanRaiseError<Source>` on the context for the computer's output.
 | `Ok(false)` | Moves into `MakeError` | Stop with the raised error |
 | `Err(e)` | Drops without calling `MakeError` | Stop with `e` |
 
-The `validate` example keeps an oversized article in the rejection so the
-caller can retry without cloning it. A missing size limit is a predicate
+The [validation example](examples/validate.rs) checks one article per stream
+item. A rejection returns the oversized article so the caller can retry it
+with a larger limit. A missing size limit is a predicate
 error. If you need the input back in that case too, keep ownership outside
 the call and validate a reference or a shared owner.
+
+## Build a native stream
+
+Implement `IntoStream` on a named source and convert it once at entry.
+Import `StreamPipeline` to call `Pipeline::stream` with the native stream.
+Here `ReturnInput` passes through slices of the caller's text. A custom stage
+implements `AttachStream<S>` on its prepared output.
+
+```rust
+use core::marker::PhantomData;
+use core::pin::pin;
+
+use cgp_handler::ReturnInput;
+use cgp_handler_extra::StreamPipeline;
+use cgp_handler_extra::stream::IntoStream;
+use futures_lite::future::block_on;
+use futures_lite::stream::{self, Stream, StreamExt};
+
+struct Lines<'a>(&'a str);
+
+impl<'a> IntoStream for Lines<'a> {
+    type Item = &'a str;
+
+    fn into_stream(self) -> impl Stream<Item = Self::Item> {
+        stream::iter(self.0.lines())
+    }
+}
+
+let text = String::from("first\nsecond");
+let source = Lines(&text).into_stream();
+let lines = ReturnInput::stream(&(), PhantomData::<()>, source);
+assert_eq!(block_on(pin!(lines).next()), Some("first"));
+```
+
+The [log preview](examples/log_preview.rs) composes `ParseLines` and `SelectLevel`
+with `PipeHandlers`. All three queued lines remain unread at construction.
+A native `take(1)` reads through the first warning and leaves one line queued.
+The same stream then delivers a warning sent after the preview.
 
 ## Accumulate in order
 
@@ -130,6 +172,7 @@ item. Passing an owned iterator releases its remaining inputs when it drops.
 Run these from the workspace root.
 
 ```sh
+cargo run --locked -p cgp-handler-extra --example log_preview
 cargo run --locked -p cgp-handler-extra --example branch
 cargo run --locked -p cgp-handler-extra --example validate
 cargo run --locked -p cgp-handler-extra --example accumulate

@@ -17,5 +17,8 @@ cgp-core = { workspace = true }
 cgp-concurrency-runtime = { workspace = true, features = ["std"] }
 tokio = { workspace = true, features = ["rt"] }
 
+[dev-dependencies]
+futures-lite = "2.6"
+
 [lints]
 workspace = true

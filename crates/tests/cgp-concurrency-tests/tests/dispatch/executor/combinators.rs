@@ -519,10 +519,10 @@ where
     let inputs = items
         .into_iter()
         .inspect(move |_| count.set(count.get() + 1));
-    let mut batch = Box::pin(Stage::compute_async(
-        app,
-        PhantomData,
-        Box::new(inputs) as Box<dyn Iterator<Item = Tracked>>,
+    let inputs: Box<dyn Iterator<Item = Tracked>> = Box::new(inputs);
+    let mut batch = Box::pin(crate::first_response(
+        cgp_concurrency::stream::once(inputs),
+        |batch| Stage::compute_async(app, PhantomData, batch),
     ));
     assert!(poll_once(&mut batch).await.is_none());
     // An inline call has started. A local task can start only after we yield,

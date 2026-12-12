@@ -24,7 +24,7 @@ pub use crate::{
     HasAsyncExecutor, HasForkConfig, InlineExecution, Join, Keep, LocalExecution, Map,
     NestedGraphScope, NodeId, NodeOutput, OutputOf, ParallelHandlers, RegisterNode,
     RunDependencyGraph, SendHandler, ShareOutput, SharedNodeOutput, SharedOf, SpawnLocalTasks,
-    SpawnOnRuntime, SpawnWorkerTasks, Supplied, TryHandlerTaskSpawner,
+    SpawnOnRuntime, SpawnWorkerTasks, StreamPipeline, Supplied, TryHandlerTaskSpawner,
     TryHandlerTaskSpawnerComponent, UseRuntime, ValidatedGraph, WithGraphScope, WorkerExecution,
     impl_send_handler,
 };

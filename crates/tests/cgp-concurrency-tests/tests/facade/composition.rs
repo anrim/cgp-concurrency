@@ -73,8 +73,9 @@ impl<T> Handler<(), (T, u16)> for App {
 #[test]
 fn a_batch_keeps_each_result_while_a_graph_skips_dependents_on_error() {
     let config = String::from("0443 invalid 8080");
-    let results = block_on(Map::<ReadPort>::map(
+    let results = block_on(Map::<ReadPort>::compute_async(
         &App::default(),
+        PhantomData::<()>,
         config.split_whitespace(),
     ));
     assert_eq!(
@@ -82,15 +83,19 @@ fn a_batch_keeps_each_result_while_a_graph_skips_dependents_on_error() {
         [Ok(("0443", 443)), Err("invalid port"), Ok(("8080", 8080))]
     );
 
-    for (text, expected) in config.split_whitespace().zip(results) {
-        let app = App::default();
-        let mut graph = HandlerGraph::new();
-        let parsed = graph.root::<ReadPort, _>(text);
-        let published = graph.then::<Publish, _>(parsed);
-        let actual = block_on(graph.run(&app, 1, published));
-        assert_eq!(app.published.get(), expected.ok().map(|(_, port)| port));
-        assert_eq!(actual, expected.map_err(GraphRunError::Handler));
-    }
+    let requests = cgp_concurrency::stream::iter(config.split_whitespace().zip(results));
+    block_on(futures_util::StreamExt::for_each(
+        requests,
+        |(text, expected)| async move {
+            let app = App::default();
+            let mut graph = HandlerGraph::new();
+            let parsed = graph.root::<ReadPort, _>(text);
+            let published = graph.then::<Publish, _>(parsed);
+            let actual = graph.run(&app, 1, published).await;
+            assert_eq!(app.published.get(), expected.ok().map(|(_, port)| port));
+            assert_eq!(actual, expected.map_err(GraphRunError::Handler));
+        },
+    ));
 }
 
 #[cfg(any(feature = "tokio", feature = "smol"))]
@@ -129,7 +134,14 @@ mod owned {
         let tasks = {
             let parent = Parent { runtime };
             let inputs = product![Rc::<str>::from("0443"), Rc::<str>::from("invalid")];
-            Fork::<Product![ReadPort, ReadPort]>::fork(&parent, inputs)
+            {
+                use futures_lite::StreamExt;
+                cgp_concurrency::stream::once(inputs)
+                    .map(|pair| Fork::<Product![ReadPort, ReadPort]>::fork(&parent, pair))
+                    .next()
+                    .await
+                    .unwrap()
+            }
         };
         let product![valid, invalid] = tasks.await;
         assert_eq!(valid, TaskOutcome::Completed(Ok((Rc::from("0443"), 443))));

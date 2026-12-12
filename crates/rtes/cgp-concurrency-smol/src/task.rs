@@ -61,10 +61,16 @@ mod tests {
     fn shutdown_reports_cleanup_panic_before_first_poll() {
         let executor = LocalExecutor::new();
         let guard = PanicOnDrop;
-        let mut owner = SmolLocalSpawner(&executor).spawn_local_task(async move {
-            let _guard = guard;
-            core::future::pending::<()>().await;
-        });
+        use smol::stream::{self, StreamExt};
+        let mut owner = {
+            let mut requests = stream::once(guard).map(|guard| {
+                SmolLocalSpawner(&executor).spawn_local_task(async move {
+                    let _guard = guard;
+                    core::future::pending::<()>().await;
+                })
+            });
+            smol::block_on(requests.next()).unwrap()
+        };
         drop(executor);
         assert_eq!(
             smol::block_on(owner.drain()),

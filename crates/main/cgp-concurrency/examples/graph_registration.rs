@@ -4,13 +4,16 @@ use core::cell::Cell;
 use core::convert::Infallible;
 use core::fmt::Display;
 use core::ops::Deref;
+use core::pin::pin;
 use std::rc::Rc;
 use std::sync::Arc;
 
 use cgp::component::UseContext;
 use cgp::prelude::*;
 use cgp_concurrency::prelude::*;
+use cgp_concurrency::stream;
 use cgp_handler::PipeHandlers;
+use futures_lite::StreamExt;
 use futures_lite::future::block_on;
 
 #[derive(Clone, HasField)]
@@ -200,9 +203,11 @@ fn run_local<R: CanBlockOn + CanSpawnLocalTask + 'static>(runtime: R, text: Rc<s
         label: Rc::from("Message"),
         graph_scope: GraphScope::default(),
     };
+    let reports = stream::once(text).then(|input| Pipeline::handle(&local, PhantomData, input));
     local
         .runtime
-        .block_on(Pipeline::handle(&local, PhantomData, text))
+        .block_on(pin!(reports).next())
+        .expect("one message")
         .unwrap()
 }
 
@@ -213,12 +218,11 @@ fn main() {
         graph_scope: GraphScope::default(),
     };
     let text = String::from("hello");
-    let report = block_on(Pipeline::handle(
-        &inline,
-        PhantomData,
-        Rc::new(text.as_str()),
-    ))
-    .unwrap();
+    let reports = stream::once(Rc::new(text.as_str()))
+        .then(|input| Pipeline::handle(&inline, PhantomData, input));
+    let report = block_on(pin!(reports).next())
+        .expect("one message")
+        .unwrap();
     assert_eq!(report, "Message hello (5 bytes)");
     println!("Inline {report}");
 
@@ -229,7 +233,10 @@ fn main() {
         assert_eq!(local, report);
         println!("Tokio local {local}");
         let executor = Arc::new(Executor::new().unwrap());
-        let result = executor.block_on(submit(executor.clone(), text.clone()));
+        let reports = stream::once(text.clone()).then(|input| submit(executor.clone(), input));
+        let result = executor
+            .block_on(pin!(reports).next())
+            .expect("one message");
         assert_eq!(result, report);
         println!("Tokio worker {result}");
     }
@@ -241,7 +248,10 @@ fn main() {
         assert_eq!(local, report);
         println!("Smol local {local}");
         let executor = Arc::new(Executor::new());
-        let result = executor.block_on(submit(executor.clone(), text));
+        let reports = stream::once(text).then(|input| submit(executor.clone(), input));
+        let result = executor
+            .block_on(pin!(reports).next())
+            .expect("one message");
         assert_eq!(result, report);
         println!("Smol worker {result}");
     }

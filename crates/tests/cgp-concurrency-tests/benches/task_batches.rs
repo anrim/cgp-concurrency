@@ -10,10 +10,11 @@ use std::time::Duration;
 use async_channel::{Sender, bounded};
 use cgp::prelude::*;
 use cgp_concurrency::prelude::*;
+use cgp_concurrency::stream;
 use cgp_concurrency_tests::executors;
 use cgp_handler::{Handler, HandlerComponent};
 use cpu_time::ProcessTime;
-use futures_lite::future;
+use futures_lite::{StreamExt, future};
 use parent::Parent;
 
 #[cfg(feature = "heap-profile")]
@@ -76,8 +77,8 @@ struct Batch {
 }
 
 impl Batch {
-    fn groups(&self) -> impl ExactSizeIterator<Item = [Input; WIDTH]> {
-        (0..self.count / WIDTH).map(|group| {
+    fn groups(&self) -> impl stream::Stream<Item = [Input; WIDTH]> {
+        stream::iter(0..self.count / WIDTH).map(|group| {
             std::array::from_fn(|offset| Input {
                 index: group * WIDTH + offset,
                 registered: self.registered.clone(),
@@ -98,7 +99,7 @@ struct Sample {
 async fn measure<Owners>(
     count: usize,
     finish: Finish,
-    submit: impl FnOnce(&Batch) -> Owners,
+    submit: impl AsyncFnOnce(&Batch) -> Owners,
     drain: impl AsyncFnOnce(Owners),
 ) -> Sample {
     #[cfg(feature = "heap-profile")]
@@ -116,7 +117,7 @@ async fn measure<Owners>(
         alive,
     };
     let start = ProcessTime::now();
-    let owners = submit(&batch);
+    let owners = submit(&batch).await;
     let submitted = ProcessTime::now();
     drop(batch);
     assert!(parked.recv().await.is_err());
@@ -171,11 +172,12 @@ async fn grouped(
         measure(
             count,
             finish,
-            |batch| {
+            async |batch| {
                 batch
                     .groups()
                     .map(|group| parent.spawn_cancellable(PhantomData, Child, inputs(group)))
                     .collect::<Vec<_>>()
+                    .await
             },
             async |groups| {
                 // Signal every group before waiting on the first one.
@@ -187,13 +189,14 @@ async fn grouped(
         measure(
             count,
             finish,
-            |batch| {
+            async |batch| {
                 batch
                     .groups()
                     .map(|group| {
                         parent.spawn(PhantomData, Child(batch.gate.clone()), inputs(group))
                     })
                     .collect()
+                    .await
             },
             check_groups,
         )
@@ -209,7 +212,7 @@ async fn direct<H: TaskHandle<ResultValue>>(
     measure(
         count,
         finish,
-        |batch| {
+        async |batch| {
             batch
                 .groups()
                 .map(|group| {
@@ -219,6 +222,7 @@ async fn direct<H: TaskHandle<ResultValue>>(
                     (cancel, handles)
                 })
                 .collect::<Vec<_>>()
+                .await
         },
         async |groups| {
             for (token, _) in &groups {
