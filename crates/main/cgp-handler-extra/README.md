@@ -137,14 +137,13 @@ The same stream then delivers a warning sent after the preview.
 | `Fold<H>` | `(seed, items)` | `H` takes `(A, T)` and returns the next `A` | `Ok(seed)` |
 | `Reduce<H>` | `items` | `H` takes `(T, T)` and returns the next `T` | `Ok(None)` |
 
-Pass `(seed, items)` to iterate or `(seed, StreamInput(stream))` to poll a
-Rust stream. The wrapper selects polling even if the source also implements
-`IntoIterator`. The fold pins the stream locally and accepts borrowed streams.
+Each step consumes its arguments. The next item stays unread until the step
+succeeds. An error stops the operation and becomes the caller's error.
+Dropping the future releases its source and pending step.
 
-Each step consumes its arguments. If an item is a `Result`, the step decides
-how to handle either variant. The next item stays unread until the step
-succeeds. A step error ends the fold. Dropping the future releases its
-input and pending step.
+Use `Fold::<H>::fold_stream(&app, tag, seed, source)` with a native stream.
+For a wired handler, pass `(seed, StreamInput(source))`. Iterable calls adapt
+at entry. Both paths can yield between completed steps on always-ready input.
 
 `Reduce` starts with the first item. A singleton returns `Ok(Some(item))`
 without invoking the handler. For subtraction, reducing `[20, 5, 3]` gives

@@ -1566,8 +1566,9 @@ The first computer takes `()`. Later computers take their predecessor.
    `for<'a> Samples: Computer<&'a App, Measure, (),
    Output: AttachStream<S, Item = Result<Sample, Issue>>>` for the log example.
    A concrete application can let Rust infer the types.
-4. **Fold.** The new `Fold<Step>` implementation accepts
-   `(seed, StreamInput(source))` where the source implements `Stream`.
+4. **Fold.** Pass a native stream to `Fold::<Step>::fold_stream`. A wired
+   handler accepts `(seed, StreamInput(source))`. A finite handler call adapts
+   its iterator on first poll. All three paths use the same ordered loop.
    The fold pins the stream locally and uses `core::future::poll_fn` to
    read one item at a time. Each step finishes before the next read.
    Empty input returns the seed. An item error is data for the step.

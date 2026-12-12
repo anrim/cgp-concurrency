@@ -642,9 +642,12 @@ the named pipeline that [stream maps](#map-streams) will use. For the
   [Log preview](crates/main/cgp-handler-extra/examples/log_preview.rs)
   · [Source forms](crates/tests/cgp-concurrency-tests/tests/acceptance/stream_inputs.rs)
   · [Stage lifecycle](crates/tests/cgp-concurrency-tests/tests/acceptance/handler_streams.rs)
-- [ ] **Save a report when its input ends.** Use one fold loop for native and
+- [x] **Save a report when its input ends.** Use one fold loop for native and
   finite inputs. Save once on success, skip the save on error, and leave the
   borrowed tail available after early exit or cancellation.
+  [Report criteria](crates/tests/cgp-concurrency-tests/examples/stream_fold/tests.rs)
+  · [Fold regressions](crates/main/cgp-handler-extra/tests/accumulate.rs)
+  · [Cancellation at a yield](crates/tests/cgp-concurrency-tests/tests/acceptance/accumulate/yielding.rs)
 
 ### Map streams
 

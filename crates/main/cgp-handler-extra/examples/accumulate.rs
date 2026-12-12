@@ -2,9 +2,9 @@ extern crate cgp_core as cgp;
 
 use cgp::prelude::*;
 use cgp_handler::{Handler, HandlerComponent, PipeHandlers};
-use cgp_handler_extra::{Fold, Reduce, StreamInput};
+use cgp_handler_extra::{Fold, Reduce, stream};
+use futures_lite::StreamExt;
 use futures_lite::future::block_on;
-use futures_lite::stream;
 
 struct Ledger;
 struct Debit;
@@ -41,20 +41,24 @@ fn main() {
     let tag = PhantomData::<Debit>;
     let opening = 20;
     let charges = [5, 3];
+    let streamed = block_on(Fold::<Subtract>::fold_stream(
+        &Ledger,
+        tag,
+        opening,
+        stream::iter(charges),
+    ));
+    assert_eq!(streamed, Ok(12));
     let balance = block_on(Fold::<Subtract>::handle(&Ledger, tag, (opening, charges)));
-    assert_eq!(balance, Ok(12));
+    assert_eq!(balance, streamed);
 
-    let input = StreamInput(stream::iter(charges));
-    let streamed = block_on(Fold::<Subtract>::handle(&Ledger, tag, (opening, input)));
-    assert_eq!(streamed, balance);
-
-    // The first amount is the starting balance. An empty line has no balance.
+    // Each statement is one request. Reduce uses the first amount on that line.
     type Statement = PipeHandlers<Product![ReadAmounts, Reduce<Subtract>]>;
-    let statement = block_on(Statement::handle(&Ledger, tag, "20 5 3"));
-    assert_eq!(statement, Ok(Some(12)));
-    assert_eq!(block_on(Statement::handle(&Ledger, tag, "")), Ok(None));
+    let statements =
+        stream::iter(["20 5 3", ""]).then(|line| Statement::handle(&Ledger, tag, line));
+    let balances = block_on(statements.collect::<Vec<_>>());
+    assert_eq!(balances, [Ok(Some(12)), Ok(None)]);
     println!("Opening balance {opening}, charges {charges:?}");
     println!("Iterable fold   {balance:?}");
     println!("Stream fold     {streamed:?}");
-    println!("Reduce          {statement:?}");
+    println!("Reduce          {:?}", balances[0]);
 }

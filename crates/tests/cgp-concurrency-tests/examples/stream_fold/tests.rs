@@ -5,6 +5,43 @@ use cgp::component::UseContext;
 use super::*;
 
 #[test]
+fn the_same_wired_report_saves_after_each_source_ends() {
+    use cgp_concurrency::stream::{iter, once};
+    use futures_lite::future::poll_once;
+
+    let saves = Cell::new(0);
+    let app = App {
+        readings: "40".into(),
+        saves: &saves,
+    };
+    let reading = app.readings.as_str();
+    let expected = Summary {
+        count: 1,
+        total_ms: 40,
+    };
+    let tag = PhantomData::<Measure>;
+    assert_eq!(
+        block_on(app.handle(tag, (Summary::default(), StreamInput(once(reading))))).unwrap(),
+        expected
+    );
+    let readings = [reading];
+    let source = iter(readings.iter().copied());
+    assert_eq!(
+        block_on(app.handle(tag, (Summary::default(), StreamInput(source)))).unwrap(),
+        expected
+    );
+
+    let (sender, source) = async_channel::bounded(1);
+    let mut report = pin!(app.handle(tag, (Summary::default(), StreamInput(source))));
+    sender.try_send(reading).unwrap();
+    assert!(block_on(poll_once(report.as_mut())).is_none());
+    assert_eq!(saves.get(), 2);
+    drop(sender);
+    assert_eq!(block_on(report).unwrap(), expected);
+    assert_eq!(saves.get(), 3);
+}
+
+#[test]
 fn wired_report_saves_only_the_first_pipeline_reading() {
     let saves = Cell::new(0);
     let app = App {

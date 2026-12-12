@@ -6,6 +6,8 @@
   `StreamPipeline::stream`. Custom computers prepare their stages at construction.
   Implement `AttachStream<S>` on the prepared output to connect its source on
   first poll. Convert a named source once with `IntoStream::into_stream`.
+- `Fold::fold_stream` accepts a native stream. Iterable and `StreamInput` handler
+  calls share that loop, including cooperative yields and early errors.
 - [`Fold<Step>`](crates/main/cgp-handler-extra/examples/accumulate.rs) now
   accepts `(seed, StreamInput(stream))`. The step sees each item, including
   errors in the stream, and finishes before the next read. Existing
