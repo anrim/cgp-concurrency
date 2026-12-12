@@ -13,11 +13,19 @@ offload blocking work.
 
 The facade and its prelude re-export `Keep`, `Fold`, `StreamInput` and
 `StreamPipeline` from `cgp-handler-extra`. Call `Pipeline::stream(&app, tag, input)`
-to obtain a native stream. A prepared stage implements
-`cgp_concurrency::stream::AttachStream<S>` for its native source. Use `stream::once`
-for one request or `stream::iter` for an iterable. Pass `(seed, items)` to `Fold<Step>` for an iterable
+to obtain a native stream. A configured stage implements
+`cgp_concurrency::stream::AttachStream<S>` for its native source. Pass `(seed, items)` to `Fold<Step>` for an iterable
 or `(seed, StreamInput(stream))` for a Rust stream. Both run each step in
 the calling task without an executor binding.
+
+## Stream inputs
+
+Use `cgp_concurrency::stream::once(request)` for one invocation, or
+`stream::iter(requests)` for a finite iterable. A native stream can supply
+requests as they arrive. One item can be a whole article’s revision history.
+Import `StreamPipeline` and call `Map::<Job>::stream(&app, tag, source)`
+for bounded, ready-order results. `Map::<Job>::map(&app, requests)` collects
+finite results in input order. Both use the same executor and admission limit.
 
 ## Installation
 

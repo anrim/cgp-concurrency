@@ -6,13 +6,16 @@ Run benchmarks from the workspace root on an idle machine. Compare revisions wit
 
 ```sh
 cargo bench --locked -p cgp-concurrency-tests --bench streams
-cargo bench --locked -p cgp-concurrency-tests --features heap-profile --bench streams
+cargo bench --locked -p cgp-concurrency-tests --features tokio,smol --bench stream_reports
 ```
 
-The first command writes five warmed samples of wall and process CPU nanoseconds
-to stdout. Divide input count by elapsed seconds for throughput. The second uses
-`mod-alloc` to record allocations, cumulative bytes, peak heap above idle and
-live bytes at delivery. Both runs verify the outputs.
+Add `--features heap-profile` to either command for allocation counts, peak
+heap and retained bytes. The [stream cases](streams.rs) compare singleton
+and large folds and bounded maps. The [report cases](stream_reports.rs)
+compare one map and two named stages on the same HTTP records, including
+first delivery, full drain and paused intake. Use separate target directories
+for release comparisons. The measurements on `feat/stream-examples` at
+`ab3f0b4` describe the earlier implementation.
 
 ### Stream folds
 

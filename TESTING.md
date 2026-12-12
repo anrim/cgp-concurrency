@@ -39,10 +39,86 @@ with `assert_cmd`. [CLI testing](https://docs.rs/assert_cmd/latest/assert_cmd/)
 
 ## Stream verification
 
-Use these scenarios for the [v0.10 plan](TASKS.md#v0100--composable-streams).
-They describe acceptance tests to add. Link each result in the owning task.
-Keep general handler tests runnable without a runtime. Exercise public calls
-from a downstream crate so private types cannot hide inference or import problems.
+Run the facade contract with no runtime features:
+
+```sh
+cargo +1.89.0 test --locked -p cgp-concurrency-tests --test acceptance stream_inputs::
+```
+
+Check that a collection stays intact as one request, a borrowed iterator
+supplies several requests and an empty live source wakes on arrival. End the
+feed explicitly and drain its last item before EOF.
+
+Run the live admission and ownership checks and the ordered collection cases:
+
+```sh
+cargo +1.89.0 test --locked -p cgp-concurrency-tests --all-features --test acceptance stream_map
+cargo +1.89.0 test --locked -p cgp-concurrency-tests --test acceptance map_collections
+cargo bench --locked -p cgp-concurrency-tests --bench streams
+```
+
+The stream benchmark checks the fold checksum and bounded map output. Include
+`--features heap-profile` for allocation and retained-memory measurements.
+
+Run the HTTP workflow on the integration candidate. Its preview delivers a
+sample before EOF and exposes a stalled read error on resumption. Its report
+compares the same source window across all three pipeline configurations.
+
+```sh
+cargo +1.89.0 test --locked -p cgp-concurrency-tests --all-features --example http_logs
+```
+
+For finite comparisons, run `finite` and `map_results` against v0.9. Use
+`streams` and `stream_reports` against the earlier stream branches. Record
+revisions, toolchain, inputs and limits alongside singleton and sustained
+CPU costs, first delivery, full drain, allocations and retained results under
+paused consumption. [Benchmark commands](crates/tests/cgp-concurrency-tests/benches/README.md)
+
+### Stream migration coverage
+
+Migrate every example and each workflow exercised by a unit, integration,
+regression or documentation test to a native stream entry. Use a singleton
+for one request, adapt iterators once at entry, and pass live sources directly.
+A request can itself be a collection. Keep the original assertions for
+ordering, errors, borrowing and cancellation on the migrated path.
+
+Keep direct tests of individual primitives and finite compatibility adapters.
+Where they verify behavior a pipeline depends on, also exercise that behavior
+through a stream-driven caller. Share fixtures across both paths. Apply this
+to the publishing workflows as well as the `http_logs` demonstration. Update public
+snippets and benchmark callers alongside their examples and suites.
+
+| Affected surface | Examples and regression checks |
+| --- | --- |
+| Sources, pipelines and folds | Use `log_preview`, `stream_fold` and `accumulate`. Run the handler-extra `stream` and `accumulate` tests and downstream `acceptance` cases for array requests, borrowed non-`Unpin` sources, wakeups and cancellation. |
+| Bounded maps and adapters | Cover code tags and stage limits in `map`, `provider_selection` and `map_limits`. Preserve pair lengths in `zip`, borrowed lines and error positions in `flat_map`, failed recipients in `for_each` and ordered groups in `partition`. Use the `facade` and `map_collections` tests for gated ready and ordered delivery. |
+| Selection and search | Use `filter_map`, `filter`, `search` and the handler-extra `search` tests. The existing `publish_site` and `publish_summary` cases cover article histories as single requests, skips, early exit and ordered publication. |
+| Single-operation composition | Run the `branch` and `validate` examples and handler-extra tests. Check `join` and `parallel` with the `typed_join` and `parallel` test targets. |
+| Ownership and blocking | Use `fork`, `fork_pipeline`, `spawn` and `unblock` with `fork_handlers`, `task_ownership` and `blocking`. Use `spawn_join` and `task_batches` as executor baselines when dispatch changes. |
+| Graph requests | Exercise `graph_checks`, `run_graph`, `validate_graph`, `cancel_graph` and `graph_stage` with graph property and cleanup tests. Check `graph_registration`, `parallel_graph` and `hypershell` with worker and compile-fail tests. Treat `build` as one release request using its local-registry procedure. |
+
+Before closing the workspace migration, refresh the target list with
+`cargo metadata --locked --no-deps --format-version 1` on the integration
+base. Also review in-source tests, nested regression modules and doctests.
+For each example and suite, link the migrated entry or corresponding
+stream-driven test and record its result. Run the [CI matrix](.github/workflows/tests.yml)
+for Rust 1.89, Clippy, nextest, doctests, rustdoc and [facade features](scripts/check-facade-features.sh).
+
+#### Migration progress on the integration candidate
+
+Count a caller after reviewing its stream entry and running its checks on the
+candidate that includes `main` at `b16d881`. A suite with a mixture of migrated
+and unaudited regressions stays open. Counts below are by target or guide.
+Examples with embedded tests also appear in the example total.
+
+| Inventory | Total | Verified | Pending | Evidence |
+| --- | ---: | ---: | ---: | --- |
+| Runnable examples | 33 | 6 | 27 | [Map](crates/main/cgp-concurrency/examples/map.rs), [accumulation](crates/main/cgp-handler-extra/examples/accumulate.rs), [log preview](crates/main/cgp-handler-extra/examples/log_preview.rs), [wired fold](crates/tests/cgp-concurrency-tests/examples/stream_fold/main.rs), [HTTP logs](crates/tests/cgp-concurrency-tests/examples/http_logs/main.rs) and [site publishing](crates/tests/cgp-concurrency-tests/examples/publish_site/main.rs) ran on Rust 1.89. |
+| Cargo integration-test targets | 13 | 1 | 12 | All three cases in the handler-extra [stream target](crates/main/cgp-handler-extra/tests/stream.rs) exercise native streams. The downstream `acceptance` target passes all 143 cases and still has workflows to migrate. |
+| Cargo examples with embedded tests | 8 | 3 | 5 | `http_logs`, `stream_fold` and `publish_site` passed their example tests. The [site regression](crates/tests/cgp-concurrency-tests/examples/publish_site/tests.rs) sends a site on an open receiver and verifies six overlapping loads and ordered results. |
+| Crates with in-source unit tests | 5 | 0 | 5 | Review the macro crate, facade, portable runtime and both runtime providers for corresponding stream-driven regressions. |
+| Benchmark targets | 6 | 0 | 6 | All targets pass the Rust 1.89 build check. Runtime measurements and comparison with the earlier implementations are pending. |
+| Caller and verification guides | 12 | 1 | 11 | Count the ten tracked READMEs plus DESIGN.md and TESTING.md. The [site guide](crates/tests/cgp-concurrency-tests/examples/publish_site/README.md) covers the ordered and live entries. Both commands ran and the expected-output regression passed. Review included rustdoc examples with their owning crate. |
 
 ### Composition and borrowing
 
@@ -54,8 +130,7 @@ from a downstream crate so private types cannot hide inference or import problem
   Poll after the temporary constructor borrow ends. Hand the result to a
   generic stream consumer. Use `UseContext` to dispatch the adapted result
   to the [wired fold report](crates/tests/cgp-concurrency-tests/examples/stream_fold/main.rs)
-  as `(seed, StreamInput(output.take(1)))`. Once concurrent mapping exists,
-  also apply `take` between two maps.
+  as `(seed, StreamInput(output.take(1)))`. Also apply `take` between two maps.
 - Import the facade prelude and `TryStreamExt` together and call
   `.into_stream()` on a result stream. Check the public
   conversion trait separately from the common caller imports. With both
@@ -75,7 +150,7 @@ from a downstream crate so private types cannot hide inference or import problem
   fields as stream items. Check the seed on empty input and the unread tail
   after a failing sequential step.
 - Exercise an ordinary application handler that accepts raw logs. Count one
-  build and one conversion of each stage per command invocation. Compare its
+  build and one first-poll attachment of each stage per consumed stream. Compare its
   output with direct report dispatch on the same records. Keep a non-cloneable
   seed out of item handlers. Test a concrete application and a runtime-generic
   provider with borrowed data. Catch accidental `'static` requirements with

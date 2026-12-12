@@ -205,28 +205,9 @@ fn unread<R: CanSpawnTask + Send + Sync + 'static>(runtime: Arc<R>) {
 }
 
 #[cfg(feature = "tokio")]
-pub(crate) fn tokio_pool() -> Arc<cgp_concurrency::tokio::Executor> {
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(2)
-        .build()
-        .unwrap();
-    Arc::new(runtime.into())
-}
-
+pub(crate) use cgp_concurrency_tests::executors::tokio_pool;
 #[cfg(feature = "smol")]
-pub(crate) fn with_smol(run: impl FnOnce(Arc<cgp_concurrency::smol::Executor>)) {
-    let executor = Arc::new(cgp_concurrency::smol::Executor::new());
-    thread::scope(|scope| {
-        let (stop, stopped) = bounded::<()>(1);
-        for _ in 0..2 {
-            let stopped = stopped.clone();
-            let executor = &executor;
-            scope.spawn(move || executor.block_on(stopped.recv()));
-        }
-        run(executor.clone());
-        drop(stop);
-    });
-}
+pub(crate) use cgp_concurrency_tests::executors::with_smol;
 
 #[cfg(feature = "tokio")]
 #[test]

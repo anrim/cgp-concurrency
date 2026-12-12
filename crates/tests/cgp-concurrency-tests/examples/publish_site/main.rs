@@ -4,15 +4,19 @@ extern crate cgp_core as cgp;
 
 use core::fmt::{self, Write};
 use core::num::NonZeroUsize;
+use core::pin::pin;
 
 use cgp::field::impls::UseField;
 use cgp::prelude::*;
 use cgp_concurrency::prelude::*;
+use cgp_concurrency::stream::{Stream, once};
 use cgp_handler::{AsyncComputer, ComposeHandlers, PromoteRef};
 use cgp_handler_extra::{BranchHandlers, Find, Fold, Validate};
 use futures_lite::future::block_on;
+use futures_util::StreamExt;
 use revision::{Approved, HasTitle, IsMarkdown, Markdown, PlainText, RejectUntitled};
 
+mod live;
 mod revision;
 #[cfg(test)]
 mod tests;
@@ -166,7 +170,11 @@ impl fmt::Display for Report {
     }
 }
 
-fn preview() -> Vec<Result<Report, Issue>> {
+type SampleSection<Body> = Section<Vec<Vec<Revision<Body>>>>;
+
+fn sample_sections<Body>(
+    load: impl Fn(&'static str, &'static str) -> Body,
+) -> [SampleSection<Body>; 2] {
     use Format::{Markdown, PlainText};
     use Review::{Approved, Draft, Unavailable};
 
@@ -175,9 +183,9 @@ fn preview() -> Vec<Result<Report, Issue>> {
         review,
         format,
         title,
-        body: async move { Ok(body.to_owned()) },
+        body: load(source, body),
     };
-    let sections = [
+    [
         Section {
             name: "Guides",
             articles: vec![
@@ -206,16 +214,28 @@ fn preview() -> Vec<Result<Report, Issue>> {
                 revision("news@1", Approved, PlainText, "News", "Old news."),
             ]],
         },
-    ];
+    ]
+}
 
-    block_on(PublishSite::compute_async(
-        &SITE,
-        PhantomData::<Publish>,
-        sections,
-    ))
+// One site request owns its sections. The handler orders the reports within each site.
+fn site_reports<S: Stream>(sites: S) -> impl Stream<Item = Vec<Result<Report, Issue>>>
+where
+    PublishSite: AsyncComputer<Site, Publish, S::Item, Output = Vec<Result<Report, Issue>>>,
+{
+    sites.then(|sections| PublishSite::compute_async(&SITE, PhantomData::<Publish>, sections))
+}
+
+fn preview() -> Vec<Result<Report, Issue>> {
+    let sections = sample_sections(|_, body| async move { Ok(body.to_owned()) });
+    let mut reports = pin!(site_reports(once(sections)));
+    block_on(reports.next()).expect("one site request")
 }
 
 fn main() -> Result<(), Issue> {
+    if std::env::args().nth(1).as_deref() == Some("--live") {
+        block_on(live::show_guides());
+        return Ok(());
+    }
     for result in preview() {
         let report = result?;
         print!("{report}");
