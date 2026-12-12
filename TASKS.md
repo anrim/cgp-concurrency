@@ -701,6 +701,12 @@ and live site preview belong to the [workflow feature](#validate-stream-workflow
   maps passes one result downstream and leaves the upstream map resumable.
   [Composition tests](crates/tests/cgp-concurrency-tests/tests/acceptance/stream_map/composition.rs)
 
+- [x] **Keep finite map results in input order.** Adapt the iterator at entry and
+  share admission with the live map. With the first item blocked, later successes
+  and errors free slots. Return every result in its original position.
+  [Ordered refill](crates/tests/cgp-concurrency-tests/tests/acceptance/map_collections.rs)
+  · [Ordering, borrowing and drop](crates/tests/cgp-concurrency-tests/tests/map_collections.rs)
+
 ### Validate stream workflows
 
 Develop the HTTP report, live site preview and benchmark comparison on

@@ -54,9 +54,24 @@ where
 
     fn attach(self, source: S) -> impl Stream<Item = Self::Item> {
         let inputs = self.previous.attach(source);
-        let bound = App::Executor::bind(self.app);
-        inputs
-            .map(move |item| App::Executor::start(bound.clone(), item))
-            .buffer_unordered(self.limit.get())
+        dispatch_bounded(
+            App::Executor::bind(self.app),
+            inputs,
+            self.limit,
+            App::Executor::start,
+        )
     }
+}
+
+// Bind once per invocation. The caller can retain an input index in the job future
+// when collecting ordered results. A live map delivers each job's own result.
+pub(crate) fn dispatch_bounded<Bound: Clone, Input, Work: Future>(
+    bound: Bound,
+    inputs: impl Stream<Item = Input>,
+    limit: NonZeroUsize,
+    start: impl Fn(Bound, Input) -> Work,
+) -> impl Stream<Item = Work::Output> {
+    inputs
+        .map(move |input| start(bound.clone(), input))
+        .buffer_unordered(limit.get())
 }

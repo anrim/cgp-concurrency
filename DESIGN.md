@@ -1265,7 +1265,10 @@ handler in a pipe.
 
 ### Shared execution for finite inputs
 
-All three stages share a [private polling loop](crates/main/cgp-concurrency/src/batch/mod.rs).
+Finite inputs are adapted once to a stream. All three stages share the
+[bounded dispatcher](crates/main/cgp-concurrency/src/stream.rs) with live maps.
+The [batch collector](crates/main/cgp-concurrency/src/batch/mod.rs) keeps each
+result at its input position and returns the ordered vector after the source drains.
 Each public combinator reads its limit once using its own stage type as the key.
 It passes the resolved limit and inputs to the shared implementation. The executor
 carries the code tag as a type parameter and constructs its marker at dispatch. This keeps
