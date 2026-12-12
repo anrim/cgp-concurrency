@@ -15,16 +15,16 @@ pub use crate::runtime::{
     TaskSpawnerComponent, Unblock, UnblockComponent, UseTaskControl,
 };
 pub use crate::{
-    AsyncExecutor, AsyncExecutorComponent, BranchExecutor, CanRunHandlerGraph,
+    All, Any, AsyncExecutor, AsyncExecutorComponent, BranchExecutor, CanRunHandlerGraph,
     CanSpawnCancellableHandlerTasks, CanSpawnHandlerTasks, CanTrySpawnHandlerTasks, DefineGraph,
-    ExecuteGraph, ExecutesHandlers, Filter, FilterMap, Fork, ForkConfigProvider,
+    ExecuteGraph, ExecutesHandlers, Filter, FilterMap, Find, Fold, Fork, ForkConfigProvider,
     ForkConfigProviderComponent, ForkOutcomes, GraphError, GraphHandlers, GraphNode, GraphOutputs,
     GraphRun, GraphRunError, GraphScope, GraphScopeBinding, HandlerGraph, HandlerGraphRunner,
     HandlerGraphRunnerComponent, HandlerTaskSpawner, HandlerTaskSpawnerComponent, HandlerTasks,
     HasAsyncExecutor, HasForkConfig, InlineExecution, Join, Keep, LocalExecution, Map,
-    NestedGraphScope, NodeId, NodeOutput, OutputOf, ParallelHandlers, RegisterNode,
+    NestedGraphScope, NodeId, NodeOutput, OutputOf, ParallelHandlers, Reduce, RegisterNode,
     RunDependencyGraph, SendHandler, ShareOutput, SharedNodeOutput, SharedOf, SpawnLocalTasks,
-    SpawnOnRuntime, SpawnWorkerTasks, StreamPipeline, Supplied, TryHandlerTaskSpawner,
+    SpawnOnRuntime, SpawnWorkerTasks, StreamInput, StreamPipeline, Supplied, TryHandlerTaskSpawner,
     TryHandlerTaskSpawnerComponent, UseRuntime, ValidatedGraph, WithGraphScope, WorkerExecution,
     impl_send_handler,
 };

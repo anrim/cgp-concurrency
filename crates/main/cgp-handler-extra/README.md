@@ -18,7 +18,7 @@ Use `PromoteRef` for an ordinary handler taking `&T`. A match returns
 passes through unchanged.
 
 The concurrency facade re-exports the same `Keep<P>` and uses it for each
-item in `Filter<P>`. The batch chooses how many calls can run together.
+item in `Filter<P>`. The stream stage chooses how many calls can run together.
 
 The predicate below borrows the draft across an await. The caller gets the
 original draft back when the title is ready for publication.
@@ -135,15 +135,19 @@ The same stream then delivers a warning sent after the preview.
 
 ## Accumulate in order
 
-| Provider | Input | Step input and output | Empty input |
-| --- | --- | --- | --- |
-| `Fold<H>` | `(seed, items)` | `H` takes `(A, T)` and returns the next `A` | `Ok(seed)` |
-| `Reduce<H>` | `items` | `H` takes `(T, T)` and returns the next `T` | `Ok(None)` |
+Use `Fold::<H>::fold_stream(&app, tag, seed, source)` or
+`Reduce::<H>::reduce_stream(&app, tag, source)`.
 
-Use ordinary Rust pairs for the inputs.
+| Provider | Input in a handler pipe | Step | Empty stream |
+| --- | --- | --- | --- |
+| `stream::Fold<H>` | `(seed, source)` | `H` takes `(A, T)` and returns the next `A` | `Ok(seed)` |
+| `stream::Reduce<H>` | `source` | `H` takes `(T, T)` and returns the next `T` | `Ok(None)` |
+
 Each step consumes its arguments. The next item stays unread until the step
 succeeds. An error stops the operation and becomes the caller's error.
-Dropping the future releases its iterator and pending step.
+Dropping the future releases its source and pending step.
+
+Iterable handler inputs adapt on first poll. Both paths can yield between completed steps.
 
 `Reduce` starts with the first item. A singleton returns `Ok(Some(item))`
 without invoking the handler. For subtraction, reducing `[20, 5, 3]` gives
@@ -151,7 +155,9 @@ without invoking the handler. For subtraction, reducing `[20, 5, 3]` gives
 
 ## Search in order
 
-Pass the iterable directly. Supply a boolean `cgp_handler::HandlerRef` predicate
+Pass a native stream to `find_stream`, `any_stream` or `all_stream`. In a
+handler pipe, wire `stream::Find`, `stream::Any` or `stream::All` and pass the source directly. Supply a boolean
+`cgp_handler::HandlerRef` predicate
 or use `cgp_handler::PromoteRef` to adapt a handler that takes `&T`. The
 predicate may borrow the current item across an await.
 
@@ -164,17 +170,17 @@ predicate may borrow the current item across an await.
 The first decisive answer or predicate error ends the call. For example, if
 the second document matches and the third has an invalid title, `Find` returns
 the second document without reading the third. An invalid title before the
-match returns an error instead. Pass `&mut iter` to resume at the next unread
-item. Passing an owned iterator releases its remaining inputs when it drops.
+match returns an error instead. Pass a pinned borrow to resume from the
+next unread item. Finite handler calls can take an iterator directly.
 
 ## Examples
 
 Run these from the workspace root.
 
 ```sh
-cargo run --locked -p cgp-handler-extra --example log_preview
 cargo run --locked -p cgp-handler-extra --example branch
 cargo run --locked -p cgp-handler-extra --example validate
 cargo run --locked -p cgp-handler-extra --example accumulate
 cargo run --locked -p cgp-handler-extra --example search
+cargo run --locked -p cgp-handler-extra --example log_preview
 ```

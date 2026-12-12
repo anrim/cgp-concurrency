@@ -7,6 +7,7 @@ use requests::first_response;
 mod accumulate;
 mod composition;
 mod handler_streams;
+mod sequential;
 
 #[test]
 fn overlapping_maps_each_use_the_context_limit() {

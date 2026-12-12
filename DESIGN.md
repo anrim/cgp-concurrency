@@ -1407,6 +1407,8 @@ operations directly.
 
 Each stream item invokes the tagged operation once. A collection can itself be one request. Use `stream::once(request)`, `stream::iter(requests)` or an open feed. Call `IntoStream::into_stream` once for a named source. `StreamPipeline::stream` prepares a computer on the application reference and attaches its plan on first poll. Dropping the plan before polling releases the source without reading it. Existing single-request computers and handlers compose inside these pipelines.
 
+A sequential fold or search awaits each step before reading the next item and yields periodically on ready input. Pass a native stream to `fold_stream`, `reduce_stream`, `find_stream`, `any_stream` or `all_stream`. For a wired handler, use `StreamInput(source)`. A reduction seeds itself from the first item. A search can finish while the feed stays open.
+
 ## Extending beyond finite batches
 
 Keep the finite filter APIs unchanged. The [publishing checks](crates/tests/cgp-concurrency-tests/tests/acceptance/input_combinators/publishing.rs)

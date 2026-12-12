@@ -1,8 +1,11 @@
+mod local_step;
+mod yielding;
+
 use std::rc::Rc;
 
 use cgp::prelude::*;
 use cgp_concurrency::prelude::*;
-use cgp_handler_extra::{Fold, Reduce};
+use cgp_concurrency::stream;
 use futures_lite::future::{block_on, yield_now};
 
 #[derive(Clone)]
@@ -40,17 +43,30 @@ impl<T: AsRef<str>> Handler<ChooseName, (T, T)> for App {
 }
 
 #[test]
-fn inline_steps_can_return_a_borrow_from_the_input() {
+fn reduce_can_return_a_borrow_from_the_input() {
+    let text = String::from("a longest another");
+    let reduced = stream::Reduce::<Longer>::handle(
+        &App,
+        PhantomData::<ChooseName>,
+        stream::iter(text.split_whitespace()),
+    );
+    assert_eq!(block_on(reduced), Ok(Some("longest")));
+}
+
+#[test]
+fn fold_futures_are_send_with_a_non_send_tag_and_borrowed_input() {
+    fn require_send(_: &impl Send) {}
+
     let text = String::from("a longest another");
     let tag = PhantomData::<ChooseName>;
-    let folded = block_on(Fold::<Longer>::handle(
-        &App,
-        tag,
-        ("b", text.split_whitespace()),
-    ));
-    let reduced = block_on(Reduce::<Longer>::handle(&App, tag, text.split_whitespace()));
-    assert_eq!(folded, Ok("longest"));
-    assert_eq!(reduced, Ok(Some("longest")));
+    let folded = Fold::<Longer>::handle(&App, tag, ("b", text.split_whitespace()));
+    require_send(&folded);
+    assert_eq!(block_on(folded), Ok("longest"));
+
+    let names = futures_lite::stream::iter(text.split_whitespace());
+    let streamed = stream::Fold::<Longer>::handle(&App, tag, ("b", names));
+    require_send(&streamed);
+    assert_eq!(block_on(streamed), Ok("longest"));
 }
 
 #[test]
@@ -70,21 +86,48 @@ fn dropping_a_pending_fold_releases_the_accumulator_item_and_unread_tail() {
     assert!(owned.iter().all(|item| item.upgrade().is_none()));
 }
 
+#[test]
+fn cancelling_a_pending_stream_step_drops_the_seed_item_and_owned_tail() {
+    use core::cell::Cell;
+
+    use futures_lite::future::poll_once;
+    use futures_lite::stream::{self, StreamExt};
+
+    let [seed, first, tail] = ["seed", "first", "tail"].map(Rc::<str>::from);
+    let owned = [&seed, &first, &tail].map(Rc::downgrade);
+    let reads = Cell::new(0);
+    let names = stream::iter([first, tail]).inspect(|_| reads.set(reads.get() + 1));
+    let fold = cgp_concurrency::stream::Fold::<Longer>::handle(
+        &App,
+        PhantomData::<ChooseName>,
+        (seed, names),
+    );
+    // poll_once drops the fold while Longer is suspended with the seed and first item.
+    assert!(block_on(poll_once(fold)).is_none());
+    assert_eq!(reads.get(), 1);
+    assert!(owned.iter().all(|name| name.upgrade().is_none()));
+}
+
 #[cfg(any(feature = "tokio", feature = "smol"))]
 mod jobs {
     use cgp_concurrency_tests::executors;
 
     use super::*;
 
-    type Jobs = Product![Fold<Longer>, Reduce<Longer>];
+    type Jobs = Product![stream::Fold<Longer>, stream::Reduce<Longer>];
 
     async fn local(runtime: impl CanSpawnLocalTask) {
         let parent = SpawnLocalTasks::<Jobs>::on(runtime);
         let names = ["a", "longest", "another"].map(Rc::<str>::from);
         let expected = names[1].clone();
-        let inputs = product![(Rc::<str>::from("b"), names.clone()), names];
-        let tasks = parent.spawn(PhantomData::<ChooseName>, App, inputs);
-        let product![folded, reduced] = tasks.await;
+        let inputs = product![
+            (Rc::<str>::from("b"), stream::iter(names.clone())),
+            stream::iter(names)
+        ];
+        let product![folded, reduced] = crate::first_response(stream::once(inputs), |inputs| {
+            parent.spawn(PhantomData::<ChooseName>, App, inputs)
+        })
+        .await;
         let TaskOutcome::Completed(Ok(folded)) = folded else {
             panic!("expected a completed fold, got {folded:?}");
         };
@@ -95,15 +138,21 @@ mod jobs {
         assert!(Rc::ptr_eq(&reduced, &expected));
     }
 
-    impl_send_handler!((App, ChooseName, (String, [String; 3])) for Fold<Longer>);
-    impl_send_handler!((App, ChooseName, [String; 3]) for Reduce<Longer>);
+    type Names = futures_lite::stream::Iter<std::array::IntoIter<String, 3>>;
+    impl_send_handler!((App, ChooseName, (String, Names)) for stream::Fold<Longer>);
+    impl_send_handler!((App, ChooseName, Names) for stream::Reduce<Longer>);
 
     async fn worker(runtime: impl CanSpawnTask) {
         let parent = SpawnWorkerTasks::<Jobs>::on(runtime);
         let names = ["a", "longest", "another"].map(String::from);
-        let inputs = product![(String::from("b"), names.clone()), names];
-        let tasks = parent.spawn(PhantomData::<ChooseName>, App, inputs);
-        let product![folded, reduced] = tasks.await;
+        let inputs = product![
+            (String::from("b"), stream::iter(names.clone())),
+            stream::iter(names)
+        ];
+        let product![folded, reduced] = crate::first_response(stream::once(inputs), |inputs| {
+            parent.spawn(PhantomData::<ChooseName>, App, inputs)
+        })
+        .await;
         assert_eq!(folded, TaskOutcome::Completed(Ok(String::from("longest"))));
         assert_eq!(
             reduced,

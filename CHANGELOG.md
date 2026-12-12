@@ -6,6 +6,10 @@
   `stream::once`, adapt iterables with `stream::iter`, or pass an open feed.
   Named sources convert once. Prepared stages attach on first poll.
   [Source and stage example](crates/main/cgp-handler-extra/examples/log_preview.rs)
+- Fold, reduce and search native streams one item at a time. A wired handler
+  accepts `StreamInput(source)` and an iterable call shares the same loop.
+  An early decision or error leaves a borrowed tail unread. Long ready runs
+  yield before the next read. [Wired fold](crates/tests/cgp-concurrency-tests/examples/stream_fold/main.rs) · [Search](crates/main/cgp-handler-extra/examples/search.rs)
 
 ## v0.9.0 — 2026-12-08
 

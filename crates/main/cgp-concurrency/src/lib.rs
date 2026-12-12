@@ -58,7 +58,7 @@ pub use cgp_concurrency_tokio as tokio;
 ///
 #[doc(inline)]
 pub use cgp_handler_extra::Keep;
-pub use cgp_handler_extra::{StreamPipeline, stream};
+pub use cgp_handler_extra::{All, Any, Find, Fold, Reduce, StreamInput, StreamPipeline, stream};
 pub use executor::{
     AsyncExecutor, AsyncExecutorComponent, HasAsyncExecutor, InlineExecution, LocalExecution,
     WorkerExecution,
