@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+- Accept a native stream in a tagged pipeline. Supply one request with
+  `stream::once`, adapt iterables with `stream::iter`, or pass an open feed.
+  Named sources convert once. Prepared stages attach on first poll.
+  [Source and stage example](crates/main/cgp-handler-extra/examples/log_preview.rs)
+- Fold, reduce and search native streams one item at a time. Wire the providers from the
+  facade prelude to pass a source directly to the tagged handler. Existing iterable pipes
+  can import their providers from the crate root.
+  An early decision or error leaves a borrowed tail unread. Long ready runs
+  yield before the next read. [Wired fold](crates/tests/cgp-concurrency-tests/examples/stream_fold/main.rs) · [Search](crates/main/cgp-handler-extra/examples/search.rs)
+- Map and filter streams with bounded admission on inline, local and worker
+  executors. `Map`, `Filter` and `FilterMap` deliver ready values and errors.
+  Their `stream` bindings also collect ordered vectors after closure and drain. Long skip
+  runs and immediately ready ordered collections yield to the caller.
+  [HTTP report](crates/tests/cgp-concurrency-tests/examples/http_logs/main.rs) · [Live site preview](crates/tests/cgp-concurrency-tests/examples/publish_site/README.md)
+
 ## v0.9.0 — 2026-12-08
 
 ### Combinators

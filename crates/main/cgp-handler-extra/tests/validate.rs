@@ -1,5 +1,6 @@
 extern crate cgp_core as cgp;
 
+use core::pin::pin;
 use std::cell::RefCell;
 
 use cgp::prelude::*;
@@ -7,6 +8,7 @@ use cgp_handler::{
     Computer, ComputerComponent, Handler, HandlerComponent, PipeHandlers, PromoteRef,
 };
 use cgp_handler_extra::Validate;
+use futures_lite::StreamExt;
 use futures_lite::future::{block_on, yield_now};
 
 struct Submit;
@@ -92,7 +94,13 @@ fn request(path: &str) -> Request {
 #[test]
 fn only_accepted_requests_reach_the_next_handler() {
     let app = App::default();
-    let submit = |path| block_on(Pipeline::handle(&app, PhantomData::<Submit>, request(path)));
+    let (send, requests) = async_channel::bounded(1);
+    let mut results =
+        pin!(requests.then(|item| Pipeline::handle(&app, PhantomData::<Submit>, item)));
+    let mut submit = |path| {
+        send.try_send(request(path)).unwrap();
+        block_on(results.next()).expect("one result per request")
+    };
 
     assert_eq!(submit("/public"), Ok(request("/public")));
     assert_eq!(app.calls.take(), ["check", "process"]);
@@ -105,4 +113,10 @@ fn only_accepted_requests_reach_the_next_handler() {
 
     assert_eq!(submit("/unknown"), Err(Error::Unavailable));
     assert_eq!(app.calls.take(), ["check"]);
+
+    // A failed request leaves the open pipeline available for the next caller.
+    assert_eq!(submit("/public"), Ok(request("/public")));
+    assert_eq!(app.calls.take(), ["check", "process"]);
+    drop(send);
+    assert_eq!(block_on(results.next()), None);
 }

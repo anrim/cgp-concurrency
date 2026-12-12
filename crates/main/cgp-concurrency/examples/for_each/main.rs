@@ -5,6 +5,7 @@ use core::num::NonZeroUsize;
 use async_channel::{Sender, bounded};
 use cgp::prelude::*;
 use cgp_concurrency::prelude::*;
+use cgp_concurrency::stream;
 use futures_lite::future::block_on;
 
 #[derive(HasField)]
@@ -33,11 +34,11 @@ impl Handler<(), &Sender<&'static str>> for App {
 
 async fn notify_all<'a>(
     app: &App,
-    inboxes: impl IntoIterator<Item = &'a Sender<&'static str>>,
+    inboxes: impl stream::Stream<Item = &'a Sender<&'static str>>,
 ) -> Vec<(usize, &'static str)> {
     // Wait for every send. Enumerate before discarding successes so each
     // failure still identifies the original recipient.
-    Map::<Notify>::map(app, inboxes)
+    CollectMap::<Notify>::compute_async(app, PhantomData::<()>, inboxes)
         .await
         .into_iter()
         .enumerate()
@@ -54,7 +55,7 @@ fn main() {
     drop(disconnected);
     let (last, last_mail) = bounded(1);
 
-    let failures = block_on(notify_all(&app, [&first, &closed, &last]));
+    let failures = block_on(notify_all(&app, stream::iter([&first, &closed, &last])));
     assert_eq!(failures, [(1, "closed inbox")]);
     assert_eq!(first_mail.try_recv(), Ok("published"));
     assert_eq!(last_mail.try_recv(), Ok("published"));

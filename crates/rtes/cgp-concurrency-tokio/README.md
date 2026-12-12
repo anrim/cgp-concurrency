@@ -11,8 +11,10 @@ to the entered runtime and returns an owner that requests abort on drop.
 use cgp_concurrency_tokio::{runtime::TaskOutcome, spawn};
 
 # tokio::runtime::Builder::new_current_thread().build().unwrap().block_on(async {
-let task = spawn(async { 42 });
-assert_eq!(task.await, TaskOutcome::Completed(42));
+use futures_lite::{stream, StreamExt};
+let outcomes = stream::iter([21, 42]).then(|value| spawn(async move { value }));
+assert_eq!(outcomes.collect::<Vec<_>>().await,
+    [TaskOutcome::Completed(21), TaskOutcome::Completed(42)]);
 # });
 ```
 
@@ -26,9 +28,9 @@ use cgp_concurrency_tokio::{LocalExecutor, runtime::TaskOutcome};
 use std::rc::Rc;
 
 let executor = LocalExecutor::new()?;
-let value = Rc::new(42);
-let task = executor.spawn(async move { value });
-assert_eq!(executor.block_on(task), TaskOutcome::Completed(Rc::new(42)));
+use futures_lite::{stream, StreamExt};
+let outcomes = stream::once(Rc::new(42)).then(|value| executor.spawn(async move { value }));
+assert_eq!(executor.block_on(core::pin::pin!(outcomes).next()), Some(TaskOutcome::Completed(Rc::new(42))));
 # Ok::<(), std::io::Error>(())
 ```
 

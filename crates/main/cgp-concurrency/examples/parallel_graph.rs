@@ -1,11 +1,14 @@
 extern crate cgp_core as cgp;
 
+use core::pin::pin;
 use std::sync::{Arc, mpsc};
 use std::thread::{self, ThreadId};
 use std::time::Duration;
 
 use cgp::prelude::*;
 use cgp_concurrency::prelude::*;
+use cgp_concurrency::stream;
+use futures_lite::StreamExt;
 use futures_lite::future::block_on;
 
 #[derive(Clone)]
@@ -61,12 +64,16 @@ impl_send_handler!([R: Sync] (App<R>, (), Peer) for Meet);
 
 fn run<R: CanSpawnTask + Send + Sync + 'static>(name: &str, executor: Arc<R>) {
     let app = App { executor };
-    let mut graph = HandlerGraph::<App<Arc<R>>>::new();
     let (a, from_a) = mpsc::channel();
     let (b, from_b) = mpsc::channel();
-    let left = graph.root::<Meet, _>((a, from_b));
-    let right = graph.root::<Meet, _>((b, from_a));
-    let product![left, right] = block_on(graph.run(&app, 2, product![left, right])).unwrap();
+    let requests = stream::once(((a, from_b), (b, from_a)));
+    let runs = requests.then(|(first, second)| async {
+        let mut graph = HandlerGraph::<App<Arc<R>>>::new();
+        let left = graph.root::<Meet, _>(first);
+        let right = graph.root::<Meet, _>(second);
+        graph.run(&app, 2, product![left, right]).await
+    });
+    let product![left, right] = block_on(pin!(runs).next()).expect("one graph").unwrap();
     println!("{name} siblings ran on {left:?} and {right:?}");
 }
 

@@ -54,7 +54,11 @@ pub(super) async fn middle_last_first() {
         (&started[1], port_reply),
         (&started[2], label_reply)
     ];
-    let mut join = pin!(Lookup.compute_async(PhantomData, inputs));
+    use cgp_concurrency::stream;
+    use futures_lite::StreamExt;
+    let mut outputs =
+        pin!(stream::once(inputs).then(|group| Lookup.compute_async(PhantomData, group)));
+    let mut join = pin!(outputs.next());
 
     // Each handler owns its receiver. Its sender closes when that handler returns.
     let mut released = 0;
@@ -86,7 +90,7 @@ pub(super) async fn middle_last_first() {
 
     assert_eq!(released, 3);
     assert_eq!(
-        results,
+        results.expect("one lookup"),
         product![
             Err(LookupError::UnknownId),
             Err(LookupError::InvalidPort),

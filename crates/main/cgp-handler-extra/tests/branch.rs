@@ -9,6 +9,8 @@ use std::task::Poll;
 use cgp::prelude::*;
 use cgp_handler::{Handler, HandlerComponent, HandlerRef, HandlerRefComponent};
 use cgp_handler_extra::BranchHandlers;
+use cgp_handler_extra::stream::{Stream, once};
+use futures_lite::StreamExt;
 use futures_lite::future::{block_on, yield_now};
 
 use self::Event::{Check, Dropped, Left, Right};
@@ -88,18 +90,18 @@ impl<'a, const LEFT: bool> Handler<Dispatch, Input<'a>> for App {
     }
 }
 
-// The return bound checks that the non-Send dispatch tag stays out of this future.
+// Moving the stream also moves its pending handler future, even with an Rc tag.
 fn route<'a>(
     events: &'a Mutex<Vec<Event>>,
     decision: Result<bool, &'static str>,
     outcome: Result<&'a str, &'static str>,
-) -> impl Future<Output = Result<&'a str, &'static str>> + Send + 'a {
+) -> impl Stream<Item = Result<&'a str, &'static str>> + Send + 'a {
     let input = Input {
         events,
         decision,
         outcome,
     };
-    Route::handle(&App, PhantomData::<Dispatch>, input)
+    once(input).then(|input| Route::handle(&App, PhantomData::<Dispatch>, input))
 }
 
 #[test]
@@ -107,8 +109,8 @@ fn each_decision_moves_the_input_to_exactly_one_branch() {
     let value = String::from("borrowed output");
     for (decision, selected) in [(true, Left), (false, Right)] {
         let events = Mutex::default();
-        let result = block_on(route(&events, Ok(decision), Ok(&value)));
-        assert_eq!(result, Ok(value.as_str()));
+        let result = block_on(pin!(route(&events, Ok(decision), Ok(&value))).next());
+        assert_eq!(result, Some(Ok(value.as_str())));
         assert_eq!(events.into_inner().unwrap(), [Check, selected, Dropped]);
     }
 }
@@ -116,8 +118,8 @@ fn each_decision_moves_the_input_to_exactly_one_branch() {
 #[test]
 fn predicate_error_skips_both_branches() {
     let events = Mutex::default();
-    let result = block_on(route(&events, Err("predicate failed"), Ok("unused")));
-    assert_eq!(result, Err("predicate failed"));
+    let result = block_on(pin!(route(&events, Err("predicate failed"), Ok("unused"))).next());
+    assert_eq!(result, Some(Err("predicate failed")));
     assert_eq!(events.into_inner().unwrap(), [Check, Dropped]);
 }
 
@@ -125,8 +127,8 @@ fn predicate_error_skips_both_branches() {
 fn either_branch_can_fail_without_falling_back() {
     for (decision, selected) in [(true, Left), (false, Right)] {
         let events = Mutex::default();
-        let result = block_on(route(&events, Ok(decision), Err("branch failed")));
-        assert_eq!(result, Err("branch failed"));
+        let result = block_on(pin!(route(&events, Ok(decision), Err("branch failed"))).next());
+        assert_eq!(result, Some(Err("branch failed")));
         assert_eq!(events.into_inner().unwrap(), [Check, selected, Dropped]);
     }
 }
@@ -137,7 +139,7 @@ fn cancel_during(stage: Event) -> Vec<Event> {
     {
         let mut call = pin!(route(&events, Ok(false), Ok("unused")));
         block_on(poll_fn(|cx| {
-            assert!(call.as_mut().poll(cx).is_pending());
+            assert!(call.as_mut().poll_next(cx).is_pending());
             if events.lock().unwrap().last() == Some(&stage) {
                 Poll::Ready(())
             } else {

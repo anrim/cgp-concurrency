@@ -1,5 +1,6 @@
 use alloc::rc::Rc;
 use alloc::sync::Arc;
+use core::borrow::Borrow;
 
 use cgp::prelude::*;
 use cgp_handler::Handler;
@@ -152,7 +153,7 @@ pub(crate) trait StartBranch<App: HasErrorType, Code, H: Handler<App, Code, Inpu
     BranchContext
 {
     fn start(
-        app: &Self::Context<App>,
+        app: impl Borrow<Self::Context<App>>,
         input: Input,
     ) -> impl Future<Output = Result<H::Output, App::Error>>;
 }
@@ -161,8 +162,8 @@ impl<App: HasErrorType, Code, H: Handler<App, Code, Input>, Input> StartBranch<A
     for InlineExecution
 {
     // Even constructing the handler future can do work. Wait for the first poll.
-    async fn start(app: &App, input: Input) -> Result<H::Output, App::Error> {
-        H::handle(app, PhantomData::<Code>, input).await
+    async fn start(app: impl Borrow<App>, input: Input) -> Result<H::Output, App::Error> {
+        H::handle(app.borrow(), PhantomData::<Code>, input).await
     }
 }
 
@@ -174,14 +175,17 @@ where
     Input: 'static,
     H::Output: 'static,
 {
-    fn start(app: &Rc<App>, input: Input) -> impl Future<Output = Result<H::Output, App::Error>> {
+    fn start(
+        app: impl Borrow<Rc<App>>,
+        input: Input,
+    ) -> impl Future<Output = Result<H::Output, App::Error>> {
         Self::submit::<App, Code, H, _, _>(app, input, core::convert::identity)
     }
 }
 
 impl LocalExecution {
     pub(crate) fn submit<App, Code, H, Input, T>(
-        app: &Rc<App>,
+        app: impl Borrow<Rc<App>>,
         input: Input,
         publish: impl FnOnce(H::Output) -> T + 'static,
     ) -> impl Future<Output = Result<T, App::Error>> + 'static
@@ -192,6 +196,7 @@ impl LocalExecution {
         Input: 'static,
         T: 'static,
     {
+        let app = app.borrow();
         let work = local_handler_task::<H, Code, App, _>(app.clone(), input);
         let task = app.spawn_local_task(async move { work.await.map(publish) });
         branch_result::<App, T>(task)
@@ -214,7 +219,10 @@ where
     Input: Send + 'static,
     H::Output: Send + 'static,
 {
-    fn start(app: &Arc<App>, input: Input) -> impl Future<Output = Result<H::Output, App::Error>> {
+    fn start(
+        app: impl Borrow<Arc<App>>,
+        input: Input,
+    ) -> impl Future<Output = Result<H::Output, App::Error>> {
         Self::submit::<App, Code, H, _, _>(app, input, core::convert::identity)
     }
 }
@@ -223,7 +231,7 @@ impl WorkerExecution {
     // Submit at admission. A graph publishes into its slot before the task
     // completes. Fixed joins and batches keep the value in the task outcome.
     pub(crate) fn submit<App, Code, H, Input, T>(
-        app: &Arc<App>,
+        app: impl Borrow<Arc<App>>,
         input: Input,
         publish: impl FnOnce(H::Output) -> T + Send + 'static,
     ) -> impl Future<Output = Result<T, App::Error>> + Send + 'static
@@ -234,6 +242,7 @@ impl WorkerExecution {
         Input: Send + 'static,
         T: Send + 'static,
     {
+        let app = app.borrow();
         let work = worker_handler_task::<H, Code, App, _>(app.clone(), input);
         let task = app.spawn_task(async move { work.await.map(publish) });
         branch_result::<App, T>(task)

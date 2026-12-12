@@ -11,8 +11,12 @@ yields the task’s terminal outcome.
 ```rust
 use cgp_concurrency_runtime::{CanSpawnTask, TaskOutcome};
 
-async fn answer(runtime: &impl CanSpawnTask) -> TaskOutcome<u32> {
-    runtime.spawn_task(async { 42 }).await
+use futures_lite::{Stream, StreamExt};
+
+fn answers(runtime: &impl CanSpawnTask, requests: impl Stream<Item = u32>)
+    -> impl Stream<Item = TaskOutcome<u32>>
+{
+    requests.then(move |value| runtime.spawn_task(async move { value }))
 }
 ```
 

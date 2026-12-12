@@ -3,13 +3,15 @@ use core::future::Future;
 use core::num::NonZeroUsize;
 use core::pin::Pin;
 
-use async_channel::{Receiver, RecvError, Sender, bounded};
+use async_channel::{Receiver, RecvError, Sender};
 use cgp::error::ErrorTypeProviderComponent;
 use cgp::prelude::*;
-use cgp_concurrency::prelude::Map;
+use cgp_concurrency::prelude::CollectMap;
+use cgp_concurrency::stream::Stream;
 use cgp_concurrency_tests::PendingWake;
 pub(super) use cgp_concurrency_tests::try_finish;
 use cgp_handler::{AsyncComputerComponent, CanComputeAsync, Handler, HandlerComponent};
+use futures_util::StreamExt;
 
 #[derive(HasField)]
 pub(super) struct App {
@@ -33,11 +35,11 @@ impl App {
 
     pub(super) fn map_inboxes<T>(
         &self,
-        inboxes: impl IntoIterator<Item = Receiver<T>>,
+        inboxes: impl Stream<Item = Receiver<T>>,
     ) -> impl Future<Output = Vec<Result<T, RecvError>>> {
         // Count pulls as well as starts to catch reads ahead of the limit.
         let limit = self.map_limit.get();
-        let inputs = inboxes.into_iter().inspect(move |_| {
+        let inputs = inboxes.inspect(move |_| {
             let pulled = self.pulled.get() + 1;
             let completed = self.completed.get();
             assert!(
@@ -98,12 +100,6 @@ impl App {
 pub(super) struct ReadInbox;
 pub(super) struct InboxPanic;
 
-pub(super) fn prefilled_inbox<T>(item: T) -> (Sender<T>, Receiver<T>) {
-    let (sender, inbox) = bounded(1);
-    sender.try_send(item).unwrap();
-    (sender, inbox)
-}
-
 #[track_caller]
 pub(super) fn assert_inbox_released<T>(sender: &Sender<T>) {
     assert_eq!(sender.receiver_count(), 0, "inbox still has a receiver");
@@ -139,7 +135,7 @@ delegate_and_check_components! {
     App {
         cgp_concurrency::AsyncExecutorComponent: cgp_concurrency::InlineExecution,
         ErrorTypeProviderComponent: UseType<RecvError>,
-        #[check_params((ReadInbox, [Receiver<&'static str>; 4]))]
-        AsyncComputerComponent: Map<ReceiveItem>,
+        #[check_params((ReadInbox, Receiver<Receiver<&'static str>>))]
+        AsyncComputerComponent: CollectMap<ReceiveItem>,
     }
 }

@@ -2,13 +2,16 @@ extern crate cgp_core as cgp;
 
 use core::convert::Infallible;
 use core::num::NonZeroUsize;
+use core::pin::pin;
 use std::sync::Arc;
 
 use cgp::field::impls::UseField;
 use cgp::prelude::*;
 use cgp_concurrency::hypershell::{Apply, Inputs, Shared, graph, hypershell};
 use cgp_concurrency::prelude::*;
+use cgp_concurrency::stream;
 use cgp_handler::CanHandle;
+use futures_lite::StreamExt;
 use futures_lite::future::block_on;
 
 struct ReadHost;
@@ -81,7 +84,8 @@ fn main() -> Result<(), Error> {
         endpoint_limit: NonZeroUsize::new(2).unwrap(),
         host: "example.org",
     };
-    let product![host, url] = block_on(app.handle(PhantomData::<Endpoint>, ()))?;
+    let requests = stream::once(()).then(|request| app.handle(PhantomData::<Endpoint>, request));
+    let product![host, url] = block_on(pin!(requests).next()).expect("one endpoint")?;
     assert_eq!(host.as_str(), "example.org");
     assert_eq!(url, "https://example.org");
     Ok(())

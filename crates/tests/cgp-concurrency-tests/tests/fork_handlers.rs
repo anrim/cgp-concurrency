@@ -229,7 +229,13 @@ where
     P::Spawner: HandlerTaskSpawner<P, ReadPair, Child<T>, Inputs, Outcomes = Outcomes<T>>,
 {
     let (gates, inputs) = PairGates::inputs();
-    let tasks = Fork::<Jobs>::fork_with(parent, PhantomData::<ReadPair>, Child { value }, inputs);
+    use futures_lite::StreamExt;
+    let mut requests = pin!(
+        cgp_concurrency::stream::once((Child { value }, inputs)).map(|(child, inputs)| {
+            Fork::<Jobs>::fork_with(parent, PhantomData::<ReadPair>, child, inputs)
+        })
+    );
+    let tasks = requests.next().await.expect("one pair of jobs");
     gates.join(tasks, local).await
 }
 

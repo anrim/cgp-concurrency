@@ -242,7 +242,8 @@ async fn run<T, H>(
     T: Clone + Debug + PartialEq,
     H: TaskHandle<ApplicationResult<T>>,
 {
-    for case in [
+    use futures_lite::StreamExt;
+    let submissions = cgp_concurrency::stream::iter([
         Case::Refused,
         Case::Complete,
         Case::ApplicationError,
@@ -255,12 +256,17 @@ async fn run<T, H>(
         Case::AbortPending,
         Case::AbortCompleted,
         Case::DropPending,
-    ] {
+    ])
+    .map(|case| {
         let token = CancellationToken::new();
         if case == Case::Refused {
             token.request_cancel();
         }
         let (gates, admission) = spawn(value.clone(), &token, case);
+        (case, token, gates, admission)
+    });
+    let mut submissions = core::pin::pin!(submissions);
+    while let Some((case, token, gates, admission)) = submissions.next().await {
         if case == Case::Refused {
             assert!(matches!(admission, Err(SpawnError::Cancelled)));
             assert!(gates.started.is_empty());

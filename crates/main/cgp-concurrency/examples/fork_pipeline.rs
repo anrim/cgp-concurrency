@@ -1,8 +1,12 @@
 extern crate cgp_core as cgp;
 
+use core::pin::pin;
+
 use cgp::prelude::*;
 use cgp_concurrency::prelude::*;
+use cgp_concurrency::stream;
 use cgp_handler::PipeHandlers;
+use futures_lite::StreamExt;
 use futures_lite::future::block_on;
 
 type Checks = ParallelHandlers<Product![Validate, Analyze]>;
@@ -21,7 +25,9 @@ impl HasErrorType for Child {
 delegate_components! { Child { AsyncExecutorComponent: InlineExecution } }
 
 fn main() {
-    let result = block_on(Pipeline::handle(&Child, PhantomData, String::from("443")));
+    let requests =
+        stream::once(String::from("443")).then(|port| Pipeline::handle(&Child, PhantomData, port));
+    let result = block_on(pin!(requests).next()).expect("one port");
     println!("Direct call: {result:?}");
     assert_eq!(result.unwrap(), EXPECTED);
 
@@ -83,8 +89,9 @@ mod spawned {
             runtime: local,
             spawner: PhantomData::<SpawnLocalTasks<Jobs>>,
         };
-        let tasks = Fork::<Jobs>::fork(&parent, product![String::from("443")]);
-        let product![outcome] = parent.runtime.block_on(tasks);
+        let requests = stream::once(String::from("443"))
+            .then(|port| Fork::<Jobs>::fork(&parent, product![port]));
+        let product![outcome] = parent.runtime.block_on(pin!(requests).next()).unwrap();
         assert_eq!(outcome, TaskOutcome::Completed(Ok(EXPECTED.into())));
         println!("Local task: {outcome:?}");
 
@@ -92,17 +99,23 @@ mod spawned {
             runtime: worker,
             spawner: PhantomData::<SpawnWorkerTasks<Jobs>>,
         };
-        let tasks = Fork::<Jobs>::fork(&parent, product![String::from("443")]);
-        let product![outcome] = parent.runtime.block_on(tasks);
-        assert_eq!(outcome, TaskOutcome::Completed(Ok(EXPECTED.into())));
-        println!("Worker task: {outcome:?}");
+        let requests = stream::iter(["443", "0"].map(String::from))
+            .then(|port| Fork::<Jobs>::fork(&parent, product![port]));
+        parent.runtime.block_on(async {
+            let mut requests = pin!(requests);
+            let product![outcome] = requests.next().await.unwrap();
+            assert_eq!(outcome, TaskOutcome::Completed(Ok(EXPECTED.into())));
+            println!("Worker task: {outcome:?}");
 
-        // A stage error stops the pipe. The task itself still completed.
-        let tasks = Fork::<Jobs>::fork(&parent, product![String::from("0")]);
-        assert_eq!(
-            parent.runtime.block_on(tasks),
-            product![TaskOutcome::Completed(Err("expected a fixed port"))]
-        );
+            // A stage error stops the second pipe. Its task still completed.
+            assert_eq!(
+                requests.next().await,
+                Some(product![TaskOutcome::Completed(Err(
+                    "expected a fixed port"
+                ))])
+            );
+            assert!(requests.next().await.is_none());
+        });
     }
 }
 
