@@ -4,7 +4,9 @@ use core::convert::Infallible;
 
 use cgp::prelude::*;
 use cgp_concurrency::prelude::*;
+use cgp_concurrency::stream;
 use cgp_handler::{CanHandle, PipeHandlers};
+use futures_lite::StreamExt;
 use futures_lite::future::block_on;
 
 #[derive(HasField)]
@@ -101,7 +103,8 @@ fn main() -> Result<(), String> {
             graph_scope: GraphScope::default(),
             host: PhantomData,
         };
-        for name in ["localhost", "example.org"] {
+        let mut hosts = stream::iter(["localhost", "example.org"]);
+        while let Some(name) = hosts.next().await {
             let input = format!(" {name} ");
             let endpoint = service
                 .handle(PhantomData::<Render>, input.as_str())

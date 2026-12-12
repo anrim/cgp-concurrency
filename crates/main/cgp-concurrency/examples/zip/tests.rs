@@ -18,7 +18,11 @@ fn checked_zip_pairs_the_remaining_inputs() {
     let mut hosts = ["used", "api", "docs"].into_iter();
     hosts.next();
     let pairs = zip_exact(hosts, [443, 8080].into_iter()).unwrap();
-    let endpoints = block_on(Map::<Endpoint>::map(&app, pairs));
+    let endpoints = block_on(CollectMap::<Endpoint>::compute_async(
+        &app,
+        PhantomData::<()>,
+        stream::iter(pairs),
+    ));
     assert_eq!(endpoints, [Ok("api:443".into()), Ok("docs:8080".into())]);
 }
 

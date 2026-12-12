@@ -1,11 +1,14 @@
 extern crate cgp_core as cgp;
 
 use core::num::NonZeroUsize;
+use core::pin::pin;
 
 use cgp::prelude::*;
 use cgp_concurrency::prelude::*;
+use cgp_concurrency::stream;
 use cgp_handler::{PipeHandlers, Promote, PromoteRef};
 use cgp_handler_extra::Fold;
+use futures_lite::StreamExt;
 use futures_lite::future::block_on;
 
 #[derive(HasField)]
@@ -109,7 +112,11 @@ fn main() {
             draft: false,
         },
     ];
-    let summary = block_on(Review::handle(&app, PhantomData::<Publish>, docs)).unwrap();
+    let summaries =
+        stream::once(docs).then(|issue| Review::handle(&app, PhantomData::<Publish>, issue));
+    let summary = block_on(pin!(summaries).next())
+        .expect("one issue")
+        .unwrap();
     assert_eq!(
         summary,
         Summary {

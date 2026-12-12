@@ -5,6 +5,9 @@ use std::io::ErrorKind;
 
 use cgp::prelude::*;
 use cgp_concurrency::prelude::*;
+use cgp_concurrency::stream;
+use futures_lite::StreamExt;
+use futures_lite::future::block_on;
 use futures_lite::io::{AsyncRead, AsyncReadExt};
 
 #[derive(HasField)]
@@ -36,11 +39,20 @@ fn main() {
     let runner = Runner {
         map_limit: NonZeroUsize::new(2).unwrap(),
     };
-    // The caller drives up to two reads at a time.
-    let batch = Map::<CountLogLines>::map(&runner, logs);
-    let counts = futures_lite::future::block_on(batch);
+    let reads = Map::<CountLogLines>::stream(&runner, PhantomData::<()>, stream::iter(logs));
+    let ready = block_on(reads.collect::<Vec<_>>());
 
-    // The error keeps its input slot, as do both successful counts.
-    assert_eq!(counts, [Ok(2), Err(ErrorKind::InvalidData), Ok(1)]);
-    println!("{counts:?}");
+    // Each input delivers one result, including the malformed log.
+    let expected = [Ok(2), Err(ErrorKind::InvalidData), Ok(1)];
+    assert_eq!(ready.len(), expected.len());
+    assert!(expected.iter().all(|result| ready.contains(result)));
+
+    // The ordered collector places each result at its input position.
+    let ordered = block_on(CollectMap::<CountLogLines>::compute_async(
+        &runner,
+        PhantomData::<()>,
+        stream::iter(logs),
+    ));
+    assert_eq!(ordered, expected);
+    println!("{ordered:?}");
 }

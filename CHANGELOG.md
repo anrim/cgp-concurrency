@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Bind `CollectMap<H>` as an async computer to collect a native stream in
+  input order after it closes and all admitted jobs finish. It uses the same
+  limit, executor and bounded dispatcher as `Map<H>`.
+- The [HTTP report](crates/tests/cgp-concurrency-tests/examples/http_logs/main.rs)
+  and [site preview](crates/tests/cgp-concurrency-tests/examples/publish_site/README.md)
+  demonstrate bounded processing over a live feed and an ordered finite batch.
 - `Map::<Job>::stream(&app, tag, source)` runs the tagged job on items from
   an open source using the same executor and positive limit bindings as a finite
   map. Construction reads the limit once. The stream delivers successes and

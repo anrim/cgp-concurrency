@@ -14,7 +14,7 @@ fn batches_and_errors_keep_input_order_when_reads_finish_in_reverse() {
     let reads = channels
         .iter()
         .map(|(_, rx)| async { rx.recv().await.unwrap() });
-    let mut lines = pin!(Logs::handle(&app, PhantomData, reads));
+    let mut lines = pin!(Logs::handle(&app, PhantomData, stream::iter(reads)));
 
     // Each inline read returns as soon as it takes its log. Check that it
     // finished before making the preceding log available.

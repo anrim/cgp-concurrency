@@ -2,6 +2,15 @@
 
 Describe what callers can do after this change. Link the relevant task in `TASKS.md`.
 
+## Acceptance summary
+
+<!-- For feature PRs, fill in the count and add one row per caller goal. See CONTRIBUTING.md. -->
+**N of M use cases validated**
+
+| Caller goal | Observable acceptance criteria | Result and evidence |
+| --- | --- | --- |
+| | | |
+
 ## Boundary and risk
 
 - Owner: general handler extension / portable task contract / concurrency policy / Tokio / Smol

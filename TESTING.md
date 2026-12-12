@@ -26,23 +26,106 @@ Put the caller’s workflow and its expected outcome in one runnable facade exam
 the file with `include_str!` in a rustdoc example so CI tests what callers run.
 [Map doctest](crates/main/cgp-concurrency/src/batch/map.rs) · [Example commands](README.md#run-the-examples)
 
-For finite `Map`, the acceptance test proves a failed job frees a slot. The example borrows
+For finite `Map`, the admission regression proves a failed job frees a slot. The example borrows
 a local log and checks that an error keeps its input position. The
-[facade test](crates/tests/cgp-concurrency-tests/tests/facade.rs) varies the context
+[facade test](crates/tests/cgp-concurrency-tests/tests/facade/main.rs) varies the context
 limit and holds a tagged call pending while a direct call fills its own slots.
 
 Record local results and downstream feedback separately. For performance targets, validate the budget
-against the caller’s workload. [Acceptance test](crates/tests/cgp-concurrency-tests/tests/acceptance/map_collections.rs) · [Caller example](crates/main/cgp-concurrency/examples/map.rs)
+against the caller’s workload. [Admission regression](crates/tests/cgp-concurrency-tests/tests/map_collections/admission.rs) · [Caller example](crates/main/cgp-concurrency/examples/map.rs)
 
 For a supported CLI, exercise the command as a user, then check its exit status and output
 with `assert_cmd`. [CLI testing](https://docs.rs/assert_cmd/latest/assert_cmd/)
 
 ## Stream verification
 
-Use these scenarios for the [v0.10 plan](TASKS.md#v0100--composable-streams).
-They describe acceptance tests to add. Link each result in the owning task.
-Keep general handler tests runnable without a runtime. Exercise public calls
-from a downstream crate so private types cannot hide inference or import problems.
+Run the three caller scenarios covered by the workspace migration without runtime features.
+The [v0.10 combinator tasks](TASKS.md#stream-combinators) add their own caller checks.
+
+```sh
+cargo +1.89.0 test --locked -p cgp-concurrency-tests --no-default-features --test acceptance
+```
+
+Check that a collection stays intact as one request, a borrowed iterator
+supplies several requests and an empty live source wakes on arrival. End the
+feed explicitly and drain its last item before EOF. The other two scenarios
+exercise the HTTP example’s live preview and finite report. Each acceptance
+case should expose a distinct outcome promised to a caller. Put runtime
+variants, internal counters and boundary cases in the relevant regression suite.
+
+Run the live admission and ownership checks and the ordered collection cases:
+
+```sh
+cargo +1.89.0 test --locked -p cgp-concurrency-tests --all-features --test dispatch stream_map
+cargo +1.89.0 test --locked -p cgp-concurrency-tests --test map_collections
+cargo bench --locked -p cgp-concurrency-tests --bench streams
+```
+
+The stream benchmark checks the fold checksum and bounded map output. Include
+`--features heap-profile` for allocation and retained-memory measurements.
+
+Run the HTTP workflow on the integration candidate. Its preview delivers a
+sample before EOF and exposes a stalled read error on resumption. Its report
+compares the same source window across all three pipeline configurations.
+
+```sh
+cargo +1.89.0 test --locked -p cgp-concurrency-tests --all-features --example http_logs
+```
+
+For finite comparisons, run `finite` and `map_results` against v0.9. Use
+`streams` and `stream_reports` against the earlier stream branches. Record
+revisions, toolchain, inputs and limits alongside singleton and sustained
+CPU costs, first delivery, full drain, allocations and retained results under
+paused consumption. [Benchmark commands](crates/tests/cgp-concurrency-tests/benches/README.md)
+
+### Stream migration coverage
+
+Migrate every example and each workflow exercised by a unit, integration,
+regression or documentation test to a native stream entry. Use a singleton
+for one request, adapt iterators once at entry, and pass live sources directly.
+A request can itself be a collection. Keep the original assertions for
+ordering, errors, borrowing and cancellation on the migrated path.
+
+Keep direct tests of individual primitives and finite compatibility adapters.
+Where they verify behavior a pipeline depends on, also exercise that behavior
+through a stream-driven caller. Share fixtures across both paths. Apply this
+to the publishing workflows as well as the `http_logs` demonstration. Update public
+snippets and benchmark callers alongside their examples and suites.
+
+#### Migration progress on the integration candidate
+
+The v0.10 migrations are based on `main` at `8201741`, the merge of #28. The inventory counts
+come from `cargo metadata --locked --no-deps --format-version 1`, checked
+against the source for embedded tests, doctests and nested regression modules.
+The eight example suites are also counted among the 33 runnable examples.
+
+| Inventory | Verified | Evidence |
+| --- | ---: | --- |
+| Runnable examples | 33/33 | All 24 facade, five handler-extra and four downstream binaries ran. The [example catalogue](README.md#run-the-examples) links each entry and its command. The [release example](crates/main/cgp-concurrency/examples/build/README.md) built, signed and verified an image in a disposable loopback registry. |
+| Examples with embedded tests | 8/8 | `zip`, `flat_map`, `partition` and `for_each` checked lengths, borrowed output, order and errors. `build` passed the approval and Docker preview cases. `stream_fold`, `publish_site` and [HTTP logs](crates/tests/cgp-concurrency-tests/examples/http_logs/tests.rs) passed. The HTTP example has 13 regressions alongside its two release scenarios. |
+| Integration-test targets | 15/15 | All five handler-extra and ten downstream suites passed. The table below maps them to caller outcomes. |
+| Crates with in-source unit tests | 5/5 | The facade exercises [batch dispatch](crates/main/cgp-concurrency/src/batch/mod.rs). The [Tokio](crates/rtes/cgp-concurrency-tokio/src/task.rs) and [Smol](crates/rtes/cgp-concurrency-smol/src/task.rs) suites exercise task ownership. Portable runtime tests directly probe token wakeups, offload and outcomes, paired with [stream-driven task ownership](crates/tests/cgp-concurrency-tests/tests/task_ownership/scenarios.rs) and [blocking](crates/tests/cgp-concurrency-tests/tests/blocking/configuration.rs). Macro parser and diagnostic tests are paired with [generated graphs run from requests](crates/tests/cgp-concurrency-tests/tests/graphs/hypershell.rs). |
+| Benchmark targets | 6/6 | `finite` and `map_results` share finite baselines and migrated example callers. `streams` and `stream_reports` measure first delivery, drain and memory. `spawn_join` ran eight executor cases. `task_batches` ran 240 timing samples across submission, join, cancellation and drop. [Workloads and measured results](crates/tests/cgp-concurrency-tests/benches/README.md) |
+| Caller and verification guides | 12/12 | Reviewed the root, facade, handler-extra, runtime, Tokio, Smol, downstream, benchmark, build and site READMEs, plus DESIGN.md and this guide. Workspace doctests and warning-denying rustdoc passed. [Stream contract](DESIGN.md#stream-inputs) · [Article workflow](crates/tests/cgp-concurrency-tests/examples/publish_site/README.md) |
+
+| Caller outcome | Passing integration suites |
+| --- | --- |
+| Construct and fold one stream, including a borrowed source and an open feed | Handler-extra [stream](crates/main/cgp-handler-extra/tests/stream.rs) and [accumulate](crates/main/cgp-handler-extra/tests/accumulate.rs). The [acceptance target](crates/tests/cgp-concurrency-tests/tests/acceptance/main.rs) runs the three-source caller and the HTTP workflows. The [facade](crates/tests/cgp-concurrency-tests/tests/facade/main.rs) checks first-poll attachment and cooperative fold. |
+| Route, validate or search a request and preserve early exit | Handler-extra [branch](crates/main/cgp-handler-extra/tests/branch.rs), [validate](crates/main/cgp-handler-extra/tests/validate.rs) and [search](crates/main/cgp-handler-extra/tests/search.rs). The [publication regression](crates/tests/cgp-concurrency-tests/tests/dispatch/input_combinators/publishing.rs) exercises delivery and cancellation. |
+| Collect in input order and limit outstanding work | Downstream [facade](crates/tests/cgp-concurrency-tests/tests/facade/main.rs) checks tagged dispatch and finite compatibility. [map_collections](crates/tests/cgp-concurrency-tests/tests/map_collections.rs) covers a live source, EOF, errors, borrowing and release on drop. |
+| Admit bounded work and isolate graph runs | [dispatch](crates/tests/cgp-concurrency-tests/tests/dispatch/main.rs) covers admission, selection and executor placement. [graphs](crates/tests/cgp-concurrency-tests/tests/graphs/main.rs) covers validation, scheduling, per-request state and cleanup. |
+| Run a typed group and recover each outcome | Downstream [typed_join](crates/tests/cgp-concurrency-tests/tests/typed_join.rs), [parallel](crates/tests/cgp-concurrency-tests/tests/parallel.rs) and [fork_handlers](crates/tests/cgp-concurrency-tests/tests/fork_handlers.rs) cover borrowed and owned requests, placement and cancellation. |
+| Retain ownership of submitted or offloaded work | Downstream [task_ownership](crates/tests/cgp-concurrency-tests/tests/task_ownership/main.rs) and [blocking](crates/tests/cgp-concurrency-tests/tests/blocking.rs) cover join, abort and resource release on both providers. |
+
+After the rebase, the Rust 1.89 all-features workspace run passed 293 unit,
+integration and example tests, plus 87 doctests. The three release acceptance
+cases also passed without runtime features. The Docker Buildx preview is
+opt-in. Its separate registry-backed run and the full example inventory above
+were verified before the rebase.
+At `824dcf9` the acceptance binary held 143 cases. One three-source test
+stayed. Of the other 142, 140 remain as feature regressions. Two overlapping
+checks were consolidated. Two HTTP caller scenarios moved from the example
+into acceptance. [Audit and count reconciliation](docs/acceptance-audit.md)
 
 ### Composition and borrowing
 
@@ -54,8 +137,7 @@ from a downstream crate so private types cannot hide inference or import problem
   Poll after the temporary constructor borrow ends. Hand the result to a
   generic stream consumer. Use `UseContext` to dispatch the adapted result
   to the [wired fold report](crates/tests/cgp-concurrency-tests/examples/stream_fold/main.rs)
-  as `(seed, StreamInput(output.take(1)))`. Once concurrent mapping exists,
-  also apply `take` between two maps.
+  as `(seed, StreamInput(output.take(1)))`. Also apply `take` between two maps.
 - Import the facade prelude and `TryStreamExt` together and call
   `.into_stream()` on a result stream. Check the public
   conversion trait separately from the common caller imports. With both
@@ -75,7 +157,7 @@ from a downstream crate so private types cannot hide inference or import problem
   fields as stream items. Check the seed on empty input and the unread tail
   after a failing sequential step.
 - Exercise an ordinary application handler that accepts raw logs. Count one
-  build and one conversion of each stage per command invocation. Compare its
+  build and one first-poll attachment of each stage per consumed stream. Compare its
   output with direct report dispatch on the same records. Keep a non-cloneable
   seed out of item handlers. Test a concrete application and a runtime-generic
   provider with borrowed data. Catch accidental `'static` requirements with
@@ -141,8 +223,8 @@ open until a result reaches the caller.
    ready step. Use a counting waker. Require a pending poll with a wake
    before exhaustion. Resume to the expected total. Separately cancel there
    and check the borrowed tail starts just after the last processed item.
-   Avoid tying public tests to a particular yield interval. For v0.11,
-   repeat with a long run of skipped items followed by one match. Verify
+   Avoid tying public tests to a particular yield interval. For the v0.10 stream
+   filter, repeat with a long run of skipped items followed by one match. Verify
    wake, exact resumption and the unread tail after cancellation. A
    sequential polling model alone cannot establish concurrent cleanup.
 
@@ -169,9 +251,9 @@ before setting any numerical performance target.
 
 ## Local checks and CI
 
-For composition changes, run the [acceptance tests](crates/tests/cgp-concurrency-tests/tests/acceptance/composition.rs)
+For composition changes, run the [composition regressions](crates/tests/cgp-concurrency-tests/tests/facade/composition.rs)
 to check how a batch, graph and local fork each report a failed item.
-In the [validation cases](crates/tests/cgp-concurrency-tests/tests/acceptance/composition/validation.rs),
+In the [validation cases](crates/tests/cgp-concurrency-tests/tests/facade/composition/validation.rs),
 the caller validates the input in both pipes. Only the parallel branches
 and graph nodes use the selected executor. Test inline execution without
 runtime features and local and worker tasks on both Tokio and Smol.
@@ -180,8 +262,8 @@ Accepted inputs exercise both branches, a graph node failure and an invalid
 graph limit.
 
 ```sh
-cargo test --locked -p cgp-concurrency-tests --all-features --test acceptance composition::
-cargo test --locked -p cgp-concurrency-tests --no-default-features --test acceptance composition::validation
+cargo test --locked -p cgp-concurrency-tests --all-features --test facade composition::
+cargo test --locked -p cgp-concurrency-tests --no-default-features --test facade composition::validation
 ```
 
 The [parallel tests](crates/tests/cgp-concurrency-tests/tests/parallel.rs) hold
@@ -197,29 +279,29 @@ cargo test --locked -p cgp-concurrency-tests --no-default-features --test parall
 cargo test --locked -p cgp-concurrency --no-default-features --doc -- parallel::ParallelHandlers ExecutesHandlers fork::Fork
 ```
 
-For DAG changes, run the graph and Hypershell acceptance tests without a runtime.
+For DAG changes, run the graph and Hypershell regressions without a runtime.
 The facade doctests run the [graph examples](README.md#run-the-examples) and
 check rejected types and repeated moves. The [two-root example](crates/main/cgp-concurrency/examples/graph_checks.rs)
 checks that each branch starts when its own inputs are ready and approval waits for both.
 
 ```sh
-cargo nextest run --locked -p cgp-concurrency-tests --no-default-features --test acceptance -E 'test(/^graph|^hypershell/)'
+cargo nextest run --locked -p cgp-concurrency-tests --no-default-features --test graphs
 cargo test --locked -p cgp-concurrency --no-default-features --doc
 ```
 
 The [parallel graph example](crates/main/cgp-concurrency/examples/parallel_graph.rs)
 exchanges thread IDs inside two simultaneous polls on both runtimes. The timeout
-bounds a broken rendezvous. The [node tests](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/parallel.rs)
+bounds a broken rendezvous. The [node tests](crates/tests/cgp-concurrency-tests/tests/dispatch/executor/parallel.rs)
 exercise `HandlerGraph::run` directly under both worker spawners, check dependency
 limits and pause the coordinator after admission to verify an
 unrequested result drops before the join is polled again.
 
 ```sh
-cargo test --locked -p cgp-concurrency-tests --all-features --test acceptance executor::parallel
+cargo test --locked -p cgp-concurrency-tests --all-features --test dispatch executor::parallel
 cargo run --locked -p cgp-concurrency --features tokio,smol --example parallel_graph
 ```
 
-The [executor wiring tests](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/combinators.rs)
+The [executor wiring tests](crates/tests/cgp-concurrency-tests/tests/dispatch/executor/combinators.rs)
 run a pipe with parallel branches, a promoted join and a promoted map with the
 same handler types on inline and worker applications. Both worker pools must
 run two branches on distinct threads before either can return. They also check
@@ -228,29 +310,29 @@ tests count application clones for a two-branch join and a map with one
 slot. Inline calls borrow. Local and worker calls clone once, even when
 the map refills its slot.
 
-The [local task tests](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/local.rs)
+The [local task tests](crates/tests/cgp-concurrency-tests/tests/dispatch/executor/local.rs)
 use `Rc` on Tokio and Smol. After one poll admits the branches, the test waits
 for them on the same thread without polling the owner. It checks cancellation,
 abort on drop, task errors and shared outputs.
 
-The [graph tests](crates/tests/cgp-concurrency-tests/tests/acceptance/executor.rs)
+The [graph tests](crates/tests/cgp-concurrency-tests/tests/dispatch/executor.rs)
 compare readiness, limits, requested order and validation with the same inline
 pipe. All three providers invoke the configured runner. The
 [example](crates/main/cgp-concurrency/examples/graph_registration.rs) exercises
 each binding, checks the complete worker future with `impl_send_handler!` and
 runs as a facade doctest.
 
-The same command exercises [worker graph cancellation](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/lifecycle.rs).
+The same command exercises [worker graph cancellation](crates/tests/cgp-concurrency-tests/tests/dispatch/executor/lifecycle.rs).
 Gated nodes hold the outer and inner graphs open. Channel closure shows when each
 graph releases an owned or shared payload while spare handles survive. The tests
 also drop a group during an error drain and a pending join during cancellation.
 
 ```sh
-cargo test --locked -p cgp-concurrency-tests --all-features --test acceptance executor
+cargo test --locked -p cgp-concurrency-tests --all-features --test dispatch executor
 cargo run --locked -p cgp-concurrency --features tokio,smol --example graph_registration
 ```
 
-The [Hypershell tests](crates/tests/cgp-concurrency-tests/tests/acceptance/hypershell.rs)
+The [Hypershell tests](crates/tests/cgp-concurrency-tests/tests/graphs/hypershell.rs)
 use the same command table with all three providers. They compare
 inline and worker results with hand-written fan-out and repeated-command edges.
 They check the original limit key and submit a nested graph on Tokio and Smol.
@@ -259,12 +341,12 @@ also hold two Hypershell readers inside their polls until an observer sees
 distinct thread IDs. Both polls must be active together.
 
 ```sh
-cargo test --locked -p cgp-concurrency-tests --all-features --test acceptance hypershell
+cargo test --locked -p cgp-concurrency-tests --all-features --test graphs hypershell
 cargo run --locked -p cgp-concurrency --no-default-features --example hypershell
 ```
 
-The [graph property tests](crates/tests/cgp-concurrency-tests/tests/acceptance/graph/properties.rs)
-run in the normal acceptance suite. One checks cycle rejection against reachability,
+The [graph property tests](crates/tests/cgp-concurrency-tests/tests/graphs/graph/properties.rs)
+run in the `graphs` suite. One checks cycle rejection against reachability,
 then releases handlers in generated orders on valid graphs. After each completion,
 the runner must fill available slots with eligible nodes. The other moves a vector
 through a chain of handlers and checks that every shared input retains its original
@@ -273,7 +355,7 @@ allocation and position in the result.
 For a larger repeatable run, set the case count per property and the seed.
 
 ```sh
-PROPTEST_CASES=10000 PROPTEST_RNG_SEED=42 cargo test --locked -p cgp-concurrency-tests --no-default-features --test acceptance graph::properties
+PROPTEST_CASES=10000 PROPTEST_RNG_SEED=42 cargo test --locked -p cgp-concurrency-tests --no-default-features --test graphs graph::properties
 ```
 
 On failure, Proptest prints a smaller counterexample and saves the failing seed in
@@ -282,14 +364,14 @@ subsequent runs replay the failure. For a CI failure, copy the seed line from th
 test output into the same file locally.
 
 For `Map`, `FilterMap` and `Filter`, run these checks from the workspace root without runtime features.
-The [nested map test](crates/tests/cgp-concurrency-tests/tests/acceptance/map_collections.rs)
-checks independent stage limits and counts lookups across refills. The [predicate pipe](crates/tests/cgp-concurrency-tests/tests/acceptance/input_combinators.rs)
+The [nested map test](crates/tests/cgp-concurrency-tests/tests/map_collections/admission.rs)
+checks independent stage limits and counts lookups across refills. The [predicate pipe](crates/tests/cgp-concurrency-tests/tests/dispatch/input_combinators.rs)
 checks borrowed inputs, a custom code tag and item errors. Repeat it with both
 adapters to run the whole pipe as one owned task with `InlineExecution` inside it.
 The executor wiring tests above exercise a separate worker task per map item.
 
 ```sh
-cargo nextest run --locked -p cgp-concurrency-tests --no-default-features --test acceptance --test facade --test map_collections --test parallel
+cargo nextest run --locked -p cgp-concurrency-tests --no-default-features --test dispatch --test facade --test map_collections --test parallel
 cargo test --locked -p cgp-concurrency --no-default-features --lib batch::
 cargo test --locked -p cgp-concurrency --no-default-features --doc
 cargo run --locked -p cgp-concurrency --no-default-features --example map
@@ -322,7 +404,7 @@ Run both filters and the owned predicate pipe on both runtimes. Inspect the
 held across the predicate's await.
 
 ```sh
-cargo test --locked -p cgp-concurrency-tests --all-features --test acceptance -- filter input_combinators
+cargo test --locked -p cgp-concurrency-tests --all-features --test dispatch -- filter input_combinators
 cargo +1.89.0 test --locked -p cgp-concurrency --no-default-features --doc -- batch::filter::Filter --show-output
 ```
 
@@ -369,27 +451,28 @@ Verify any cross-target support claim by checking the dependency chain on that t
 ### Handler extension checks
 
 The [Keep doctest](crates/main/cgp-handler-extra/README.md#keep-one-item)
-selects one owned item using only CGP. The [worker tests](crates/tests/cgp-concurrency-tests/tests/acceptance/executor/combinators.rs)
+selects one owned item using only CGP. The [worker tests](crates/tests/cgp-concurrency-tests/tests/dispatch/executor/combinators.rs)
 register `cgp_handler_extra::Keep` and submit items through the facade's
 `Filter` on Tokio and Smol. This requires both crates to use the same type.
 
 The [branch tests](crates/main/cgp-handler-extra/tests/branch.rs) record
 each call before its future is polled. They check both choices, predicate
 errors and failures from either branch. Separate cancellation tests drop
-the call while the predicate borrows the input and while the selected
-branch owns it. The fixture requires a `Send` future with a non-`Send` tag.
-The [example](crates/main/cgp-handler-extra/examples/branch.rs) routes one
-document at a time.
+the singleton stream while the predicate borrows the input and while the selected
+branch owns it. The fixture requires a `Send` stream with a non-`Send` tag.
+The [example](crates/main/cgp-handler-extra/examples/branch.rs) adapts an
+iterator once and checks one routing result per document.
 
 The [validation test](crates/main/cgp-handler-extra/tests/validate.rs) records
-the calls in a tagged pipe. Only acceptance starts processing. Only rejection
-builds a source error. A failed predicate returns its own error. The
+the calls in a tagged pipe on an open feed. Only acceptance starts processing.
+Only rejection builds a source error. After a predicate error, the next request
+succeeds, and closing the source ends the output. The
 [article example](crates/main/cgp-handler-extra/examples/validate.rs) retries
-with the original rejected article and checks the missing-limit error.
+the original rejected article through a singleton stream and checks the missing-limit error.
 
 The [accumulation tests](crates/main/cgp-handler-extra/tests/accumulate.rs)
 cover the seed, first item, order, pending steps and unread input after failure.
-The [downstream tests](crates/tests/cgp-concurrency-tests/tests/acceptance/accumulate.rs)
+The [downstream tests](crates/tests/cgp-concurrency-tests/tests/facade/accumulate.rs)
 check borrowed names, release of owned inputs on drop, local `Rc` values and
 whole worker jobs on Tokio and Smol.
 The `stream_fold` example type-checks one report for vector and stream inputs.
@@ -408,20 +491,21 @@ An unread revision and a body that fails if polled detect searches past a
 decision and attempts to render invalid input. Dropping a pending render
 must close its body receiver.
 
-The [delivery tests](crates/tests/cgp-concurrency-tests/tests/acceptance/input_combinators/publishing.rs)
+The [delivery tests](crates/tests/cgp-concurrency-tests/tests/dispatch/input_combinators/publishing.rs)
 drain the review queue while publication waits for space. Closing the full
 destination returns the unsent document. Dropping the pending call releases
 it. Both leave the queued document available.
 
 The [search tests](crates/main/cgp-handler-extra/tests/search.rs) inspect the
 remaining iterator after a decision, an error or drop during a pending predicate.
-The [downstream searches](crates/tests/cgp-concurrency-tests/tests/acceptance/input_combinators/search.rs)
+The [downstream searches](crates/tests/cgp-concurrency-tests/tests/dispatch/input_combinators/search.rs)
 reuse the publishing predicate with borrowed titles, local `Rc` values and
 owned worker jobs on both runtimes.
 
 ```sh
 cargo test --locked -p cgp-handler-extra
-cargo test --locked -p cgp-concurrency-tests --all-features --test acceptance -- accumulate input_combinators::search filters_overlap_on_distinct_worker_threads
+cargo test --locked -p cgp-concurrency-tests --all-features --test facade accumulate
+cargo test --locked -p cgp-concurrency-tests --all-features --test dispatch -- input_combinators::search filters_overlap_on_distinct_worker_threads
 cargo run --locked -p cgp-handler-extra --example search
 cargo run --locked -p cgp-handler-extra --example branch
 cargo run --locked -p cgp-handler-extra --example validate
@@ -430,7 +514,7 @@ cargo run --locked -p cgp-concurrency-tests --no-default-features --example stre
 cargo test --locked -p cgp-concurrency-tests --no-default-features --example stream_fold
 cargo run --locked -p cgp-concurrency-tests --no-default-features --example publish_site
 cargo test --locked -p cgp-concurrency-tests --no-default-features --example publish_site
-cargo test --locked -p cgp-concurrency-tests --no-default-features --test acceptance input_combinators::publishing
+cargo test --locked -p cgp-concurrency-tests --no-default-features --test dispatch input_combinators::publishing
 bash scripts/check-facade-features.sh
 cargo package --locked --workspace --exclude cgp-concurrency-tests
 ```
@@ -453,5 +537,5 @@ references current when the evidence moves.
 Find a requirement by its nextest name.
 
 ```sh
-rg -nF 'map_collections::refills_after_error_and_success_while_first_item_is_pending' TASKS.md
+rg -nF 'admission::refills_after_error_and_success_while_first_item_is_pending' TASKS.md
 ```

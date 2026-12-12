@@ -61,7 +61,8 @@ fn singleton_reduction_returns_the_item_without_a_step() {
 #[test]
 fn fold_starts_with_the_seed_and_visits_each_item_in_order() {
     let app = Ledger::default();
-    let run = Fold::<Subtract>::handle(&app, PhantomData::<Debit>, (50, [20, 5, 3]));
+    let run =
+        Fold::<Subtract>::fold_stream(&app, PhantomData::<Debit>, 50, stream::iter([20, 5, 3]));
     assert_eq!(block_on(run), Ok(22));
     assert_eq!(app.steps.into_inner(), [(50, 20), (30, 5), (25, 3)]);
 }
@@ -69,8 +70,9 @@ fn fold_starts_with_the_seed_and_visits_each_item_in_order() {
 #[test]
 fn reduce_starts_with_the_first_item_and_visits_the_rest_in_order() {
     let app = Ledger::default();
-    let run = Reduce::<Subtract>::handle(&app, PhantomData::<Debit>, [20, 5, 3]);
-    assert_eq!(block_on(run), Ok(Some(12)));
+    let statements = stream::once([20, 5, 3])
+        .then(|charges| Reduce::<Subtract>::handle(&app, PhantomData::<Debit>, charges));
+    assert_eq!(block_on(pin!(statements).next()), Some(Ok(Some(12))));
     assert_eq!(app.steps.into_inner(), [(20, 5), (15, 3)]);
 }
 

@@ -83,8 +83,15 @@ where
     let (finish_first, first) = bounded(1);
     let (finish_second, second) = bounded(1);
     let (release_peer, peer_gate) = bounded(2);
-    let tasks = start(product![(first, Ok(7)), (second, Err(Rejected(17)))]);
-    let peer = start(product![(peer_gate.clone(), Ok(8)), (peer_gate, Ok(9))]);
+    use futures_lite::StreamExt;
+    let mut submissions = cgp_concurrency::stream::iter([
+        product![(first, Ok(7)), (second, Err(Rejected(17)))],
+        product![(peer_gate.clone(), Ok(8)), (peer_gate, Ok(9))],
+    ])
+    .map(start);
+    let tasks = submissions.next().await.expect("first group");
+    let peer = submissions.next().await.expect("peer group");
+    drop(submissions);
     let mut peer = pin!(peer);
     drop(parent);
     drop(waiting);

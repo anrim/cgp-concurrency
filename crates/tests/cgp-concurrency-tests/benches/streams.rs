@@ -126,7 +126,7 @@ fn phases<S: Stream<Item: Debug + Eq>>(
 
 fn main() {
     cost::header();
-    for n in [4096, 1_048_576] {
+    for n in [1, 4096, 1_048_576] {
         let check = |sum| assert_eq!(sum, n * (n - 1) / 2);
         let app = App {
             map_limit: NonZeroUsize::MIN,
@@ -155,6 +155,20 @@ fn main() {
                     &app,
                     PhantomData,
                     (0, StreamInput(inputs(n))),
+                ))
+                .unwrap()
+            },
+            check,
+        );
+        cost::measure(
+            "iterable_fold",
+            0,
+            n,
+            || {
+                block_on(Fold::<Add>::handle(
+                    &app,
+                    PhantomData,
+                    (0, (0..n).map(black_box)),
                 ))
                 .unwrap()
             },

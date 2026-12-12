@@ -69,7 +69,10 @@ mod tests {
         let local = LocalSet::new();
         let entered = Rc::new(Cell::new(false));
         let flag = entered.clone();
-        let owner = TokioLocalSpawner(&local).spawn_local_task(async move { flag.set(true) });
+        use futures_lite::{StreamExt, stream};
+        let mut requests = stream::once(flag)
+            .map(|flag| TokioLocalSpawner(&local).spawn_local_task(async move { flag.set(true) }));
+        let owner = futures_lite::future::block_on(requests.next()).unwrap();
         drop(owner);
 
         Builder::new_current_thread()

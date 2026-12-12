@@ -42,7 +42,7 @@ pub mod prelude;
 mod send_handler;
 pub mod stream;
 
-pub use batch::{Filter, FilterMap, Map};
+pub use batch::{CollectMap, Filter, FilterMap, Map};
 pub use cgp_concurrency_runtime::{self as runtime, SpawnOnRuntime, UseRuntime};
 #[cfg(feature = "smol")]
 #[doc = concat!(

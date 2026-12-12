@@ -5,6 +5,7 @@ use core::num::NonZeroUsize;
 
 use cgp::prelude::*;
 use cgp_concurrency::prelude::*;
+use cgp_concurrency::stream;
 use cgp_handler::{ComposeHandlers, Promote};
 use futures_lite::future::block_on;
 
@@ -53,7 +54,7 @@ impl<'a> Handler<(), Entries<'a>> for App {
 }
 
 // Promote passes the entire ordered result vector to ExpandLines, including errors.
-type Logs = ComposeHandlers<Promote<Map<ReadLog>>, ExpandLines>;
+type Logs = ComposeHandlers<Promote<CollectMap<ReadLog>>, ExpandLines>;
 
 fn main() {
     let app = App {
@@ -65,7 +66,12 @@ fn main() {
         Err("missing log"),
         Ok("publish"),
     ];
-    let lines = block_on(Logs::handle(&app, PhantomData, logs.map(ready))).unwrap();
+    let lines = block_on(Logs::handle(
+        &app,
+        PhantomData,
+        stream::iter(logs.map(ready)),
+    ))
+    .unwrap();
     assert_eq!(
         lines,
         [Ok("build"), Ok("check"), Err("missing log"), Ok("publish")]

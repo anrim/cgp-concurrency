@@ -15,7 +15,8 @@ From the workspace root in another terminal, run the release.
 cargo run --locked -p cgp-concurrency --features smol --example build
 ```
 
-The [pipeline](main.rs) builds a single-platform OCI image containing just the static
+Each stream item supplies one destination. The caller waits for the verified
+image reference for that release. The [pipeline](main.rs) builds a single-platform OCI image containing just the static
 executable. Two isolated containers exercise its default greeting and argument handling
 while a third branch uploads the image and reads back its digest. Three Smol blocking
 slots let the [tool commands](tools.sh) overlap.

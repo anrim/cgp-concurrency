@@ -3,7 +3,9 @@
 A site has sections. Each section contains articles, and each article can
 have several revisions. This example picks the newest approved revision
 of each article and prints the pages and problems in a section report.
-Everything runs in memory. “Published” counts pages that rendered successfully.
+The ordered preview submits all sections as one site request with
+`stream::once`. An open stream of site requests can receive each site's
+ordered reports before the source closes. Everything runs in memory. “Published” counts pages that rendered successfully.
 
 Run from the workspace root. The example needs no network connection or runtime features.
 
@@ -43,6 +45,23 @@ Contact support.
 News (0 published)
 news@2 — review unavailable
 ```
+
+## Live article preview
+
+```sh
+cargo run --locked -p cgp-concurrency-tests --no-default-features --example publish_site -- --live
+```
+
+The live preview holds the body of `start@1` while it displays the FAQ
+issue and the Help page. It then releases Start and displays the rendered
+Markdown. The draft-only Tips article produces no display entry.
+
+The [preview](live.rs) uses `Map<PublishArticle, UseField<Symbol!("article_limit")>>`
+with the same `Publish` tag and three article slots as the section report.
+It reads one outcome at a time. Rust's `Result::transpose` and `filter_map`
+pass pages and issues to the display and skip `Ok(None)`. Entries appear
+as they become ready. The [open-feed test](tests.rs) supplies a later
+article while Start is waiting and closes the feed before releasing Start.
 
 ## How the handlers fit together
 
@@ -84,6 +103,6 @@ waits, another can make progress. No worker threads are required. The
 limits cap active calls. Completed pages and reports can still accumulate
 for the whole batch.
 
-The sample bodies are ready immediately. The [tests](tests.rs) pause six
+The ordered report's sample bodies are ready immediately. The [tests](tests.rs) pause six
 loads to exercise both limits. The first load fails last, yet its issue
 appears first and later pages remain in order.

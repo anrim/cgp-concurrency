@@ -309,6 +309,7 @@ version = "0.9.0"
 dependencies = [
  "cgp-concurrency-runtime",
  "cgp-core",
+ "futures-lite",
  "tokio",
 ]
 

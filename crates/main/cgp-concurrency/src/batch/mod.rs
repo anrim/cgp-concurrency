@@ -9,7 +9,7 @@ use cgp_handler::Handler;
 use futures_util::{FutureExt, StreamExt};
 
 use crate::executor::{BindBranches, StartBranch};
-use crate::stream::{dispatch_bounded, iter};
+use crate::stream::{Stream, dispatch_bounded};
 
 mod filter;
 mod filter_map;
@@ -17,22 +17,22 @@ mod map;
 
 pub use filter::Filter;
 pub use filter_map::FilterMap;
-pub use map::Map;
+pub use map::{CollectMap, Map};
 
 async fn run_batch<Exec, App, Code, Branch, Inputs, T>(
     app: &App,
-    inputs: Inputs,
+    source: impl FnOnce() -> Inputs,
     limit: NonZeroUsize,
     select: impl Fn(Branch::Output) -> Option<T>,
 ) -> Vec<Result<T, App::Error>>
 where
     App: HasErrorType,
-    Inputs: IntoIterator,
+    Inputs: Stream,
     Branch: Handler<App, Code, Inputs::Item>,
     Exec: BindBranches<App> + StartBranch<App, Code, Branch, Inputs::Item>,
 {
     let bound = Exec::bind(app);
-    let requests = iter(inputs.into_iter().enumerate());
+    let requests = source().enumerate();
     let mut ready = pin!(dispatch_bounded(
         bound,
         requests,
@@ -68,7 +68,7 @@ mod tests {
     use alloc::rc::Rc;
     use alloc::vec::Vec;
     use core::convert::Infallible;
-    use core::iter::{empty, from_fn, once};
+    use core::iter::{from_fn, once};
     use core::num::NonZeroUsize;
 
     use cgp::prelude::{HasErrorType, HasField};
@@ -96,7 +96,12 @@ mod tests {
 
     #[test]
     fn empty_input_finishes_on_the_first_poll() {
-        let map = Map::<ReturnInput>::map(&APP, empty::<Infallible>());
+        use cgp_handler::AsyncComputer;
+        let map = super::CollectMap::<ReturnInput>::compute_async(
+            &APP,
+            core::marker::PhantomData::<()>,
+            futures_lite::stream::empty::<Infallible>(),
+        );
         assert_eq!(block_on(poll_once(map)), Some(Vec::new()));
     }
 

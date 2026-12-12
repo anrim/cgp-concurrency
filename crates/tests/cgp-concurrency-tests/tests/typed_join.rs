@@ -15,10 +15,11 @@ use async_channel::{Receiver, bounded};
 use cgp::error::ErrorTypeProviderComponent;
 use cgp::prelude::*;
 use cgp_concurrency::prelude::Join;
+use cgp_concurrency::stream;
 use cgp_handler::{
     AsyncComputer, AsyncComputerComponent, CanComputeAsync, Handler, HandlerComponent, Promote,
 };
-use futures_lite::future;
+use futures_lite::{StreamExt, future};
 
 #[derive(Default, HasField)]
 struct App {
@@ -87,7 +88,10 @@ fn dropping_join_releases_pending_branch_and_retained_result() {
     let (release_record, record_gate) = bounded(1);
     {
         let inputs = product![(label_gate, Rc::clone(&label)), (record_gate, 17)];
-        let mut join = pin!(app.compute_async(PhantomData::<ReadPair>, inputs));
+        let mut outputs = pin!(
+            stream::once(inputs).then(|pair| app.compute_async(PhantomData::<ReadPair>, pair))
+        );
+        let mut join = pin!(outputs.next());
         assert!(!app.label_started.get() && !app.record_started.get());
         release_label.try_send(()).unwrap();
         assert!(future::block_on(future::poll_once(&mut join)).is_none());
@@ -108,7 +112,9 @@ fn branch_panic_reaches_caller() {
     drop(release_record);
     let inputs = product![(label_gate, Rc::new("label")), (record_gate, 17)];
     let app = App::default();
-    let join = app.compute_async(PhantomData::<ReadPair>, inputs);
+    let mut outputs =
+        pin!(stream::once(inputs).then(|pair| app.compute_async(PhantomData::<ReadPair>, pair)));
+    let join = outputs.next();
     let _ = future::block_on(future::poll_once(join));
 }
 
@@ -119,7 +125,9 @@ async fn reverse_completion() {
     let (release_label, label_gate) = bounded(1);
     let (release_record, record_gate) = bounded(1);
     let inputs = product![(label_gate, Rc::clone(&label)), (record_gate, 17)];
-    let mut join = pin!(app.compute_async(PhantomData::<ReadPair>, inputs));
+    let mut outputs =
+        pin!(stream::once(inputs).then(|pair| app.compute_async(PhantomData::<ReadPair>, pair)));
+    let mut join = pin!(outputs.next());
     let mut opened_record = false;
     let mut opened_label = false;
 
@@ -143,7 +151,8 @@ async fn reverse_completion() {
     .await;
 
     assert!(opened_label);
-    let results: Product![Result<Rc<&str>, InvalidRecord>, Result<usize, InvalidRecord>] = results;
+    let results: Product![Result<Rc<&str>, InvalidRecord>, Result<usize, InvalidRecord>] =
+        results.expect("one pair");
     assert_eq!(results, product![Ok(label), Err(InvalidRecord(17))]);
 }
 

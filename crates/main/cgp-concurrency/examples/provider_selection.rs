@@ -4,6 +4,7 @@ use core::num::NonZeroUsize;
 
 use cgp::prelude::*;
 use cgp_concurrency::prelude::*;
+use cgp_concurrency::stream;
 use futures_lite::future::block_on;
 
 #[derive(HasField)]
@@ -58,12 +59,12 @@ impl Handler<(), &str> {
 
 // Each map slot holds one document. Two slots can drive up to four checks.
 type Checks = ParallelHandlers<Product![CheckBytes, CheckLines]>;
-type Review = Map<Checks>;
+type Review = CollectMap<Checks>;
 
 // The binding chooses the checks. Each context supplies its own map limit.
 delegate_and_check_components! {
     Limits {
-        #[check_params(((), [&'static str; 3]))]
+        #[check_params(((), futures_lite::stream::Iter<core::array::IntoIter<&'static str, 3>>))]
         AsyncComputerComponent: Review,
     }
 }
@@ -77,8 +78,12 @@ fn main() {
     let documents = ["draft", "first\nsecond", "a longer draft"];
 
     // Only the direct caller needs to name Review.
-    let direct = block_on(Review::map(&limits, documents));
-    let delegated = block_on(limits.compute_async(PhantomData::<()>, documents));
+    let direct = block_on(Review::compute_async(
+        &limits,
+        PhantomData::<()>,
+        stream::iter(documents),
+    ));
+    let delegated = block_on(limits.compute_async(PhantomData::<()>, stream::iter(documents)));
     assert_eq!(
         direct,
         [

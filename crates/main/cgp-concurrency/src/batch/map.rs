@@ -9,6 +9,7 @@ use cgp_handler::{AsyncComputer, AsyncComputerComponent, Handler};
 use super::run_batch;
 use crate::HasAsyncExecutor;
 use crate::executor::{BindBranches, StartBranch};
+use crate::stream::{self, Stream};
 
 /// Apply one [`Handler`] to each item in a finite iterable or stream.
 /// The application selects an [executor](crate::AsyncExecutorComponent) and an admission limit.
@@ -37,6 +38,7 @@ use crate::executor::{BindBranches, StartBranch};
 /// results and inline futures. It requests abort for pending tasks. Keep the
 /// executor running for spawned cleanup. Delivered values belong to the caller.
 ///
+/// For an ordered batch from a native stream, use [`CollectMap`].
 /// Call [`Self::map`] directly with the unit code tag, or wire this provider to
 /// [`AsyncComputerComponent`] to pass a custom tag. Inline branches borrow the caller's
 /// context. Local or worker tasks share one owned clone. Inline handlers may borrow
@@ -122,6 +124,14 @@ use crate::executor::{BindBranches, StartBranch};
 /// ```
 pub struct Map<Branch, Limit = UseField<Symbol!("map_limit")>>(PhantomData<(Branch, Limit)>);
 
+/// Collect the results of a bounded map over a native stream in input order.
+/// A completed job frees its slot even while an earlier input is pending.
+/// The future returns the vector after EOF and all admitted jobs finish.
+/// Configure the limit using the same field as [`Map<Branch, Limit>`](Map).
+/// Use [`Map`] with [`StreamPipeline::stream`](crate::StreamPipeline::stream)
+/// to receive individual results before EOF.
+pub struct CollectMap<Branch, Limit = UseField<Symbol!("map_limit")>>(PhantomData<(Branch, Limit)>);
+
 impl<Branch, Limit> Map<Branch, Limit> {
     /// Run `Branch` on each input with the unit code tag and collect every result
     /// in input order.
@@ -158,7 +168,40 @@ where
     ) -> impl Future<Output = Self::Output> {
         async move {
             let limit = *Limit::get_field(self, PhantomData);
-            run_batch::<Self::Executor, _, Code, Branch, _, _>(self, inputs, limit, Some).await
+            run_batch::<Self::Executor, _, Code, Branch, _, _>(
+                self,
+                || stream::iter(inputs),
+                limit,
+                Some,
+            )
+            .await
+        }
+    }
+}
+
+#[cgp_impl(CollectMap<Branch, Limit>)]
+#[use_type(HasErrorType.Error)]
+#[use_provider(Branch: Handler<Code, Inputs::Item>)]
+impl<Branch, Limit, Code, Inputs: Stream> AsyncComputer<Code, Inputs>
+where
+    Self: HasAsyncExecutor,
+    Self::Executor: BindBranches<Self> + StartBranch<Self, Code, Branch, Inputs::Item>,
+    Limit: FieldGetter<Self, Map<Branch, Limit>, Value = NonZeroUsize>,
+{
+    type Output = Vec<Result<Branch::Output, Error>>;
+
+    #[expect(
+        clippy::manual_async_fn,
+        reason = "The dispatch tag must not affect future Send"
+    )]
+    fn compute_async(
+        &self,
+        _: PhantomData<Code>,
+        inputs: Inputs,
+    ) -> impl Future<Output = Self::Output> {
+        async move {
+            let limit = *Limit::get_field(self, PhantomData);
+            run_batch::<Self::Executor, _, Code, Branch, _, _>(self, || inputs, limit, Some).await
         }
     }
 }

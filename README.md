@@ -117,10 +117,11 @@ Set it to two to admit two jobs at a time. `InlineExecution` polls them in the c
 Both spawning providers submit one task per admitted job.
 
 ```rust
-use cgp_concurrency::prelude::Map;
+use core::marker::PhantomData;
+use cgp_concurrency::{prelude::*, stream};
 
-let jobs = ["fmt", "clippy", "test"];
-let reports = Map::<RunJob>::map(&runner, jobs).await;
+let jobs = stream::iter(["fmt", "clippy", "test"]);
+let reports = CollectMap::<RunJob>::compute_async(&runner, PhantomData::<()>, jobs).await;
 ```
 
 If `clippy` fails while `fmt` is pending, `test` can start. The error stays in `reports[1]`.
@@ -197,7 +198,7 @@ items remain unread. A predicate error also stops the search immediately.
 ### Combine operations
 
 These [four examples](crates/main/cgp-concurrency/README.md#pair-inputs-and-expand-batches)
-compose iterators and handlers with `Map`. Zip stops at the shorter input.
+run handlers over native streams with `CollectMap`. Zip stops at the shorter input.
 FlatMap expands successful batches and preserves errors. Partition keeps
 each group in input order. ForEach attempts every delivery. Both Partition
 and ForEach report failures by the original zero-based index.
@@ -217,6 +218,7 @@ Run these from the workspace root.
 | [Validate an article](crates/main/cgp-handler-extra/examples/validate.rs) | Recover an oversized article from a rejection and retry with a larger limit. | `cargo run --locked -p cgp-handler-extra --example validate` |
 | [Ordered search](crates/main/cgp-handler-extra/examples/search.rs) | Reuse a document predicate with `Find`, `Any` and `All`, then resume the iterator after a match. | `cargo run --locked -p cgp-handler-extra --example search` |
 | [Fold and Reduce](crates/main/cgp-handler-extra/examples/accumulate.rs) | Subtract charges in order using a supplied balance or the first amount. | `cargo run --locked -p cgp-handler-extra --example accumulate` |
+| [HTTP logs](crates/tests/cgp-concurrency-tests/examples/http_logs/main.rs) | Preview a ready sample on an open feed, resume a failed read and compare three reports over the same finite window. | `cargo run --locked -p cgp-concurrency-tests --example http_logs` |
 | [Log preview](crates/main/cgp-handler-extra/examples/log_preview.rs) | Preview one warning from an open feed, leave later lines queued, and resume when a new warning arrives. | `cargo run --locked -p cgp-handler-extra --example log_preview` |
 | [Stream fold](crates/tests/cgp-concurrency-tests/examples/stream_fold/main.rs) | Validate and save the same latency report from a vector and a stream. | `cargo run --locked -p cgp-concurrency-tests --example stream_fold` |
 | [Publish summary](crates/tests/cgp-concurrency-tests/examples/publish_summary.rs) | Filter documents and count matches and errors under one command tag. | `cargo run --locked -p cgp-concurrency-tests --no-default-features --example publish_summary` |
@@ -230,7 +232,7 @@ Run these from the workspace root.
 | [Fork](crates/main/cgp-concurrency/examples/fork.rs) | Join build workers, stop two groups with one token and reject late work. | `cargo run --locked -p cgp-concurrency --features smol --example fork` |
 | [Filter](crates/main/cgp-concurrency/examples/filter.rs) | Borrow documents for a predicate and move matching documents into the result. | `cargo run --locked -p cgp-concurrency --no-default-features --example filter` |
 | [FilterMap](crates/main/cgp-concurrency/examples/filter_map.rs) | Parse ports, skip comments and keep errors in order. | `cargo run --locked -p cgp-concurrency --no-default-features --example filter_map` |
-| [Map](crates/main/cgp-concurrency/examples/map.rs) | Borrow log data, read up to two logs at once and keep results in input order. | `cargo run --locked -p cgp-concurrency --no-default-features --example map` |
+| [Map](crates/main/cgp-concurrency/examples/map.rs) | Stream two log reads at a time and compare their ready results with the ordered batch. | `cargo run --locked -p cgp-concurrency --no-default-features --example map` |
 | [Zip](crates/main/cgp-concurrency/examples/zip/main.rs) | Pair hosts and ports and reject unequal lengths when every item needs a partner. | `cargo run --locked -p cgp-concurrency --no-default-features --example zip` |
 | [FlatMap](crates/main/cgp-concurrency/examples/flat_map/main.rs) | Expand logs into lines and keep read errors between batches. | `cargo run --locked -p cgp-concurrency --no-default-features --example flat_map` |
 | [Partition](crates/main/cgp-concurrency/examples/partition/main.rs) | Check each source once and move it into one of two ordered groups or report its error position. | `cargo run --locked -p cgp-concurrency --no-default-features --example partition` |
@@ -254,12 +256,9 @@ branching and validation. `FilterMap` and `Filter` share execution with `Map`.
 [`BranchHandlers` and `Validate`](#choose-one-branch) act on a single input.
 The [site publisher](crates/tests/cgp-concurrency-tests/examples/publish_site/README.md) combines both with
 collection handlers under one command tag.
-
-The first [v0.10 feature](TASKS.md#fold-streams) lets the same report
-[fold a vector or a Rust stream](#accumulate). The next features will build
-streams from handler stages and map items concurrently so callers can read
-results as they become ready. See the [stream design](DESIGN.md#composable-streams)
-and the [roadmap](TASKS.md#release-roadmap) for selection and bounded connections.
+[v0.10 Composable streams](TASKS.md#v0100--composable-streams) uses a native stream
+of requests for folds, named pipelines and bounded maps. The release also
+requires native stream support for [filtering, search and reduction](TASKS.md#stream-combinators).
 The [package plan](DESIGN.md#planned-packages)
 reserves `cgp-workflow` for shared orchestration.
 

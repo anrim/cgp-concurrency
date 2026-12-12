@@ -27,7 +27,9 @@ delegate_components! {
 fn assert_borrowed_result(app: &impl CanBlockOn, offset: impl Future<Output = usize>) {
     let text = Rc::new(String::from("job:ready"));
     let status = app.block_on(async {
-        let start = offset.await;
+        use futures_lite::StreamExt;
+        let offsets = cgp_concurrency::stream::once(offset).then(|offset| offset);
+        let start = core::pin::pin!(offsets).next().await.expect("one offset");
         &text[start..]
     });
     assert_eq!(status, "ready");

@@ -1,10 +1,13 @@
 extern crate cgp_core as cgp;
 
 use core::num::NonZeroUsize;
+use core::pin::pin;
 
 use cgp::prelude::*;
 use cgp_concurrency::prelude::*;
+use cgp_concurrency::stream;
 use cgp_handler::PromoteRef;
+use futures_lite::StreamExt;
 use futures_lite::future::block_on;
 
 #[derive(HasField)]
@@ -57,7 +60,8 @@ fn main() {
     ];
 
     // The predicate borrows each document. The caller gets ownership of each match.
-    let selected = block_on(Filter::<PromoteRef<Ready>>::filter(&app, docs));
+    let batches = stream::once(docs).then(|batch| Filter::<PromoteRef<Ready>>::filter(&app, batch));
+    let selected = block_on(pin!(batches).next()).expect("one document batch");
     assert_eq!(
         selected,
         [
