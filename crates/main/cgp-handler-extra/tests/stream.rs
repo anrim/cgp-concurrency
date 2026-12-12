@@ -13,8 +13,8 @@ use std::rc::Rc;
 use cgp::prelude::*;
 use cgp_handler::{CanCompute, Computer, ComputerComponent, PipeHandlers};
 use cgp_handler_extra::StreamPipeline;
-use cgp_handler_extra::stream::IntoStream;
-use futures_core::Stream;
+use cgp_handler_extra::stream::{AttachStream, IntoStream};
+use futures_lite::Stream;
 use futures_lite::future::block_on;
 use futures_lite::stream::{self, StreamExt};
 
@@ -37,55 +37,51 @@ impl<S: Stream> Computer<Read, S> for App {
     }
 }
 
-struct Indices<'a, S> {
-    app: &'a App,
-    source: S,
-}
+struct Indices<'a>(&'a App);
 
 #[cgp_impl(new ToIndex)]
-impl<'a, S: IntoStream<Item = usize>> Computer<Read, S> for &'a App {
-    type Output = Indices<'a, S>;
+impl<'a> Computer<Read, ()> for &'a App {
+    type Output = Indices<'a>;
 
-    fn compute(&self, _: PhantomData<Read>, source: S) -> Self::Output {
+    fn compute(&self, _: PhantomData<Read>, (): ()) -> Self::Output {
         self.calls.borrow_mut().push("build indices");
-        Indices { app: self, source }
+        Indices(self)
     }
 }
 
-impl<S: IntoStream<Item = usize>> IntoStream for Indices<'_, S> {
+impl<S: Stream<Item = usize>> AttachStream<S> for Indices<'_> {
     type Item = usize;
 
-    fn into_stream(self) -> impl Stream<Item = usize> {
-        let source = self.source.into_stream();
-        self.app.calls.borrow_mut().push("convert indices");
+    fn attach(self, source: S) -> impl Stream<Item = usize> {
+        self.0.calls.borrow_mut().push("attach indices");
         source.map(move |number| {
-            self.app.calls.borrow_mut().push("index item");
+            self.0.calls.borrow_mut().push("index item");
             number - 1
         })
     }
 }
 
-struct Labels<'a, S> {
+struct Labels<'a, Stage> {
     app: &'a App,
-    source: S,
+    indices: Stage,
 }
 
 #[cgp_impl(new LookupLabel)]
-impl<'a, S: IntoStream<Item = usize>> Computer<Read, S> for &'a App {
-    type Output = Labels<'a, S>;
+impl<'a, Stage> Computer<Read, Stage> for &'a App {
+    type Output = Labels<'a, Stage>;
 
-    fn compute(&self, _: PhantomData<Read>, source: S) -> Self::Output {
+    fn compute(&self, _: PhantomData<Read>, indices: Stage) -> Self::Output {
         self.calls.borrow_mut().push("build labels");
-        Labels { app: self, source }
+        Labels { app: self, indices }
     }
 }
 
-impl<'a, S: IntoStream<Item = usize>> IntoStream for Labels<'a, S> {
+impl<'a, S: Stream, Stage: AttachStream<S, Item = usize>> AttachStream<S> for Labels<'a, Stage> {
     type Item = &'a str;
 
-    fn into_stream(self) -> impl Stream<Item = &'a str> {
-        let source = self.source.into_stream();
-        self.app.calls.borrow_mut().push("convert labels");
+    fn attach(self, source: S) -> impl Stream<Item = &'a str> {
+        let source = self.indices.attach(source);
+        self.app.calls.borrow_mut().push("attach labels");
         source.then(move |index| {
             self.app.calls.borrow_mut().push("label item");
             async move { self.app.labels[index].as_str() }
@@ -99,15 +95,15 @@ async fn first_item<S: Stream>(source: S) -> Option<S::Item> {
 
 type Pipeline = PipeHandlers<Product![ToIndex, LookupLabel]>;
 
-fn build_stream<'a, P, Input, T>(
+fn build_stream<'a, P, S: Stream, T>(
     app: &'a App,
     tag: PhantomData<Read>,
-    input: Input,
+    source: S,
 ) -> impl Stream<Item = T>
 where
-    P: Computer<&'a App, Read, Input, Output: IntoStream<Item = T>>,
+    P: Computer<&'a App, Read, (), Output: AttachStream<S, Item = T>>,
 {
-    P::stream(app, tag, input)
+    P::stream(app, tag, source)
 }
 
 #[test]
@@ -143,23 +139,20 @@ fn composed_stages_read_only_on_demand_and_yield_an_application_borrow() {
     let mut source = pin!(source);
     let output = Pipeline::stream(&app, PhantomData::<Read>, source.as_mut());
     assert_eq!(polls.get(), 0);
-    // Providers may record conversion before or after converting their input.
-    let mut construction = app.calls.take();
-    construction.sort_unstable();
-    assert_eq!(
-        construction,
-        [
-            "build indices",
-            "build labels",
-            "convert indices",
-            "convert labels"
-        ]
-    );
+    assert_eq!(app.calls.take(), ["build indices", "build labels"]);
 
     let label = block_on(first_item(output)).unwrap();
     assert!(core::ptr::eq(label, app.labels[1].as_str()));
     assert_eq!(polls.get(), 1);
-    assert_eq!(app.calls.take(), ["index item", "label item"]);
+    assert_eq!(
+        app.calls.take(),
+        [
+            "attach indices",
+            "attach labels",
+            "index item",
+            "label item"
+        ]
+    );
     assert_eq!(block_on(source.next()), Some(1));
 }
 

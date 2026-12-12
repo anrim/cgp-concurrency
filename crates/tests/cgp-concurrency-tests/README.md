@@ -31,28 +31,35 @@ ownership, typed joins, forked groups and blocking. Run the portable blocking te
 
 ## Check native stream conversion
 
-Converting an owned native stream and passing it through a `ReturnInput`
-pipeline uses zero heap allocations.
+Converting an owned native stream, preparing a `ReturnInput` pipeline and
+polling it for its first item use zero heap allocations. An owned array also
+fits in the pipeline without reserving a second array-sized slot.
 This doctest runs in its own process so the allocator counts only this caller.
 
 ```rust,standalone_crate
 use core::marker::PhantomData;
+use core::pin::pin;
+use core::task::{Context, Poll, Waker};
 use std::hint::black_box;
 
 use cgp_handler::ReturnInput;
 use cgp_handler_extra::StreamPipeline;
 use cgp_handler_extra::stream::IntoStream;
-use futures_lite::stream;
+use futures_lite::stream::{self, Stream};
 use mod_alloc::ModAlloc;
 
 #[global_allocator]
 static HEAP: ModAlloc = ModAlloc::new();
 
 fn main() {
-    let source = stream::iter([40, 160]);
+    let items = [40u32; 4096];
+    let source = stream::iter(items);
     let before = HEAP.snapshot().alloc_count;
     let native = black_box(IntoStream::into_stream(source));
-    let _output = black_box(ReturnInput::stream(&(), PhantomData::<()>, native));
+    let output = black_box(ReturnInput::stream(&(), PhantomData::<()>, native));
+    assert!(size_of_val(&output) < 2 * size_of_val(&items));
+    let output = pin!(output);
+    assert_eq!(output.poll_next(&mut Context::from_waker(Waker::noop())), Poll::Ready(Some(40)));
     assert_eq!(HEAP.snapshot().alloc_count, before);
 }
 ```

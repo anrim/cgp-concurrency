@@ -47,7 +47,10 @@ from a downstream crate so private types cannot hide inference or import problem
 ### Composition and borrowing
 
 - Start with two local test stages over a stack-pinned, borrowed source.
-  Count builds, conversions, source polls and item calls at construction.
+  Count one build per stage at construction. On first poll, check one attachment
+  per stage before any item call. Drop an unpolled preview and observe both
+  the stage destructor and source closure. A pass-through iterator supports
+  calling `.next().await` directly.
   Poll after the temporary constructor borrow ends. Hand the result to a
   generic stream consumer. Use `UseContext` to dispatch the adapted result
   to the [wired fold report](crates/tests/cgp-concurrency-tests/examples/stream_fold/main.rs)

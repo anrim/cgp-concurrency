@@ -550,7 +550,8 @@ and compatibility review. Link repository evidence before checking a task.
 | --- | --- | --- |
 | `feat/stream-fold` | [Use the existing fold on an adapted Rust stream](#fold-streams) | v0.9 |
 | `feat/handler-streams` | [Return a native stream for Rust adapters and CGP handlers](#construct-and-consume-streams) | Stream fold for consumer validation |
-| `feat/stream-map` | [Run a bounded number of item handlers](#map-streams) | Handler streams |
+| `feat/stream-input-contract` | [Use one native source contract](#use-one-native-source-contract) | Fold and handler streams |
+| `feat/stream-map` | [Run a bounded number of item handlers](#map-streams) | Native source contract |
 | `feat/stream-examples` | [Wire a complete report and preview live results](#validate-stream-workflows) | Stream fold and map |
 
 Use the shipped fold to validate construction before adding concurrent mapping.
@@ -564,8 +565,8 @@ workspace before checking its task.
 
 Extend the existing `Fold<Step>` in `cgp-handler-extra`. Re-export `StreamInput`
 and `Fold` through the facade and its prelude. Accept `S: Stream` directly
-inside the wrapper. Use `futures-core` with default features disabled and
-`core::future::poll_fn`. Keep this feature independent of stage construction,
+inside the wrapper. Use the native stream trait through `futures-lite` with
+default features disabled and poll with `core::future::poll_fn`. Keep this feature independent of stage construction,
 concurrent scheduling and runtime providers. See the
 [report example](DESIGN.md#one-pipeline-for-a-live-feed-and-a-report).
 
@@ -602,11 +603,10 @@ the named pipeline that [stream maps](#map-streams) will use. For the
 [wired fold over latency readings](crates/tests/cgp-concurrency-tests/examples/stream_fold/main.rs).
 
 - [x] **Build a lazy stream from borrowed data.** [`IntoStream`](crates/main/cgp-handler-extra/src/stream.rs)
-  converts named stage outputs and passes native streams through unchanged.
+  converts named sources and passes native streams through unchanged.
   The [handler tests](crates/main/cgp-handler-extra/tests/stream.rs) compose
   two `Computer<&App, Read, _>` providers over a stack-pinned source holding
-  an `Rc`. Each stage builds and converts once before any source poll or item
-  call. After the temporary constructor borrow ends, the first item yielded
+  an `Rc`. Each stage builds once and attaches once on first poll before any item call. After the temporary constructor borrow ends, the first item yielded
   is a label borrowed from the application. The streams and item futures stay
   unboxed. The [allocation test](crates/tests/cgp-concurrency-tests/README.md#check-native-stream-conversion)
   measures zero heap allocations when converting an owned native stream.
@@ -623,15 +623,28 @@ the named pipeline that [stream maps](#map-streams) will use. For the
   leaves the 160 ms reading in the source.
 - [x] **Check the public imports and application wiring downstream.** The
   [standalone caller](crates/main/cgp-handler-extra/tests/stream.rs) bounds
-  `Computer::Output` by `IntoStream<Item = T>`. Its wired `app.compute` skips
+  `Computer::Output` by `AttachStream<S, Item = T>`. Its wired `app.compute` skips
   the first reading once and the two stages return the second label under
   the same `Read` tag. The [runnable report](crates/tests/cgp-concurrency-tests/examples/stream_fold/main.rs)
   imports `StreamPipeline` from the facade root. The [prelude tests](crates/tests/cgp-concurrency-tests/tests/acceptance/handler_streams.rs)
   use an `Rc` tag with a transferable native stream, call `TryStreamExt`'s
   `.into_stream()` directly and qualify both conversions
-  on a pipeline built from a stage implementing `cgp_concurrency::stream::IntoStream`.
+  on a pipeline fed by a named source implementing `cgp_concurrency::stream::IntoStream`.
   A pending reader wakes on send to receive the item and wakes again on close to receive EOF.
-  All three run without runtime features.
+  These checks run without runtime features.
+
+### Use one native source contract
+
+- [x] **Preview requests from one or many inputs.** Run the same tagged pipeline
+  on a singleton, a borrowed iterator or a live receiver. Preserve one request
+  per item, including arrays. Attach once on first poll and release both the
+  stage and source when the caller drops an unpolled preview.
+  [Log preview](crates/main/cgp-handler-extra/examples/log_preview.rs)
+  · [Source forms](crates/tests/cgp-concurrency-tests/tests/acceptance/stream_inputs.rs)
+  · [Stage lifecycle](crates/tests/cgp-concurrency-tests/tests/acceptance/handler_streams.rs)
+- [ ] **Save a report when its input ends.** Use one fold loop for native and
+  finite inputs. Save once on success, skip the save on error, and leave the
+  borrowed tail available after early exit or cancellation.
 
 ### Map streams
 

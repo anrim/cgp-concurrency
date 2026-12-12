@@ -366,8 +366,8 @@ dependencies = [
  "async-channel",
  "cgp-core",
  "cgp-handler",
- "futures-core",
  "futures-lite",
+ "futures-util",
 ]
 
 [[package]]

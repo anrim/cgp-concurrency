@@ -15,7 +15,8 @@ readme = "README.md"
 [dependencies]
 cgp-core = { workspace = true }
 cgp-handler = { workspace = true }
-futures-core = { version = "0.3", default-features = false }
+futures-lite = { version = "2.6", default-features = false }
+futures-util = { version = "0.3", default-features = false }
 
 [dev-dependencies]
 async-channel = "2.5"

@@ -4,7 +4,8 @@ use core::task::Poll;
 
 use cgp::prelude::*;
 use cgp_handler::{Handler, HandlerComponent};
-use futures_core::Stream;
+
+use crate::stream::Stream;
 
 const STREAM_FOLD_BUDGET: u8 = 64;
 
