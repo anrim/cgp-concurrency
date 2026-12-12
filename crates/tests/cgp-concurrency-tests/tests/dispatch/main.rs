@@ -8,3 +8,4 @@ use requests::first_response;
 #[cfg(any(feature = "tokio", feature = "smol"))]
 mod executor;
 mod input_combinators;
+mod stream_map;

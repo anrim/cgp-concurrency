@@ -2,6 +2,7 @@ mod combinators;
 mod lifecycle;
 mod local;
 pub(super) mod parallel;
+mod stream_map;
 
 use core::convert::Infallible;
 use std::sync::Arc;

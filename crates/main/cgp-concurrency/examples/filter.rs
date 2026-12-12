@@ -4,7 +4,9 @@ use core::num::NonZeroUsize;
 
 use cgp::prelude::*;
 use cgp_concurrency::prelude::*;
+use cgp_concurrency::stream;
 use cgp_handler::PromoteRef;
+use futures_lite::StreamExt;
 use futures_lite::future::block_on;
 
 #[derive(HasField)]
@@ -57,16 +59,13 @@ fn main() {
     ];
 
     // The predicate borrows each document. The caller gets ownership of each match.
-    let selected = block_on(Filter::<PromoteRef<Ready>>::filter(&app, docs));
-    assert_eq!(
-        selected,
-        [
-            Err("missing title"),
-            Ok(Document {
-                title: &title,
-                published: false
-            })
-        ]
-    );
+    let selected = Filter::<PromoteRef<Ready>>::stream(&app, PhantomData::<()>, stream::iter(docs));
+    let selected = block_on(selected.collect::<Vec<_>>());
+    assert_eq!(selected.len(), 2);
+    assert!(selected.contains(&Err("missing title")));
+    assert!(selected.contains(&Ok(Document {
+        title: &title,
+        published: false
+    })));
     println!("{selected:?}");
 }

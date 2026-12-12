@@ -3,6 +3,13 @@
 Downstream tests exercise the facade on Tokio and Smol. Shared executor and wake fixtures
 live in `src/`. Keep scenario-specific gates and handlers beside their tests.
 
+The v0.10 acceptance tests exercise the three-source caller, the live HTTP
+preview, the finite report and agreement on the optional leading header. The `dispatch`, `graphs` and other feature suites
+cover scheduling, ownership, cancellation and compatibility. List the release cases with
+`cargo test --locked -p cgp-concurrency-tests --all-features --test acceptance -- --list`.
+The [migration inventory](../../../TESTING.md#stream-migration-coverage) links
+the callers and their checks.
+
 ## Publish without a runtime
 
 `publish_summary` combines bounded filtering from `cgp-concurrency` with
@@ -13,6 +20,110 @@ per-section limits, revision selection, validation and a choice of renderers.
 cargo run --locked -p cgp-concurrency-tests --no-default-features --example publish_summary
 cargo run --locked -p cgp-concurrency-tests --no-default-features --example publish_site
 cargo test --locked -p cgp-concurrency-tests --no-default-features --example publish_site
+```
+
+## Summarize HTTP logs
+
+```sh
+cargo run --locked -p cgp-concurrency-tests --example http_logs
+cargo test --locked -p cgp-concurrency-tests --example http_logs
+```
+
+Each source record supplies an asynchronous read of one line, for example
+`125 GET /cart 200 40` (event time in Unix seconds, method, route, HTTP
+status, latency in milliseconds). The example runs inline. A finite map, a
+single stream map and a named two-map pipe drain the same 120-record file.
+The command returns the same 12 buckets and counts two malformed records.
+The deterministic tests keep a six-record window for checking exact bucket totals.
+[Sample log](examples/http_logs/requests.log) · [Report handlers](examples/http_logs/report.rs)
+
+To change the size of the example, run its seeded Python generator from the
+workspace root, then rerun the example.
+
+```sh
+dir=crates/tests/cgp-concurrency-tests/examples/http_logs
+python3 "$dir/generate.py" --rows 240 > "$dir/requests.log"
+```
+
+The fold returns a completed report at EOF or when the source window ends
+and the maps finish delivering its records. A delivered read error ends the
+fold immediately. The example retains one bucket per distinct event minute,
+method and route for the entire window, so late completions update their
+original minute. A finite window retains at most one bucket per record. On an
+uncapped open feed the bucket table can grow as new keys arrive.
+
+The live preview takes one **output** while the feed is open. The 160 ms
+sample completes ahead of a stalled read. The preview succeeds, and resuming
+the map reveals the earlier read error. Taking one **source record** instead
+selects that failing read. [Runnable example](examples/http_logs/main.rs) ·
+[Cutoff and completion-order tests](examples/http_logs/tests.rs)
+
+### Dispatch a raw log command
+
+The application wires `Ingest` to a handler that opens the borrowed text
+once, under `Measure`. The source computer skips an optional column header.
+The map receives the resulting reads, and the fold receives the seed.
+[Application wiring](examples/http_logs/app.rs) · [Command](examples/http_logs/command.rs)
+
+```rust
+# extern crate cgp_core as cgp;
+# mod app { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/examples/http_logs/app.rs")); }
+use core::{marker::PhantomData, num::NonZeroUsize};
+use app::{App, command::Ingest, report::Summary};
+use cgp_handler::CanHandle;
+
+let app = App { runtime: (), map_limit: NonZeroUsize::MIN };
+let raw = String::from("125 GET /cart 200 40");
+let run = app.handle(PhantomData::<Ingest>, (Summary::default(), raw.as_str()));
+let report = futures_lite::future::block_on(run).unwrap();
+assert_eq!(report.buckets.len(), 1);
+```
+
+Forwarding the outer tag directly to the parser fails to type-check. The
+item handlers implement `Measure`, so the command selects that tag explicitly.
+
+```compile_fail,E0308
+# extern crate cgp_core as cgp;
+# mod app { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/examples/http_logs/app.rs")); }
+use core::{marker::PhantomData, num::NonZeroUsize};
+use app::{App, command::Ingest, report::Parse};
+use cgp_handler::Handler;
+
+let app = App { runtime: (), map_limit: NonZeroUsize::MIN };
+let _run = Parse::handle(&app, PhantomData::<Ingest>, "125 GET /cart 200 40");
+```
+
+### Run the report across executors
+
+```sh
+cargo test --locked -p cgp-concurrency-tests --features tokio,smol --example http_logs tests::executors
+```
+
+The same `Ingest` command runs inline with `App<()>`, on a local executor
+with `App<Rc<R>>`, and on workers with `App<Arc<R>>`. The map submits
+`ParseSample` as one job, so the worker application declares
+`impl_send_handler!` once for the composed pipe. The source and fold run
+where the caller polls the report. The source can borrow local state because
+only the admitted reads cross the task boundary. Spawned reads own their
+input, which in this example refers to static log lines.
+[Application wiring](examples/http_logs/app.rs) · [Placement and report transfer tests](examples/http_logs/tests/executors.rs)
+
+Splitting the job into two worker maps changes what the application submits.
+The single declaration for `ParseSample` leaves the first map's `Decode`
+pipe without its own `SendHandler` implementation.
+
+```compile_fail,E0277
+# extern crate cgp_core as cgp;
+# mod app { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/examples/http_logs/app.rs")); }
+use app::{App, report::{Decode, Measure}};
+use cgp_concurrency::prelude::*;
+use core::{future::ready, marker::PhantomData};
+use std::{io, sync::Arc};
+
+fn decode<R: CanSpawnTask + Send + Sync + 'static>(app: &App<Arc<R>>) {
+    let reads = futures_util::stream::iter([ready(io::Result::Ok("125 GET /cart 200 40"))]);
+    let _ = Map::<Decode>::stream(app, PhantomData::<Measure>, reads);
+}
 ```
 
 ## Run the integration tests
@@ -28,6 +139,54 @@ a dependency graph and owned tasks. Other targets cover public imports, task
 ownership, typed joins, forked groups and blocking. Run the portable blocking tests with
 `cargo test --locked -p cgp-concurrency-tests --no-default-features --test blocking`.
 [Testing strategy](../../../TESTING.md) · [Benchmark commands and baselines](benches/README.md)
+
+## Check native stream conversion
+
+Converting an owned native stream, preparing a `ReturnInput` pipeline and
+polling it for its first item use zero heap allocations. An owned array also
+fits in the pipeline without reserving a second array-sized slot.
+This doctest runs in its own process so the allocator counts only this caller.
+
+```rust,standalone_crate
+use core::marker::PhantomData;
+use core::pin::pin;
+use core::task::{Context, Poll, Waker};
+use std::hint::black_box;
+
+use cgp_handler::ReturnInput;
+use cgp_handler_extra::StreamPipeline;
+use cgp_handler_extra::stream::IntoStream;
+use futures_lite::stream::{self, Stream};
+use mod_alloc::ModAlloc;
+
+#[global_allocator]
+static HEAP: ModAlloc = ModAlloc::new();
+
+fn main() {
+    let items = [40u32; 4096];
+    let source = stream::iter(items);
+    let before = HEAP.snapshot().alloc_count;
+    let native = black_box(IntoStream::into_stream(source));
+    let output = black_box(ReturnInput::stream(&(), PhantomData::<()>, native));
+    assert!(size_of_val(&output) < 2 * size_of_val(&items));
+    let output = pin!(output);
+    assert_eq!(output.poll_next(&mut Context::from_waker(Waker::noop())), Poll::Ready(Some(40)));
+    assert_eq!(HEAP.snapshot().alloc_count, before);
+}
+```
+
+## Check fold transfer
+
+The [local fold test](tests/facade/accumulate/local_step.rs) sums a stream
+of integers. The only `Rc` lives inside the step across an await. The fold
+runs on the calling thread, and Rust rejects moving its future between threads.
+
+```compile_fail
+# extern crate cgp_core as cgp;
+# include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/facade/accumulate/local_step.rs"));
+fn require_send(_: impl Send) {}
+fn main() { require_send(local_fold(&ErrorOnly::default())); }
+```
 
 ## Check the `ForkOutcomes` boundary
 

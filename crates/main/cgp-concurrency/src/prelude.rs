@@ -1,4 +1,5 @@
-//! Common imports for handler composition, task ownership, and provider wiring.
+//! Stream-native imports for handler composition, task ownership, and provider wiring.
+//! The crate-root multi-item providers also support iterable compatibility calls.
 
 pub use cgp::error::ErrorOnly;
 pub use cgp_handler::{
@@ -14,17 +15,17 @@ pub use crate::runtime::{
     TaskCancellationRequesterComponent, TaskFailure, TaskHandle, TaskOutcome, TaskSpawner,
     TaskSpawnerComponent, Unblock, UnblockComponent, UseTaskControl,
 };
+pub use crate::stream::{All, Any, CollectMap, Filter, FilterMap, Find, Fold, Map, Reduce};
 pub use crate::{
-    All, Any, AsyncExecutor, AsyncExecutorComponent, BranchExecutor, CanRunHandlerGraph,
+    AsyncExecutor, AsyncExecutorComponent, BranchExecutor, CanRunHandlerGraph,
     CanSpawnCancellableHandlerTasks, CanSpawnHandlerTasks, CanTrySpawnHandlerTasks, DefineGraph,
-    ExecuteGraph, ExecutesHandlers, Filter, FilterMap, Find, Fold, Fork, ForkConfigProvider,
-    ForkConfigProviderComponent, ForkOutcomes, GraphError, GraphHandlers, GraphNode, GraphOutputs,
-    GraphRun, GraphRunError, GraphScope, GraphScopeBinding, HandlerGraph, HandlerGraphRunner,
-    HandlerGraphRunnerComponent, HandlerTaskSpawner, HandlerTaskSpawnerComponent, HandlerTasks,
-    HasAsyncExecutor, HasForkConfig, InlineExecution, Join, Keep, LocalExecution, Map,
-    NestedGraphScope, NodeId, NodeOutput, OutputOf, ParallelHandlers, Reduce, RegisterNode,
-    RunDependencyGraph, SendHandler, ShareOutput, SharedNodeOutput, SharedOf, SpawnLocalTasks,
-    SpawnOnRuntime, SpawnWorkerTasks, StreamInput, StreamPipeline, Supplied, TryHandlerTaskSpawner,
-    TryHandlerTaskSpawnerComponent, UseRuntime, ValidatedGraph, WithGraphScope, WorkerExecution,
-    impl_send_handler,
+    ExecuteGraph, ExecutesHandlers, Fork, ForkConfigProvider, ForkConfigProviderComponent,
+    ForkOutcomes, GraphError, GraphHandlers, GraphNode, GraphOutputs, GraphRun, GraphRunError,
+    GraphScope, GraphScopeBinding, HandlerGraph, HandlerGraphRunner, HandlerGraphRunnerComponent,
+    HandlerTaskSpawner, HandlerTaskSpawnerComponent, HandlerTasks, HasAsyncExecutor, HasForkConfig,
+    InlineExecution, Join, Keep, LocalExecution, NestedGraphScope, NodeId, NodeOutput, OutputOf,
+    ParallelHandlers, RegisterNode, RunDependencyGraph, SendHandler, ShareOutput, SharedNodeOutput,
+    SharedOf, SpawnLocalTasks, SpawnOnRuntime, SpawnWorkerTasks, StreamInput, StreamPipeline,
+    Supplied, TryHandlerTaskSpawner, TryHandlerTaskSpawnerComponent, UseRuntime, ValidatedGraph,
+    WithGraphScope, WorkerExecution, impl_send_handler, stream,
 };

@@ -16,7 +16,7 @@ impl Handler<(), (u32, u32)> for ErrorOnly<()> {
 }
 
 fn local_fold(app: &ErrorOnly<()>) -> impl Future<Output = Result<u32, ()>> {
-    Fold::<Add>::handle(app, PhantomData, (1, StreamInput(stream::iter([2, 3]))))
+    Fold::<Add>::handle(app, PhantomData, (1, stream::iter([2, 3])))
 }
 
 #[test]

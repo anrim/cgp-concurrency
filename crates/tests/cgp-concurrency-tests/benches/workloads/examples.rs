@@ -19,8 +19,9 @@ mod zip {
         m.run(
             "Zip",
             || {
-                let pairs = std::iter::repeat_n("api", n).zip(std::iter::repeat(443));
-                Map::<Endpoint>::map(&app, pairs)
+                let pairs = stream::iter(std::iter::repeat_n("api", n))
+                    .zip(stream::iter(std::iter::repeat(443)));
+                CollectMap::<Endpoint>::compute_async(&app, PhantomData::<()>, pairs)
             },
             |endpoints| {
                 assert_eq!(endpoints.len(), n);
@@ -41,7 +42,7 @@ mod flat_map {
             "FlatMap",
             || {
                 let logs = (0..n).map(|_| ready(Ok("a\nb\nc")));
-                Logs::handle(&app, PhantomData, logs)
+                Logs::handle(&app, PhantomData, stream::iter(logs))
             },
             |lines| {
                 assert!(
@@ -65,10 +66,8 @@ mod partition {
         m.run(
             "Partition",
             || async {
-                let inputs = (0..n)
-                    .map(|i| Source(if i % 3 == 0 { "a.md" } else { "b.svg" }))
-                    .collect();
-                partition::<IsMarkdown, _>(&app, inputs).await
+                let inputs = (0..n).map(|i| Source(if i % 3 == 0 { "a.md" } else { "b.svg" }));
+                partition::<IsMarkdown, _>(&app, stream::iter(inputs)).await
             },
             |groups| {
                 assert!(groups.failures.is_empty());
@@ -92,7 +91,7 @@ mod for_each {
             map_limit: super::LIMIT,
         };
         assert_eq!(
-            block_on(notify_all(&app, [&tx, &closed])),
+            block_on(notify_all(&app, stream::iter([&tx, &closed]))),
             [(1, "closed inbox")]
         );
         assert_eq!(rx.try_recv(), Ok("published"));
@@ -100,7 +99,7 @@ mod for_each {
             "ForEach one error",
             || {
                 let inputs = (0..n).map(|i| if i == 0 { &closed } else { &tx });
-                notify_all(&app, inputs)
+                notify_all(&app, stream::iter(inputs))
             },
             |errors| {
                 assert_eq!(errors, [(0, "closed inbox")]);
@@ -110,7 +109,7 @@ mod for_each {
         );
         m.run(
             "ForEach all errors",
-            || notify_all(&app, std::iter::repeat_n(&closed, n)),
+            || notify_all(&app, stream::iter(std::iter::repeat_n(&closed, n))),
             |errors| {
                 assert!(errors.into_iter().eq((0..n).map(|i| (i, "closed inbox"))));
             },

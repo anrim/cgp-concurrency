@@ -1,0 +1,112 @@
+use core::pin::pin;
+use core::task::Context;
+
+use cgp::prelude::*;
+use cgp_concurrency::prelude::*;
+use cgp_concurrency::stream::{self, Stream};
+use cgp_concurrency_tests::wake_channel;
+use cgp_handler::PromoteRef;
+use futures_lite::StreamExt;
+use futures_lite::future::block_on;
+
+use super::App;
+
+struct Check;
+struct Ticket<'a> {
+    title: &'a str,
+    decision: async_channel::Receiver<bool>,
+}
+
+#[cgp_impl(new Accepted)]
+impl<'a> Handler<Check, &Ticket<'a>> for App {
+    type Output = bool;
+    async fn handle(
+        &self,
+        _: PhantomData<Check>,
+        ticket: &Ticket<'a>,
+    ) -> Result<bool, async_channel::RecvError> {
+        ticket.decision.recv().await
+    }
+}
+
+#[test]
+fn a_skip_frees_a_slot_and_later_matches_and_errors_overtake_a_pending_predicate() {
+    let app = App::new(2);
+    let title = String::from("approved");
+    let (feed, tickets) = async_channel::unbounded();
+    let submit = |name| {
+        let (vote, decision) = async_channel::bounded(1);
+        feed.try_send(Ticket {
+            title: name,
+            decision,
+        })
+        .unwrap();
+        vote
+    };
+    let pending = submit("held");
+    submit("draft").try_send(false).unwrap();
+    submit(&title).try_send(true).unwrap();
+    drop(submit("invalid"));
+    let mut output = pin!(Filter::<PromoteRef<Accepted>>::stream(
+        &app,
+        PhantomData::<Check>,
+        tickets
+    ));
+    let first = block_on(output.next()).unwrap().unwrap();
+    assert_eq!(first.title, title);
+    assert!(matches!(
+        block_on(output.next()),
+        Some(Err(async_channel::RecvError))
+    ));
+    pending.try_send(true).unwrap();
+    assert_eq!(block_on(output.next()).unwrap().unwrap().title, "held");
+    drop(feed);
+    assert!(block_on(output.next()).is_none());
+}
+
+#[cgp_impl(new SelectLast)]
+impl Handler<Check, usize> for App {
+    type Output = Option<usize>;
+    async fn handle(
+        &self,
+        _: PhantomData<Check>,
+        index: usize,
+    ) -> Result<Self::Output, async_channel::RecvError> {
+        Ok((index == LAST).then_some(index))
+    }
+}
+
+const LAST: usize = 16_384;
+
+#[test]
+fn long_skip_runs_wake_resume_and_leave_unread_input_on_drop() {
+    let app = App::new(1);
+    for cancel in [false, true] {
+        let reads = core::cell::Cell::new(0);
+        let mut items = stream::iter(0..=LAST).inspect(|_| reads.set(reads.get() + 1));
+        {
+            let mut output = pin!(FilterMap::<SelectLast>::stream(
+                &app,
+                PhantomData::<Check>,
+                &mut items
+            ));
+            let (waker, wakes) = wake_channel();
+            assert!(
+                output
+                    .as_mut()
+                    .poll_next(&mut Context::from_waker(&waker))
+                    .is_pending()
+            );
+            wakes.try_recv().expect("skip run must wake its caller");
+            assert!((1..LAST).contains(&reads.get()));
+            if !cancel {
+                assert_eq!(block_on(output.next()), Some(Ok(LAST)));
+                assert_eq!(block_on(output.next()), None);
+            }
+        }
+        if cancel {
+            let next = reads.get();
+            assert_eq!(block_on(items.next()), Some(next));
+        }
+    }
+}

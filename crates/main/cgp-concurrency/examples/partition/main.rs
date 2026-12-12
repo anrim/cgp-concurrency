@@ -5,6 +5,7 @@ use std::path::Path;
 
 use cgp::prelude::*;
 use cgp_concurrency::prelude::*;
+use cgp_concurrency::stream;
 use futures_lite::future::block_on;
 
 #[derive(HasField)]
@@ -38,18 +39,28 @@ struct Groups<T> {
     failures: Vec<(usize, &'static str)>,
 }
 
-async fn partition<P, T>(app: &App, items: Vec<T>) -> Groups<T>
+#[cgp_impl(new Classify<P>)]
+impl<P, T> Handler<(), T> for App
 where
     for<'a> P: Handler<App, (), &'a T, Output = bool>,
 {
-    // Map borrows each item once and returns one decision per input, in order.
-    let decisions = Map::<P>::map(app, &items).await;
-    // Size each group from the completed decisions without running the predicate again.
+    type Output = (T, bool);
+    async fn handle(&self, tag: PhantomData<()>, item: T) -> Result<Self::Output, &'static str> {
+        let matches = P::handle(self, tag, &item).await?;
+        Ok((item, matches))
+    }
+}
+
+async fn partition<P, T>(app: &App, items: impl stream::Stream<Item = T>) -> Groups<T>
+where
+    for<'a> P: Handler<App, (), &'a T, Output = bool>,
+{
+    let decisions = CollectMap::<Classify<P>>::compute_async(app, PhantomData::<()>, items).await;
     let (mut matches, mut others, mut failures) = (0, 0, 0);
     for decision in &decisions {
         match decision {
-            Ok(true) => matches += 1,
-            Ok(false) => others += 1,
+            Ok((_, true)) => matches += 1,
+            Ok((_, false)) => others += 1,
             Err(_) => failures += 1,
         }
     }
@@ -58,11 +69,10 @@ where
         others: Vec::with_capacity(others),
         failures: Vec::with_capacity(failures),
     };
-    // The borrows have ended. Move each original item into its group.
-    for (index, (item, decision)) in items.into_iter().zip(decisions).enumerate() {
+    for (index, decision) in decisions.into_iter().enumerate() {
         match decision {
-            Ok(true) => groups.matches.push(item),
-            Ok(false) => groups.others.push(item),
+            Ok((item, true)) => groups.matches.push(item),
+            Ok((item, false)) => groups.others.push(item),
             Err(error) => groups.failures.push((index, error)),
         }
     }
@@ -73,14 +83,14 @@ fn main() {
     let app = App {
         map_limit: NonZeroUsize::new(2).unwrap(),
     };
-    let sources = vec![
+    let sources = [
         Source("intro.md"),
         Source("logo.svg"),
         Source("unknown"),
         Source("guide.md"),
         Source("style.css"),
     ];
-    let groups = block_on(partition::<IsMarkdown, _>(&app, sources));
+    let groups = block_on(partition::<IsMarkdown, _>(&app, stream::iter(sources)));
     assert_eq!(groups.matches, [Source("intro.md"), Source("guide.md")]);
     assert_eq!(groups.others, [Source("logo.svg"), Source("style.css")]);
     assert_eq!(groups.failures, [(2, "missing extension")]);

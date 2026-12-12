@@ -73,10 +73,10 @@ impl<T> Handler<(), (T, u16)> for App {
 #[test]
 fn a_batch_keeps_each_result_while_a_graph_skips_dependents_on_error() {
     let config = String::from("0443 invalid 8080");
-    let results = block_on(Map::<ReadPort>::compute_async(
+    let results = block_on(CollectMap::<ReadPort>::compute_async(
         &App::default(),
         PhantomData::<()>,
-        config.split_whitespace(),
+        cgp_concurrency::stream::iter(config.split_whitespace()),
     ));
     assert_eq!(
         results,
