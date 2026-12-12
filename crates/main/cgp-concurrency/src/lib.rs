@@ -41,9 +41,9 @@ mod parallel;
 pub mod prelude;
 mod send_handler;
 
-/// Conversion of named pipeline outputs for stream providers and generic callers.
+/// Native request streams, source adapters and prepared pipeline stages.
 pub mod stream {
-    pub use cgp_handler_extra::stream::IntoStream;
+    pub use cgp_handler_extra::stream::{AttachStream, IntoStream, Stream, iter, once};
 }
 
 pub use batch::{Filter, FilterMap, Map};

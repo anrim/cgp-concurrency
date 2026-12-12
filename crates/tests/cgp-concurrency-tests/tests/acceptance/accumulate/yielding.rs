@@ -69,3 +69,26 @@ fn dropping_at_a_yield_leaves_the_next_item_in_the_stream() {
     assert!((1..ITEMS).contains(&last));
     assert_eq!(block_on(items.next()), Some(last + 1));
 }
+
+#[test]
+fn finite_fold_leaves_the_same_unread_tail_at_a_yield() {
+    let app = Tally::default();
+    let mut items = 1..=ITEMS;
+    let fold = Fold::<Add>::handle(&app, PhantomData, (0, &mut items));
+    assert!(block_on(poll_once(fold)).is_none());
+    let last = app.last.get();
+    assert!((1..ITEMS).contains(&last));
+    assert_eq!(items.next(), Some(last + 1));
+}
+
+#[test]
+fn native_fold_finishes_on_close_after_consuming_a_live_item() {
+    let app = Tally::default();
+    let (sender, source) = async_channel::bounded(1);
+    sender.try_send(1).unwrap();
+    let mut fold = pin!(Fold::<Add>::fold_stream(&app, PhantomData, 10, source));
+    assert!(block_on(poll_once(fold.as_mut())).is_none());
+    assert_eq!(app.last.get(), 1);
+    drop(sender);
+    assert_eq!(block_on(fold), Ok(11));
+}

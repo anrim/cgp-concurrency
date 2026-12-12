@@ -4,8 +4,8 @@ This crate extends upstream `cgp-handler` with reusable handler providers
 and stream construction for `Computer` pipelines. The providers use CGP
 contracts directly and are candidates for upstream contribution. Each runs
 in the calling task, forwards the code tag and needs no executor binding.
-The library uses `cgp-core`, `cgp-handler` and the
-`Stream` trait from `futures-core`.
+The library uses `cgp-core`, `cgp-handler` and the native stream
+adapters in `futures-lite` with default features disabled.
 
 Import these providers from `cgp_handler_extra`. For bounded batches, parallel
 groups or task ownership, use `cgp-concurrency`. It builds on this crate.
@@ -94,10 +94,10 @@ the call and validate a reference or a shared owner.
 
 ## Build a native stream
 
-Implement `cgp_handler_extra::stream::IntoStream` on a named stage output.
-Import `StreamPipeline` to call `Pipeline::stream` on a computer or a
-`PipeHandlers` composition. Here `ReturnInput` returns `Lines` as its stage
-output. The resulting stream yields slices of the caller's text.
+Implement `IntoStream` on a named source and convert it once at entry.
+Import `StreamPipeline` to call `Pipeline::stream` with the native stream.
+Here `ReturnInput` passes through slices of the caller's text. A custom stage
+implements `AttachStream<S>` on its prepared output.
 
 ```rust
 use core::marker::PhantomData;
@@ -120,7 +120,8 @@ impl<'a> IntoStream for Lines<'a> {
 }
 
 let text = String::from("first\nsecond");
-let lines = ReturnInput::stream(&(), PhantomData::<()>, Lines(&text));
+let source = Lines(&text).into_stream();
+let lines = ReturnInput::stream(&(), PhantomData::<()>, source);
 assert_eq!(block_on(pin!(lines).next()), Some("first"));
 ```
 
@@ -136,14 +137,13 @@ The same stream then delivers a warning sent after the preview.
 | `Fold<H>` | `(seed, items)` | `H` takes `(A, T)` and returns the next `A` | `Ok(seed)` |
 | `Reduce<H>` | `items` | `H` takes `(T, T)` and returns the next `T` | `Ok(None)` |
 
-Pass `(seed, items)` to iterate or `(seed, StreamInput(stream))` to poll a
-Rust stream. The wrapper selects polling even if the source also implements
-`IntoIterator`. The fold pins the stream locally and accepts borrowed streams.
+Each step consumes its arguments. The next item stays unread until the step
+succeeds. An error stops the operation and becomes the caller's error.
+Dropping the future releases its source and pending step.
 
-Each step consumes its arguments. If an item is a `Result`, the step decides
-how to handle either variant. The next item stays unread until the step
-succeeds. A step error ends the fold. Dropping the future releases its
-input and pending step.
+Use `Fold::<H>::fold_stream(&app, tag, seed, source)` with a native stream.
+For a wired handler, pass `(seed, StreamInput(source))`. Iterable calls adapt
+at entry. Both paths can yield between completed steps on always-ready input.
 
 `Reduce` starts with the first item. A singleton returns `Ok(Some(item))`
 without invoking the handler. For subtraction, reducing `[20, 5, 3]` gives

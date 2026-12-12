@@ -75,6 +75,17 @@ fn reduce_starts_with_the_first_item_and_visits_the_rest_in_order() {
 }
 
 #[test]
+fn finite_fold_adapts_an_owned_array_without_an_extra_array_sized_slot() {
+    let app = Ledger::default();
+    let tag = PhantomData::<Debit>;
+    let charges = [1i32; 4096];
+    let native = Fold::<Subtract>::fold_stream(&app, tag, 0, stream::iter(charges));
+    let finite = Fold::<Subtract>::handle(&app, tag, (0, charges));
+
+    assert!(size_of_val(&finite) < size_of_val(&native) + size_of_val(&charges) / 2);
+}
+
+#[test]
 fn fold_waits_for_the_step_before_reading_again() {
     let app = Ledger::default();
     let reads = Cell::new(0);

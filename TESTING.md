@@ -47,7 +47,10 @@ from a downstream crate so private types cannot hide inference or import problem
 ### Composition and borrowing
 
 - Start with two local test stages over a stack-pinned, borrowed source.
-  Count builds, conversions, source polls and item calls at construction.
+  Count one build per stage at construction. On first poll, check one attachment
+  per stage before any item call. Drop an unpolled preview and observe both
+  the stage destructor and source closure. A pass-through iterator supports
+  calling `.next().await` directly.
   Poll after the temporary constructor borrow ends. Hand the result to a
   generic stream consumer. Use `UseContext` to dispatch the adapted result
   to the [wired fold report](crates/tests/cgp-concurrency-tests/examples/stream_fold/main.rs)
@@ -63,7 +66,9 @@ from a downstream crate so private types cannot hide inference or import problem
   verify its item handlers receive the application, tag and adjusted items.
   Construction through `Computer<&App, ...>` alone does not inherit that wiring.
 - Run one wired `PipeHandlers` report containing `Fold<Step>`, validation and
-  save. Supply a vector and then `StreamInput(s)` over the same samples.
+  save. Supply a singleton, an adapted borrowed iterator and an open feed.
+  Keep the feed open after the first reading and verify the save waits for closure.
+  Compare with a finite input passed directly to the handler.
   Check one save per success and none after a fold or validation failure.
   Repeat with a source implementing both protocols whose paths yield
   distinguishable values. Return an owned summary after borrowing application

@@ -5,7 +5,7 @@ use core::pin::pin;
 use cgp::prelude::*;
 use cgp_handler::{Computer, ComputerComponent, PipeHandlers};
 use cgp_handler_extra::StreamPipeline;
-use cgp_handler_extra::stream::IntoStream;
+use cgp_handler_extra::stream::AttachStream;
 use futures_lite::future::block_on;
 use futures_lite::stream::{Stream, StreamExt};
 
@@ -17,22 +17,22 @@ struct LogView<'a> {
 
 type LogMessages = PipeHandlers<Product![ParseLines, SelectLevel]>;
 
-struct ParsedLines<S>(S);
+struct ParsedLines;
 
 #[cgp_impl(new ParseLines)]
-impl<S> Computer<Preview, S> for &LogView<'_> {
-    type Output = ParsedLines<S>;
+impl Computer<Preview, ()> for &LogView<'_> {
+    type Output = ParsedLines;
 
-    fn compute(&self, _: PhantomData<Preview>, lines: S) -> Self::Output {
-        ParsedLines(lines)
+    fn compute(&self, _: PhantomData<Preview>, (): ()) -> Self::Output {
+        ParsedLines
     }
 }
 
-impl<'text, S: IntoStream<Item = &'text str>> IntoStream for ParsedLines<S> {
+impl<'text, S: Stream<Item = &'text str>> AttachStream<S> for ParsedLines {
     type Item = (&'text str, &'text str);
 
-    fn into_stream(self) -> impl Stream<Item = Self::Item> {
-        self.0.into_stream().filter_map(|line| line.split_once(' '))
+    fn attach(self, lines: S) -> impl Stream<Item = Self::Item> {
+        lines.filter_map(|line| line.split_once(' '))
     }
 }
 
@@ -53,12 +53,14 @@ impl<'level, S> Computer<Preview, S> for &LogView<'level> {
     }
 }
 
-impl<'text, S: IntoStream<Item = (&'text str, &'text str)>> IntoStream for MessagesAtLevel<'_, S> {
+impl<'text, S: Stream, Entries: AttachStream<S, Item = (&'text str, &'text str)>> AttachStream<S>
+    for MessagesAtLevel<'_, Entries>
+{
     type Item = &'text str;
 
-    fn into_stream(self) -> impl Stream<Item = Self::Item> {
+    fn attach(self, lines: S) -> impl Stream<Item = Self::Item> {
         self.entries
-            .into_stream()
+            .attach(lines)
             .filter_map(move |(level, message)| (level == self.level).then_some(message))
     }
 }

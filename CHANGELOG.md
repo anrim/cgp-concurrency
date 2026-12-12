@@ -2,13 +2,12 @@
 
 ## Unreleased
 
-- Stream stage providers can implement [`cgp_handler_extra::stream::IntoStream`](crates/main/cgp-handler-extra/src/stream.rs)
-  on a named `Computer` output and compose stages with `PipeHandlers`. Native
-  streams pass through directly, including streams that borrow local data.
-  Import `StreamPipeline` from `cgp_handler_extra`, `cgp_concurrency` or
-  its prelude to call `Pipeline::stream(&app, tag, input)`. Pass the stream
-  directly to Rust adapters or a handler. Facade users can name the conversion
-  trait as `cgp_concurrency::stream::IntoStream`. Conversion needs no provider binding.
+- Pass a native stream, `stream::iter(requests)` or `stream::once(request)` to
+  `StreamPipeline::stream`. Custom computers prepare their stages at construction.
+  Implement `AttachStream<S>` on the prepared output to connect its source on
+  first poll. Convert a named source once with `IntoStream::into_stream`.
+- `Fold::fold_stream` accepts a native stream. Iterable and `StreamInput` handler
+  calls share that loop, including cooperative yields and early errors.
 - [`Fold<Step>`](crates/main/cgp-handler-extra/examples/accumulate.rs) now
   accepts `(seed, StreamInput(stream))`. The step sees each item, including
   errors in the stream, and finishes before the next read. Existing

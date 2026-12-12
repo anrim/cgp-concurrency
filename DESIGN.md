@@ -1051,7 +1051,7 @@ results to the fold. Each step increments the count of matches or errors.
 | Concurrent composition | `cgp-concurrency` | `ParallelHandlers`, `HandlerGraph`, graph runners and `GraphHandlers` |
 | Concurrent combinators | `cgp-concurrency` | `Map`, `FilterMap` and `Filter` |
 | Sequential combinators | `cgp-handler-extra` | `Fold`, `Reduce`, `Find`, `Any` and `All`. `Fold` also accepts a Rust stream wrapped in `StreamInput`. |
-| Stream construction | `cgp-handler-extra` | `StreamPipeline` builds a pipeline and uses `IntoStream` to convert its output to a native stream. |
+| Stream construction | `cgp-handler-extra` | `StreamPipeline` builds a pipeline and attaches its prepared output to a native source on first poll. |
 | Stream scheduling (planned) | `cgp-concurrency` | Apply the executor, limit admission through delivery and clean up pending calls. Re-export shared adapters. |
 | Orchestration | `cgp-workflow` (planned) | Run history, progress, retries and checkpoint recovery |
 | Graph syntax | `cgp-concurrency-macros` | Expand graph declarations into facade registrations |
@@ -1545,27 +1545,30 @@ vector. Pass `stream::iter(items)` to `stream` for incremental output.
 
 ### Build once and handle each item
 
-1. **Build.** Each stage runs its `Computer` once. The `stream` extension
-   hides the extra reference in `Computer<&'a App, Code, Input>`. Putting
-   the application's lifetime in the provider parameters lets the output
-   borrow it. Construction can read configuration. A map takes ownership
-   of its source without polling it or starting item handlers.
-2. **Convert.** Rust 1.89 needs a name for `Computer::Output`. Each map
-   produces a value holding the source, borrow and limit. Existing CGP
-   composition passes those values between stages. The
-   [`IntoStream` trait](crates/main/cgp-handler-extra/src/stream.rs)
-   has an item type and a consuming method returning
-   `impl Stream<Item = Self::Item>`. A native stream passes through unchanged.
-   A mapped value converts its input and adds its operation. Streams and
-   handler futures stay unboxed. Scheduling can still allocate.
-3. **Hand off a native stream.** `Pipeline::stream` converts the last value
-   once. Callers can pass it directly to an unchanged consumer, apply Rust
-   adapters or return it within the application borrow. A generic provider
-   may need a bound such as `for<'a> Samples: Computer<&'a App, Measure, S,
-   Output: IntoStream<Item = Result<Sample, Issue>>>` for the log example.
+A native stream supplies one request per item. Use `stream::once(request)`
+for a singleton, `stream::iter(requests)` for an iterable, or supply an open
+receiver directly. A collection can itself be one request. Call
+`IntoStream::into_stream` on a named source at entry. To migrate a custom
+stage, move source attachment into `AttachStream<S>` on the prepared output.
+The first computer takes `()`. Later computers take their predecessor.
+
+1. **Build.** `Pipeline::stream(&app, tag, source)` runs the first computer
+   with `()` and passes its prepared output to the next. Stages can borrow the
+   application and read configuration, such as a map's limit. The returned
+   stream holds the source separately.
+2. **Attach.** The first poll calls [`AttachStream::attach`](crates/main/cgp-handler-extra/src/stream.rs)
+   once, even when the source is pending. A composed stage attaches its
+   predecessor before applying its Rust adapter. Dropping the output before its
+   first poll releases the stages and source without attaching them.
+3. **Hand off a native stream.** Callers can pass the stream directly to a
+   consumer, apply Rust adapters or return it within the application borrow.
+   A generic provider may need a bound such as
+   `for<'a> Samples: Computer<&'a App, Measure, (),
+   Output: AttachStream<S, Item = Result<Sample, Issue>>>` for the log example.
    A concrete application can let Rust infer the types.
-4. **Fold.** The new `Fold<Step>` implementation accepts
-   `(seed, StreamInput(source))` where the source implements `Stream`.
+4. **Fold.** Pass a native stream to `Fold::<Step>::fold_stream`. A wired
+   handler accepts `(seed, StreamInput(source))`. A finite handler call adapts
+   its iterator on first poll. All three paths use the same ordered loop.
    The fold pins the stream locally and uses `core::future::poll_fn` to
    read one item at a time. Each step finishes before the next read.
    Empty input returns the seed. An item error is data for the step.

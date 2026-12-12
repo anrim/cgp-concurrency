@@ -4,6 +4,7 @@ extern crate cgp_core as cgp;
 use core::cell::Cell;
 
 use cgp::prelude::*;
+use cgp_concurrency::stream::AttachStream;
 use cgp_concurrency::{Fold, StreamInput, StreamPipeline};
 use cgp_handler::{
     CanHandle, Computer, ComputerComponent, Handler, HandlerComponent, PipeHandlers,
@@ -36,11 +37,21 @@ impl HasErrorType for App<'_> {
 
 type Report = PipeHandlers<Product![Fold<Accumulate>, ValidateReport, SaveReport]>;
 
-#[cgp_impl(new SkipHeader)]
-impl<S: Stream> Computer<Measure, S> for &App<'_> {
-    type Output = stream::Skip<S>;
+struct SkipHeader;
 
-    fn compute(&self, _: PhantomData<Measure>, source: S) -> Self::Output {
+#[cgp_impl(SkipHeader)]
+impl Computer<Measure, ()> for &App<'_> {
+    type Output = SkipHeader;
+
+    fn compute(&self, _: PhantomData<Measure>, (): ()) -> Self::Output {
+        SkipHeader
+    }
+}
+
+impl<S: Stream> AttachStream<S> for SkipHeader {
+    type Item = S::Item;
+
+    fn attach(self, source: S) -> impl Stream<Item = Self::Item> {
         source.skip(1)
     }
 }

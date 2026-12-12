@@ -4,7 +4,8 @@ use core::task::Poll;
 
 use cgp::prelude::*;
 use cgp_handler::{Handler, HandlerComponent};
-use futures_core::Stream;
+
+use crate::stream::{self, Stream};
 
 const STREAM_FOLD_BUDGET: u8 = 64;
 
@@ -38,6 +39,54 @@ pub struct StreamInput<S>(pub S);
 /// ```
 pub struct Fold<H>(PhantomData<H>);
 
+impl<H> Fold<H> {
+    /// Fold one native stream in the calling task. Each step finishes before
+    /// the next read. The caller may pass a pinned borrow and resume it after
+    /// an early error or cancellation.
+    pub fn fold_stream<App, Code, A, S>(
+        app: &App,
+        _: PhantomData<Code>,
+        accumulator: A,
+        stream: S,
+    ) -> impl Future<Output = Result<A, App::Error>>
+    where
+        S: Stream,
+        App: HasErrorType,
+        H: Handler<App, Code, (A, S::Item), Output = A>,
+    {
+        Self::fold_from::<App, Code, A, S>(app, accumulator, move || stream)
+    }
+
+    // Construct the source on first poll so finite callers can cancel before iteration.
+    async fn fold_from<App, Code, A, S>(
+        app: &App,
+        mut accumulator: A,
+        source: impl FnOnce() -> S,
+    ) -> Result<A, App::Error>
+    where
+        S: Stream,
+        App: HasErrorType,
+        H: Handler<App, Code, (A, S::Item), Output = A>,
+    {
+        let mut stream = pin!(source());
+        let mut remaining = STREAM_FOLD_BUDGET;
+        while let Some(item) = poll_fn(|cx| {
+            if remaining == 0 {
+                remaining = STREAM_FOLD_BUDGET;
+                cx.waker().wake_by_ref();
+                return Poll::Pending;
+            }
+            stream.as_mut().poll_next(cx)
+        })
+        .await
+        {
+            accumulator = H::handle(app, PhantomData::<Code>, (accumulator, item)).await?;
+            remaining -= 1;
+        }
+        Ok(accumulator)
+    }
+}
+
 #[cgp_impl(Fold<H>)]
 #[use_type(HasErrorType.Error)]
 impl<H, Code, A, Items: IntoIterator> Handler<Code, (A, Items)>
@@ -46,22 +95,12 @@ where
 {
     type Output = A;
 
-    #[expect(
-        clippy::manual_async_fn,
-        reason = "Construct the command marker at dispatch"
-    )]
     fn handle(
         &self,
         _: PhantomData<Code>,
-        input: (A, Items),
+        (seed, items): (A, Items),
     ) -> impl Future<Output = Result<A, Error>> {
-        async move {
-            let (mut accumulator, items) = input;
-            for item in items {
-                accumulator = H::handle(self, PhantomData::<Code>, (accumulator, item)).await?;
-            }
-            Ok(accumulator)
-        }
+        Fold::<H>::fold_from::<Self, Code, A, _>(self, seed, move || stream::iter(items))
     }
 }
 
@@ -73,34 +112,12 @@ where
 {
     type Output = A;
 
-    #[expect(
-        clippy::manual_async_fn,
-        reason = "Construct the command marker at dispatch"
-    )]
     fn handle(
         &self,
         _: PhantomData<Code>,
-        input: (A, StreamInput<S>),
+        (seed, StreamInput(source)): (A, StreamInput<S>),
     ) -> impl Future<Output = Result<A, Error>> {
-        async move {
-            let (mut accumulator, StreamInput(stream)) = input;
-            let mut stream = pin!(stream);
-            let mut remaining = STREAM_FOLD_BUDGET;
-            while let Some(item) = poll_fn(|cx| {
-                if remaining == 0 {
-                    remaining = STREAM_FOLD_BUDGET;
-                    cx.waker().wake_by_ref();
-                    return Poll::Pending;
-                }
-                stream.as_mut().poll_next(cx)
-            })
-            .await
-            {
-                accumulator = H::handle(self, PhantomData::<Code>, (accumulator, item)).await?;
-                remaining -= 1;
-            }
-            Ok(accumulator)
-        }
+        Fold::<H>::fold_stream(self, PhantomData::<Code>, seed, source)
     }
 }
 

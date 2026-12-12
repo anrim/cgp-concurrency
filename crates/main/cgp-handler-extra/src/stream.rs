@@ -1,27 +1,23 @@
-//! Construction and conversion of named stream stages into native streams.
+//! Native inputs for pipelines that handle one request per stream item.
 //!
-//! Generic callers can bound a pipeline by `Computer<&'a App, Code, Input,
-//! Output: IntoStream<Item = T>>`. Import [`IntoStream`] from this module.
-//! When `futures_util::TryStreamExt` is also in scope, use
-//! `IntoStream::into_stream(stage)` or `TryStreamExt::into_stream(results)`.
+//! Pass a live stream directly, use [`iter`] for an iterable, or use [`once`]
+//! for one request. For example, `once([1, 2])` supplies one array to a stage.
 
 use core::marker::PhantomData;
 
 use cgp_handler::Computer;
-use futures_core::Stream;
+pub use futures_lite::stream::{Stream, iter, once};
+use futures_util::future::{FutureExt, lazy};
 
-/// A native stream or a stage that can produce one on demand.
+/// A source that can produce a native stream on demand.
 ///
-/// A [`Computer`] can return a named stage holding
-/// its input and an application borrow. Implement this trait on the stage
-/// to convert its input and attach a lazy adapter. Polling the returned
-/// stream drives source reads and item calls.
+/// Implement this trait on a named source to expose its items to Rust stream consumers.
 /// Any [`Stream`] already supports this conversion by returning itself.
 pub trait IntoStream {
     /// The values yielded by the converted stream.
     type Item;
 
-    /// Consume the stage without reading its source.
+    /// Convert the source without reading its items.
     fn into_stream(self) -> impl Stream<Item = Self::Item>;
 }
 
@@ -33,9 +29,30 @@ impl<S: Stream> IntoStream for S {
     }
 }
 
+/// A configured stage that connects its adapters to a native input stream.
+pub trait AttachStream<S: Stream> {
+    /// The items yielded by this stage.
+    type Item;
+
+    /// Connect this stage to its source without consuming any items.
+    fn attach(self, source: S) -> impl Stream<Item = Self::Item>;
+}
+
+/// The initial stage passes each request through intact.
+impl<S: Stream> AttachStream<S> for () {
+    type Item = S::Item;
+
+    fn attach(self, source: S) -> impl Stream<Item = Self::Item> {
+        source
+    }
+}
+
 /// Build a native stream from a tagged [`Computer`] or a pipe of computers.
 ///
-/// Call `Pipeline::stream(&app, tag, input)` to build and convert its stages.
+/// Calling `Pipeline::stream(&app, tag, source)` runs setup immediately with
+/// `()` as the initial input. The returned stream holds the source until its
+/// first poll and then calls [`AttachStream::attach`] on the prepared output.
+/// Dropping the stream before that poll drops both values without attaching.
 /// The computer runs on `&'a App` so its output can borrow application data.
 /// If `App` wires a source computer, call `app.compute(tag, input)` once
 /// and pass its output to `Pipeline::stream` under the same tag.
@@ -46,21 +63,21 @@ impl<S: Stream> IntoStream for S {
 /// ```rust
 #[doc = include_str!("../examples/log_preview.rs")]
 /// ```
-pub trait StreamPipeline<'a, App: ?Sized + 'a, Code, Input>:
-    Computer<&'a App, Code, Input, Output: IntoStream>
+pub trait StreamPipeline<'a, App: ?Sized + 'a, Code, S: Stream>:
+    Computer<&'a App, Code, (), Output: AttachStream<S>>
 {
-    /// Run the computer and convert its output now. Lazy stages read their sources
-    /// and process items when the caller polls the returned stream.
+    /// Prepare the stages now and attach the source once, on the first poll.
     fn stream(
         app: &'a App,
         tag: PhantomData<Code>,
-        input: Input,
-    ) -> impl Stream<Item = <Self::Output as IntoStream>::Item> {
-        Self::compute(&app, tag, input).into_stream()
+        source: S,
+    ) -> impl Stream<Item = <Self::Output as AttachStream<S>>::Item> {
+        let plan = Self::compute(&app, tag, ());
+        lazy(move |_| plan.attach(source)).flatten_stream()
     }
 }
 
-impl<'a, App: ?Sized + 'a, Code, Input, Pipeline> StreamPipeline<'a, App, Code, Input> for Pipeline where
-    Pipeline: Computer<&'a App, Code, Input, Output: IntoStream>
+impl<'a, App: ?Sized + 'a, Code, S: Stream, Pipeline> StreamPipeline<'a, App, Code, S> for Pipeline where
+    Pipeline: Computer<&'a App, Code, (), Output: AttachStream<S>>
 {
 }
