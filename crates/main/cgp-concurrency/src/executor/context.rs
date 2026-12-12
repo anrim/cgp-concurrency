@@ -22,23 +22,23 @@ impl BranchContext for WorkerExecution {
 }
 
 pub(crate) trait BindBranches<App>: BranchContext {
-    fn bind(app: &App) -> impl Borrow<Self::Context<App>>;
+    fn bind(app: &App) -> impl Borrow<Self::Context<App>> + Clone;
 }
 
 impl<App> BindBranches<App> for InlineExecution {
-    fn bind(app: &App) -> impl Borrow<App> {
+    fn bind(app: &App) -> impl Borrow<App> + Clone {
         app
     }
 }
 
 impl<App: Clone> BindBranches<App> for LocalExecution {
-    fn bind(app: &App) -> impl Borrow<Rc<App>> {
+    fn bind(app: &App) -> impl Borrow<Rc<App>> + Clone {
         Rc::new(app.clone())
     }
 }
 
 impl<App: Clone> BindBranches<App> for WorkerExecution {
-    fn bind(app: &App) -> impl Borrow<Arc<App>> {
+    fn bind(app: &App) -> impl Borrow<Arc<App>> + Clone {
         Arc::new(app.clone())
     }
 }

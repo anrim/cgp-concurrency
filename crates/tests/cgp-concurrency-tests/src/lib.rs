@@ -10,6 +10,13 @@ use std::task::{Context, Poll, Wake, Waker};
 
 use async_channel::{Receiver, Sender, TryRecvError, bounded};
 
+/// A single-slot test inbox with one ready item.
+pub fn prefilled_inbox<T>(item: T) -> (Sender<T>, Receiver<T>) {
+    let (sender, inbox) = bounded(1);
+    sender.try_send(item).unwrap();
+    (sender, inbox)
+}
+
 struct ChannelWaker(Sender<()>);
 
 impl Wake for ChannelWaker {

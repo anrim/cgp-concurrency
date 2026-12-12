@@ -2,6 +2,111 @@
 
 Run benchmarks from the workspace root on an idle machine. Compare revisions with the same toolchain, executor configuration, and workload.
 
+## Streams
+
+```sh
+cargo bench --locked -p cgp-concurrency-tests --bench streams
+cargo bench --locked -p cgp-concurrency-tests --features tokio,smol --bench stream_reports
+```
+
+Add `--features heap-profile` to either command for allocation counts, peak
+heap and retained bytes. The [stream cases](streams.rs) compare singleton
+and large folds and bounded maps. The [report cases](stream_reports.rs)
+compare one map and two named stages on the same HTTP records, including
+first delivery, full drain and paused intake. Use separate target directories
+for release comparisons. The measurements on `feat/stream-examples` at
+`ab3f0b4` describe the earlier implementation.
+
+### Release series measurements
+
+The v0.10 review implementation at `6681652` ran `streams` in release mode on arm64
+macOS with Rust 1.100.1. For 1,048,576 inline inputs, the median elapsed
+time across five drains was 1.98 ms for the seeded fold, 2.49 ms for
+reduction and 2.73 ms to find the last input. Each returned the expected
+answer and allocated zero bytes in the separate heap-profile run.
+
+The bounded identity map drained the same input in 27.19 ms at limit eight.
+The native buffer and the map each allocated 1,048,578 times, peaked at
+928 and 1,216 bytes respectively, and retained zero bytes after drain.
+First delivery from the ready map averaged 135 ns over 4,096 runs.
+The updated ordered examples also passed the `map_results` heap check on
+Rust 1.100.1 with 131,072 inputs and eight inline slots. Partition peaked at
+5,242,880 bytes and returned groups occupying 2,097,152 bytes. Its source
+produces items on demand. The previous example constructed a vector before
+checking the first item. The historical comparisons below identify the
+earlier implementations they measured.
+
+### Stream folds
+
+The [fold workloads](streams.rs) drain lazy integers into a checksum. The native
+fold calls the same addition handler, with a second case yielding every 64 steps to
+match the current stream fold. On arm64 macOS with Rust 1.100.1, the 1,048,576-item
+stream fold allocated nothing.
+
+### Stream construction
+
+The [construction workloads](streams.rs) compare a native stream and
+`ReturnInput::stream`. Setup ends when the constructor returns. First poll ends at
+delivery, before dropping the stream. Phase timings go to stderr and include
+clock overhead. Both paths allocated nothing through the first ready poll.
+
+### Bounded stream maps
+
+The [map workloads](streams.rs) compare native and CGP buffering with the same
+identity handler and checksum. With 1,048,576 inputs and eight slots, both maps
+made 1,048,578 allocations. The native buffer
+peaked at 928 bytes and the CGP map at 1,216 bytes. At limit 64 the peaks were
+6,304 and 8,384 bytes. All four peaks were the same with 4,096 inputs. At limit
+eight the CGP constructor allocated nothing. Its first ready poll averaged 128 ns
+and admitted eight items. A first poll on an empty pending source averaged 28 ns.
+
+### Bounded map comparison
+
+On arm64 macOS, Rust 1.100.1, the stream-input implementation at `d560bfd`
+ran against the v0.9 finite map (`699b0d5`) and the original live map
+(`afd1884`). Each revision used a separate release build. The handler returned
+each integer unchanged. The finite sink checked the complete ordered vector.
+The live sink drained into a checksum. Timing used the normal allocator and
+heap figures came from separate instrumented runs.
+
+| Workload | Earlier implementation | Stream inputs |
+| --- | ---: | ---: |
+| Finite, 131,072 inputs, 8 slots (million inputs/s, Criterion point estimate) | 39.10 | 37.52 |
+| Finite allocations / cumulative bytes | 131,090 / 27,263,232 | 131,090 / 19,923,144 |
+| Finite peak / retained bytes | 2,098,944 / 2,097,152 | 2,098,440 / 2,097,152 |
+| Live, 1,048,576 inputs, 8 / 64 slots (million inputs/s, median of five drains) | 39.79 / 40.27 | 38.68 / 38.44 |
+| Live, 8 slots, setup / first ready poll / first pending poll (ns) | 15 / 133 / 28 | 15 / 136 / 30 |
+
+The ordered path took about 4% longer per input in this run. Its indexed
+results and the live map share bounded stream polling. The live path runs a
+job directly and only the ordered collector carries its input position.
+Both live implementations made 1,048,578 allocations, peaked at 1,216 bytes
+with eight slots and 8,384 with 64, and retained zero bytes after drain.
+With eight slots the first ready poll admitted eight and delivered one,
+retaining 1,088 bytes. A single input on the new path used three allocations
+and peaked at 320 bytes.
+
+The HTTP report used 4,096 records and eight slots per map. Each cell gives
+one map / two maps. On the same workload, the earlier prototype at
+`ab3f0b4` drained 4.76 million records/s inline with one map and 3.95 million
+with two. The `stream_reports` command above runs the workload on this branch.
+
+| Executor | First delivery (µs) | Drain (million records/s) | Process CPU (ns/record) | Peak bytes |
+| --- | ---: | ---: | ---: | ---: |
+| inline | 0.75 / 1.79 | 5.99 / 4.81 | 165 / 225 | 3,508 / 6,004 |
+| tokio local | 3.29 / 7.75 | 2.03 / 1.30 | 558 / 834 | 11,638 / 20,238 |
+| tokio worker | 11.42 / 25.00 | 0.65 / 0.68 | 1896 / 2945 | 12,610 / 20,240 |
+| smol local | 3.38 / 8.38 | 2.38 / 1.29 | 407 / 763 | 19,886 / 28,750 |
+| smol worker | 11.79 / 19.79 | 0.70 / 0.55 | 1860 / 3950 | 11,056 / 19,920 |
+
+With the caller paused, both local executors retained eight completed
+results at input lengths 4,096 and 1,048,576. Live bytes above idle were
+10,144 on Tokio and 9,056 on Smol at both lengths.
+
+Use the `streams` and `stream_reports` commands above. For the finite timing
+row, append `-- 'finite/131072/Map$' --warm-up-time 0.3 --measurement-time 1 --sample-size 20 --nresamples 10000 --noplot` to the `finite` command.
+The `map_results` command below measures finite heap use.
+
 ## Finite combinators
 
 ```sh
@@ -88,7 +193,7 @@ Use a separate run to measure process memory or elapsed time.
 
 ### Results across combinators
 
-Rust 1.89.0 and 1.100.1 agreed on arm64 macOS. Each row uses 131,072
+These historical finite measurements predate the stream-native Zip, FlatMap and Partition example changes. Rust 1.89.0 and 1.100.1 agreed on arm64 macOS. Each row uses 131,072
 inputs. The sequential cases use integer handlers and visit every item,
 including a last-item match for `Find` and `Any`. Handlers that build their
 own collections can of course allocate.

@@ -4,8 +4,8 @@ use core::num::NonZeroUsize;
 
 use cgp::prelude::*;
 use cgp_concurrency::prelude::*;
-use cgp_handler::{PipeHandlers, Promote, PromoteRef};
-use cgp_handler_extra::Fold;
+use cgp_concurrency::stream;
+use cgp_handler::PromoteRef;
 use futures_lite::future::block_on;
 
 #[derive(HasField)]
@@ -47,19 +47,6 @@ struct Summary {
     errors: usize,
 }
 
-#[cgp_impl(new StartSummary)]
-impl<T> Handler<Publish, Vec<T>> for App {
-    type Output = (Summary, Vec<T>);
-
-    async fn handle(
-        &self,
-        _: PhantomData<Publish>,
-        items: Vec<T>,
-    ) -> Result<Self::Output, &'static str> {
-        Ok((Summary::default(), items))
-    }
-}
-
 #[cgp_impl(new Count)]
 impl<'a> Handler<Publish, (Summary, Result<Document<'a>, &'static str>)> for App {
     type Output = Summary;
@@ -78,13 +65,14 @@ impl<'a> Handler<Publish, (Summary, Result<Document<'a>, &'static str>)> for App
     }
 }
 
-type Review = PipeHandlers<
-    Product![
-        Promote<Filter<PromoteRef<Ready>>>,
-        StartSummary,
-        Fold<Count>
-    ],
->;
+async fn review<'a>(
+    app: &App,
+    docs: impl stream::Stream<Item = Document<'a>>,
+) -> Result<Summary, &'static str> {
+    let tag = PhantomData::<Publish>;
+    let selected = Filter::<PromoteRef<Ready>>::stream(app, tag, docs);
+    Fold::<Count>::fold_stream(app, tag, Summary::default(), selected).await
+}
 
 fn main() {
     let app = App {
@@ -109,7 +97,7 @@ fn main() {
             draft: false,
         },
     ];
-    let summary = block_on(Review::handle(&app, PhantomData::<Publish>, docs)).unwrap();
+    let summary = block_on(review(&app, stream::iter(docs))).unwrap();
     assert_eq!(
         summary,
         Summary {

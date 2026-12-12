@@ -22,16 +22,24 @@ impl HasErrorType for Child {
     type Error = Infallible;
 }
 
-async fn time_groups<F, O>(iterations: u64, spawn_and_join: impl Fn() -> F, expected: O) -> Duration
+async fn time_groups<I, F, O>(
+    iterations: u64,
+    input: impl Fn() -> I,
+    spawn_and_join: impl Fn(I) -> F,
+    expected: O,
+) -> Duration
 where
     F: Future<Output = O>,
     O: Debug + PartialEq,
 {
     // Bring the executor up and check that every child returned before starting the clock.
-    assert_eq!(spawn_and_join().await, expected);
+    use futures_lite::StreamExt;
+    assert_eq!(spawn_and_join(input()).await, expected);
     let start = Instant::now();
-    for _ in 0..iterations {
-        black_box(spawn_and_join().await);
+    let requests = cgp_concurrency::stream::iter((0..iterations).map(|_| input()));
+    let mut results = core::pin::pin!(requests.then(spawn_and_join));
+    while let Some(outcome) = results.next().await {
+        black_box(outcome);
     }
     start.elapsed()
 }
@@ -58,12 +66,12 @@ fn spawn_join(c: &mut Criterion) {
                 b.iter_custom(|iterations| {
                     executors::$executor(async |runtime| {
                         let parent = Parent { runtime, provider: PhantomData::<$provider> };
-                        let spawn_and_join = || {
-                            let inputs = black_box(product![$($value),+]);
+                        let input = || black_box(product![$($value),+]);
+                        let spawn_and_join = |inputs| {
                             parent.spawn(PhantomData::<()>, Child, inputs).join()
                         };
                         let expected = product![$(TaskOutcome::Completed(Ok::<u64, Infallible>($value))),+];
-                        time_groups(iterations, spawn_and_join, expected).await
+                        time_groups(iterations, input, spawn_and_join, expected).await
                     })
                 });
             });

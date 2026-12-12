@@ -1,10 +1,13 @@
 extern crate cgp_core as cgp;
 
+use core::pin::pin;
 use std::rc::Rc;
 
 use cgp::prelude::*;
 use cgp_handler::{Handler, HandlerRef, HandlerRefComponent};
+use cgp_handler_extra::stream::{self, Stream};
 use cgp_handler_extra::{All, Any, Find};
+use futures_lite::StreamExt;
 use futures_lite::future::{block_on, poll_once, yield_now};
 
 struct App;
@@ -51,15 +54,30 @@ impl HandlerRef<Check, Item> for App {
 }
 
 // All three futures can move when the tag alone is non-Send.
-fn run<T>(search: impl Future<Output = T> + Send) -> T {
-    block_on(search)
+fn run<S: Stream, F: Future + Send>(queries: S, search: impl FnMut(S::Item) -> F) -> F::Output {
+    block_on(pin!(queries.then(search)).next()).expect("one query")
 }
 
 #[test]
 fn empty_searches_return_their_exhaustion_answers() {
-    assert_eq!(run(Find::<Matches>::handle(&App, TAG, [])), Ok(None));
-    assert_eq!(run(Any::<Matches>::handle(&App, TAG, [])), Ok(false));
-    assert_eq!(run(All::<Matches>::handle(&App, TAG, [])), Ok(true));
+    assert_eq!(
+        run(stream::once([]), |items| Find::<Matches>::handle(
+            &App, TAG, items
+        )),
+        Ok(None)
+    );
+    assert_eq!(
+        run(stream::once([]), |items| Any::<Matches>::handle(
+            &App, TAG, items
+        )),
+        Ok(false)
+    );
+    assert_eq!(
+        run(stream::once([]), |items| All::<Matches>::handle(
+            &App, TAG, items
+        )),
+        Ok(true)
+    );
 }
 
 #[test]
@@ -100,9 +118,9 @@ fn search_finishes_one_predicate_per_item_before_the_next_read() {
 
     let trace = Trace(RefCell::default());
     let items = (1..=3).inspect(|&item| trace.0.borrow_mut().push(Read(item)));
-    let search = Find::<IsTwo>::handle(&trace, TAG, items);
+    let search = stream::once(items).then(|input| Find::<IsTwo>::handle(&trace, TAG, input));
     assert!(trace.0.borrow().is_empty());
-    assert_eq!(block_on(search), Ok(Some(2)));
+    assert_eq!(block_on(pin!(search).next()), Some(Ok(Some(2))));
     assert_eq!(
         trace.0.into_inner(),
         [
@@ -119,7 +137,9 @@ fn search_finishes_one_predicate_per_item_before_the_next_read() {
 #[test]
 fn find_moves_the_first_non_cloneable_match_and_leaves_the_rest_unread() {
     let mut items = [Skip, Match("first"), Match("second"), Invalid].into_iter();
-    let found = run(Find::<Matches>::handle(&App, TAG, &mut items));
+    let found = run(stream::once(&mut items), |items| {
+        Find::<Matches>::handle(&App, TAG, items)
+    });
     assert_eq!(found, Ok(Some(Match("first"))));
     assert_eq!(items.as_slice(), [Match("second"), Invalid]);
 }
@@ -127,7 +147,12 @@ fn find_moves_the_first_non_cloneable_match_and_leaves_the_rest_unread() {
 #[test]
 fn any_stops_at_the_first_match_before_a_later_error() {
     let mut items = [Skip, Match("first"), Invalid].into_iter();
-    assert_eq!(run(Any::<Matches>::handle(&App, TAG, &mut items)), Ok(true));
+    assert_eq!(
+        run(stream::once(&mut items), |items| Any::<Matches>::handle(
+            &App, TAG, items
+        )),
+        Ok(true)
+    );
     assert_eq!(items.as_slice(), [Invalid]);
 }
 
@@ -135,7 +160,9 @@ fn any_stops_at_the_first_match_before_a_later_error() {
 fn all_stops_at_the_first_rejection_before_a_later_error() {
     let mut items = [Match("first"), Skip, Invalid].into_iter();
     assert_eq!(
-        run(All::<Matches>::handle(&App, TAG, &mut items)),
+        run(stream::once(&mut items), |items| All::<Matches>::handle(
+            &App, TAG, items
+        )),
         Ok(false)
     );
     assert_eq!(items.as_slice(), [Invalid]);
@@ -145,7 +172,9 @@ fn all_stops_at_the_first_rejection_before_a_later_error() {
 fn find_exhausts_nonmatching_input() {
     let mut items = [Skip, Skip].into_iter();
     assert_eq!(
-        run(Find::<Matches>::handle(&App, TAG, &mut items)),
+        run(stream::once(&mut items), |items| Find::<Matches>::handle(
+            &App, TAG, items
+        )),
         Ok(None)
     );
     assert!(items.as_slice().is_empty());
@@ -155,7 +184,9 @@ fn find_exhausts_nonmatching_input() {
 fn any_exhausts_nonmatching_input() {
     let mut items = [Skip, Skip].into_iter();
     assert_eq!(
-        run(Any::<Matches>::handle(&App, TAG, &mut items)),
+        run(stream::once(&mut items), |items| Any::<Matches>::handle(
+            &App, TAG, items
+        )),
         Ok(false)
     );
     assert!(items.as_slice().is_empty());
@@ -164,7 +195,12 @@ fn any_exhausts_nonmatching_input() {
 #[test]
 fn all_exhausts_matching_input() {
     let mut items = [Match("first"), Match("second")].into_iter();
-    assert_eq!(run(All::<Matches>::handle(&App, TAG, &mut items)), Ok(true));
+    assert_eq!(
+        run(stream::once(&mut items), |items| All::<Matches>::handle(
+            &App, TAG, items
+        )),
+        Ok(true)
+    );
     assert!(items.as_slice().is_empty());
 }
 
@@ -172,7 +208,9 @@ fn all_exhausts_matching_input() {
 fn find_stops_on_an_error_before_a_match() {
     let mut items = [Skip, Invalid, Match("later")].into_iter();
     assert_eq!(
-        run(Find::<Matches>::handle(&App, TAG, &mut items)),
+        run(stream::once(&mut items), |items| Find::<Matches>::handle(
+            &App, TAG, items
+        )),
         Err("invalid item")
     );
     assert_eq!(items.as_slice(), [Match("later")]);
@@ -182,7 +220,9 @@ fn find_stops_on_an_error_before_a_match() {
 fn any_stops_on_an_error_before_a_match() {
     let mut items = [Skip, Invalid, Match("later")].into_iter();
     assert_eq!(
-        run(Any::<Matches>::handle(&App, TAG, &mut items)),
+        run(stream::once(&mut items), |items| Any::<Matches>::handle(
+            &App, TAG, items
+        )),
         Err("invalid item")
     );
     assert_eq!(items.as_slice(), [Match("later")]);
@@ -192,7 +232,9 @@ fn any_stops_on_an_error_before_a_match() {
 fn all_stops_on_an_error_before_a_rejection() {
     let mut items = [Match("first"), Invalid, Skip].into_iter();
     assert_eq!(
-        run(All::<Matches>::handle(&App, TAG, &mut items)),
+        run(stream::once(&mut items), |items| All::<Matches>::handle(
+            &App, TAG, items
+        )),
         Err("invalid item")
     );
     assert_eq!(items.as_slice(), [Skip]);
@@ -201,7 +243,10 @@ fn all_stops_on_an_error_before_a_rejection() {
 #[test]
 fn dropping_a_pending_search_leaves_the_next_item_unread() {
     let mut items = [Skip, Match("later")].into_iter();
-    let search = Find::<Matches>::handle(&App, TAG, &mut items);
-    assert!(block_on(poll_once(search)).is_none());
+    {
+        let search =
+            stream::once(&mut items).then(|input| Find::<Matches>::handle(&App, TAG, input));
+        assert!(block_on(poll_once(pin!(search).next())).is_none());
+    }
     assert_eq!(items.as_slice(), [Match("later")]);
 }

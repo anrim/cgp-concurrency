@@ -28,8 +28,8 @@ and requests abort for unfinished tasks if you drop it.
 | Run several calls concurrently and control their execution | [`cgp-concurrency`](crates/main/cgp-concurrency/README.md) provides `Map`, `FilterMap`, `Filter`, `ParallelHandlers`, task groups and graphs. |
 
 For example, `Keep<P>` owns one item, lends it to a predicate and returns
-the original on a match. `Filter<P>` runs that same handler across a batch,
-limits active calls and preserves input order. The concurrency facade
+the original on a match. `Filter<P>` runs that same handler over a stream,
+limits active calls and delivers matches and errors as they become ready. The concurrency facade
 re-exports `Keep` so a worker binding can name it directly.
 
 ## Installation
@@ -97,9 +97,9 @@ compares inputs, error handling and when to keep an owned task group.
 | Reject an input before the next stage | [`Validate<P, MakeError>`](crates/main/cgp-handler-extra/README.md#validate-before-starting-work) from `cgp-handler-extra` |
 | Run several checks on one input | `ParallelHandlers` · [Parallel branches](crates/main/cgp-concurrency/README.md#run-parallel-branches-in-a-pipe) |
 | Give different handlers one input each | `Join::join` · [Join typed handlers](crates/main/cgp-concurrency/README.md#join-typed-handlers) |
-| Keep matching inputs and predicate errors | `Filter::filter` · [Compare batch operations](crates/main/cgp-concurrency/README.md#choose-a-batch-operation) |
-| Keep selected values and every error | `FilterMap::filter_map` · [Select results](crates/main/cgp-concurrency/README.md#select-results-with-filtermap) |
-| Run one handler over a finite collection | `Map::map` · [Run a batch of jobs](#run-a-batch-of-jobs) |
+| Keep matching inputs and predicate errors | `Filter::stream` · [Compare batch operations](crates/main/cgp-concurrency/README.md#choose-a-batch-operation) |
+| Keep selected values and every error | `FilterMap::stream` · [Select results](crates/main/cgp-concurrency/README.md#select-results-with-filtermap) |
+| Run one handler per stream item | `Map::stream` for ready results or `CollectMap::compute_async` for an ordered report · [Run a batch of jobs](#run-a-batch-of-jobs) |
 | Stop at the first match, rejection or predicate error | [`Find<P>`, `Any<P>` and `All<P>`](crates/main/cgp-handler-extra/README.md#search-in-order) from `cgp-handler-extra` |
 | Accumulate in input order | [`Fold<H>` and `Reduce<H>`](crates/main/cgp-handler-extra/README.md) from `cgp-handler-extra` |
 | Schedule dependencies under one limit | `HandlerGraph::run` · [Run a graph](crates/main/cgp-concurrency/README.md#run-a-handler-graph) |
@@ -117,10 +117,11 @@ Set it to two to admit two jobs at a time. `InlineExecution` polls them in the c
 Both spawning providers submit one task per admitted job.
 
 ```rust
-use cgp_concurrency::prelude::Map;
+use core::marker::PhantomData;
+use cgp_concurrency::{prelude::*, stream};
 
-let jobs = ["fmt", "clippy", "test"];
-let reports = Map::<RunJob>::map(&runner, jobs).await;
+let jobs = stream::iter(["fmt", "clippy", "test"]);
+let reports = CollectMap::<RunJob>::compute_async(&runner, PhantomData::<()>, jobs).await;
 ```
 
 If `clippy` fails while `fmt` is pending, `test` can start. The error stays in `reports[1]`.
@@ -163,13 +164,22 @@ skipped. Each other output is an `Ok` value or an `Err`.
 
 `Filter` lends each item to its predicate and keeps the original on a match.
 `FilterMap` can change the output type. It skips only `Ok(None)`.
+Use `stream::Filter` or `stream::FilterMap` with `compute_async` for an ordered report and with `StreamPipeline::stream` for a live preview.
 
 ### Accumulate
 
 [Fold and Reduce](crates/main/cgp-handler-extra/README.md#accumulate-in-order)
 await one step at a time in the calling task. Both rows add the same inputs
 `[2, 3, 4]`. On empty input, `Fold` returns the seed and `Reduce` returns
-`Ok(None)`. Either stops at the first error.
+`Ok(None)`. Either stops at the first step error.
+
+Import the facade prelude and bind the command tag to
+`PipeHandlers<Product![Fold<Accumulate>, ValidateReport, SaveReport]>`.
+Call `app.handle(tag, (seed, source))` with a live stream, or pass
+`stream::iter(samples)` as the source for a finite report. To save after
+1,000 readings from an open feed, pass `source.take(1000)`. Validation and
+saving each run once after the fold succeeds.
+[Runnable report](crates/tests/cgp-concurrency-tests/examples/stream_fold/main.rs) · [Failure cases](crates/tests/cgp-concurrency-tests/examples/stream_fold/tests.rs)
 
 ![Fold starts at 10 and adds 2, 3 and 4 to reach 19. Reduce starts at 2 and adds 3 and 4 to reach Some(9).](docs/accumulate.svg)
 
@@ -184,8 +194,8 @@ items remain unread. A predicate error also stops the search immediately.
 ### Combine operations
 
 These [four examples](crates/main/cgp-concurrency/README.md#pair-inputs-and-expand-batches)
-compose iterators and handlers with `Map`. Zip stops at the shorter input.
-FlatMap expands successful batches and preserves errors. Partition keeps
+run handlers over native streams. Zip pairs arriving values until one source ends.
+FlatMap yields the lines from each ready log and carries read errors through. Partition keeps
 each group in input order. ForEach attempts every delivery. Both Partition
 and ForEach report failures by the original zero-based index.
 
@@ -202,8 +212,11 @@ Run these from the workspace root.
 | --- | --- | --- |
 | [Choose a branch](crates/main/cgp-handler-extra/examples/branch.rs) | Move each document to publication or review after one borrowed check. | `cargo run --locked -p cgp-handler-extra --example branch` |
 | [Validate an article](crates/main/cgp-handler-extra/examples/validate.rs) | Recover an oversized article from a rejection and retry with a larger limit. | `cargo run --locked -p cgp-handler-extra --example validate` |
-| [Ordered search](crates/main/cgp-handler-extra/examples/search.rs) | Reuse a document predicate with `Find`, `Any` and `All`, then resume the iterator after a match. | `cargo run --locked -p cgp-handler-extra --example search` |
+| [Ordered search](crates/main/cgp-handler-extra/examples/search.rs) | Reuse a document predicate with `Find`, `Any` and `All`, then resume the borrowed stream after a match. | `cargo run --locked -p cgp-handler-extra --example search` |
 | [Fold and Reduce](crates/main/cgp-handler-extra/examples/accumulate.rs) | Subtract charges in order using a supplied balance or the first amount. | `cargo run --locked -p cgp-handler-extra --example accumulate` |
+| [HTTP logs](crates/tests/cgp-concurrency-tests/examples/http_logs/main.rs) | Preview a ready sample on an open feed, resume a failed read and compare three reports over the same finite window. | `cargo run --locked -p cgp-concurrency-tests --example http_logs` |
+| [Log preview](crates/main/cgp-handler-extra/examples/log_preview.rs) | Preview one warning from an open feed, leave later lines queued, and resume when a new warning arrives. | `cargo run --locked -p cgp-handler-extra --example log_preview` |
+| [Stream fold](crates/tests/cgp-concurrency-tests/examples/stream_fold/main.rs) | Validate and save the same latency report from a stream and an iterable. | `cargo run --locked -p cgp-concurrency-tests --example stream_fold` |
 | [Publish summary](crates/tests/cgp-concurrency-tests/examples/publish_summary.rs) | Filter documents and count matches and errors under one command tag. | `cargo run --locked -p cgp-concurrency-tests --no-default-features --example publish_summary` |
 | [Preview a site](crates/tests/cgp-concurrency-tests/examples/publish_site/README.md) | Print pages and issues in order while limiting how many sections and articles can run at once. | `cargo run --locked -p cgp-concurrency-tests --no-default-features --example publish_site` |
 | [Nested map limits](crates/main/cgp-concurrency/examples/map_limits.rs) | Admit two batches with up to three readers each on the same context. | `cargo run --locked -p cgp-concurrency --no-default-features --example map_limits` |
@@ -214,10 +227,10 @@ Run these from the workspace root.
 | [Fork a pipeline](crates/main/cgp-concurrency/examples/fork_pipeline.rs) | Run the same pipe directly, in a local task and in a worker task with inline checks. | `cargo run --locked -p cgp-concurrency --features tokio,smol --example fork_pipeline` |
 | [Fork](crates/main/cgp-concurrency/examples/fork.rs) | Join build workers, stop two groups with one token and reject late work. | `cargo run --locked -p cgp-concurrency --features smol --example fork` |
 | [Filter](crates/main/cgp-concurrency/examples/filter.rs) | Borrow documents for a predicate and move matching documents into the result. | `cargo run --locked -p cgp-concurrency --no-default-features --example filter` |
-| [FilterMap](crates/main/cgp-concurrency/examples/filter_map.rs) | Parse ports, skip comments and keep errors in order. | `cargo run --locked -p cgp-concurrency --no-default-features --example filter_map` |
-| [Map](crates/main/cgp-concurrency/examples/map.rs) | Borrow log data, read up to two logs at once and keep results in input order. | `cargo run --locked -p cgp-concurrency --no-default-features --example map` |
+| [FilterMap](crates/main/cgp-concurrency/examples/filter_map.rs) | Parse ports, skip comments and deliver values and errors as they become ready. | `cargo run --locked -p cgp-concurrency --no-default-features --example filter_map` |
+| [Map](crates/main/cgp-concurrency/examples/map.rs) | Stream two log reads at a time and compare their ready results with the ordered batch. | `cargo run --locked -p cgp-concurrency --no-default-features --example map` |
 | [Zip](crates/main/cgp-concurrency/examples/zip/main.rs) | Pair hosts and ports and reject unequal lengths when every item needs a partner. | `cargo run --locked -p cgp-concurrency --no-default-features --example zip` |
-| [FlatMap](crates/main/cgp-concurrency/examples/flat_map/main.rs) | Expand logs into lines and keep read errors between batches. | `cargo run --locked -p cgp-concurrency --no-default-features --example flat_map` |
+| [FlatMap](crates/main/cgp-concurrency/examples/flat_map/main.rs) | Read lines from each ready log before EOF, or collect an input-ordered report. | `cargo run --locked -p cgp-concurrency --no-default-features --example flat_map` |
 | [Partition](crates/main/cgp-concurrency/examples/partition/main.rs) | Check each source once and move it into one of two ordered groups or report its error position. | `cargo run --locked -p cgp-concurrency --no-default-features --example partition` |
 | [ForEach](crates/main/cgp-concurrency/examples/for_each/main.rs) | Limit active notifications and report every failed recipient by position. | `cargo run --locked -p cgp-concurrency --no-default-features --example for_each` |
 | [Graph validation](crates/main/cgp-concurrency/examples/validate_graph.rs) | Validate dependencies and catch a cycle before starting any handler. | `cargo run --locked -p cgp-concurrency --no-default-features --example validate_graph` |
@@ -239,8 +252,9 @@ branching and validation. `FilterMap` and `Filter` share execution with `Map`.
 [`BranchHandlers` and `Validate`](#choose-one-branch) act on a single input.
 The [site publisher](crates/tests/cgp-concurrency-tests/examples/publish_site/README.md) combines both with
 collection handlers under one command tag.
-[v0.10 Bounded streams](TASKS.md#v0100--bounded-streams) will connect stages
-and map open streams with limits on queued work and undelivered results.
+[v0.10 Composable streams](TASKS.md#v0100--composable-streams) uses a native stream
+of requests for sequential folds, reduction and search, named pipelines,
+and bounded mapping and filtering. [Caller checks](TASKS.md#stream-combinators)
 The [package plan](DESIGN.md#planned-packages)
 reserves `cgp-workflow` for shared orchestration.
 

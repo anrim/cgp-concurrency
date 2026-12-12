@@ -11,10 +11,35 @@ spawn tasks that stay on the thread driving the local executor, or
 Smol support both spawning modes. You can also fork a whole pipeline or
 offload blocking work.
 
-Use `cgp-handler-extra` for general handler extensions such as `Keep`,
-`Fold` and `Find`. They run in the calling task without any concurrency
-binding. This facade adds execution policy, including how many calls can
-run together and what happens when a caller drops pending work.
+The facade prelude supplies stream-native `Fold`, `Reduce`, `Find`, `Any`, `All`,
+`Map`, `Filter` and `FilterMap`. Bind `Fold<Step>` for a tagged report over
+`(seed, source)`. Use `source` directly for the other providers. For older pipes
+that accept an iterable, import the corresponding provider from the crate root.
+With `UseContext`, implement `HasField<Stage>` for the exact stage in the pipe.
+The prelude’s `CollectMap` and `Map` share that key. A crate-root
+`CollectMap` continues to use the corresponding crate-root `Map` key.
+
+## Stream inputs
+
+Use `cgp_concurrency::stream::once(request)` for one invocation, or
+`stream::iter(requests)` for a finite iterable. A native stream can supply
+requests as they arrive. One item can be a whole article’s revision history.
+Import `StreamPipeline` and call `Map::<Job>::stream(&app, tag, source)`
+for bounded, ready-order results. `Map::<Job>::map(&app, requests)` collects
+finite results in input order. Both use the same executor and admission limit.
+
+Use `CollectMap<H>::compute_async(&app, tag, source)` when a caller needs
+all results in input order. A later completion frees its slot while an earlier
+job waits. Closing the source lets the collector finish once all jobs drain.
+The [zip example](examples/zip/main.rs) collects endpoints in pair order.
+
+For a live selection, use `FilterMap::<Job>::stream(&app, tag, source)`
+to skip successful `None` values, or `Filter::<Predicate>::stream` for
+a borrowing predicate. Both deliver matches and errors in readiness order.
+To collect matches and errors in input order, bind `stream::FilterMap<Job>` or
+`stream::Filter<Predicate>` as the async computer and pass the source directly.
+For one-at-a-time search use `Find::<Predicate>::find_stream`, which can
+return before EOF and leave the borrowed source ready for its next reader.
 
 ## Installation
 
@@ -50,9 +75,10 @@ Start with the inputs and the result the next stage needs.
 | Pass each success to the next handler | [`PipeHandlers`][graph_stage] | Final output or the error that stopped the pipe |
 | Give several branches the same input | [`ParallelHandlers`](#run-parallel-branches-in-a-pipe) | After all finish, a product of outputs or the first error in declaration order |
 | Give each handler its own input | [`Join::join`][join] | One `Result` per handler in declaration order |
-| Apply one handler to a finite batch | [`Map::map`][map] | One `Result` per item in input order |
-| Select transformed values from a batch | [`FilterMap::filter_map`][filter_map] | Selected values and every error in relative input order |
-| Keep matching inputs | [`Filter::filter`][filter] | Original matches and every predicate error in relative input order |
+| Collect one ordered result per stream item | [`CollectMap::compute_async`][map] | A complete vector when the source closes and outstanding calls finish |
+| Apply a tagged handler to an open source | [`Map::<Job>::stream(&app, tag, source)`][map] | One `Result` per admitted item, delivered as it becomes ready |
+| Select transformed values from a stream | [`FilterMap::stream`][filter_map] | Selected values and every error as they become ready |
+| Keep matching inputs | [`Filter::stream`][filter] | Original matches and predicate errors as they become ready |
 | Use a graph as a handler in a pipe or another graph | [`GraphHandlers<Definition>`][graph_checks] | The requested outputs or an application error |
 | Run nodes as their dependencies finish | [`HandlerGraph::run`][run_graph] | Requested outputs in caller order or a graph run error |
 | Start owned jobs and await them later | [`Fork::fork`](#fork-handlers) | A group owner that yields one task outcome per job |
@@ -126,7 +152,7 @@ inspect the values it captures and the locals it keeps across each await.
 
 ### Compose branches in a pipe
 
-In `ComposeHandlers<Promote<Map<Read>>, Report>`, CGP awaits the map and
+In `ComposeHandlers<Promote<CollectMap<Read>>, Report>`, CGP awaits the map and
 passes its ordered results to `Report` in the same task. The map looks up
 `AsyncExecutorComponent` to decide where each `Read` runs. With
 `InlineExecution`, reads can overlap while waiting. With local or worker
@@ -271,8 +297,8 @@ forward the original code tag and return results in declaration order.
 
 ### Map collections
 
-The `Map` combinator takes a finite iterable as input and applies one handler to each item.
-Pass a context and the inputs to `Map::<Branch>::map`. By default each invocation
+Use `CollectMap<Branch>` for an ordered report over a native stream.
+Its finite compatibility entry is `Map::<Branch>::map(&app, inputs)`. By default each invocation
 reads `map_limit` from the context once. Each item uses the application’s executor.
 Inline inputs may borrow caller data. Here the map drives up to two `ParsePort`
 calls at once and returns every result in input order, including parse errors.
@@ -308,12 +334,13 @@ impl<'a> Handler<(), &'a str> {
 
 futures_lite::future::block_on(async {
     let app = App { map_limit: NonZeroUsize::new(2).unwrap() };
-    type Ports = Map<ParsePort>;
+    type Ports = CollectMap<ParsePort>;
     let inputs = ["80", "invalid", "443"];
-    let ports = Ports::map(&app, inputs).await;
+    let source = || cgp_concurrency::stream::iter(inputs);
+    let ports = Ports::compute_async(&app, PhantomData::<()>, source()).await;
     assert!(matches!(ports.as_slice(), [Ok(80), Err(_), Ok(443)]));
 
-    let stage = cgp_handler::Promote::<Ports>::handle(&app, PhantomData::<()>, inputs).await;
+    let stage = cgp_handler::Promote::<Ports>::handle(&app, PhantomData::<()>, source()).await;
     assert_eq!(stage, Ok(ports));
 });
 ```
@@ -343,12 +370,10 @@ For a shared service quota, acquire a shared permit at the operation that uses i
 
 #### Who chooses the provider?
 
-Call `Review::map(&limits, documents)` to select the checks at the call site.
-Like `join`, this direct call uses the unit code tag.
-
-To let the application select the checks, bind `AsyncComputerComponent` to
-`Review` on `Limits`. Call `limits.compute_async(PhantomData::<()>, documents)`
-or supply a custom code tag. Rust resolves the binding at compile time.
+The example defines `Review = CollectMap<Checks>`. Call
+`Review::compute_async(&limits, tag, stream::iter(documents))` to name the
+checks directly. To select them on the application, bind `AsyncComputerComponent`
+to `Review` and call `limits.compute_async(tag, stream::iter(documents))`.
 
 Both calls read the same fields in the [provider selection example][provider_selection].
 `map_limit` controls how many documents can be active. The checks use `max_bytes`
@@ -360,8 +385,9 @@ cargo run --locked -p cgp-concurrency --no-default-features --example provider_s
 
 ### Choose a batch operation
 
-All three operations keep errors in relative input order. Choose by what the
-next stage needs from a successful call.
+For input-order results, bind these stages from `cgp_concurrency::stream` and pass
+the source to `compute_async`. The crate-root bindings also accept iterables. Use
+`Map::stream`, `FilterMap::stream` or `Filter::stream` for ready-order delivery.
 
 | Operation | What the application supplies | What a success contributes |
 | --- | --- | --- |
@@ -371,25 +397,22 @@ next stage needs from a successful call.
 
 ### Pair inputs and expand batches
 
-For [Zip][zip], pass `hosts.into_iter().zip(ports)` to `Map`.
-The shorter iterator determines how many pairs reach the handler.
-If every item needs a partner, compare the lengths before starting work.
-The example does this for two `ExactSizeIterator` inputs.
+For [Zip][zip], pair two streams with `hosts.zip(ports)` and pass the pairs
+to `CollectMap` for an ordered endpoint report. Pairing stops at the shorter
+source. For exact-size iterators, `zip_exact` can reject unequal lengths before
+reading either input.
 
-For [FlatMap][flat_map], let each read return a borrowed log.
-`ComposeHandlers<Promote<Map<ReadLog>>, ExpandLines>` waits for the whole map
-and passes its ordered results to `ExpandLines`. The handler writes lines
-directly into the output, saving a temporary vector per log. Empty logs
-contribute nothing. Each read error keeps its place between logs. Carry the
-original index alongside each input if you need it after expansion.
+For [FlatMap][flat_map], `Map<ReadLog>::stream` delivers each borrowed log as
+its read finishes. A stream `flat_map` emits its lines, skips empty logs and
+passes through read errors. For a report in source order, `CollectMap<ReadLog>`
+waits for EOF and drain before expanding the logs with the same adapter.
 
 ### Group decisions and report effects
 
-For [Partition][partition], run a borrowing predicate once
-per item with `Map`. Keep the input vector until the checks finish. Count the
-decisions to reserve space for each group. Zip the owned items with the
-ordered decisions and move each successful item into the matching or
-nonmatching group. Both groups keep their input order.
+For [Partition][partition], pass a stream of owned items to `CollectMap<Classify<P>>`.
+Each call borrows its item for one predicate check, then returns the item and
+decision together. On drain, move successes into two input-ordered groups and
+record each failure's original index.
 
 For [ForEach][for_each], map a handler that returns
 `Result<(), E>`. The example sends notifications to inboxes. Each pending
@@ -404,16 +427,13 @@ at its original zero-based input position.
 
 Use `FilterMap<H>` when a successful handler can skip an input. In the
 [port reader][filter_map], blank lines and comments return `Ok(None)`.
-A valid port returns `Ok(Some(port))`. An invalid line contributes an error.
-The next stage receives `[Ok(443), Err("invalid port"), Ok(8080)]`.
-Carry a line number in the value or error if the caller needs the original position.
-
-Call `FilterMap::<H>::filter_map(&app, inputs)` directly or bind
-`AsyncComputerComponent` to forward a code tag. Use the same executor and
-limit options as [`Map`](#map-collections). With `UseContext`, bind the limit
-to `FilterMap<H, UseContext>`. Each completion frees a slot. Dropping the
-batch stops intake, releases retained results and requests abort for pending
-tasks. The limit bounds active calls. Storage can grow with the input count.
+The source enumerates lines before dispatch. A valid port carries its original
+line number and a parse error identifies the offending line.
+Call `FilterMap::<H>::stream(&app, tag, source)` to receive each selected port
+or error as soon as it is ready. Call `compute_async` on the same stage for
+an input-ordered report. Each skip releases a slot. Pausing the consumer pauses
+intake and dropping the stream releases outstanding work. The iterable
+`filter_map` compatibility call retains the selected results in input order.
 
 ```sh
 cargo run --locked -p cgp-concurrency --no-default-features --example filter_map
@@ -427,16 +447,15 @@ document with a title moves into the output. The document needs no `Clone`.
 
 Supply a boolean `cgp_handler::HandlerRef` directly. For an ordinary handler
 on `&Document`, adapt it with `cgp_handler::PromoteRef` and call
-`Filter::<PromoteRef<Ready>>::filter(&app, docs)`. Bind `AsyncComputerComponent`
-to forward a custom tag to every predicate. Each batch reads `map_limit` once
-on first poll. With `UseContext`, supply only the field keyed by
-`Filter<PromoteRef<Ready>, UseContext>`.
+`Filter::<PromoteRef<Ready>>::stream(&app, tag, source)`. The stage reads
+its limit at construction and binds the executor on first poll. With
+`UseContext`, supply the field keyed by `Filter<PromoteRef<Ready>, UseContext>`.
 
 Import `Keep` from `cgp_concurrency` or its prelude. Both re-export the
 same adapter from `cgp-handler-extra`. It owns the document while the
 predicate borrows it.
 Rejection or failure releases it even if an earlier call is pending. Dropping
-the batch follows the same cleanup rules as `Map`. Inline predicates can borrow
+the stream follows the same cleanup rules as `Map`. Inline predicates can borrow
 caller data. Local tasks can hold an owned `Rc` across an await.
 
 For workers, check the owned operation with `impl_send_handler!`. For the
@@ -1171,7 +1190,7 @@ The `runtime` module re-exports the full `cgp-concurrency-runtime` API.
 | `CanHandle::handle` | `HandlerComponent` | `PipeHandlers<Stages>`, `ParallelHandlers<Jobs>` or `GraphHandlers<Definition>` |
 | `HasAsyncExecutor::Executor` | `AsyncExecutorComponent` | `InlineExecution`, `LocalExecution` or `WorkerExecution` |
 | `CanRunHandlerGraph::run_validated_graph` | `HandlerGraphRunnerComponent` | `RunDependencyGraph` or a runner wrapped in `WithGraphScope` for nested DAGs |
-| `CanComputeAsync::compute_async` | `AsyncComputerComponent` | `Join<Jobs>`, `Map<Branch, Limit>`, `FilterMap<Branch, Limit>` or `Filter<P, Limit>` |
+| `CanComputeAsync::compute_async` | `AsyncComputerComponent` | `Join<Jobs>`, `CollectMap<Branch, Limit>`, `Map<Branch, Limit>`, `FilterMap<Branch, Limit>` or `Filter<P, Limit>` |
 | `HasForkConfig::fork_child` | `ForkConfigProviderComponent` | Application choice of group spawner and child context |
 | `CanSpawnHandlerTasks::spawn` | `HandlerTaskSpawnerComponent` | `SpawnLocalTasks<Jobs>` or `SpawnWorkerTasks<Jobs>` |
 | `CanTrySpawnHandlerTasks::try_spawn` | `TryHandlerTaskSpawnerComponent` | Same local or worker provider |

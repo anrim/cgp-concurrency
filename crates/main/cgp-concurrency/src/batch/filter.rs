@@ -6,11 +6,15 @@ use cgp::field::impls::UseField;
 use cgp::field::traits::FieldGetter;
 use cgp::prelude::*;
 use cgp_handler::{AsyncComputer, AsyncComputerComponent, HandlerRef};
+use cgp_handler_extra::stream::PipelineInput;
 
 use super::run_batch;
 use crate::executor::{BindBranches, StartBranch};
 use crate::{HasAsyncExecutor, Keep};
 
+/// Use [`crate::stream::Filter`] to bind this stage to a raw stream in a tagged
+/// [`AsyncComputer`]. It collects selected results in input order when the source ends.
+///
 /// Keep the original items accepted by a borrowing predicate and retain every error.
 ///
 /// `P` implements [`HandlerRef`] with a boolean output. Use `cgp_handler::PromoteRef`
@@ -18,13 +22,18 @@ use crate::{HasAsyncExecutor, Keep};
 /// across an await. A match moves the original item into the result without
 /// cloning it. Rejected and failed items are released when the predicate finishes.
 ///
-/// Call [`Self::filter`] for the unit tag or bind [`AsyncComputerComponent`] for
+/// Call `Self::stream(&app, tag, source)` with [`crate::StreamPipeline`] in scope
+/// for a live selection. It delivers matches and errors in readiness order,
+/// skips rejections and yields during long runs of immediately ready skips.
+/// Dropping the stream releases its source and cancels outstanding work.
+///
+/// For an ordered batch over an iterable, call [`Self::filter`] or bind [`AsyncComputerComponent`] for
 /// tagged calls. As with [`Map`](crate::Map) and [`FilterMap`](crate::FilterMap), choose an executor and supply
 /// `map_limit` or a [`FieldGetter`] keyed by the full `Filter<P, Limit>` stage.
-/// Each call reads the limit once on first poll. The facade re-exports
+/// The batch reads the limit once on first poll. The facade re-exports
 /// [`Keep<P>`] from `cgp-handler-extra` as the handler for one item.
 ///
-/// Output preserves relative input order. Storage can grow with the input count.
+/// Batch output preserves relative input order. Storage can grow with the input count.
 /// Dropping the batch releases the iterator, retained results and inline futures
 /// and requests abort for outstanding tasks. Task failures become item errors.
 ///
@@ -64,9 +73,11 @@ use crate::{HasAsyncExecutor, Keep};
 ///
 /// impl_send_handler!((App, (), u8) for Keep<PromoteRef<Ready>>);
 /// ```
-pub struct Filter<P, Limit = UseField<Symbol!("map_limit")>>(PhantomData<(P, Limit)>);
+pub struct Filter<P, Limit = UseField<Symbol!("map_limit")>, Mode = ()>(
+    PhantomData<(P, Limit, Mode)>,
+);
 
-impl<P, Limit> Filter<P, Limit> {
+impl<P, Limit, Mode> Filter<P, Limit, Mode> {
     /// Keep matches and predicate errors in input order using the unit code tag.
     pub fn filter<App, Inputs>(
         app: &App,
@@ -79,14 +90,14 @@ impl<P, Limit> Filter<P, Limit> {
     }
 }
 
-#[cgp_impl(Filter<P, Limit>)]
+#[cgp_impl(Filter<P, Limit, Mode>)]
 #[use_type(HasErrorType.Error)]
-impl<P, Limit, Code, Inputs: IntoIterator> AsyncComputer<Code, Inputs>
+impl<P, Limit, Mode, Code, Inputs: PipelineInput<Mode>> AsyncComputer<Code, Inputs>
 where
     Self: HasAsyncExecutor,
     P: HandlerRef<Self, Code, Inputs::Item, Output = bool>,
     Self::Executor: BindBranches<Self> + StartBranch<Self, Code, Keep<P>, Inputs::Item>,
-    Limit: FieldGetter<Self, Filter<P, Limit>, Value = NonZeroUsize>,
+    Limit: FieldGetter<Self, Filter<P, Limit, Mode>, Value = NonZeroUsize>,
 {
     type Output = Vec<Result<Inputs::Item, Error>>;
 
@@ -101,7 +112,13 @@ where
     ) -> impl Future<Output = Self::Output> {
         async move {
             let limit = *Limit::get_field(self, PhantomData);
-            run_batch::<Self::Executor, _, Code, Keep<P>, _, _>(self, inputs, limit, identity).await
+            run_batch::<Self::Executor, _, Code, Keep<P>, _, _>(
+                self,
+                || inputs.into_items(),
+                limit,
+                identity,
+            )
+            .await
         }
     }
 }

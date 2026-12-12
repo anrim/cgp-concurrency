@@ -4,11 +4,14 @@ extern crate cgp_core as cgp;
 
 mod tools;
 
+use core::pin::pin;
 use std::io;
 
 use cgp::prelude::*;
 use cgp_concurrency::prelude::*;
+use cgp_concurrency::stream;
 use cgp_handler::{CanHandle, PipeHandlers};
+use futures_lite::StreamExt;
 use tools::Tools;
 
 struct Release;
@@ -238,7 +241,9 @@ fn main() -> io::Result<()> {
         tag: app.tools.run_id(),
     };
     println!("Release tag {}:{}", destination.repository, destination.tag);
-    let image = futures_lite::future::block_on(app.handle(PhantomData::<Release>, destination))?;
+    let releases =
+        stream::once(destination).then(|request| app.handle(PhantomData::<Release>, request));
+    let image = futures_lite::future::block_on(pin!(releases).next()).expect("one release")?;
     println!("Verified {image}");
     Ok(())
 }
@@ -273,7 +278,9 @@ mod tests {
                     destination: destination()
                 }
             ];
-            let result = block_on(ApproveImage::handle(&app, PhantomData::<Release>, evidence));
+            let approvals = stream::once(evidence)
+                .then(|evidence| ApproveImage::handle(&app, PhantomData::<Release>, evidence));
+            let result = block_on(pin!(approvals).next()).expect("one approval");
             assert_eq!(result.is_ok(), expected);
         }
     }
@@ -291,7 +298,9 @@ mod tests {
         };
         let code = PhantomData::<Release>;
         block_on(async {
-            let built = BuildReleaseImage::handle(&app, code, destination()).await?;
+            let images = stream::once(destination())
+                .then(|request| BuildReleaseImage::handle(&app, code, request));
+            let built = pin!(images).next().await.expect("one build")?;
             let preview = Preview {
                 image: built.image.clone(),
             };

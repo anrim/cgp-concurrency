@@ -2,12 +2,15 @@ extern crate cgp_core as cgp;
 
 use core::cell::Cell;
 use core::convert::Infallible;
+use core::pin::pin;
 
 use cgp::component::UseContext;
 use cgp::prelude::*;
 use cgp::types::HasType;
 use cgp_concurrency::prelude::*;
+use cgp_concurrency::stream;
 use cgp_handler::PipeHandlers;
+use futures_lite::StreamExt;
 use futures_lite::future::block_on;
 
 struct Review;
@@ -89,8 +92,11 @@ fn main() {
         summaries: Cell::new(0),
     };
     let code = PhantomData::<Review>;
-    let plain = block_on(Pipeline::handle(&Editor, code, draft.as_str())).unwrap();
-    let counted = block_on(Pipeline::handle(&metered, code, draft.as_str())).unwrap();
+    let drafts = || stream::once(draft.as_str());
+    let plain = drafts().then(|text| Pipeline::handle(&Editor, code, text));
+    let plain = block_on(pin!(plain).next()).expect("one draft").unwrap();
+    let counted = drafts().then(|text| Pipeline::handle(&metered, code, text));
+    let counted = block_on(pin!(counted).next()).expect("one draft").unwrap();
     assert_eq!(plain, "Release notes (2 words)");
     assert_eq!(counted, plain);
     assert_eq!(metered.summaries.get(), 1);

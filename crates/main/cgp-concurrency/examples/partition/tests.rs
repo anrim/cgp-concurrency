@@ -52,15 +52,23 @@ fn checks_each_item_once_and_groups_by_input_order() {
             calls,
             wait: (index < 3).then_some(&gate),
             decision,
-        })
-        .collect();
+        });
 
-    let mut batch = pin!(partition::<CountChecks, _>(&app, items));
+    let (sender, source) = bounded(6);
+    for item in items {
+        sender.try_send(item).unwrap();
+    }
+    let mut batch = pin!(partition::<CountChecks, _>(&app, source));
     assert!(block_on(poll_once(batch.as_mut())).is_none());
     // All checks started. The three without a gate returned immediately.
     assert_eq!(counts.each_ref().map(Cell::get), [1; 6]);
 
     release.close();
+    assert!(
+        block_on(poll_once(batch.as_mut())).is_none(),
+        "waiting for EOF"
+    );
+    drop(sender);
     let groups = block_on(batch);
     assert_eq!(counts.each_ref().map(Cell::get), [1; 6]);
     assert_eq!(groups.failures, [(1, "unreadable"), (3, "invalid")]);

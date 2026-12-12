@@ -1,0 +1,11 @@
+//! Bounded dispatch, filtering and executor placement through the facade.
+extern crate cgp_core as cgp;
+
+#[path = "../support/requests.rs"]
+mod requests;
+use requests::first_response;
+
+#[cfg(any(feature = "tokio", feature = "smol"))]
+mod executor;
+mod input_combinators;
+mod stream_map;
