@@ -1,5 +1,7 @@
 use std::sync::{Arc, OnceLock};
 
+use cgp_concurrency::stream;
+use futures_lite::StreamExt;
 use futures_lite::future::poll_once;
 
 use super::*;
@@ -107,14 +109,20 @@ async fn check<R: CanSpawnTask + Send + Sync + 'static>(runtime: Arc<R>, exit: E
     };
     let worker = Worker::new(runtime);
     let parent = SpawnWorkerTasks::<Product![GraphHandlers<Outer>]>::on(worker.clone());
-    let tasks = parent.spawn_cancellable(
-        PhantomData::<()>,
-        |token| Worker {
-            graph_scope: GraphScope::from_token(token),
-            ..worker
-        },
-        product![run],
-    );
+    let tasks = stream::once((worker, run))
+        .map(|(worker, run)| {
+            parent.spawn_cancellable(
+                PhantomData::<()>,
+                |token| Worker {
+                    graph_scope: GraphScope::from_token(token),
+                    ..worker
+                },
+                product![run],
+            )
+        })
+        .next()
+        .await
+        .unwrap();
     drop(parent);
 
     outer_reads.recv().await.unwrap();

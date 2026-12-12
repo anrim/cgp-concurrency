@@ -30,10 +30,13 @@ where
     };
     let (release_first, first_gate) = bounded(1);
     let (release_second, second_gate) = bounded(1);
-    let first = gated(&pool, 1, first_gate);
+    use futures_lite::StreamExt;
+    let mut requests = cgp_concurrency::stream::iter([(1, first_gate), (2, second_gate)])
+        .map(|(id, gate)| gated(&pool, id, gate));
+    let first = requests.next().await.expect("first request");
     assert_eq!(starts.recv().await.unwrap(), 1);
     assert!(!slot_is_occupied(limit).await, "expected a second slot");
-    let second = gated(&pool, 2, second_gate);
+    let second = requests.next().await.expect("second request");
     assert_eq!(starts.recv().await.unwrap(), 2);
     assert!(slot_is_occupied(limit).await, "expected exactly two slots");
 

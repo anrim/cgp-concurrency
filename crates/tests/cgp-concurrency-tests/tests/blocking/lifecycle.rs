@@ -12,11 +12,15 @@ use super::support::slot_is_occupied;
 async fn gated_job<P: CanUnblock>(pool: &P) -> (P::BlockingHandle<usize>, Sender<()>) {
     let (entered, started) = bounded(1);
     let (release, gate) = bounded::<()>(1);
-    let task = pool.unblock(move || {
-        entered.try_send(()).unwrap();
-        let _ = gate.recv_blocking();
-        42
+    use futures_lite::StreamExt;
+    let mut jobs = cgp_concurrency::stream::once((entered, gate)).map(|(entered, gate)| {
+        pool.unblock(move || {
+            entered.try_send(()).unwrap();
+            let _ = gate.recv_blocking();
+            42
+        })
     });
+    let task = jobs.next().await.expect("one blocking request");
     started.recv().await.unwrap();
     (task, release)
 }

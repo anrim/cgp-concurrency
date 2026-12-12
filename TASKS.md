@@ -6,9 +6,7 @@ example when checking it off. Keep open questions with the task and settled cont
 
 ## Release roadmap
 
-The active release combines finite collection operations with branching and
-validation. The final task [reorganizes the facade](#restructure-the-concurrency-facade).
-The next release connects stages and maps open streams under explicit limits.
+v0.10 brings native stream inputs to pipelines. The [three-source test](crates/tests/cgp-concurrency-tests/tests/acceptance/stream_inputs.rs) exercises one collection-valued request, a borrowed iterator and an open channel under the same tag. Subsequent changes add sequential folds and search, then bounded mapping and selection.
 
 | Release | Caller outcome |
 | --- | --- |

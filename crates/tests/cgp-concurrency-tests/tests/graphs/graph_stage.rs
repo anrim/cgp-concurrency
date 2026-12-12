@@ -6,10 +6,9 @@ use std::rc::Rc;
 use async_channel::{Receiver, RecvError, bounded};
 use cgp::prelude::*;
 use cgp_concurrency::prelude::*;
+use cgp_concurrency_tests::try_finish;
 use cgp_handler::PipeHandlers;
 use futures_lite::future::block_on;
-
-use crate::fixture::try_finish;
 
 type AppError = Box<dyn std::error::Error + Send + Sync>;
 
@@ -225,10 +224,15 @@ fn concurrent_roots_on_one_app_isolate_their_nested_pipeline_stages() {
     };
     let (active, first) = bounded(1);
     let (skipped, second) = bounded(1);
-    let mut cancelled = start([first, second]);
+    use futures_lite::StreamExt;
+    let (submit, requests) = bounded(1);
+    let mut runs = core::pin::pin!(requests.map(start));
+    submit.try_send([first, second]).unwrap();
+    let mut cancelled = block_on(runs.next()).unwrap();
     let (a, first) = bounded(1);
     let (b, second) = bounded(1);
-    let mut independent = start([first, second]);
+    submit.try_send([first, second]).unwrap();
+    let mut independent = block_on(runs.next()).unwrap();
 
     assert!(try_finish(Pin::new(&mut cancelled)).is_err());
     assert!(try_finish(Pin::new(&mut independent)).is_err());
@@ -240,6 +244,8 @@ fn concurrent_roots_on_one_app_isolate_their_nested_pipeline_stages() {
     a.try_send(1).unwrap();
     b.try_send(2).unwrap();
     assert_eq!(block_on(independent).unwrap(), product![1, 2]);
+    drop(submit);
+    assert!(block_on(runs.next()).is_none());
     active.try_send(3).unwrap();
     assert!(matches!(block_on(cancelled), Err(GraphRunError::Cancelled)));
 }

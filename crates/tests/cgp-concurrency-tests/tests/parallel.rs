@@ -8,7 +8,9 @@ use cgp::component::UseContext;
 use cgp::prelude::*;
 use cgp::types::TypeProviderComponent;
 use cgp_concurrency::prelude::*;
+use cgp_concurrency::stream;
 use cgp_handler::PipeHandlers;
+use futures_lite::StreamExt;
 use futures_lite::future::{block_on, poll_once};
 
 struct Run;
@@ -95,8 +97,17 @@ fn empty_and_singleton_groups_accept_non_clone_inputs() {
     let tag = PhantomData::<Run>;
     type Empty = ParallelHandlers<Product![]>;
     type One = ParallelHandlers<Product![ReturnInput]>;
-    let product![] = block_on(Empty::handle(&app, tag, Owned)).unwrap();
-    let product![Owned] = block_on(One::handle(&app, tag, Owned)).unwrap();
+    let product![] = block_on(
+        core::pin::pin!(stream::once(Owned).then(|request| Empty::handle(&app, tag, request)))
+            .next(),
+    )
+    .expect("one group")
+    .unwrap();
+    let product![Owned] = block_on(
+        core::pin::pin!(stream::once(Owned).then(|request| One::handle(&app, tag, request))).next(),
+    )
+    .expect("one group")
+    .unwrap();
 }
 
 #[test]
@@ -123,12 +134,11 @@ fn only_extra_branches_clone_and_the_last_receives_the_original() {
         clones: &clones,
         original: true,
     };
-    let product![product![first], second, last] = block_on(Three::handle(
-        &ErrorOnly::<()>::default(),
-        PhantomData::<Run>,
-        input,
-    ))
-    .unwrap();
+    let app = ErrorOnly::<()>::default();
+    let groups = stream::once(input).then(|input| Three::handle(&app, PhantomData::<Run>, input));
+    let product![product![first], second, last] = block_on(core::pin::pin!(groups).next())
+        .expect("one group")
+        .unwrap();
     assert_eq!(clones.get(), 2);
     assert!(!first.original && !second.original && last.original);
 }
@@ -197,16 +207,42 @@ fn context_selects_by_job_list_even_when_tag_inputs_and_outputs_match() {
 
     let app = Context::default();
     let tag = PhantomData::<Run>;
-    assert_eq!(block_on(Joined::handle(&app, tag, ())).unwrap_err(), 1);
+    assert_eq!(
+        block_on(
+            core::pin::pin!(stream::once(()).then(|request| Joined::handle(&app, tag, request)))
+                .next()
+        )
+        .expect("one group")
+        .unwrap_err(),
+        1
+    );
     // The default join is free to poll either job first.
     assert!(!app.calls.take().contains(&Call::Custom));
 
     // Check 1 fails first. Check 2 owns the first declared result slot.
-    assert_eq!(block_on(SecondFirst::handle(&app, tag, ())).unwrap_err(), 2);
+    assert_eq!(
+        block_on(
+            core::pin::pin!(
+                stream::once(()).then(|request| SecondFirst::handle(&app, tag, request))
+            )
+            .next()
+        )
+        .expect("one group")
+        .unwrap_err(),
+        2
+    );
     assert_eq!(app.calls.take(), [Call::Custom, Call::Job(1), Call::Job(2)]);
 
     // The same provider can be selected directly for the same declared jobs.
     type Explicit = ParallelHandlers<Reversed, UseType<RunSecondFirst>>;
-    assert_eq!(block_on(Explicit::handle(&app, tag, ())).unwrap_err(), 2);
+    assert_eq!(
+        block_on(
+            core::pin::pin!(stream::once(()).then(|request| Explicit::handle(&app, tag, request)))
+                .next()
+        )
+        .expect("one group")
+        .unwrap_err(),
+        2
+    );
     assert_eq!(app.calls.take(), [Call::Custom, Call::Job(1), Call::Job(2)]);
 }

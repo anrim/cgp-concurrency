@@ -1403,7 +1403,11 @@ operations directly.
 | `Partition` | Map each item to its decision, then collect two ordered groups and report failures by input position. |
 | `ForEach` | Map a unit-returning handler and report failures by input position. |
 
-### Extending beyond finite batches
+### Stream inputs
+
+Each stream item invokes the tagged operation once. A collection can itself be one request. Use `stream::once(request)`, `stream::iter(requests)` or an open feed. Call `IntoStream::into_stream` once for a named source. `StreamPipeline::stream` prepares a computer on the application reference and attaches its plan on first poll. Dropping the plan before polling releases the source without reading it. Existing single-request computers and handlers compose inside these pipelines.
+
+## Extending beyond finite batches
 
 Keep the finite filter APIs unchanged. The [publishing checks](crates/tests/cgp-concurrency-tests/tests/acceptance/input_combinators/publishing.rs)
 use both public filters with the same `Publish` tag. The predicate borrows a

@@ -131,7 +131,9 @@ fn dropping_local_filters_aborts_pending_work_and_stops_intake() {
 async fn check<R: CanSpawnLocalTask + 'static>(app: &Local<R>) {
     for (limit, fail) in CASES {
         let (send, events) = unbounded();
-        let run = Pipeline::handle(app, PhantomData, (limit, send));
+        let run = crate::first_response(cgp_concurrency::stream::once((limit, send)), |request| {
+            Pipeline::handle(app, PhantomData, request)
+        });
         let (result, ()) = zip(run, drive(events, false, limit, fail)).await;
         assert_eq!(result, expected_result(limit, fail));
     }
