@@ -87,11 +87,11 @@ outcome as its active nodes finish.
   build. Releasing A then delivers A’s build on the same open feed. Verified
   inline on Rust 1.89. A one-slot control failed at B’s wake check.
   [Runnable example](crates/main/cgp-concurrency/examples/graph_checks.rs) · [Acceptance test](crates/tests/cgp-concurrency-tests/tests/acceptance/graph_checks.rs)
-- [ ] **Bound requests and nodes independently (medium).** Queue A, B, and C
-  with [two gated roots each](crates/tests/cgp-concurrency-tests/tests/graphs/graph_stage.rs).
-  With request and node limits of (1, 2), both roots start in A alone. Repeat
-  with (2, 2) for two roots each in A and B, then (2, 1) for one each.
-  C stays unread while the admitted requests wait.
+- [x] **Bound requests and nodes independently (medium).** With two gated roots
+  per request, limits of (1 request, 2 nodes) started both roots in A alone.
+  Limits of (2, 2) started two each in A and B, and (2, 1) started one each.
+  C stayed unread in all three cases. Verified inline on Rust 1.89.
+  [Mapped graph regression](crates/tests/cgp-concurrency-tests/tests/graphs/graph_stage.rs) · [Limit scopes](DESIGN.md#scope-of-concurrency-limits)
 - [ ] **Receive A’s scan error and B’s approval on the same feed (small).** Reject A’s scan while its smoke check is pending. Finish its admitted check, read its error, and let B finish on the same open feed.
 - [ ] **Resume a pending read and drain both graphs after source closure (small).**
   With A and B started and gated, drop the pending `next()`, keep the map,
