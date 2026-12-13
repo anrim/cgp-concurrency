@@ -13,6 +13,10 @@ resume the map and receive both admitted graphs’ outcomes before EOF.
 Each graph applies its own node limit to its ready nodes.
 [Limit examples](DESIGN.md#scope-of-concurrency-limits)
 
+Dropping the owning map releases blocked inline nodes and the values held for
+their dependents. On Tokio and Smol it requests abort. The local or worker
+executor must keep running to finish cleanup. [Graph ownership test](crates/tests/cgp-concurrency-tests/tests/dispatch/stream_map/ownership/mapped_graphs.rs)
+
 ## v0.10.0 — 2026-12-12
 
 ### Stream-native combinators and pipelines
