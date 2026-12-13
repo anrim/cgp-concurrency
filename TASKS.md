@@ -117,7 +117,12 @@ as its active nodes finish.
   Limits of (2, 2) started two each in A and B, and (2, 1) started one each.
   C stayed unread in all three cases. Verified inline on Rust 1.89.
   [Mapped graph regression](crates/tests/cgp-concurrency-tests/tests/graphs/graph_stage.rs) · [Limit scopes](DESIGN.md#scope-of-concurrency-limits)
-- [ ] **Receive A’s scan error and B’s approval on the same feed (small).** Reject A’s scan while its smoke check is pending. Finish its admitted check, read its error, and let B finish on the same open feed.
+- [x] **Receive A’s scan error and B’s approval on the same feed (small).** With both smoke
+  checks pending, A’s scan rejected its build. The read stayed pending until
+  A’s smoke check finished, then yielded `Err("policy rejected A:candidate")`.
+  Releasing B’s smoke check delivered the only approval on the same open feed,
+  with both receipts for `B:candidate`. Verified inline on Rust 1.89.
+  [Inline example and gates](crates/main/cgp-concurrency/examples/graph_checks.rs) · [Acceptance tests](crates/tests/cgp-concurrency-tests/tests/acceptance/graph_checks.rs)
 - [ ] **Resume a pending read and drain both graphs after source closure (small).**
   With A and B started and gated, drop the pending `next()`, keep the map,
   and close the request sender. Resume reading and release B. Require B’s
