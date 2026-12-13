@@ -96,10 +96,10 @@ for acceptance tests, limit checks, and benchmarks.
   Limits of (2, 2) started two each in A and B, and (2, 1) started one each.
   C stayed unread in all three cases. Verified inline on Rust 1.89.
   [Mapped graph regression](crates/tests/cgp-concurrency-tests/tests/graphs/graph_stage.rs) · [Limit scopes](DESIGN.md#scope-of-concurrency-limits)
-- [ ] **Measure singleton latency and allocations (medium).** Compare a direct
-  call with a singleton map on the same inline graph and input. Measure from
-  invocation or map construction through approval, including graph registration.
-  Count allocations in a separate `heap-profile` run. [Benchmark harness](crates/tests/cgp-concurrency-tests/benches/support/stream_cost.rs)
+- [x] **Measure singleton latency and allocations (medium).** Through first
+  approval, the direct inline call took 1.555 µs and allocated 43 times. The
+  singleton map took 1.613 µs and allocated 46 times on the same ready request.
+  Both paths included fresh graph registration. [Workload, intervals, and commands](crates/tests/cgp-concurrency-tests/benches/README.md#singleton-approval)
 - [ ] **Measure throughput under overlap (small).** Reuse the inline benchmark
   with a node that suspends. Drain the same batch at request limits one and two,
   keeping the node limit and sink fixed. Outside timing, check every approval

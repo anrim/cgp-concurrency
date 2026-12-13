@@ -192,23 +192,24 @@ fn request(source: &str) -> (Request, Sender<String>, Sender<bool>) {
     (request, send_policy, finish_smoke)
 }
 
+fn ready_request(source: &str) -> Request {
+    let (request, policy, smoke) = request(source);
+    policy.try_send(format!("{source}:candidate")).unwrap();
+    smoke.try_send(true).unwrap();
+    request
+}
+
 async fn compare_singleton_approval() -> Result<(), String> {
-    let ready_request = || {
-        let (request, policy, smoke) = request("demo");
-        policy.try_send("demo:candidate".into()).unwrap();
-        smoke.try_send(true).unwrap();
-        request
-    };
     let tag = PhantomData::<()>;
     let direct_app = App::new(NonZeroUsize::MIN);
     let Approved(direct) =
-        GraphHandlers::<Checks>::handle(&direct_app, tag, ready_request()).await?;
+        GraphHandlers::<Checks>::handle(&direct_app, tag, ready_request("demo")).await?;
 
     let mapped_app = App::new(NonZeroUsize::MIN);
     let mut approvals = pin!(Map::<GraphHandlers<Checks>>::stream(
         &mapped_app,
         tag,
-        stream::once(ready_request()),
+        stream::once(ready_request("demo")),
     ));
     let Approved(mapped) = approvals.next().await.expect("one approval")?;
     assert!(approvals.next().await.is_none());
