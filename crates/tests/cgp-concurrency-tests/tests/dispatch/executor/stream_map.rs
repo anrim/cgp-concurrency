@@ -206,3 +206,19 @@ fn smol_mapped_graphs_release_nodes_on_owner_drop() {
     local::on_smol(async |app| mapped_graphs::check_owner_drop(app, true).await);
     parallel::with_smol(|pool| block_on(mapped_graphs::check_owner_drop(&Worker::new(pool), true)));
 }
+
+#[cfg(feature = "tokio")]
+#[test]
+fn tokio_mapped_graphs_drain_on_parent_cancellation() {
+    local::on_tokio(async |app| mapped_graphs::check_cancellation(app.clone()).await);
+    block_on(mapped_graphs::check_cancellation(Worker::new(
+        parallel::tokio_pool(),
+    )));
+}
+
+#[cfg(feature = "smol")]
+#[test]
+fn smol_mapped_graphs_drain_on_parent_cancellation() {
+    local::on_smol(async |app| mapped_graphs::check_cancellation(app.clone()).await);
+    parallel::with_smol(|pool| block_on(mapped_graphs::check_cancellation(Worker::new(pool))));
+}
