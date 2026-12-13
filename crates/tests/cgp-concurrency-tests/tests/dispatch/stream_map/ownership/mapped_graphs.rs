@@ -1,6 +1,8 @@
 use core::convert::Infallible;
 use core::num::NonZeroUsize;
 
+use cgp::field::traits::HasFieldMut;
+
 use super::*;
 
 pub(crate) struct GatedGraph;
@@ -80,6 +82,54 @@ where
     assert_eq!(c.active.started.try_recv(), Err(TryRecvError::Empty));
 }
 
+pub(crate) async fn check_cancellation<App>(mut app: App)
+where
+    App: HasFieldMut<Symbol!("graph_scope"), Value = GraphScope>,
+    for<'a> Map<GraphHandlers<GatedGraph>>: Computer<
+            &'a App,
+            (),
+            (),
+            Output: AttachStream<Receiver<Request>, Item = Result<Product![], String>>,
+        >,
+{
+    let parent = CancellationToken::new();
+    *app.get_field_mut(PhantomData) = GraphScope::from_token(parent.clone());
+    let (submit, requests) = bounded(2);
+    let [a, b] = [1, 2].map(|id| GraphProbe::submit(&submit, id));
+    let mut results = pin!(Map::<GraphHandlers<GatedGraph>>::stream(
+        &app,
+        PhantomData::<()>,
+        requests
+    ));
+    assert!(try_finish(pin!(results.next())).is_err());
+    a.wait_for_start().await;
+    b.wait_for_start().await;
+    drop(submit);
+    parent.request_cancel();
+
+    // Drive the inline coordinators into their drains. Spawned coordinators
+    // can reach the same point while the caller waits for the stored inputs.
+    assert!(try_finish(pin!(results.next())).is_err());
+    for graph in [&a, &b] {
+        assert!(
+            graph.queued.started.recv().await.is_err(),
+            "a dependent started during cancellation"
+        );
+        graph.queued.value.closed().await;
+        assert!(!graph.active.gate.is_closed());
+    }
+
+    let cancelled = Some(Err(GraphRunError::<Infallible>::Cancelled.to_string()));
+    for graph in [a, b] {
+        let mut next = pin!(results.next());
+        assert!(try_finish(next.as_mut()).is_err(), "cleanup is still gated");
+        graph.active.gate.try_send(()).unwrap();
+        assert_eq!(next.await, cancelled);
+        assert!(graph.active.value.is_closed());
+    }
+    assert!(results.next().await.is_none());
+}
+
 #[derive(Clone, HasField)]
 struct InlineApp {
     graph_scope: GraphScope,
@@ -110,4 +160,13 @@ fn inline_mapped_graphs_release_nodes_on_owner_drop() {
         map_limit: NonZeroUsize::new(2).unwrap(),
     };
     block_on(check_owner_drop(&app, false));
+}
+
+#[test]
+fn inline_mapped_graphs_drain_on_parent_cancellation() {
+    let app = InlineApp {
+        graph_scope: GraphScope::default(),
+        map_limit: NonZeroUsize::new(2).unwrap(),
+    };
+    block_on(check_cancellation(app));
 }

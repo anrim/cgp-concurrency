@@ -14,8 +14,13 @@ Each graph applies its own node limit to its ready nodes.
 [Limit examples](DESIGN.md#scope-of-concurrency-limits)
 
 Dropping the owning map releases blocked inline nodes and the values held for
-their dependents. On Tokio and Smol it requests abort. The local or worker
-executor must keep running to finish cleanup. [Graph ownership test](crates/tests/cgp-concurrency-tests/tests/dispatch/stream_map/ownership/mapped_graphs.rs)
+their dependents. For local and worker tasks on Tokio and Smol, drop requests
+abort. Keep the executor running to finish cleanup. To cancel cooperatively,
+supply a parent token with `GraphScope::from_token`, close the request feed,
+and signal the token. Keep reading the map as each cancelled run drains its
+admitted nodes. The default runner preserves a previously recorded handler
+failure and otherwise reports cancellation.
+[Graph ownership tests](crates/tests/cgp-concurrency-tests/tests/dispatch/stream_map/ownership/mapped_graphs.rs)
 
 ## v0.10.0 — 2026-12-12
 
