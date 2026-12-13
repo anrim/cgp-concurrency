@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+The [release checks example](crates/main/cgp-concurrency/examples/graph_checks.rs)
+shows how to run the same graph directly and over a singleton stream. The
+mapped call uses the existing graph runner, inline executor, and a `map_limit`
+of one to deliver the approval.
+
 ## v0.10.0 — 2026-12-12
 
 ### Stream-native combinators and pipelines

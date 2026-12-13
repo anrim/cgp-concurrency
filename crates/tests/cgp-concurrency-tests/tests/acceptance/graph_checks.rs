@@ -1,0 +1,29 @@
+include!("../../../../main/cgp-concurrency/examples/graph_checks.rs");
+
+#[test]
+fn singleton_matches_direct_approval() -> Result<(), String> {
+    block_on(compare_singleton_approval())
+}
+
+#[test]
+fn smoke_releases_its_receiver_while_scan_waits() -> Result<(), String> {
+    let app = App::new(NonZeroUsize::MIN);
+    let (request, policy, smoke) = request("demo");
+    let mut check = pin!(GraphHandlers::<Checks>::handle(
+        &app,
+        PhantomData::<()>,
+        request
+    ));
+    smoke.try_send(true).unwrap();
+    assert!(drive(check.as_mut()).is_pending());
+    assert!(app.trace.borrow().contains(&"smoke passed"));
+    assert!(smoke.is_closed());
+
+    policy.try_send("demo:candidate".into()).unwrap();
+    let Poll::Ready(approval) = drive(check) else {
+        panic!("approval stalled after the policy arrived");
+    };
+    let Approved(image) = approval?;
+    assert_eq!(image.name, "demo:candidate");
+    Ok(())
+}
