@@ -6,7 +6,8 @@ The [release checks example](crates/main/cgp-concurrency/examples/graph_checks.r
 uses the inline executor and existing graph runner to map a graph over a stream.
 A singleton yields the same approval as a direct call. With `map_limit` set to
 two, the caller receives B’s approval while A waits for smoke, then A’s
-approval on the same open feed.
+approval on the same open feed. Each graph applies its own node limit to its
+ready nodes. [Limit examples](DESIGN.md#scope-of-concurrency-limits)
 
 ## v0.10.0 — 2026-12-12
 
