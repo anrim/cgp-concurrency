@@ -144,10 +144,10 @@ as its active nodes finish.
   Releasing B delivered its cancellation, then EOF. Verified on Rust 1.89
   inline and on Tokio and Smol local and worker executors.
   [Shared cancellation test](crates/tests/cgp-concurrency-tests/tests/dispatch/stream_map/ownership/mapped_graphs.rs) · [Runtime cases](crates/tests/cgp-concurrency-tests/tests/dispatch/executor/stream_map.rs)
-- [ ] **Measure singleton latency and allocations (medium).** Compare a direct
-  call with a singleton map on the same inline graph and input. Measure from
-  invocation or map construction through approval, including graph registration.
-  Count allocations in a separate `heap-profile` run. [Benchmark harness](crates/tests/cgp-concurrency-tests/benches/support/stream_cost.rs)
+- [x] **Measure singleton latency and allocations (medium).** Through first
+  approval, the direct inline call took 1.684 µs and allocated 43 times. The
+  singleton map took 1.644 µs and allocated 46 times on the same ready request.
+  Both paths included fresh graph registration. [Workload, intervals, and commands](crates/tests/cgp-concurrency-tests/benches/README.md#singleton-approval)
 - [ ] **Measure throughput under overlap (small).** Reuse the inline benchmark
   with a node that suspends. Drain the same batch at request limits one and two,
   keeping the node limit and sink fixed. Outside timing, check every approval
