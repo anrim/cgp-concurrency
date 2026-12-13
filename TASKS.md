@@ -91,11 +91,11 @@ for acceptance tests, limit checks, and benchmarks.
   build. Releasing A then delivers A’s build on the same open feed. Verified
   inline on Rust 1.89. A one-slot control failed at B’s wake check.
   [Runnable example](crates/main/cgp-concurrency/examples/graph_checks.rs) · [Acceptance test](crates/tests/cgp-concurrency-tests/tests/acceptance/graph_checks.rs)
-- [ ] **Bound requests and nodes independently (medium).** Queue A, B, and C
-  with [two gated roots each](crates/tests/cgp-concurrency-tests/tests/graphs/graph_stage.rs).
-  With request and node limits of (1, 2), both roots start in A alone. Repeat
-  with (2, 2) for two roots each in A and B, then (2, 1) for one each.
-  C stays unread while the admitted requests wait.
+- [x] **Bound requests and nodes independently (medium).** With two gated roots
+  per request, limits of (1 request, 2 nodes) started both roots in A alone.
+  Limits of (2, 2) started two each in A and B, and (2, 1) started one each.
+  C stayed unread in all three cases. Verified inline on Rust 1.89.
+  [Mapped graph regression](crates/tests/cgp-concurrency-tests/tests/graphs/graph_stage.rs) · [Limit scopes](DESIGN.md#scope-of-concurrency-limits)
 - [ ] **Measure singleton latency and allocations (medium).** Compare a direct
   call with a singleton map on the same inline graph and input. Measure from
   invocation or map construction through approval, including graph registration.
