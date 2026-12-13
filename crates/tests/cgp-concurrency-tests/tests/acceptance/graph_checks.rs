@@ -16,6 +16,11 @@ fn scan_rejection_drains_smoke_and_allows_peer_approval() -> Result<(), String> 
 }
 
 #[test]
+fn resumed_read_drains_both_graphs_before_eof() -> Result<(), String> {
+    drain_after_source_closure()
+}
+
+#[test]
 fn smoke_releases_its_receiver_while_scan_waits() -> Result<(), String> {
     let app = App::new(NonZeroUsize::MIN);
     let (request, policy, smoke) = request("demo");
