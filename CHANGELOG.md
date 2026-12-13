@@ -11,7 +11,7 @@ its admitted smoke check and yields its policy error. B can still earn approval.
 After dropping a pending read and closing the request sender, the caller can
 resume the map and receive both admitted graphs’ outcomes before EOF.
 Each graph applies its own node limit to its ready nodes.
-[Limit examples](DESIGN.md#scope-of-concurrency-limits)
+[Limit examples](DESIGN.md#scope-of-concurrency-limits) · [Singleton latency and allocations](crates/tests/cgp-concurrency-tests/benches/README.md#singleton-approval)
 
 Dropping the owning map releases blocked inline nodes and the values held for
 their dependents. For local and worker tasks on Tokio and Smol, drop requests

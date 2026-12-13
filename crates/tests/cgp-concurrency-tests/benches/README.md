@@ -2,6 +2,36 @@
 
 Run benchmarks from the workspace root on an idle machine. Compare revisions with the same toolchain, executor configuration, and workload.
 
+## Mapped request graphs
+
+### Singleton approval
+
+The [benchmark](mapped_graphs.rs) runs the [release checks graph](../../../main/cgp-concurrency/examples/graph_checks.rs)
+inline with two node slots. Each invocation registers build, policy, smoke, scan,
+and approval nodes. Both paths get a fresh `demo` request with the policy and
+smoke responses already queued. The singleton map has one request slot.
+
+The measured interval starts at the direct call or singleton map construction
+and ends at the first approval. Request setup, trace-buffer warmup, checking the
+approved build name, and dropping the delivered result are outside the interval.
+Both paths drop the smoke receiver when its check finishes, inside the interval.
+The mapped path stops before polling for EOF or dropping the stream.
+
+| Path | Latency, µs (95% CI) | Allocations | Allocated bytes |
+| --- | ---: | ---: | ---: |
+| Direct graph call | 1.684 (1.664–1.708) | 43 | 3,608 |
+| Singleton map | 1.644 (1.635–1.656) | 46 | 4,280 |
+
+The singleton map allocated three more times and 672 more bytes per approval.
+These measurements are from the December 12, 2026 run on arm64 macOS 27.2
+with Rust 1.100.1. Criterion took 30 samples per case in the optimized build
+using the normal allocator. The second command counts allocations separately.
+
+```sh
+cargo bench --locked -p cgp-concurrency-tests --no-default-features --bench mapped_graphs
+cargo bench --locked -p cgp-concurrency-tests --no-default-features --features heap-profile --bench mapped_graphs
+```
+
 ## Streams
 
 ```sh
