@@ -25,7 +25,7 @@ type Release = PipeHandlers<Product![GraphHandlers<Checks>, Publish]>;
 #[derive(Debug)]
 struct Image {
     name: String,
-    smoke_result: Receiver<bool>,
+    smoke_result: RefCell<Option<Receiver<bool>>>,
 }
 #[derive(Debug)]
 struct Approved(Arc<Image>);
@@ -106,7 +106,7 @@ impl Handler<(), (String, Receiver<bool>)> for App {
         self.trace.borrow_mut().push("build");
         Ok(Image {
             name: format!("{source}:candidate"),
-            smoke_result,
+            smoke_result: RefCell::new(Some(smoke_result)),
         })
     }
 }
@@ -125,8 +125,13 @@ impl Handler<(), Arc<Image>> for App {
     type Output = ();
 
     async fn handle(&self, _: PhantomData<()>, image: Arc<Image>) -> Result<(), String> {
+        let smoke_result = image
+            .smoke_result
+            .borrow_mut()
+            .take()
+            .expect("one smoke check per build");
         self.trace.borrow_mut().push("smoke started");
-        if !image.smoke_result.recv().await.map_err(|e| e.to_string())? {
+        if !smoke_result.recv().await.map_err(|e| e.to_string())? {
             return Err(format!("smoke failed for {}", image.name));
         }
         self.trace.borrow_mut().push("smoke passed");
