@@ -239,6 +239,46 @@ async fn compare_singleton_approval() -> Result<(), String> {
     Ok(())
 }
 
+fn deliver_ready_approval() -> Result<(), String> {
+    let app = App::new(NonZeroUsize::new(2).unwrap());
+    let (a, policy_a, smoke_a) = request("A");
+    let (b, policy_b, smoke_b) = request("B");
+    policy_a.try_send("A:candidate".into()).unwrap();
+    policy_b.try_send("B:candidate".into()).unwrap();
+
+    let (submit, requests) = bounded(2);
+    let mut approvals = pin!(Map::<GraphHandlers<Checks>>::stream(
+        &app,
+        PhantomData::<()>,
+        requests,
+    ));
+    submit.try_send(a).unwrap();
+    let mut first = pin!(approvals.next());
+    let waiting = drive(first.as_mut()).expect_err("A is waiting for smoke");
+    assert!(app.trace.borrow().contains(&"smoke started"));
+    assert!(app.trace.borrow().contains(&"scan passed"));
+
+    waiting.assert_woken_by(|| submit.try_send(b).unwrap());
+    let waiting = drive(first.as_mut()).expect_err("both smoke checks are pending");
+    waiting.assert_woken_by(|| smoke_b.try_send(true).unwrap());
+    let Ok(Some(approval)) = drive(first) else {
+        panic!("B should finish while A is waiting");
+    };
+    let Approved(b) = approval?;
+    assert_eq!(b.name, "B:candidate");
+
+    let mut second = pin!(approvals.next());
+    let waiting = drive(second.as_mut()).expect_err("A still needs its smoke result");
+    waiting.assert_woken_by(|| smoke_a.try_send(true).unwrap());
+    let Ok(Some(approval)) = drive(second) else {
+        panic!("A should finish on the same open feed");
+    };
+    let Approved(a) = approval?;
+    assert_eq!(a.name, "A:candidate");
+    println!("Open feed approved {} before {}", b.name, a.name);
+    Ok(())
+}
+
 fn main() -> Result<(), String> {
     let app = App::new(NonZeroUsize::MIN);
     let (request, send_policy, finish_smoke) = request("demo");
@@ -247,12 +287,12 @@ fn main() -> Result<(), String> {
     let mut release = pin!(reports.next());
 
     // Withhold the policy. Smoke can already use the build.
-    assert!(drive(release.as_mut()).is_pending());
+    assert!(drive(release.as_mut()).is_err());
     assert_eq!(*app.trace.borrow(), ["build", "smoke started"]);
 
     // Release the policy. Scan can finish while smoke is still pending.
     send_policy.try_send("demo:candidate".into()).unwrap();
-    assert!(drive(release.as_mut()).is_pending());
+    assert!(drive(release.as_mut()).is_err());
     assert_eq!(
         *app.trace.borrow(),
         ["build", "smoke started", "scan passed"]
@@ -260,7 +300,7 @@ fn main() -> Result<(), String> {
 
     // Only the second receipt lets approval and publication proceed.
     finish_smoke.try_send(true).unwrap();
-    let Poll::Ready(Some(published)) = drive(release) else {
+    let Ok(Some(published)) = drive(release) else {
         panic!("release stalled after both checks");
     };
     let published = published?;
@@ -276,26 +316,35 @@ fn main() -> Result<(), String> {
     );
     assert_eq!(published, "published demo:candidate");
     println!("{} → {published}", app.trace.borrow().join(" → "));
-    block_on(compare_singleton_approval())
+    block_on(compare_singleton_approval())?;
+    deliver_ready_approval()
 }
 
-// Poll through internal wakeups before treating a gated check as pending.
-fn drive<F: Future>(mut work: Pin<&mut F>) -> Poll<F::Output> {
-    struct Ready(AtomicBool);
+struct Ready(AtomicBool);
 
-    impl Wake for Ready {
-        fn wake(self: Arc<Self>) {
-            self.0.store(true, Ordering::Relaxed);
-        }
+impl Wake for Ready {
+    fn wake(self: Arc<Self>) {
+        self.0.store(true, Ordering::Relaxed);
     }
+}
 
+impl Ready {
+    fn assert_woken_by(&self, release: impl FnOnce()) {
+        release();
+        assert!(self.0.load(Ordering::Relaxed), "the pending read must wake");
+    }
+}
+
+// Poll through internal wakeups. A stalled read returns its wake flag so the
+// caller can check that releasing a gate wakes it before polling again.
+fn drive<F: Future>(mut work: Pin<&mut F>) -> Result<F::Output, Arc<Ready>> {
     let ready = Arc::new(Ready(AtomicBool::new(true)));
     let waker = Waker::from(ready.clone());
     let mut cx = Context::from_waker(&waker);
     while ready.0.swap(false, Ordering::Relaxed) {
         if let Poll::Ready(output) = work.as_mut().poll(&mut cx) {
-            return Poll::Ready(output);
+            return Ok(output);
         }
     }
-    Poll::Pending
+    Err(ready)
 }
