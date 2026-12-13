@@ -123,13 +123,12 @@ for acceptance tests, limit checks, and benchmarks.
   then delivered A’s approval. The caller received EOF after one build and
   one approval per request. Verified inline on Rust 1.89.
   [Runnable example](crates/main/cgp-concurrency/examples/graph_checks.rs) · [Acceptance test](crates/tests/cgp-concurrency-tests/tests/acceptance/graph_checks.rs)
-- [ ] **Drop the map and release nodes in both graphs (medium).** Observe a
-  blocked node start in each of A and B, with dependent nodes queued and C
-  unread. Drop the owning stream. C stays unread and the queued nodes never
-  start. Verify immediately that both inline graphs released their node gates
-  and held payloads. On Tokio and Smol, drive each local and worker executor
-  until both graphs’ release receipts arrive.
-  [Gated graph fixture](crates/tests/cgp-concurrency-tests/tests/dispatch/executor.rs) · [Map ownership probes](crates/tests/cgp-concurrency-tests/tests/dispatch/stream_map/ownership.rs)
+- [x] **Drop the map and release nodes in both graphs (medium).** A and B each
+  held a blocked node and a stored input for its dependent. Dropping the map
+  released both graphs’ gates and payloads immediately inline. On Tokio and
+  Smol, the local and worker tests awaited channel closure for both graphs.
+  Neither dependent started, and C remained unread. Verified on Rust 1.89.
+  [Shared ownership test](crates/tests/cgp-concurrency-tests/tests/dispatch/stream_map/ownership/mapped_graphs.rs) · [Runtime cases](crates/tests/cgp-concurrency-tests/tests/dispatch/executor/stream_map.rs)
 - [ ] **Cancel both scoped graphs and await their cleanup (medium).** Install
   a caller-owned parent token with `GraphScope::from_token`. Once a node has
   started in each graph, close the two-request feed. Signal the token and

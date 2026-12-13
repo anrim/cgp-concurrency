@@ -12,6 +12,7 @@ use futures_lite::future::poll_once;
 use futures_util::stream::{self, Stream, StreamExt};
 
 use super::*;
+use crate::stream_map::ownership::mapped_graphs::{self, GatedGraph};
 use crate::stream_map::ownership::{self, GatedItem, WaitForRelease};
 use crate::stream_map::{PlacementMap, PlacementTag, ReadOnThread};
 
@@ -27,6 +28,7 @@ impl<R> HasField<Symbol!("map_limit")> for App<R> {
 impl_send_handler!([R: Send + Sync] (Worker<R>, PlacementTag, Receiver<u8>) for ReadOnThread);
 impl_send_handler!([R: Send + Sync] (Worker<R>, (), GatedItem) for WaitForRelease);
 impl_send_handler!([R: Send + Sync] (Worker<R>, (), GatedItem) for ownership::SelectReleased);
+impl_send_handler!([R: CanSpawnTask + Send + Sync + 'static] (Worker<R>, (), [GatedItem; 2]) for GraphHandlers<GatedGraph>);
 
 type JobResult<T> = Result<(ThreadId, T), String>;
 
@@ -186,4 +188,21 @@ fn tokio_stream_work_follows_the_map_owner() {
 fn smol_stream_work_follows_the_map_owner() {
     local::on_smol(async |app| ownership::check(app, true).await);
     parallel::with_smol(|pool| block_on(ownership::check(&Worker::new(pool), true)));
+}
+
+#[cfg(feature = "tokio")]
+#[test]
+fn tokio_mapped_graphs_release_nodes_on_owner_drop() {
+    local::on_tokio(async |app| mapped_graphs::check_owner_drop(app, true).await);
+    block_on(mapped_graphs::check_owner_drop(
+        &Worker::new(parallel::tokio_pool()),
+        true,
+    ));
+}
+
+#[cfg(feature = "smol")]
+#[test]
+fn smol_mapped_graphs_release_nodes_on_owner_drop() {
+    local::on_smol(async |app| mapped_graphs::check_owner_drop(app, true).await);
+    parallel::with_smol(|pool| block_on(mapped_graphs::check_owner_drop(&Worker::new(pool), true)));
 }
