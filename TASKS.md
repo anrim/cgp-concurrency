@@ -86,10 +86,11 @@ for acceptance tests, limit checks, and benchmarks.
   approve the image used by smoke and scan. The singleton yields the same build
   name as the direct call, then ends. Verified inline on Rust 1.89.
   [Runnable example](crates/main/cgp-concurrency/examples/graph_checks.rs) · [Acceptance test](crates/tests/cgp-concurrency-tests/tests/acceptance/graph_checks.rs)
-- [ ] **Deliver B’s approval while A waits (medium).** Give A and B distinct
-  builds, matching policies, and separate smoke gates. Submit A then B on an
-  open feed. With A waiting at smoke, release B and read B’s approval. Release
-  A and read A’s approval from the same stream.
+- [x] **Deliver B’s approval while A waits (medium).** With A waiting at smoke,
+  releasing B’s smoke result wakes the pending read and delivers B’s approved
+  build. Releasing A then delivers A’s build on the same open feed. Verified
+  inline on Rust 1.89. A one-slot control failed at B’s wake check.
+  [Runnable example](crates/main/cgp-concurrency/examples/graph_checks.rs) · [Acceptance test](crates/tests/cgp-concurrency-tests/tests/acceptance/graph_checks.rs)
 - [ ] **Bound requests and nodes independently (medium).** Queue A, B, and C
   with [two gated roots each](crates/tests/cgp-concurrency-tests/tests/graphs/graph_stage.rs).
   With request and node limits of (1, 2), both roots start in A alone. Repeat

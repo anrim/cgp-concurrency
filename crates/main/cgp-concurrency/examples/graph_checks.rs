@@ -22,18 +22,36 @@ use futures_lite::future::block_on;
 type Smoke = ParallelHandlers<Product![ReturnInput, SmokeTest]>;
 type Release = PipeHandlers<Product![GraphHandlers<Checks>, Publish]>;
 
-struct Image(String);
+#[derive(Debug)]
+struct Image {
+    name: String,
+    smoke_result: Receiver<bool>,
+}
+#[derive(Debug)]
 struct Approved(Arc<Image>);
 struct Checks;
-type Request = (String, Receiver<String>);
+struct Request {
+    source: String,
+    policy: Receiver<String>,
+    smoke_result: Receiver<bool>,
+}
 type Receipts = Product![Product![Arc<Image>, ()], Arc<Image>];
 
 #[derive(Clone, HasField)]
 struct App {
     graph_scope: GraphScope,
     map_limit: NonZeroUsize,
-    smoke_result: Receiver<bool>,
     trace: Rc<RefCell<Vec<&'static str>>>,
+}
+
+impl App {
+    fn new(map_limit: NonZeroUsize) -> Self {
+        Self {
+            graph_scope: GraphScope::default(),
+            map_limit,
+            trace: Rc::default(),
+        }
+    }
 }
 
 impl HasErrorType for App {
@@ -60,13 +78,15 @@ impl DefineGraph<App, (), Request> for Checks {
     fn register<'g>(
         _: &'g App,
         graph: &mut HandlerGraph<'g, App>,
-        (source, policy): Request,
+        request: Request,
     ) -> (usize, Self::Requests)
     where
         Request: 'g,
     {
-        let image = graph.root::<Build, _>(source).share();
-        let policy = graph.root::<FetchPolicy, _>(policy);
+        let image = graph
+            .root::<Build, _>((request.source, request.smoke_result))
+            .share();
+        let policy = graph.root::<FetchPolicy, _>(request.policy);
         let smoke = graph.then::<Smoke, _>(image.clone());
         let scan = graph.then::<Scan, _>(product![image, policy]);
         let approved = graph.then::<Approve, _>(product![smoke, scan]);
@@ -75,12 +95,19 @@ impl DefineGraph<App, (), Request> for Checks {
 }
 
 #[cgp_impl(new Build)]
-impl Handler<(), String> for App {
+impl Handler<(), (String, Receiver<bool>)> for App {
     type Output = Image;
 
-    async fn handle(&self, _: PhantomData<()>, source: String) -> Result<Image, String> {
+    async fn handle(
+        &self,
+        _: PhantomData<()>,
+        (source, smoke_result): (String, Receiver<bool>),
+    ) -> Result<Image, String> {
         self.trace.borrow_mut().push("build");
-        Ok(Image(format!("{source}:candidate")))
+        Ok(Image {
+            name: format!("{source}:candidate"),
+            smoke_result,
+        })
     }
 }
 
@@ -99,8 +126,8 @@ impl Handler<(), Arc<Image>> for App {
 
     async fn handle(&self, _: PhantomData<()>, image: Arc<Image>) -> Result<(), String> {
         self.trace.borrow_mut().push("smoke started");
-        if !self.smoke_result.recv().await.map_err(|e| e.to_string())? {
-            return Err(format!("smoke failed for {}", image.0));
+        if !image.smoke_result.recv().await.map_err(|e| e.to_string())? {
+            return Err(format!("smoke failed for {}", image.name));
         }
         self.trace.borrow_mut().push("smoke passed");
         Ok(())
@@ -116,8 +143,8 @@ impl Handler<(), Product![Arc<Image>, String]> for App {
         _: PhantomData<()>,
         product![image, allowed]: Product![Arc<Image>, String],
     ) -> Result<Arc<Image>, String> {
-        if image.0 != allowed {
-            return Err(format!("policy rejected {}", image.0));
+        if image.name != allowed {
+            return Err(format!("policy rejected {}", image.name));
         }
         self.trace.borrow_mut().push("scan passed");
         Ok(image)
@@ -150,44 +177,43 @@ impl Handler<(), Approved> for App {
         _: PhantomData<()>,
         Approved(image): Approved,
     ) -> Result<String, String> {
-        Ok(format!("published {}", image.0))
+        Ok(format!("published {}", image.name))
     }
 }
 
-fn request(source: &str) -> (App, Request, Sender<String>, Sender<bool>) {
+fn request(source: &str) -> (Request, Sender<String>, Sender<bool>) {
     let (send_policy, policy) = bounded(1);
     let (finish_smoke, smoke_result) = bounded(1);
-    let app = App {
-        graph_scope: GraphScope::default(),
-        map_limit: NonZeroUsize::MIN,
+    let request = Request {
+        source: source.into(),
+        policy,
         smoke_result,
-        trace: Rc::default(),
     };
-    (app, (source.into(), policy), send_policy, finish_smoke)
+    (request, send_policy, finish_smoke)
 }
 
 async fn compare_singleton_approval() -> Result<(), String> {
     let ready_request = || {
-        let (app, request, policy, smoke) = request("demo");
+        let (request, policy, smoke) = request("demo");
         policy.try_send("demo:candidate".into()).unwrap();
         smoke.try_send(true).unwrap();
-        (app, request)
+        request
     };
     let tag = PhantomData::<()>;
-    let (direct_app, direct_request) = ready_request();
+    let direct_app = App::new(NonZeroUsize::MIN);
     let Approved(direct) =
-        GraphHandlers::<Checks>::handle(&direct_app, tag, direct_request).await?;
+        GraphHandlers::<Checks>::handle(&direct_app, tag, ready_request()).await?;
 
-    let (mapped_app, mapped_request) = ready_request();
+    let mapped_app = App::new(NonZeroUsize::MIN);
     let mut approvals = pin!(Map::<GraphHandlers<Checks>>::stream(
         &mapped_app,
         tag,
-        stream::once(mapped_request),
+        stream::once(ready_request()),
     ));
     let Approved(mapped) = approvals.next().await.expect("one approval")?;
     assert!(approvals.next().await.is_none());
-    assert_eq!(direct.0, "demo:candidate");
-    assert_eq!(mapped.0, direct.0);
+    assert_eq!(direct.name, "demo:candidate");
+    assert_eq!(mapped.name, direct.name);
     for app in [&direct_app, &mapped_app] {
         // Both checks must pass. Either can finish first on a ready request.
         let mut events = app.trace.take();
@@ -203,23 +229,64 @@ async fn compare_singleton_approval() -> Result<(), String> {
             ]
         );
     }
-    println!("Direct and singleton runs both approved {}", mapped.0);
+    println!("Direct and singleton runs both approved {}", mapped.name);
+    Ok(())
+}
+
+fn deliver_ready_approval() -> Result<(), String> {
+    let app = App::new(NonZeroUsize::new(2).unwrap());
+    let (a, policy_a, smoke_a) = request("A");
+    let (b, policy_b, smoke_b) = request("B");
+    policy_a.try_send("A:candidate".into()).unwrap();
+    policy_b.try_send("B:candidate".into()).unwrap();
+
+    let (submit, requests) = bounded(2);
+    let mut approvals = pin!(Map::<GraphHandlers<Checks>>::stream(
+        &app,
+        PhantomData::<()>,
+        requests,
+    ));
+    submit.try_send(a).unwrap();
+    let mut first = pin!(approvals.next());
+    assert!(drive(first.as_mut()).is_err());
+    assert!(app.trace.borrow().contains(&"smoke started"));
+    assert!(app.trace.borrow().contains(&"scan passed"));
+
+    submit.try_send(b).unwrap();
+    let waiting = drive(first.as_mut()).expect_err("both smoke checks are pending");
+    waiting.assert_woken_by(|| smoke_b.try_send(true).unwrap());
+    let Ok(Some(approval)) = drive(first) else {
+        panic!("B should finish while A is waiting");
+    };
+    let Approved(b) = approval?;
+    assert_eq!(b.name, "B:candidate");
+
+    let mut second = pin!(approvals.next());
+    let waiting = drive(second.as_mut()).expect_err("A still needs its smoke result");
+    waiting.assert_woken_by(|| smoke_a.try_send(true).unwrap());
+    let Ok(Some(approval)) = drive(second) else {
+        panic!("A should finish on the same open feed");
+    };
+    let Approved(a) = approval?;
+    assert_eq!(a.name, "A:candidate");
+    println!("Open feed approved {} before {}", b.name, a.name);
     Ok(())
 }
 
 fn main() -> Result<(), String> {
-    let (app, request, send_policy, finish_smoke) = request("demo");
+    let app = App::new(NonZeroUsize::MIN);
+    let (request, send_policy, finish_smoke) = request("demo");
     let mut reports =
         pin!(stream::once(request).then(|request| app.handle(PhantomData::<()>, request)));
     let mut release = pin!(reports.next());
 
     // Withhold the policy. Smoke can already use the build.
-    assert!(drive(release.as_mut()).is_pending());
+    assert!(drive(release.as_mut()).is_err());
     assert_eq!(*app.trace.borrow(), ["build", "smoke started"]);
 
     // Release the policy. Scan can finish while smoke is still pending.
     send_policy.try_send("demo:candidate".into()).unwrap();
-    assert!(drive(release.as_mut()).is_pending());
+    assert!(drive(release.as_mut()).is_err());
     assert_eq!(
         *app.trace.borrow(),
         ["build", "smoke started", "scan passed"]
@@ -227,7 +294,7 @@ fn main() -> Result<(), String> {
 
     // Only the second receipt lets approval and publication proceed.
     finish_smoke.try_send(true).unwrap();
-    let Poll::Ready(Some(published)) = drive(release) else {
+    let Ok(Some(published)) = drive(release) else {
         panic!("release stalled after both checks");
     };
     let published = published?;
@@ -243,27 +310,35 @@ fn main() -> Result<(), String> {
     );
     assert_eq!(published, "published demo:candidate");
     println!("{} → {published}", app.trace.borrow().join(" → "));
-    block_on(compare_singleton_approval())
+    block_on(compare_singleton_approval())?;
+    deliver_ready_approval()
 }
 
-// The only external events are the two responses supplied above. Poll through
-// internal wakeups so the assertions do not depend on how often the runner yields.
-fn drive<F: Future>(mut work: Pin<&mut F>) -> Poll<F::Output> {
-    struct Ready(AtomicBool);
+struct Ready(AtomicBool);
 
-    impl Wake for Ready {
-        fn wake(self: Arc<Self>) {
-            self.0.store(true, Ordering::Relaxed);
-        }
+impl Wake for Ready {
+    fn wake(self: Arc<Self>) {
+        self.0.store(true, Ordering::Relaxed);
     }
+}
 
+impl Ready {
+    fn assert_woken_by(&self, release: impl FnOnce()) {
+        release();
+        assert!(self.0.load(Ordering::Relaxed), "the pending read must wake");
+    }
+}
+
+// Poll through internal wakeups. A stalled read returns its wake flag so the
+// caller can check that releasing a gate wakes it before polling again.
+fn drive<F: Future>(mut work: Pin<&mut F>) -> Result<F::Output, Arc<Ready>> {
     let ready = Arc::new(Ready(AtomicBool::new(true)));
     let waker = Waker::from(ready.clone());
     let mut cx = Context::from_waker(&waker);
     while ready.0.swap(false, Ordering::Relaxed) {
         if let Poll::Ready(output) = work.as_mut().poll(&mut cx) {
-            return Poll::Ready(output);
+            return Ok(output);
         }
     }
-    Poll::Pending
+    Err(ready)
 }

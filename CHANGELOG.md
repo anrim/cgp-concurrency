@@ -3,9 +3,10 @@
 ## Unreleased
 
 The [release checks example](crates/main/cgp-concurrency/examples/graph_checks.rs)
-shows how to run the same graph directly and over a singleton stream. The
-mapped call uses the existing graph runner, inline executor, and a `map_limit`
-of one to deliver the approval.
+uses the inline executor and existing graph runner to map a graph over a stream.
+A singleton yields the same approval as a direct call. With `map_limit` set to
+two, the caller receives B’s approval while A waits for smoke, then A’s
+approval on the same open feed.
 
 ## v0.10.0 — 2026-12-12
 
