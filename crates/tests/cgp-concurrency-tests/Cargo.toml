@@ -42,6 +42,10 @@ name = "streams"
 harness = false
 
 [[bench]]
+name = "mapped_graphs"
+harness = false
+
+[[bench]]
 name = "stream_reports"
 harness = false
 required-features = ["smol", "tokio"]

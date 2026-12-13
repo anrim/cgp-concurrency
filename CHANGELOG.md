@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+The [release checks example](crates/main/cgp-concurrency/examples/graph_checks.rs)
+uses the inline executor and existing graph runner to map a graph over a stream.
+A singleton yields the same approval as a direct call. With `map_limit` set to
+two, the caller receives B’s approval while A waits for smoke, then A’s
+approval on the same open feed. Each graph applies its own node limit to its
+ready nodes. [Limit examples](DESIGN.md#scope-of-concurrency-limits) · [Singleton latency and allocations](crates/tests/cgp-concurrency-tests/benches/README.md#singleton-approval) · [Overlapping graph throughput](crates/tests/cgp-concurrency-tests/benches/README.md#overlapping-approvals)
+
 ## v0.10.0 — 2026-12-12
 
 ### Stream-native combinators and pipelines
