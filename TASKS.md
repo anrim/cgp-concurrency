@@ -35,7 +35,7 @@ item can be a commit within that PR.
 
 | Release | Feature | What the caller can do |
 | --- | --- | --- |
-| [v0.11 · Run a dependency graph per stream item](#v0110--run-a-dependency-graph-per-stream-item) | [Run more than one request at once](#run-more-than-one-request-at-once) | Use the example to read B’s result while A waits. Compare throughput with one and two requests in flight. |
+| [v0.11 · Run more than one request at once](#v0110--run-more-than-one-request-at-once) | [Run more than one request at once](#run-more-than-one-request-at-once) | Use the example to read B’s result while A waits. Compare throughput with one and two requests in flight. |
 | [v0.12 · Connect stream stages and merge their outputs](#v0120--connect-stream-stages-and-merge-their-outputs) | [Connect handler stages](#connect-handler-stages) | Own a bounded pipeline as a unit. Drain accepted values on closure, receive the originating failure, or stop both stages even when one is blocked. |
 | [v0.13 · Route stream items by predicate, variant, or key](#v0130--route-stream-items-by-predicate-variant-or-key) | [Route an open feed to bounded outputs](#route-an-open-feed-to-bounded-outputs) | Choose a destination by predicate, variant, or key. Let the router pause intake when that output fills and coordinate shutdown across destinations. |
 | [v0.14 · Balance jobs by worker capacity or route by key](#v0140--balance-jobs-by-worker-capacity-or-route-by-key) | [Submit jobs to a bounded pool and drain accepted work](#submit-jobs-to-a-bounded-pool-and-drain-accepted-work) | Share available workers across callers, withdraw a submission while it waits for space, and receive one outcome per accepted job after closing the pool. |
@@ -85,7 +85,7 @@ The three feature commits follow v0.9.0 (`699b0d5`) directly. They incorporate
 the stream work from #26, #27, #29 and #28 and the migration candidate at
 `6ce5360`, plus direct stream search, reduction, selection and two regression fixes.
 
-## v0.11.0 — Run a dependency graph per stream item
+## v0.11.0 — Run more than one request at once
 
 v0.10 supplied the stream map. This release shows how to use it with a
 dependency graph. In the example, submit A and B, close the input while both
@@ -148,11 +148,12 @@ as its active nodes finish.
   approval, the direct inline call took 1.684 µs and allocated 43 times. The
   singleton map took 1.644 µs and allocated 46 times on the same ready request.
   Both paths included fresh graph registration. [Workload, intervals, and commands](crates/tests/cgp-concurrency-tests/benches/README.md#singleton-approval)
-- [ ] **Measure throughput under overlap (small).** Reuse the inline benchmark
-  with a node that suspends. Drain the same batch at request limits one and two,
-  keeping the node limit and sink fixed. Outside timing, check every approval
-  and observe two graphs in flight at limit two. Record the limits and completed
-  requests per second for the [graph performance follow-ups](#graph-performance-follow-ups).
+- [x] **Measure throughput under overlap (small).** With two node slots per
+  graph and one smoke response per stall, the inline map delivered 537,780
+  approvals/s with one request slot and 554,870 with two. Releasing both
+  responses together delivered 577,090 approvals/s in half as many rounds.
+  All three cases returned the 256 expected approvals. Both two-slot cases
+  started two checks before either passed. [Workload and intervals](crates/tests/cgp-concurrency-tests/benches/README.md#overlapping-approvals) · [Graph performance follow-ups](#graph-performance-follow-ups)
 
 ## v0.12.0 — Connect stream stages and merge their outputs
 
