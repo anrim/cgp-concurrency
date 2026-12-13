@@ -14,16 +14,17 @@ smoke responses already queued. The singleton map has one request slot.
 The measured interval starts at the direct call or singleton map construction
 and ends at the first approval. Request setup, trace-buffer warmup, checking the
 approved build name, and dropping the delivered result are outside the interval.
+Both paths drop the smoke receiver when its check finishes, inside the interval.
 The mapped path stops before polling for EOF or dropping the stream.
 
 | Path | Latency, µs (95% CI) | Allocations | Allocated bytes |
 | --- | ---: | ---: | ---: |
-| Direct graph call | 1.555 (1.538–1.578) | 43 | 3,576 |
-| Singleton map | 1.613 (1.604–1.625) | 46 | 4,248 |
+| Direct graph call | 1.684 (1.664–1.708) | 43 | 3,608 |
+| Singleton map | 1.644 (1.635–1.656) | 46 | 4,280 |
 
-On arm64 macOS 27.2 with Rust 1.100.1, the benchmark at `0408f64` found the map
-added 58 ns (3.8%) to the point estimate, three allocations, and 672 cumulative
-bytes per approval. Criterion took 30 samples per path in the optimized build
+The singleton map allocated three more times and 672 more bytes per approval.
+Both benchmark sections report the December 12, 2026 run on arm64 macOS 27.2
+with Rust 1.100.1. Criterion took 30 samples per case in the optimized build
 using the normal allocator. The second command counts allocations separately.
 
 ```sh
@@ -35,22 +36,24 @@ cargo bench --locked -p cgp-concurrency-tests --no-default-features --features h
 
 The same inline graph processes 256 distinct requests with two node slots per
 graph. Each policy is ready and each smoke check waits on its own gate. When
-the reader stalls, the driver releases all admitted smoke checks together.
+the reader stalls, the driver releases either all waiting checks or just the
+oldest one. With one request slot, the two policies coincide.
 Timing includes map construction, graph registration, driving and releasing
 the gates, and collecting approvals through EOF in a preallocated vector.
 
 Outside timing, the benchmark checks all 256 approved build names against the
-expected set. The trace showed one smoke check waiting before the first pass
-at request limit one and two waiting at limit two.
+expected set and verifies the number of release rounds. The trace confirms that
+both two-slot cases start two smoke checks before either passes.
 
-| Request limit | Node limit per graph | Batch time | Completed requests/s (95% CI) |
-| ---: | ---: | ---: | ---: |
-| 1 | 2 | 439.47 µs | 582,520 (580,400–584,610) |
-| 2 | 2 | 424.76 µs | 602,690 (596,070–607,140) |
+| Request slots | Responses per stall | Release rounds | Batch time | Completed requests/s (95% CI) |
+| ---: | --- | ---: | ---: | ---: |
+| 1 | One | 256 | 476.03 µs | 537,780 (533,670–540,520) |
+| 2 | One | 256 | 461.37 µs | 554,870 (549,810–558,420) |
+| 2 | All waiting | 128 | 443.61 µs | 577,090 (573,340–579,740) |
 
-Two slots delivered 3.5% more approvals per second in this gated workload.
-Criterion took 30 samples per limit in the optimized build on arm64 macOS 27.2
-with Rust 1.100.1 and benchmark revision `c17e8f9`.
+At one response per stall, two slots delivered 3.2% more approvals per second
+than one slot in this run. Releasing both responses together also halved the
+number of release rounds. Each case made one final driver call to reach EOF.
 
 ```sh
 cargo bench --locked -p cgp-concurrency-tests --no-default-features --bench mapped_graphs -- mapped_graphs/overlap

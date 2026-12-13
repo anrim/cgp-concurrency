@@ -84,7 +84,8 @@ for acceptance tests, limit checks, and benchmarks.
 - [x] **Match a direct approval (small).** A direct `GraphHandlers<Checks>` call
   and a singleton `Map::<GraphHandlers<Checks>>::stream` each build once and
   approve the image used by smoke and scan. The singleton yields the same build
-  name as the direct call, then ends. Verified inline on Rust 1.89.
+  name as the direct call, then ends. Smoke releases its response channel even
+  while scan is waiting for policy. Verified inline on Rust 1.89.
   [Runnable example](crates/main/cgp-concurrency/examples/graph_checks.rs) · [Acceptance test](crates/tests/cgp-concurrency-tests/tests/acceptance/graph_checks.rs)
 - [x] **Deliver B’s approval while A waits (medium).** With A waiting at smoke,
   releasing B’s smoke result wakes the pending read and delivers B’s approved
@@ -97,13 +98,15 @@ for acceptance tests, limit checks, and benchmarks.
   C stayed unread in all three cases. Verified inline on Rust 1.89.
   [Mapped graph regression](crates/tests/cgp-concurrency-tests/tests/graphs/graph_stage.rs) · [Limit scopes](DESIGN.md#scope-of-concurrency-limits)
 - [x] **Measure singleton latency and allocations (medium).** Through first
-  approval, the direct inline call took 1.555 µs and allocated 43 times. The
-  singleton map took 1.613 µs and allocated 46 times on the same ready request.
+  approval, the direct inline call took 1.684 µs and allocated 43 times. The
+  singleton map took 1.644 µs and allocated 46 times on the same ready request.
   Both paths included fresh graph registration. [Workload, intervals, and commands](crates/tests/cgp-concurrency-tests/benches/README.md#singleton-approval)
 - [x] **Measure throughput under overlap (small).** With two node slots per
-  graph, the inline map delivered 582,520 requests/s at request limit one and
-  602,690 at limit two. Both runs returned all 256 expected approvals. At limit
-  two, both smoke checks started before either passed. [Workload and intervals](crates/tests/cgp-concurrency-tests/benches/README.md#overlapping-approvals) · [Graph performance follow-ups](#graph-performance-follow-ups)
+  graph and one smoke response per stall, the inline map delivered 537,780
+  approvals/s with one request slot and 554,870 with two. Releasing both
+  responses together delivered 577,090 approvals/s in half as many rounds.
+  All three cases returned the 256 expected approvals. Both two-slot cases
+  started two checks before either passed. [Workload and intervals](crates/tests/cgp-concurrency-tests/benches/README.md#overlapping-approvals) · [Graph performance follow-ups](#graph-performance-follow-ups)
 
 ### Isolate graph failures and clean up outstanding runs
 

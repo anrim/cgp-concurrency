@@ -63,7 +63,10 @@ mod release_checks {
     pub(super) fn batch_workload(
         batch_size: usize,
         request_limit: NonZeroUsize,
+        responses_per_stall: usize,
     ) -> impl Fn() -> super::Duration {
+        use std::collections::VecDeque;
+
         let app = App::new(request_limit);
         let sources: Vec<_> = (0..batch_size).map(|id| id.to_string()).collect();
         let mut expected: Vec<_> = sources
@@ -82,12 +85,13 @@ mod release_checks {
                     (request, smoke)
                 })
                 .collect();
-            let waiting = RefCell::new(Vec::with_capacity(2));
+            let waiting = RefCell::new(VecDeque::with_capacity(request_limit.get()));
             let source = stream::iter(inputs).map(|(request, smoke)| {
-                waiting.borrow_mut().push(smoke);
+                waiting.borrow_mut().push_back(smoke);
                 request
             });
             let mut output = Vec::with_capacity(batch_size);
+            let mut release_rounds = 0;
 
             let start = super::Instant::now();
             {
@@ -102,13 +106,13 @@ mod release_checks {
                     }
                 });
                 while drive(drain.as_mut()).is_err() {
-                    // Every admitted graph has run as far as it can. Release its
-                    // smoke check and let the same reader drain the next approvals.
                     let mut gates = waiting.borrow_mut();
                     assert!(!gates.is_empty(), "map stalled without a smoke check");
-                    for gate in gates.drain(..) {
+                    let count = responses_per_stall.min(gates.len());
+                    for gate in gates.drain(..count) {
                         gate.try_send(true).unwrap();
                     }
+                    release_rounds += 1;
                 }
             }
             let elapsed = start.elapsed();
@@ -121,6 +125,10 @@ mod release_checks {
                 .filter(|&&event| event == "smoke started")
                 .count();
             assert_eq!(initially_blocked, request_limit.get());
+            assert_eq!(
+                release_rounds,
+                batch_size.div_ceil(responses_per_stall.min(request_limit.get()))
+            );
             output.sort_unstable_by(|a, b| a.0.name.cmp(&b.0.name));
             assert!(output.iter().map(|approved| &approved.0.name).eq(&expected));
             elapsed
@@ -157,10 +165,18 @@ fn main() {
         const BATCH_SIZE: usize = 256;
         let mut group = criterion.benchmark_group("mapped_graphs/overlap");
         group.throughput(criterion::Throughput::Elements(BATCH_SIZE as u64));
-        for limit in [1, 2] {
-            let run = release_checks::batch_workload(BATCH_SIZE, limit.try_into().unwrap());
+        for (name, limit, responses_per_stall) in [
+            ("request_limit_1", 1, 1),
+            ("request_limit_2", 2, 2),
+            ("request_limit_2_one_per_stall", 2, 1),
+        ] {
+            let run = release_checks::batch_workload(
+                BATCH_SIZE,
+                limit.try_into().unwrap(),
+                responses_per_stall,
+            );
             run(); // Verify the approvals and overlap before Criterion samples this case.
-            group.bench_function(format!("request_limit_{limit}"), |b| {
+            group.bench_function(name, |b| {
                 b.iter_custom(|iterations| (0..iterations).map(|_| run()).sum());
             });
         }
