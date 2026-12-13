@@ -1,3 +1,5 @@
+pub(crate) mod mapped_graphs;
+
 use core::cell::Cell;
 use core::fmt::Debug;
 use core::pin::{Pin, pin};
