@@ -40,7 +40,8 @@ pub trait DefineGraph<App: HasAsyncExecutor, Code, Input> {
 /// ## Start each check when its inputs are ready
 ///
 /// The smoke test can start before the policy arrives. The scan can use that
-/// policy while smoke is still pending. Approval needs both receipts.
+/// policy while smoke is still pending. Approval needs both receipts. The example
+/// also runs the graph directly and through a singleton [`Map`](crate::Map) stream.
 ///
 /// ```rust
 #[doc = include_str!("../../examples/graph_checks.rs")]

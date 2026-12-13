@@ -7,26 +7,22 @@ example when checking it off. Keep open questions with the task and settled cont
 ## Release roadmap
 
 The [stream-native combinators and pipelines in v0.10](#v0100--stream-native-combinators-and-pipelines)
-are implemented. The upcoming releases are grouped below by feature. Each feature
-links to its acceptance criteria.
+are implemented. Each feature below names something a caller can do. Plan its
+failure handling, shutdown behavior, tests, and measurements with the feature
+that needs them.
 
-| Release | Feature | Tasks |
+| Release | Feature | What the caller can do |
 | --- | --- | --- |
-| [v0.11 · Run a dependency graph per stream item](#v0110--run-a-dependency-graph-per-stream-item) | [Run several request graphs at once](#run-several-request-graphs-at-once) | 1. Match a direct graph run for one request.<br>2. Deliver a later result while the first request waits.<br>3. Measure singleton latency and allocations, then throughput with overlapping runs. |
-| v0.11 | [Isolate graph failures and clean up outstanding runs](#isolate-graph-failures-and-clean-up-outstanding-runs) | 1. Fail one graph and let a peer finish.<br>2. Drain on source closure and verify cancellation cleanup on inline, local, and worker executors. |
-| [v0.12 · Connect stream stages and merge their outputs](#v0120--connect-stream-stages-and-merge-their-outputs) | [Connect handler stages](#connect-handler-stages) | 1. Fill a queue, pause upstream reads, and resume ordered delivery when a slot opens.<br>2. Deliver one result from a full map and verify it admits one more input. |
-| v0.12 | [Drain or stop connected stages together](#drain-or-stop-connected-stages-together) | 1. Drain accepted values on normal closure and preserve the originating error on failure.<br>2. Cancel with a full or empty queue, wake blocked stages, and await cleanup. |
-| v0.12 | [Merge ready streams fairly](#merge-ready-streams-fairly) | 1. Give each ready input a turn and preserve its order.<br>2. Pause the consumer to check buffer limits, then close one producer and drain the other. |
-| [v0.13 · Route stream items by predicate, variant, or key](#v0130--route-stream-items-by-predicate-variant-or-key) | [Select a destination from the item](#select-a-destination-from-the-item) | 1. Split Markdown files from other files with one predicate check per item.<br>2. Route build, test, and publish events to their named outputs. |
-| v0.13 | [Keep related items on one output](#keep-related-items-on-one-output) | 1. Route interleaved article revisions by ID and verify arrival order when two IDs share an output. |
-| v0.13 | [Deliver to a slow or closing destination](#deliver-to-a-slow-or-closing-destination) | 1. Wait for the chosen output and deliver the pending item once.<br>2. Account for the unsent item separately from accepted items on closure or cancellation. |
-| [v0.14 · Balance jobs by worker capacity or route by key](#v0140--balance-jobs-by-worker-capacity-or-route-by-key) | [Submit jobs to a bounded pool and drain accepted work](#submit-jobs-to-a-bounded-pool-and-drain-accepted-work) | 1. Have two callers compete for one slot and cancel the waiting submission before its job starts.<br>2. Close with work running, queued, and waiting. Return one outcome per accepted job. |
-| v0.14 | [Balance submissions among workers with room](#balance-submissions-among-workers-with-room) | 1. Rotate among workers with room, skipping full queues.<br>2. Prefer the worker with the fewest queued and running jobs and rotate among ties. |
-| v0.14 | [Run jobs for the same key in order](#run-jobs-for-the-same-key-in-order) | 1. Hold one revision until it finishes before starting the next for that key.<br>2. Fill one key’s queue and verify another worker can finish a different article. |
-| [v0.15 · Stream observability for backpressure and failures](#v0150--stream-observability-for-backpressure-and-failures) | [Wire an observer per application](#wire-an-observer-per-application) | 1. Select the observer with `HasObserverType` and borrow it with `HasObserver`.<br>2. Verify the ordinary map and the observed map with a no-op recorder. |
-| v0.15 | [Explain stream backpressure with metrics](#explain-stream-backpressure-with-metrics) | 1. Count admitted, running, waiting, and delivered items.<br>2. Identify which limit stopped intake. |
-| v0.15 | [Trace failures and cancellation across tasks](#trace-failures-and-cancellation-across-tasks) | 1. Link each failure to its run, stage, and item.<br>2. Set filters and sampling per instance.<br>3. Follow overlapping runs across executors.<br>4. Distinguish a cancelled read from a dropped pipeline. |
-| v0.15 | [Measure observation overhead](#measure-observation-overhead) | Compare ordinary, no-op, and recording pipelines. |
+| [v0.11 · Run a dependency graph per stream item](#v0110--run-a-dependency-graph-per-stream-item) | [Run several request graphs at once](#run-several-request-graphs-at-once) | Receive each request’s result when its graph finishes, even if another waits or fails. Set request and node limits independently. Drain accepted requests after input closes, drop the stream, or cancel the graphs together. |
+| [v0.12 · Connect stream stages and merge their outputs](#v0120--connect-stream-stages-and-merge-their-outputs) | [Connect handler stages](#connect-handler-stages) | Pass values in order through a bounded queue. Pause the producer when the consumer falls behind. Drain accepted values on closure, propagate stage failures, and wake blocked stages on cancellation. |
+| v0.12 | [Merge ready streams fairly](#merge-ready-streams-fairly) | Read from several producers through one stream. Ready producers take turns, each producer’s items stay in order, and the stream ends when all inputs drain. |
+| [v0.13 · Route stream items by predicate, variant, or key](#v0130--route-stream-items-by-predicate-variant-or-key) | [Select a destination from the item](#select-a-destination-from-the-item) | Choose an output by predicate or variant. Wait for space on that output and account for an unsent item if delivery stops. |
+| v0.13 | [Keep related items on one output](#keep-related-items-on-one-output) | Send revisions with the same article ID to the same output in arrival order, including when the output fills. |
+| [v0.14 · Balance jobs by worker capacity or route by key](#v0140--balance-jobs-by-worker-capacity-or-route-by-key) | [Submit jobs to a bounded pool and drain accepted work](#submit-jobs-to-a-bounded-pool-and-drain-accepted-work) | Share a pool across callers, withdraw a submission while it waits for space, and receive one outcome per accepted job after closing the pool. |
+| v0.14 | [Balance submissions among workers with room](#balance-submissions-among-workers-with-room) | Spread jobs across available workers in rotation or prefer the worker with the fewest queued and running jobs. |
+| v0.14 | [Run jobs for the same key in order](#run-jobs-for-the-same-key-in-order) | Finish one article revision before starting the next for that article. Other workers can process unrelated articles in the meantime. |
+| [v0.15 · Stream observability for backpressure and failures](#v0150--stream-observability-for-backpressure-and-failures) | [Explain stream backpressure with metrics](#explain-stream-backpressure-with-metrics) | Enable metrics per application, count running jobs and undelivered results, and see which queue or map limit stopped intake. |
+| v0.15 | [Trace failures and cancellation across tasks](#trace-failures-and-cancellation-across-tasks) | Follow a request across executors and see which stage failed or was cancelled. Choose filters and sampling per application instance. |
 
 For other work, see the [package backlog](#independent-work-by-package) and
 [released feature history](#released-feature-history).
@@ -72,30 +68,61 @@ the stream work from #26, #27, #29 and #28 and the migration candidate at
 
 ## v0.11.0 — Run a dependency graph per stream item
 
-The [release checks example](crates/main/cgp-concurrency/examples/graph_checks.rs)
-already sends one request through a graph. Run the same graph for several
-incoming requests and return outcomes while the source is still open.
-
 ### Run several request graphs at once
 
-- [ ] **Match a direct run.** Compose `Map<GraphHandlers<Definition>>` over a
-  one-item stream. Verify that its approval uses the same build, smoke, and
-  scan results as a direct invocation.
-- [ ] **Return the first ready outcome.** Hold the first request at its smoke
-  check and deliver a later request’s approval. Verify that each graph uses
-  its own dependencies. Vary the map’s request limit independently of each
-  graph’s node limit.
-- [ ] **Measure the cost of overlapping runs.** Compare a direct invocation
-  with one mapped request for latency and allocations. Record throughput with
-  several requests in flight as a baseline for the [graph performance follow-ups](#graph-performance-follow-ups).
+With `Map<GraphHandlers<Checks>>`, a caller can start B while A is still
+working and receive B’s result while A waits or after A fails. Closing the
+input lets the caller finish reading the graphs already running. To stop them
+together, the caller can signal a shared parent token and read each graph’s
+outcome as its active nodes finish.
 
-### Isolate graph failures and clean up outstanding runs
-
-- [ ] **Finish a peer after one graph fails.** Reject one request at its scan
-  step. Deliver its error and let another request finish with its own results.
-- [ ] **Drain or cancel overlapping runs.** Close the source with requests in
-  flight and drain their outcomes. Separately, cancel with nodes blocked and
-  verify cleanup under inline, local, and worker execution.
+- [x] **Match a direct approval (small).** A direct `GraphHandlers<Checks>` call
+  and a singleton `Map::<GraphHandlers<Checks>>::stream` each build once and
+  approve the image used by smoke and scan. The singleton yields the same build
+  name as the direct call, then ends. Smoke releases its response channel even
+  while scan is waiting for policy. Verified inline on Rust 1.89.
+  [Runnable example](crates/main/cgp-concurrency/examples/graph_checks.rs) · [Acceptance test](crates/tests/cgp-concurrency-tests/tests/acceptance/graph_checks.rs)
+- [ ] **Deliver B’s approval while A waits (medium).** Give A and B distinct
+  builds, matching policies, and separate smoke gates. Submit A then B on an
+  open feed. With A waiting at smoke, release B and read B’s approval. Release
+  A and read A’s approval from the same stream.
+- [ ] **Bound requests and nodes independently (medium).** Queue A, B, and C
+  with [two gated roots each](crates/tests/cgp-concurrency-tests/tests/graphs/graph_stage.rs).
+  With request and node limits of (1, 2), both roots start in A alone. Repeat
+  with (2, 2) for two roots each in A and B, then (2, 1) for one each.
+  C stays unread while the admitted requests wait.
+- [ ] **Receive A’s scan error and B’s approval on the same feed (small).** Reject A’s scan while its smoke check is pending. Finish its admitted check, read its error, and let B finish on the same open feed.
+- [ ] **Resume a pending read and drain both graphs after source closure (small).**
+  With A and B started and gated, drop the pending `next()`, keep the map,
+  and close the request sender. Resume reading and release B. Require B’s
+  approval while A is blocked. The next read stays pending until A is
+  released, then yields A’s approval. Require one build and one delivery per
+  request, followed by EOF. Reuse the inline acceptance fixture.
+- [ ] **Drop the map and release nodes in both graphs (medium).** Observe a
+  blocked node start in each of A and B, with dependent nodes queued and C
+  unread. Drop the owning stream. C stays unread and the queued nodes never
+  start. Verify immediately that both inline graphs released their node gates
+  and held payloads. On Tokio and Smol, drive each local and worker executor
+  until both graphs’ release receipts arrive.
+  [Gated graph fixture](crates/tests/cgp-concurrency-tests/tests/dispatch/executor.rs) · [Map ownership probes](crates/tests/cgp-concurrency-tests/tests/dispatch/stream_map/ownership.rs)
+- [ ] **Cancel both scoped graphs and await their cleanup (medium).** Install
+  a caller-owned parent token with `GraphScope::from_token`. Once a node has
+  started in each graph, close the two-request feed. Signal the token and
+  keep polling the map. Observe both graphs skip their queued nodes while
+  their admitted nodes wait at cleanup gates. Release A alone and require
+  its raised `GraphRunError::Cancelled` item while B remains pending. Release
+  B and require its cancellation item, then EOF. Reuse the owner-drop fixture
+  inline and on the local and worker executors of both runtimes.
+  [Graph scope](crates/main/cgp-concurrency/src/graph/scope.rs) · [Gated cancellation tests](crates/tests/cgp-concurrency-tests/tests/dispatch/executor/lifecycle.rs)
+- [ ] **Measure singleton latency and allocations (medium).** Compare a direct
+  call with a singleton map on the same inline graph and input. Measure from
+  invocation or map construction through approval, including graph registration.
+  Count allocations in a separate `heap-profile` run. [Benchmark harness](crates/tests/cgp-concurrency-tests/benches/support/stream_cost.rs)
+- [ ] **Measure throughput under overlap (small).** Reuse the inline benchmark
+  with a node that suspends. Drain the same batch at request limits one and two,
+  keeping the node limit and sink fixed. Outside timing, check every approval
+  and observe two graphs in flight at limit two. Record the limits and completed
+  requests per second for the [graph performance follow-ups](#graph-performance-follow-ups).
 
 ## v0.12.0 — Connect stream stages and merge their outputs
 
@@ -115,9 +142,6 @@ The merger gives ready inputs a turn and can also consume ordinary streams.
   its map slot. Deliver one result and verify that exactly one more input can
   enter the map. Count the producer’s pending value separately.
   [Buffer accounting example](DESIGN.md#admit-individual-stream-items)
-
-### Drain or stop connected stages together
-
 - [ ] **Drain on closure and report failures.** Close input and drain every
   accepted value. Then close a consumer while a send waits, and fail each
   stage while its peer waits. Wake the peer and report the originating error.
@@ -151,22 +175,21 @@ All selectors use the same delivery and shutdown behavior.
 - [ ] **Choose a named output by variant.** Route build, test, and publish
   events to distinct destinations. Verify that only the chosen output receives
   the event. Reuse the existing [variant matching](DESIGN.md#dispatch-by-variant) in the application selector.
+- [ ] **Wait for the selected output.** Fill it and verify that the router holds
+  at most one unsent item and pauses intake while other outputs drain. Free one
+  slot and deliver that item once. Exercise both predicate and variant selectors.
+- [ ] **Account for a pending send on shutdown.** Close the destination or
+  cancel while delivery waits. Report destination closure and distinguish
+  the unsent item from items already accepted by an output.
+  [Delivery and cancellation example](DESIGN.md#publish-into-a-stream-or-router)
 
 ### Keep related items on one output
 
 - [ ] **Partition by a stable key.** Interleave revisions from several articles.
   Keep each article ID on the same output for the router’s lifetime. Verify
   arrival order on each output, including when two keys share a partition.
-
-### Deliver to a slow or closing destination
-
-- [ ] **Wait for the selected output.** Fill it and verify that the router holds
-  at most one unsent item and pauses intake while other outputs drain. Free one
-  slot and deliver that item once. Exercise this behavior with all three selectors.
-- [ ] **Account for a pending send on shutdown.** Close the destination or
-  cancel while delivery waits. Report destination closure and distinguish
-  the unsent item from items already accepted by an output.
-  [Delivery and cancellation example](DESIGN.md#publish-into-a-stream-or-router)
+  Repeat the [routing delivery checks](#select-a-destination-from-the-item)
+  when the partition fills, when it closes, and when the caller cancels a pending send.
 
 ## v0.14.0 — Balance jobs by worker capacity or route by key
 
@@ -213,7 +236,7 @@ The observer records events synchronously. Executor-side clones of one applicati
 share its recorder state so that the caller can see a completed job before polling
 the next result. Exercise each feature with an in-memory recorder.
 
-### Wire an observer per application
+### Explain stream backpressure with metrics
 
 - [ ] **Select and borrow the application’s observer.** Follow the runtime pattern.
   Wire `ObserverTypeProviderComponent` to `UseType<O>` for `HasObserverType`.
@@ -227,9 +250,6 @@ the next result. Exercise each feature with an in-memory recorder.
   with an in-memory recorder. Verify identical source reads, results, and admission
   limits. Include the compile-fail example for a recorder missing `CanRecord<Admitted>`.
   Exercise the public bindings through the `no_std` facade on Rust 1.89 and CGP v0.8.
-
-### Explain stream backpressure with metrics
-
 - [ ] **Account for a paused map.** Run the same controlled feed on Tokio and Smol local executors.
   Gate A, let B finish while delivery is paused, and leave C unread. Expect two
   admissions, one running handler, one undelivered result, and zero deliveries. Record
@@ -245,6 +265,19 @@ the next result. Exercise each feature with an in-memory recorder.
   independently. Show which delivery admits a new map input and which dequeue wakes the
   producer. Use bounded metric labels such as stage, executor, and outcome.
   [Queue and map limits](#connect-handler-stages)
+- [ ] **Measure the cost of enabling observation.** Run the same construction, fold,
+  map, and HTTP workloads on one revision with matching inputs, executor, limits, and
+  consumer. Compare the ordinary pipeline, an instrumented pipeline using
+  `IgnoreEvents`, and one recording in-memory metrics. Report setup and first-result
+  latency, drain throughput, CPU time, allocations, and peak and retained heap. Verify
+  the no-op path preserves the baseline’s zero-allocation cases.
+  [Benchmark method](TESTING.md#compare-stream-costs)
+
+  Validate outputs outside the timing window. Check fold steps, admissions, and
+  deliveries against independent fixture counts. Dropping an unpolled pipeline
+  should record zero source attachments. A pending first poll should record one.
+  Include recording in the timed operation and format or export the measurements
+  afterward.
 
 ### Trace failures and cancellation across tasks
 
@@ -269,22 +302,6 @@ the next result. Exercise each feature with an in-memory recorder.
   abort request for spawned work and confirm eventual cleanup with a drop guard. Close
   each run span once on success, failure, or owner drop. Compare the instrumented and
   ordinary paths for the same admissions, outcomes, and cleanup.
-
-### Measure observation overhead
-
-- [ ] **Measure the cost of enabling observation.** Run the same construction, fold,
-  map, and HTTP workloads on one revision with matching inputs, executor, limits, and
-  consumer. Compare the ordinary pipeline, an instrumented pipeline using
-  `IgnoreEvents`, and one recording in-memory metrics. Report setup and first-result
-  latency, drain throughput, CPU time, allocations, and peak and retained heap. Verify
-  the no-op path preserves the baseline’s zero-allocation cases.
-  [Benchmark method](TESTING.md#compare-stream-costs)
-
-  Validate outputs outside the timing window. Check fold steps, admissions, and
-  deliveries against independent fixture counts. Dropping an unpolled pipeline
-  should record zero source attachments. A pending first poll should record one.
-  Include recording in the timed operation and format or export the measurements
-  afterward.
 
 Durable run history, retries, and checkpoints are tracked under
 [workflow orchestration](#workflow-orchestration).
