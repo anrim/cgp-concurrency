@@ -136,15 +136,14 @@ as its active nodes finish.
   Smol, the local and worker tests awaited channel closure for both graphs.
   Neither dependent started, and C remained unread. Verified on Rust 1.89.
   [Shared ownership test](crates/tests/cgp-concurrency-tests/tests/dispatch/stream_map/ownership/mapped_graphs.rs) · [Runtime cases](crates/tests/cgp-concurrency-tests/tests/dispatch/executor/stream_map.rs)
-- [ ] **Cancel both scoped graphs and await their cleanup (medium).** Install
-  a caller-owned parent token with `GraphScope::from_token`. Once a node has
-  started in each graph, close the two-request feed. Signal the token and
-  keep polling the map. Observe both graphs skip their queued nodes while
-  their admitted nodes wait at cleanup gates. Release A alone and require
-  its raised `GraphRunError::Cancelled` item while B remains pending. Release
-  B and require its cancellation item, then EOF. Reuse the owner-drop fixture
-  inline and on the local and worker executors of both runtimes.
-  [Graph scope](crates/main/cgp-concurrency/src/graph/scope.rs) · [Gated cancellation tests](crates/tests/cgp-concurrency-tests/tests/dispatch/executor/lifecycle.rs)
+- [x] **Cancel both scoped graphs and await their cleanup (medium).** After
+  A and B each started a node, the caller closed the feed and signalled the
+  parent token supplied through `GraphScope::from_token`. Both graphs released
+  their queued inputs without starting the dependents. Releasing A’s gate
+  delivered its raised `GraphRunError::Cancelled` while B remained pending.
+  Releasing B delivered its cancellation, then EOF. Verified on Rust 1.89
+  inline and on Tokio and Smol local and worker executors.
+  [Shared cancellation test](crates/tests/cgp-concurrency-tests/tests/dispatch/stream_map/ownership/mapped_graphs.rs) · [Runtime cases](crates/tests/cgp-concurrency-tests/tests/dispatch/executor/stream_map.rs)
 - [ ] **Measure singleton latency and allocations (medium).** Compare a direct
   call with a singleton map on the same inline graph and input. Measure from
   invocation or map construction through approval, including graph registration.
