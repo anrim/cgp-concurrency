@@ -249,11 +249,11 @@ fn deliver_ready_approval() -> Result<(), String> {
     ));
     submit.try_send(a).unwrap();
     let mut first = pin!(approvals.next());
-    assert!(drive(first.as_mut()).is_err());
+    let waiting = drive(first.as_mut()).expect_err("A is waiting for smoke");
     assert!(app.trace.borrow().contains(&"smoke started"));
     assert!(app.trace.borrow().contains(&"scan passed"));
 
-    submit.try_send(b).unwrap();
+    waiting.assert_woken_by(|| submit.try_send(b).unwrap());
     let waiting = drive(first.as_mut()).expect_err("both smoke checks are pending");
     waiting.assert_woken_by(|| smoke_b.try_send(true).unwrap());
     let Ok(Some(approval)) = drive(first) else {

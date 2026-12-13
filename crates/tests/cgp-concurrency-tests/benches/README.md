@@ -21,7 +21,7 @@ The mapped path stops before polling for EOF or dropping the stream.
 | Direct graph call | 1.555 (1.538–1.578) | 43 | 3,576 |
 | Singleton map | 1.613 (1.604–1.625) | 46 | 4,248 |
 
-On arm64 macOS 27.2 with Rust 1.100.1 and facade code at `ec5b624`, the map
+On arm64 macOS 27.2 with Rust 1.100.1, the benchmark at `0408f64` found the map
 added 58 ns (3.8%) to the point estimate, three allocations, and 672 cumulative
 bytes per approval. Criterion took 30 samples per path in the optimized build
 using the normal allocator. The second command counts allocations separately.
@@ -50,7 +50,7 @@ at request limit one and two waiting at limit two.
 
 Two slots delivered 3.5% more approvals per second in this gated workload.
 Criterion took 30 samples per limit in the optimized build on arm64 macOS 27.2
-with Rust 1.100.1 and facade code at `0408f64`.
+with Rust 1.100.1 and benchmark revision `c17e8f9`.
 
 ```sh
 cargo bench --locked -p cgp-concurrency-tests --no-default-features --bench mapped_graphs -- mapped_graphs/overlap
