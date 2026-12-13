@@ -11,6 +11,11 @@ fn later_approval_arrives_while_first_request_waits() -> Result<(), String> {
 }
 
 #[test]
+fn scan_rejection_drains_smoke_and_allows_peer_approval() -> Result<(), String> {
+    finish_peer_after_scan_rejection()
+}
+
+#[test]
 fn smoke_releases_its_receiver_while_scan_waits() -> Result<(), String> {
     let app = App::new(NonZeroUsize::MIN);
     let (request, policy, smoke) = request("demo");

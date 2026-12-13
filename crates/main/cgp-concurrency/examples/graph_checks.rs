@@ -52,6 +52,10 @@ impl App {
             trace: Rc::default(),
         }
     }
+
+    fn event_count(&self, event: &str) -> usize {
+        self.trace.borrow().iter().filter(|&&e| e == event).count()
+    }
 }
 
 impl HasErrorType for App {
@@ -149,6 +153,7 @@ impl Handler<(), Product![Arc<Image>, String]> for App {
         product![image, allowed]: Product![Arc<Image>, String],
     ) -> Result<Arc<Image>, String> {
         if image.name != allowed {
+            self.trace.borrow_mut().push("scan rejected");
             return Err(format!("policy rejected {}", image.name));
         }
         self.trace.borrow_mut().push("scan passed");
@@ -279,6 +284,48 @@ fn deliver_ready_approval() -> Result<(), String> {
     Ok(())
 }
 
+fn finish_peer_after_scan_rejection() -> Result<(), String> {
+    let app = App::new(NonZeroUsize::new(2).unwrap());
+    let (a, policy_a, smoke_a) = request("A");
+    let (b, policy_b, smoke_b) = request("B");
+    policy_b.try_send("B:candidate".into()).unwrap();
+
+    let (submit, requests) = bounded(2);
+    submit.try_send(a).unwrap();
+    submit.try_send(b).unwrap();
+    let mut approvals = pin!(Map::<GraphHandlers<Checks>>::stream(
+        &app,
+        PhantomData::<()>,
+        requests,
+    ));
+    let mut first = pin!(approvals.next());
+    let waiting = drive(first.as_mut()).expect_err("both smoke checks are gated");
+    assert_eq!(app.event_count("smoke started"), 2);
+
+    // Reject A's scan while its admitted smoke check is still waiting.
+    waiting.assert_woken_by(|| policy_a.try_send("B:candidate".into()).unwrap());
+    let waiting = drive(first.as_mut()).expect_err("A is draining its smoke check");
+    assert!(app.trace.borrow().contains(&"scan rejected"));
+    waiting.assert_woken_by(|| smoke_a.try_send(true).unwrap());
+    let Ok(Some(result)) = drive(first) else {
+        panic!("A should return its scan error while B waits");
+    };
+    let error = result.unwrap_err();
+    assert_eq!(error, "policy rejected A:candidate");
+
+    let mut second = pin!(approvals.next());
+    let waiting = drive(second.as_mut()).expect_err("B still needs its smoke result");
+    waiting.assert_woken_by(|| smoke_b.try_send(true).unwrap());
+    let Ok(Some(approval)) = drive(second) else {
+        panic!("B should finish on the same open feed");
+    };
+    let Approved(image) = approval?;
+    assert_eq!(image.name, "B:candidate");
+    assert_eq!(app.event_count("approved"), 1);
+    println!("Open feed returned '{error}' and approved {}", image.name);
+    Ok(())
+}
+
 fn main() -> Result<(), String> {
     let app = App::new(NonZeroUsize::MIN);
     let (request, send_policy, finish_smoke) = request("demo");
@@ -317,7 +364,8 @@ fn main() -> Result<(), String> {
     assert_eq!(published, "published demo:candidate");
     println!("{} → {published}", app.trace.borrow().join(" → "));
     block_on(compare_singleton_approval())?;
-    deliver_ready_approval()
+    deliver_ready_approval()?;
+    finish_peer_after_scan_rejection()
 }
 
 struct Ready(AtomicBool);

@@ -110,11 +110,34 @@ for acceptance tests, limit checks, and benchmarks.
 
 ### Isolate graph failures and clean up outstanding runs
 
-- [ ] **Finish a peer after one graph fails.** Reject one request at its scan
-  step. Deliver its error and let another request finish with its own results.
-- [ ] **Drain or cancel overlapping runs.** Close the source with requests in
-  flight and drain their outcomes. Separately, cancel with nodes blocked and
-  verify cleanup under inline, local, and worker execution.
+- [x] **Receive A’s scan error and B’s approval on the same feed (small).** With both smoke
+  checks pending, A’s scan rejected its build. The read stayed pending until
+  A’s smoke check finished, then yielded `Err("policy rejected A:candidate")`.
+  Releasing B’s smoke check delivered the only approval on the same open feed,
+  with both receipts for `B:candidate`. Verified inline on Rust 1.89.
+  [Inline example and gates](crates/main/cgp-concurrency/examples/graph_checks.rs) · [Acceptance tests](crates/tests/cgp-concurrency-tests/tests/acceptance/graph_checks.rs)
+- [ ] **Resume a pending read and drain both graphs after source closure (small).**
+  With A and B started and gated, drop the pending `next()`, keep the map,
+  and close the request sender. Resume reading and release B. Require B’s
+  approval while A is blocked. The next read stays pending until A is
+  released, then yields A’s approval. Require one build and one delivery per
+  request, followed by EOF. Reuse the inline acceptance fixture.
+- [ ] **Drop the map and release nodes in both graphs (medium).** Observe a
+  blocked node start in each of A and B, with dependent nodes queued and C
+  unread. Drop the owning stream. C stays unread and the queued nodes never
+  start. Verify immediately that both inline graphs released their node gates
+  and held payloads. On Tokio and Smol, drive each local and worker executor
+  until both graphs’ release receipts arrive.
+  [Gated graph fixture](crates/tests/cgp-concurrency-tests/tests/dispatch/executor.rs) · [Map ownership probes](crates/tests/cgp-concurrency-tests/tests/dispatch/stream_map/ownership.rs)
+- [ ] **Cancel both scoped graphs and await their cleanup (medium).** Install
+  a caller-owned parent token with `GraphScope::from_token`. Once a node has
+  started in each graph, close the two-request feed. Signal the token and
+  keep polling the map. Observe both graphs skip their queued nodes while
+  their admitted nodes wait at cleanup gates. Release A alone and require
+  its raised `GraphRunError::Cancelled` item while B remains pending. Release
+  B and require its cancellation item, then EOF. Reuse the owner-drop fixture
+  inline and on the local and worker executors of both runtimes.
+  [Graph scope](crates/main/cgp-concurrency/src/graph/scope.rs) · [Gated cancellation tests](crates/tests/cgp-concurrency-tests/tests/dispatch/executor/lifecycle.rs)
 
 ## v0.12.0 — Connect stream stages and merge their outputs
 
