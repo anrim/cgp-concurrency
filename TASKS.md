@@ -100,11 +100,10 @@ for acceptance tests, limit checks, and benchmarks.
   approval, the direct inline call took 1.555 µs and allocated 43 times. The
   singleton map took 1.613 µs and allocated 46 times on the same ready request.
   Both paths included fresh graph registration. [Workload, intervals, and commands](crates/tests/cgp-concurrency-tests/benches/README.md#singleton-approval)
-- [ ] **Measure throughput under overlap (small).** Reuse the inline benchmark
-  with a node that suspends. Drain the same batch at request limits one and two,
-  keeping the node limit and sink fixed. Outside timing, check every approval
-  and observe two graphs in flight at limit two. Record the limits and completed
-  requests per second for the [graph performance follow-ups](#graph-performance-follow-ups).
+- [x] **Measure throughput under overlap (small).** With two node slots per
+  graph, the inline map delivered 582,520 requests/s at request limit one and
+  602,690 at limit two. Both runs returned all 256 expected approvals. At limit
+  two, both smoke checks started before either passed. [Workload and intervals](crates/tests/cgp-concurrency-tests/benches/README.md#overlapping-approvals) · [Graph performance follow-ups](#graph-performance-follow-ups)
 
 ### Isolate graph failures and clean up outstanding runs
 

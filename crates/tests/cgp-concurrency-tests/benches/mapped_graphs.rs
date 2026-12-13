@@ -1,4 +1,4 @@
-//! Measure one inline release-check graph from invocation to approval.
+//! Measure singleton approval costs and throughput for overlapping inline graphs.
 extern crate cgp_core as cgp;
 
 #[cfg(not(feature = "heap-profile"))]
@@ -58,6 +58,74 @@ mod release_checks {
             })
         }
     }
+
+    #[cfg(not(feature = "heap-profile"))]
+    pub(super) fn batch_workload(
+        batch_size: usize,
+        request_limit: NonZeroUsize,
+    ) -> impl Fn() -> super::Duration {
+        let app = App::new(request_limit);
+        let sources: Vec<_> = (0..batch_size).map(|id| id.to_string()).collect();
+        let mut expected: Vec<_> = sources
+            .iter()
+            .map(|source| format!("{source}:candidate"))
+            .collect();
+        expected.sort_unstable();
+
+        move || {
+            app.trace.borrow_mut().clear();
+            let inputs: Vec<_> = sources
+                .iter()
+                .map(|source| {
+                    let (request, policy, smoke) = request(source);
+                    policy.try_send(format!("{source}:candidate")).unwrap();
+                    (request, smoke)
+                })
+                .collect();
+            let waiting = RefCell::new(Vec::with_capacity(2));
+            let source = stream::iter(inputs).map(|(request, smoke)| {
+                waiting.borrow_mut().push(smoke);
+                request
+            });
+            let mut output = Vec::with_capacity(batch_size);
+
+            let start = super::Instant::now();
+            {
+                let mut drain = pin!(async {
+                    let mut approvals = pin!(Map::<GraphHandlers<Checks>>::stream(
+                        &app,
+                        PhantomData::<()>,
+                        source,
+                    ));
+                    while let Some(approval) = approvals.next().await {
+                        output.push(approval.unwrap());
+                    }
+                });
+                while drive(drain.as_mut()).is_err() {
+                    // Every admitted graph has run as far as it can. Release its
+                    // smoke check and let the same reader drain the next approvals.
+                    let mut gates = waiting.borrow_mut();
+                    assert!(!gates.is_empty(), "map stalled without a smoke check");
+                    for gate in gates.drain(..) {
+                        gate.try_send(true).unwrap();
+                    }
+                }
+            }
+            let elapsed = start.elapsed();
+
+            let initially_blocked = app
+                .trace
+                .borrow()
+                .iter()
+                .take_while(|&&event| event != "smoke passed")
+                .filter(|&&event| event == "smoke started")
+                .count();
+            assert_eq!(initially_blocked, request_limit.get());
+            output.sort_unstable_by(|a, b| a.0.name.cmp(&b.0.name));
+            assert!(output.iter().map(|approved| &approved.0.name).eq(&expected));
+            elapsed
+        }
+    }
 }
 
 fn main() {
@@ -82,6 +150,19 @@ fn main() {
                 "{name}: {} allocations, {} allocated bytes",
                 sample.alloc_count, sample.total_bytes
             );
+        }
+    }
+    #[cfg(not(feature = "heap-profile"))]
+    {
+        const BATCH_SIZE: usize = 256;
+        let mut group = criterion.benchmark_group("mapped_graphs/overlap");
+        group.throughput(criterion::Throughput::Elements(BATCH_SIZE as u64));
+        for limit in [1, 2] {
+            let run = release_checks::batch_workload(BATCH_SIZE, limit.try_into().unwrap());
+            run(); // Verify the approvals and overlap before Criterion samples this case.
+            group.bench_function(format!("request_limit_{limit}"), |b| {
+                b.iter_custom(|iterations| (0..iterations).map(|_| run()).sum());
+            });
         }
     }
 }

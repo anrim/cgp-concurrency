@@ -31,6 +31,31 @@ cargo bench --locked -p cgp-concurrency-tests --no-default-features --bench mapp
 cargo bench --locked -p cgp-concurrency-tests --no-default-features --features heap-profile --bench mapped_graphs
 ```
 
+### Overlapping approvals
+
+The same inline graph processes 256 distinct requests with two node slots per
+graph. Each policy is ready and each smoke check waits on its own gate. When
+the reader stalls, the driver releases all admitted smoke checks together.
+Timing includes map construction, graph registration, driving and releasing
+the gates, and collecting approvals through EOF in a preallocated vector.
+
+Outside timing, the benchmark checks all 256 approved build names against the
+expected set. The trace showed one smoke check waiting before the first pass
+at request limit one and two waiting at limit two.
+
+| Request limit | Node limit per graph | Batch time | Completed requests/s (95% CI) |
+| ---: | ---: | ---: | ---: |
+| 1 | 2 | 439.47 µs | 582,520 (580,400–584,610) |
+| 2 | 2 | 424.76 µs | 602,690 (596,070–607,140) |
+
+Two slots delivered 3.5% more approvals per second in this gated workload.
+Criterion took 30 samples per limit in the optimized build on arm64 macOS 27.2
+with Rust 1.100.1 and facade code at `0408f64`.
+
+```sh
+cargo bench --locked -p cgp-concurrency-tests --no-default-features --bench mapped_graphs -- mapped_graphs/overlap
+```
+
 ## Streams
 
 ```sh
