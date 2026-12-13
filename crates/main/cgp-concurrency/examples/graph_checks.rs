@@ -326,6 +326,43 @@ fn finish_peer_after_scan_rejection() -> Result<(), String> {
     Ok(())
 }
 
+fn drain_after_source_closure() -> Result<(), String> {
+    // Leave one slot free so the map can observe EOF while both graphs wait.
+    let app = App::new(NonZeroUsize::new(3).unwrap());
+    let (submit, requests) = bounded(2);
+    let [smoke_a, smoke_b] = ["A", "B"].map(|source| {
+        let (request, policy, smoke) = request(source);
+        policy.try_send(format!("{source}:candidate")).unwrap();
+        submit.try_send(request).unwrap();
+        smoke
+    });
+    let mut approvals = pin!(Map::<GraphHandlers<Checks>>::stream(
+        &app,
+        PhantomData::<()>,
+        requests,
+    ));
+
+    // This temporary next() drops at the semicolon. The map owns both graphs.
+    drive(pin!(approvals.next())).expect_err("both smoke checks are gated");
+    assert_eq!(app.event_count("smoke started"), 2);
+    drop(submit);
+
+    for (smoke, expected) in [(smoke_b, "B:candidate"), (smoke_a, "A:candidate")] {
+        let mut next = pin!(approvals.next());
+        let waiting = drive(next.as_mut()).expect_err("the smoke gate is still held");
+        waiting.assert_woken_by(|| smoke.try_send(true).unwrap());
+        let Ok(Some(approval)) = drive(next) else {
+            panic!("the closed feed should still deliver {expected}");
+        };
+        let Approved(image) = approval?;
+        assert_eq!(image.name, expected);
+    }
+    assert!(matches!(drive(pin!(approvals.next())), Ok(None)));
+    assert_eq!(app.event_count("build"), 2);
+    println!("Closed feed delivered B:candidate and A:candidate before EOF");
+    Ok(())
+}
+
 fn main() -> Result<(), String> {
     let app = App::new(NonZeroUsize::MIN);
     let (request, send_policy, finish_smoke) = request("demo");
@@ -365,7 +402,8 @@ fn main() -> Result<(), String> {
     println!("{} → {published}", app.trace.borrow().join(" → "));
     block_on(compare_singleton_approval())?;
     deliver_ready_approval()?;
-    finish_peer_after_scan_rejection()
+    finish_peer_after_scan_rejection()?;
+    drain_after_source_closure()
 }
 
 struct Ready(AtomicBool);
