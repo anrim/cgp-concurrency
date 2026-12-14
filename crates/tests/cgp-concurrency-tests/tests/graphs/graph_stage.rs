@@ -1,5 +1,6 @@
 use core::cell::{Cell, RefCell};
 use core::convert::Infallible;
+use core::num::NonZeroUsize;
 use core::pin::{Pin, pin};
 use std::rc::Rc;
 
@@ -8,15 +9,28 @@ use cgp::prelude::*;
 use cgp_concurrency::prelude::*;
 use cgp_concurrency_tests::try_finish;
 use cgp_handler::PipeHandlers;
+use futures_lite::StreamExt;
 use futures_lite::future::block_on;
 
 type AppError = Box<dyn std::error::Error + Send + Sync>;
 
-#[derive(Clone, Default, HasField)]
+#[derive(Clone, HasField)]
 struct App {
     graph_scope: GraphScope,
+    map_limit: NonZeroUsize,
     state: Rc<State>,
     return_early: bool,
+}
+
+impl Default for App {
+    fn default() -> Self {
+        Self {
+            graph_scope: GraphScope::default(),
+            map_limit: NonZeroUsize::MIN,
+            state: Rc::default(),
+            return_early: false,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -85,6 +99,45 @@ impl<T> DefineGraph<App, (), Inboxes<T>> for ReadPair {
         let a = graph.root::<Receive, _>(a);
         let b = graph.root::<Receive, _>(b);
         (limit, product![a, b])
+    }
+}
+
+#[test]
+fn mapped_graphs_bound_requests_and_nodes_independently() {
+    for (request_limit, node_limit, expected_starts) in
+        [(1, 2, [2, 0, 0]), (2, 2, [2, 2, 0]), (2, 1, [1, 1, 0])]
+    {
+        let app = App {
+            map_limit: NonZeroUsize::new(request_limit).unwrap(),
+            ..App::default()
+        };
+        let (submit, requests) = bounded(3);
+        let mut results = pin!(Map::<GraphHandlers<ReadPair>>::stream(
+            &app,
+            PhantomData::<()>,
+            requests,
+        ));
+        let mut next = pin!(results.next());
+        let gates = [(); 3].map(|_| [bounded::<()>(1), bounded(1)]);
+
+        // Submit A, B, then C. Drive each to a stall with every gate still held,
+        // so any additional starts belong to the request just submitted.
+        for (roots, expected) in gates.iter().zip(expected_starts) {
+            let before = app.state.started.get();
+            let inboxes = roots.each_ref().map(|(_, inbox)| inbox.clone());
+            submit.try_send((node_limit, inboxes)).unwrap();
+            try_finish(next.as_mut()).expect_err("all root gates are held");
+            assert_eq!(
+                app.state.started.get() - before,
+                expected,
+                "request limit {request_limit}, node limit {node_limit}"
+            );
+        }
+        assert_eq!(
+            submit.len(),
+            3 - request_limit,
+            "excess requests stay unread"
+        );
     }
 }
 
@@ -224,7 +277,6 @@ fn concurrent_roots_on_one_app_isolate_their_nested_pipeline_stages() {
     };
     let (active, first) = bounded(1);
     let (skipped, second) = bounded(1);
-    use futures_lite::StreamExt;
     let (submit, requests) = bounded(1);
     let mut runs = core::pin::pin!(requests.map(start));
     submit.try_send([first, second]).unwrap();

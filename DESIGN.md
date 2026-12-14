@@ -478,6 +478,12 @@ work left when the caller drops the future.
 | Planned connection capacity | One queued item, until a receiver takes it | One connection, across its senders |
 | Stream map limit | One admitted item, through delivery of its success or error | One stream map invocation |
 
+For `Map<GraphHandlers<Definition>>`, a request limit of two admits A and B.
+If each graph returns a node limit of one from `DefineGraph::register`, one
+ready root can start in each. Raising the node limit to two lets both graphs
+start two ready roots. C stays in the source while A and B are waiting.
+[Mapped graph regression](crates/tests/cgp-concurrency-tests/tests/graphs/graph_stage.rs)
+
 #### Choosing a map limit
 
 `Map<H>`, `FilterMap<H>` and `Filter<P>` read `map_limit` by default. For independent budgets on the same

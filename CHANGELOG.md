@@ -1,5 +1,27 @@
 # Changelog
 
+## Unreleased
+
+The [release checks example](crates/main/cgp-concurrency/examples/graph_checks.rs)
+uses the inline executor and existing graph runner to map a graph over a stream.
+A singleton yields the same approval as a direct call. With `map_limit` set to
+two, the caller receives B’s approval while A waits for smoke, then A’s
+approval on the same open feed. If A’s scan rejects its build, A finishes
+its admitted smoke check and yields its policy error. B can still earn approval.
+After dropping a pending read and closing the request sender, the caller can
+resume the map and receive both admitted graphs’ outcomes before EOF.
+Each graph applies its own node limit to its ready nodes.
+[Limit examples](DESIGN.md#scope-of-concurrency-limits) · [Singleton latency and allocations](crates/tests/cgp-concurrency-tests/benches/README.md#singleton-approval) · [Overlapping graph throughput](crates/tests/cgp-concurrency-tests/benches/README.md#overlapping-approvals)
+
+Dropping the owning map releases blocked inline nodes and the values held for
+their dependents. For local and worker tasks on Tokio and Smol, drop requests
+abort. Keep the executor running to finish cleanup. To cancel cooperatively,
+supply a parent token with `GraphScope::from_token`, close the request feed,
+and signal the token. Keep reading the map as each cancelled run drains its
+admitted nodes. The default runner preserves a previously recorded handler
+failure and otherwise reports cancellation.
+[Graph ownership tests](crates/tests/cgp-concurrency-tests/tests/dispatch/stream_map/ownership/mapped_graphs.rs)
+
 ## v0.10.0 — 2026-12-12
 
 ### Stream-native combinators and pipelines
