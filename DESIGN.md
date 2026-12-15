@@ -482,7 +482,7 @@ For `Map<GraphHandlers<Definition>>`, a request limit of two admits A and B.
 If each graph returns a node limit of one from `DefineGraph::register`, one
 ready root can start in each. Raising the node limit to two lets both graphs
 start two ready roots. C stays in the source while A and B are waiting.
-[Mapped graph regression](crates/tests/cgp-concurrency-tests/tests/graphs/graph_stage.rs)
+[Mapped graph regression](crates/tests/cgp-concurrency-tests/tests/dispatch/mapped_graphs.rs)
 
 #### Choosing a map limit
 

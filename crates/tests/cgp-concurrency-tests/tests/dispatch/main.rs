@@ -7,5 +7,8 @@ use requests::first_response;
 
 #[cfg(any(feature = "tokio", feature = "smol"))]
 mod executor;
+mod graph_executors;
+mod graph_runs;
 mod input_combinators;
+mod mapped_graphs;
 mod stream_map;

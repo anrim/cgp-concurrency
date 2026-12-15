@@ -101,49 +101,54 @@ result. Closing the input lets the caller finish reading the active runs.
 To stop them together, signal a shared parent token and read each outcome
 as its active nodes finish.
 
-- [x] **Match a direct approval (small).** A direct `GraphHandlers<Checks>` call
-  and a singleton `Map::<GraphHandlers<Checks>>::stream` each build once and
-  approve the image used by smoke and scan. The singleton yields the same build
-  name as the direct call, then ends. Smoke releases its response channel even
-  while scan is waiting for policy. Verified inline on Rust 1.89.
-  [Runnable example](crates/main/cgp-concurrency/examples/graph_checks.rs) · [Acceptance test](crates/tests/cgp-concurrency-tests/tests/acceptance/graph_checks.rs)
-- [x] **Deliver B’s approval while A waits (medium).** With A waiting at smoke,
-  releasing B’s smoke result wakes the pending read and delivers B’s approved
-  build. Releasing A then delivers A’s build on the same open feed. Verified
-  inline on Rust 1.89. A one-slot control failed at B’s wake check.
-  [Runnable example](crates/main/cgp-concurrency/examples/graph_checks.rs) · [Acceptance test](crates/tests/cgp-concurrency-tests/tests/acceptance/graph_checks.rs)
-- [x] **Bound requests and nodes independently (medium).** With two gated roots
-  per request, limits of (1 request, 2 nodes) started both roots in A alone.
-  Limits of (2, 2) started two each in A and B, and (2, 1) started one each.
-  C stayed unread in all three cases. Verified inline on Rust 1.89.
-  [Mapped graph regression](crates/tests/cgp-concurrency-tests/tests/graphs/graph_stage.rs) · [Limit scopes](DESIGN.md#scope-of-concurrency-limits)
-- [x] **Receive A’s scan error and B’s approval on the same feed (small).** With both smoke
-  checks pending, A’s scan rejected its build. The read stayed pending until
-  A’s smoke check finished, then yielded `Err("policy rejected A:candidate")`.
-  Releasing B’s smoke check delivered the only approval on the same open feed,
-  with both receipts for `B:candidate`. Verified inline on Rust 1.89.
-  [Inline example and gates](crates/main/cgp-concurrency/examples/graph_checks.rs) · [Acceptance tests](crates/tests/cgp-concurrency-tests/tests/acceptance/graph_checks.rs)
+#### Request behavior
+
+The seven cases below run inline and on Tokio and Smol local and worker executors.
+Each configuration runs the same assertions through the public graph and stream APIs.
+The [approval example](crates/main/cgp-concurrency/examples/graph_checks.rs) exercises
+the caller workflow inline. [Execution configurations](crates/tests/cgp-concurrency-tests/tests/dispatch/mapped_graphs/configurations.rs) · [Focused command](TESTING.md#mapped-graph-requests)
+
+- [x] **Match a direct approval (small).** Submit the same input directly and
+  through a singleton stream. Both paths build once and return the same request
+  ID. Each pair of checks sees the same build. The stream then ends. The
+  inline example also releases the smoke receiver while scan awaits policy.
+  [`singleton_matches_direct`](crates/tests/cgp-concurrency-tests/tests/dispatch/mapped_graphs.rs) · [Approval workflow](crates/tests/cgp-concurrency-tests/tests/acceptance/graph_checks.rs)
+- [x] **Deliver B’s approval while A waits (medium).** With a read pending
+  and A’s smoke check waiting, submit B and read its approval. Release A
+  and read its own outcome on the same open feed, whether its scan passed or failed.
+  [`ready_peer_on_open_feed`](crates/tests/cgp-concurrency-tests/tests/dispatch/mapped_graphs.rs)
+- [x] **Bound requests and nodes independently (medium).** With limits of
+  (1 request, 2 nodes), both checks start in A alone. At (2, 2), both checks
+  start in A and B. At (2, 1), one check starts per request and can return its
+  error with the other gate still held. When A allows one node and B allows
+  two, each enforces its own limit while C stays in the source.
+  On a two-thread Tokio or Smol pool, one node from each request starts on a
+  distinct worker before either finishes. The caller receives both results.
+  [Worker overlap tests](crates/tests/cgp-concurrency-tests/tests/dispatch/executor/parallel.rs) ·
+  [`independent_request_and_node_limits`](crates/tests/cgp-concurrency-tests/tests/dispatch/mapped_graphs.rs) · [Limit scopes](DESIGN.md#scope-of-concurrency-limits)
+- [x] **Receive A’s scan error and B’s approval on the same feed (small).**
+  Reject A’s scan while its smoke check is active. The caller receives A’s
+  error after that check finishes, then B’s own approval when B is released.
+  [`error_drains_before_peer_success`](crates/tests/cgp-concurrency-tests/tests/dispatch/mapped_graphs.rs)
 - [x] **Resume the map and receive both approvals after the source closes (small).**
-  With both smoke checks gated, the caller dropped the pending `next()`,
-  closed the request sender, and resumed the map. Releasing B delivered its
-  approval while A waited. The next read stayed pending until A was released,
-  then delivered A’s approval. The caller received EOF after one build and
-  one approval per request. Verified inline on Rust 1.89.
-  [Runnable example](crates/main/cgp-concurrency/examples/graph_checks.rs) · [Acceptance test](crates/tests/cgp-concurrency-tests/tests/acceptance/graph_checks.rs)
-- [x] **Drop the map and release nodes in both graphs (medium).** A and B each
-  held a blocked node and a stored input for its dependent. Dropping the map
-  released both graphs’ gates and payloads immediately inline. On Tokio and
-  Smol, the local and worker tests awaited channel closure for both graphs.
-  Neither dependent started, and C remained unread. Verified on Rust 1.89.
-  [Shared ownership test](crates/tests/cgp-concurrency-tests/tests/dispatch/stream_map/ownership/mapped_graphs.rs) · [Runtime cases](crates/tests/cgp-concurrency-tests/tests/dispatch/executor/stream_map.rs)
-- [x] **Cancel both scoped graphs and await their cleanup (medium).** After
-  A and B each started a node, the caller closed the feed and signalled the
-  parent token supplied through `GraphScope::from_token`. Both graphs released
-  their queued inputs without starting the dependents. Releasing A’s gate
-  delivered its raised `GraphRunError::Cancelled` while B remained pending.
-  Releasing B delivered its cancellation, then EOF. Verified on Rust 1.89
-  inline and on Tokio and Smol local and worker executors.
-  [Shared cancellation test](crates/tests/cgp-concurrency-tests/tests/dispatch/stream_map/ownership/mapped_graphs.rs) · [Runtime cases](crates/tests/cgp-concurrency-tests/tests/dispatch/executor/stream_map.rs)
+  Drop the pending read while both graphs are active and close the input.
+  Resume reading and release B, then A. Each result arrives once before EOF
+  and each request builds once.
+  [`resume_after_source_closure`](crates/tests/cgp-concurrency-tests/tests/dispatch/mapped_graphs.rs)
+- [x] **Drop the map and release nodes in both graphs (medium).** Dropping the
+  stream releases both active nodes and their queued inputs. Observe release
+  immediately inline and await it on spawned executors. Neither dependent
+  starts and C remains unread.
+  [`owner_drop_releases_both_graphs`](crates/tests/cgp-concurrency-tests/tests/dispatch/stream_map/ownership/mapped_graphs.rs)
+- [x] **Cancel both scoped graphs and await their cleanup (medium).** Close
+  the input and signal the caller’s parent token. Queued inputs are released.
+  Finishing A’s active node delivers its cancellation while B remains pending.
+  Finishing B’s delivers its cancellation, then EOF. The approval workflow
+  exercises the same shutdown and checks that neither build is approved.
+  [Approval workflow](crates/tests/cgp-concurrency-tests/tests/acceptance/graph_checks.rs) · [`cancellation_drains_both_graphs`](crates/tests/cgp-concurrency-tests/tests/dispatch/stream_map/ownership/mapped_graphs.rs)
+
+#### Benchmarks
+
 - [x] **Measure singleton latency and allocations (medium).** Through first
   approval, the direct inline call took 1.684 µs and allocated 43 times. The
   singleton map took 1.644 µs and allocated 46 times on the same ready request.
@@ -390,6 +395,56 @@ contract.
 
 **Task API.** Revisit single-task `spawn_cancellable` if callers still repeat token
 setup after the fork refactor. Preserve explicit token sharing.
+
+### Regression checks for existing requirements
+
+- [x] **Collect branch failures in declaration order**. On Tokio and Smol local and
+  worker executors, fail the right branch while the left is pending. Both groups wait.
+  After the left fails, `Join` returns both errors in declaration order and
+  `ParallelHandlers` returns the left error.
+  [Branch failure tests](crates/tests/cgp-concurrency-tests/tests/dispatch/executor/branch_errors.rs)
+- [x] **Recover a file error from a completed blocking job**. Read a missing file in a
+  fresh directory on the Tokio and Smol blocking pools. Both return `Completed(Err(e))`
+  with `e.kind() == ErrorKind::NotFound`.
+  [Blocking pool tests](crates/tests/cgp-concurrency-tests/tests/blocking/lifecycle.rs)
+- [x] **Read a later match and error while the first item waits**. At a two-item limit, skip the second item. The
+  caller receives the next match and predicate error on the open feed, then
+  releases the first item and reads it before EOF. The same case passes inline
+  and on Tokio and Smol local and worker executors.
+  [Live filter tests](crates/tests/cgp-concurrency-tests/tests/dispatch/stream_map/selection.rs)
+- [x] **Keep an ordered report within each map’s budget**. With outer and inner limits
+  of two, two batches each admit two items while the third batch waits. An item that
+  fails before its predecessor keeps its position, and batches return in input order
+  after closure.
+  [Ordered batch tests](crates/tests/cgp-concurrency-tests/tests/dispatch/executor/ordered_batches.rs)
+
+### Graph behavior across executors
+
+Exercise these caller outcomes inline and on Tokio and Smol local and worker
+executors. The [stream cases](#request-behavior) cover overlapping requests.
+The [direct graph cases](crates/tests/cgp-concurrency-tests/tests/dispatch/graph_runs.rs)
+use the same executor configurations.
+
+- [x] Reject invalid graphs before starting the runner or any node, even
+  when the caller already requested cancellation.
+- [x] Return the requested owned and shared outputs and release values after
+  their last registered read. Wait for unrequested nodes to finish.
+- [x] Preserve the first recorded failure through cancellation and cleanup.
+  Report an incomplete runner or a spawned node panic to the caller.
+- [x] Start ready nodes while a parallel node waits for its last branch, even
+  if another branch has failed. If an independent node fails in the meantime,
+  wait for the group to finish and return the independent node’s error.
+  [Parallel node failure tests](crates/tests/cgp-concurrency-tests/tests/dispatch/graph_runs/parallel.rs)
+- [x] Drop a direct graph before polling, during execution or during an error
+  drain. Release each retained value once and skip queued handlers.
+- [x] Cancel one child while a sibling finishes. A nested graph entered during
+  its parent’s cancellation must skip every node.
+- [x] Select the same repeated commands and shared outputs in Hypershell and
+  Rust, and observe the configured limit while roots are gated.
+- [x] **Hold one parent slot until the nested graph finishes**. At parent limit one and
+  child limit two, both children start. The outer sibling waits for both to finish, then
+  starts and returns its output alongside the two child outputs.
+  [Nested graph tests](crates/tests/cgp-concurrency-tests/tests/dispatch/executor/nested_limit.rs)
 
 ### Graph performance follow-ups
 

@@ -244,7 +244,7 @@ async fn compare_singleton_approval() -> Result<(), String> {
     Ok(())
 }
 
-fn deliver_ready_approval() -> Result<(), String> {
+fn deliver_ready_approval(first_build_passes_smoke: bool) -> Result<(), String> {
     let app = App::new(NonZeroUsize::new(2).unwrap());
     let (a, policy_a, smoke_a) = request("A");
     let (b, policy_b, smoke_b) = request("B");
@@ -274,13 +274,20 @@ fn deliver_ready_approval() -> Result<(), String> {
 
     let mut second = pin!(approvals.next());
     let waiting = drive(second.as_mut()).expect_err("A still needs its smoke result");
-    waiting.assert_woken_by(|| smoke_a.try_send(true).unwrap());
-    let Ok(Some(approval)) = drive(second) else {
+    waiting.assert_woken_by(|| smoke_a.try_send(first_build_passes_smoke).unwrap());
+    let Ok(Some(outcome)) = drive(second) else {
         panic!("A should finish on the same open feed");
     };
-    let Approved(a) = approval?;
-    assert_eq!(a.name, "A:candidate");
-    println!("Open feed approved {} before {}", b.name, a.name);
+    if first_build_passes_smoke {
+        let Approved(a) = outcome?;
+        assert_eq!(a.name, "A:candidate");
+        println!("Open feed approved {} before {}", b.name, a.name);
+    } else {
+        let error = outcome.unwrap_err();
+        assert_eq!(error, "smoke failed for A:candidate");
+        assert_eq!(app.event_count("approved"), 1);
+        println!("Open feed approved {} before returning '{error}'", b.name);
+    }
     Ok(())
 }
 
@@ -326,16 +333,20 @@ fn finish_peer_after_scan_rejection() -> Result<(), String> {
     Ok(())
 }
 
-fn drain_after_source_closure() -> Result<(), String> {
-    // Leave one slot free so the map can observe EOF while both graphs wait.
-    let app = App::new(NonZeroUsize::new(3).unwrap());
-    let (submit, requests) = bounded(2);
-    let [smoke_a, smoke_b] = ["A", "B"].map(|source| {
+fn submit_builds_waiting_for_smoke(submit: &Sender<Request>) -> [Sender<bool>; 2] {
+    ["A", "B"].map(|source| {
         let (request, policy, smoke) = request(source);
         policy.try_send(format!("{source}:candidate")).unwrap();
         submit.try_send(request).unwrap();
         smoke
-    });
+    })
+}
+
+fn drain_after_source_closure() -> Result<(), String> {
+    // Leave one slot free so the map can observe EOF while both graphs wait.
+    let app = App::new(NonZeroUsize::new(3).unwrap());
+    let (submit, requests) = bounded(2);
+    let [smoke_a, smoke_b] = submit_builds_waiting_for_smoke(&submit);
     let mut approvals = pin!(Map::<GraphHandlers<Checks>>::stream(
         &app,
         PhantomData::<()>,
@@ -361,6 +372,40 @@ fn drain_after_source_closure() -> Result<(), String> {
     assert_eq!(app.event_count("build"), 2);
     println!("Closed feed delivered B:candidate and A:candidate before EOF");
     Ok(())
+}
+
+fn cancel_pending_approvals() {
+    let stop = CancellationToken::new();
+    let app = App {
+        graph_scope: GraphScope::from_token(stop.clone()),
+        ..App::new(NonZeroUsize::new(2).unwrap())
+    };
+    let (submit, requests) = bounded(2);
+    let smokes = submit_builds_waiting_for_smoke(&submit);
+    let mut approvals = pin!(Map::<GraphHandlers<Checks>>::stream(
+        &app,
+        PhantomData::<()>,
+        requests,
+    ));
+    drive(pin!(approvals.next())).expect_err("both smoke checks are gated");
+    assert_eq!(app.event_count("smoke started"), 2);
+    drop(submit);
+    stop.request_cancel();
+
+    let cancelled = GraphRunError::<Infallible>::Cancelled.to_string();
+    for smoke in smokes {
+        let mut next = pin!(approvals.next());
+        let waiting = drive(next.as_mut()).expect_err("cancellation waits for the active check");
+        waiting.assert_woken_by(|| smoke.try_send(true).unwrap());
+        let Ok(Some(outcome)) = drive(next) else {
+            panic!("finishing one smoke check should deliver its cancellation");
+        };
+        assert_eq!(outcome.unwrap_err(), cancelled);
+        assert!(smoke.is_closed());
+    }
+    assert!(matches!(drive(pin!(approvals.next())), Ok(None)));
+    assert_eq!(app.event_count("approved"), 0);
+    println!("Cancelled both builds before either was approved");
 }
 
 fn main() -> Result<(), String> {
@@ -401,9 +446,13 @@ fn main() -> Result<(), String> {
     assert_eq!(published, "published demo:candidate");
     println!("{} → {published}", app.trace.borrow().join(" → "));
     block_on(compare_singleton_approval())?;
-    deliver_ready_approval()?;
+    for passes_smoke in [true, false] {
+        deliver_ready_approval(passes_smoke)?;
+    }
     finish_peer_after_scan_rejection()?;
-    drain_after_source_closure()
+    drain_after_source_closure()?;
+    cancel_pending_approvals();
+    Ok(())
 }
 
 struct Ready(AtomicBool);

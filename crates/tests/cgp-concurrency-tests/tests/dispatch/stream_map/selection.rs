@@ -1,38 +1,57 @@
 use core::pin::pin;
 use core::task::Context;
 
+use async_channel::{Receiver, RecvError};
 use cgp::prelude::*;
 use cgp_concurrency::prelude::*;
-use cgp_concurrency::stream::{self, Stream};
-use cgp_concurrency_tests::wake_channel;
-use cgp_handler::PromoteRef;
+use cgp_concurrency::stream::{self, AttachStream, Stream};
+use cgp_concurrency_tests::{try_finish, wake_channel};
+use cgp_handler::{Computer, PromoteRef};
 use futures_lite::StreamExt;
 use futures_lite::future::block_on;
 
 use super::App;
 
 struct Check;
+#[derive(Debug)]
 struct Ticket<'a> {
     title: &'a str,
     decision: async_channel::Receiver<bool>,
 }
 
 #[cgp_impl(new Accepted)]
-impl<'a> Handler<Check, &Ticket<'a>> for App {
+impl<'a> Handler<Check, &Ticket<'a>>
+where
+    Self: CanRaiseError<RecvError>,
+{
     type Output = bool;
     async fn handle(
         &self,
         _: PhantomData<Check>,
         ticket: &Ticket<'a>,
-    ) -> Result<bool, async_channel::RecvError> {
-        ticket.decision.recv().await
+    ) -> Result<bool, Self::Error> {
+        ticket.decision.recv().await.map_err(Self::raise_error)
     }
 }
 
-#[test]
-fn a_skip_frees_a_slot_and_later_matches_and_errors_overtake_a_pending_predicate() {
-    let app = App::new(2);
-    let title = String::from("approved");
+type Matches = Filter<PromoteRef<Accepted>>;
+
+impl CanRaiseError<RecvError> for App {
+    fn raise_error(error: RecvError) -> RecvError {
+        error
+    }
+}
+
+async fn check_live_selection<'a, Ctx>(app: &Ctx, title: &'a str, expected_error: Ctx::Error)
+where
+    Ctx: HasErrorType<Error: core::fmt::Debug + Eq>,
+    for<'ctx> Matches: Computer<
+            &'ctx Ctx,
+            Check,
+            (),
+            Output: AttachStream<Receiver<Ticket<'a>>, Item = Result<Ticket<'a>, Ctx::Error>>,
+        >,
+{
     let (feed, tickets) = async_channel::unbounded();
     let submit = |name| {
         let (vote, decision) = async_channel::bounded(1);
@@ -44,24 +63,59 @@ fn a_skip_frees_a_slot_and_later_matches_and_errors_overtake_a_pending_predicate
         vote
     };
     let pending = submit("held");
-    submit("draft").try_send(false).unwrap();
-    submit(&title).try_send(true).unwrap();
-    drop(submit("invalid"));
-    let mut output = pin!(Filter::<PromoteRef<Accepted>>::stream(
-        &app,
-        PhantomData::<Check>,
-        tickets
-    ));
-    let first = block_on(output.next()).unwrap().unwrap();
-    assert_eq!(first.title, title);
-    assert!(matches!(
-        block_on(output.next()),
-        Some(Err(async_channel::RecvError))
-    ));
+    let draft = submit("draft");
+    let accepted = submit(title);
+    let invalid = submit("invalid");
+    let mut output = pin!(Matches::stream(app, PhantomData::<Check>, tickets.clone()));
+    let mut read = pin!(output.next());
+    try_finish(read.as_mut()).expect_err("the first two predicates are gated");
+    assert_eq!(tickets.len(), 2);
+
+    draft.try_send(false).unwrap();
+    accepted.try_send(true).unwrap();
+    let first = read.await.unwrap().unwrap();
+    assert!(core::ptr::eq(first.title, title));
+    drop(invalid);
+    assert_eq!(output.next().await.unwrap().err(), Some(expected_error));
     pending.try_send(true).unwrap();
-    assert_eq!(block_on(output.next()).unwrap().unwrap().title, "held");
+    assert_eq!(output.next().await.unwrap().unwrap().title, "held");
     drop(feed);
-    assert!(block_on(output.next()).is_none());
+    assert!(output.next().await.is_none());
+}
+
+#[test]
+fn a_skip_frees_a_slot_and_later_matches_and_errors_overtake_a_pending_predicate() {
+    let title = String::from("approved");
+    block_on(check_live_selection(&App::new(2), &title, RecvError));
+}
+
+#[cfg(any(feature = "tokio", feature = "smol"))]
+mod runtime {
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::executor::App;
+
+    impl<R> CanRaiseError<RecvError> for App<R> {
+        fn raise_error(error: RecvError) -> String {
+            error.to_string()
+        }
+    }
+
+    impl_send_handler!([R: Send + Sync] (App<Arc<R>>, Check, Ticket<'static>) for Keep<PromoteRef<Accepted>>);
+
+    macro_rules! cases {
+        ($_spawned:literal, $_worker:literal) => {
+            #[test]
+            fn a_skip_frees_a_slot_and_later_matches_and_errors_overtake_a_pending_predicate() {
+                run(2, async |app| {
+                    check_live_selection(app, "approved", RecvError.to_string()).await
+                });
+            }
+        };
+    }
+
+    crate::graph_executors::spawned_executors!(cases);
 }
 
 #[cgp_impl(new SelectLast)]

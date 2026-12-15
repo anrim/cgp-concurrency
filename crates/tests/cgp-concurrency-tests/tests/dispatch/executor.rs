@@ -1,10 +1,14 @@
+mod branch_errors;
 mod combinators;
 mod lifecycle;
-mod local;
+pub(super) mod local;
+mod nested_limit;
+mod ordered_batches;
 pub(super) mod parallel;
 mod stream_map;
 
 use core::convert::Infallible;
+use core::num::NonZeroUsize;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread::{self, ThreadId};
@@ -17,18 +21,20 @@ use cgp_handler::PipeHandlers;
 use futures_lite::future::{block_on, zip};
 use parallel::{Branch, Meet, Seed};
 
-#[derive(Clone, Default, HasField)]
-struct App<R = ()> {
+#[derive(Clone, HasField)]
+pub(super) struct App<R = ()> {
     runtime: R,
+    pub(super) map_limit: NonZeroUsize,
     graph_scope: GraphScope,
-    runs: Arc<AtomicUsize>,
+    pub(super) runs: Arc<AtomicUsize>,
+    pub(super) return_early: bool,
     clones: CloneCount,
     arrivals: Option<std::sync::mpsc::Sender<parallel::Arrival>>,
 }
 
 // Count application clones independently of the executor's Rc or Arc handles.
 #[derive(Default)]
-struct CloneCount(Arc<AtomicUsize>);
+pub(super) struct CloneCount(Arc<AtomicUsize>);
 
 impl Clone for CloneCount {
     fn clone(&self) -> Self {
@@ -40,14 +46,22 @@ impl Clone for CloneCount {
 type Worker<R> = App<Arc<R>>;
 
 impl<R> App<R> {
-    fn new(runtime: R) -> Self {
+    pub(super) fn new(runtime: R) -> Self {
         Self {
             runtime,
+            map_limit: NonZeroUsize::new(2).unwrap(),
             graph_scope: GraphScope::default(),
             runs: Arc::default(),
+            return_early: false,
             clones: CloneCount::default(),
             arrivals: None,
         }
+    }
+}
+
+impl<R: Default> Default for App<R> {
+    fn default() -> Self {
+        Self::new(R::default())
     }
 }
 
@@ -86,6 +100,9 @@ where
         graph: &mut ValidatedGraph<'_, String, <App<R> as HasAsyncExecutor>::Executor>,
     ) -> Result<(), String> {
         self.runs.fetch_add(1, Ordering::Relaxed);
+        if self.return_early {
+            return Ok(());
+        }
         RunDependencyGraph::run_validated_graph(self, graph).await
     }
 }

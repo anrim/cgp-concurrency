@@ -333,9 +333,10 @@ cargo run --locked -p cgp-concurrency --features tokio,smol --example graph_regi
 ```
 
 The [Hypershell tests](crates/tests/cgp-concurrency-tests/tests/graphs/hypershell.rs)
-use the same command table with all three providers. They compare
-inline and worker results with hand-written fan-out and repeated-command edges.
-They check the original limit key and submit a nested graph on Tokio and Smol.
+compare fan-out, repeated-command edges and shared terminal order with hand-written
+Rust graphs in all five execution configurations. Gated roots exercise one and
+two slots and a one-slot failure while the second gate is held. Each call reads
+its configured limit once. The Tokio and Smol tests also submit a nested graph.
 The example exercises the inline alias without a runtime. The parallel node tests
 also hold two Hypershell readers inside their polls until an observer sees
 distinct thread IDs. Both polls must be active together.
@@ -447,6 +448,25 @@ For dependency updates, check compatibility with the CGP target and minimum Rust
 `cargo update --dry-run` shows updates within manifest requirements. Cargo-edit’s
 `cargo upgrade --dry-run --incompatible allow` shows possible requirement changes.
 Verify any cross-target support claim by checking the dependency chain on that target.
+
+### Mapped graph requests
+
+The [dispatch cases](crates/tests/cgp-concurrency-tests/tests/dispatch/mapped_graphs/configurations.rs)
+run seven caller behaviors inline and on both runtimes’ local and worker
+executors. Each test name identifies its configuration and behavior, for example
+`mapped_graphs::configurations::spawned::tokio_worker::resume_after_source_closure`.
+The request-limit case gives concurrent requests different node limits. The inline
+[build approval workflow](crates/tests/cgp-concurrency-tests/tests/acceptance/graph_checks.rs)
+reads B before A’s eventual error and exercises caller-owned shutdown. Closing the
+feed and signalling the parent yields two cancellations and zero approvals.
+Run the matrix together with that workflow using
+
+```sh
+cargo nextest run --locked -p cgp-concurrency-tests --all-features -E 'test(mapped_graphs::configurations) | test(graph_checks::)'
+```
+
+For direct graph validation and lifecycle checks, run the shared executor cases
+using `cargo nextest run --locked -p cgp-concurrency-tests --all-features --test dispatch -E 'test(graph_runs::)'`.
 
 ### Handler extension checks
 

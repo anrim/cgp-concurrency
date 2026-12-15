@@ -85,6 +85,14 @@ async fn check_lifecycle<P>(pool: &P, other_pool: &P)
 where
     P: CanUnblock + HasField<Symbol!("blocking_limit"), Value = BlockingLimit>,
 {
+    let directory = tempfile::tempdir().unwrap();
+    let missing = directory.path().join("missing");
+    let outcome = pool.unblock(move || std::fs::read(missing)).await;
+    assert!(
+        matches!(&outcome, TaskOutcome::Completed(Err(e)) if e.kind() == std::io::ErrorKind::NotFound),
+        "expected the file read's NotFound error, got {outcome:?}"
+    );
+
     let limit = pool.get_field(PhantomData::<Symbol!("blocking_limit")>);
     let (mut running, release) = gated_job(pool).await;
     let (ran, calls) = bounded(1);

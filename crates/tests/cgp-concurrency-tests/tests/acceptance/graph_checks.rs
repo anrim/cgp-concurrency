@@ -7,7 +7,10 @@ fn singleton_matches_direct_approval() -> Result<(), String> {
 
 #[test]
 fn later_approval_arrives_while_first_request_waits() -> Result<(), String> {
-    deliver_ready_approval()
+    for passes_smoke in [true, false] {
+        deliver_ready_approval(passes_smoke)?;
+    }
+    Ok(())
 }
 
 #[test]
@@ -18,6 +21,11 @@ fn scan_rejection_drains_smoke_and_allows_peer_approval() -> Result<(), String> 
 #[test]
 fn resumed_read_drains_both_graphs_before_eof() -> Result<(), String> {
     drain_after_source_closure()
+}
+
+#[test]
+fn cancelling_both_builds_drains_their_checks_without_approving_either() {
+    cancel_pending_approvals();
 }
 
 #[test]
