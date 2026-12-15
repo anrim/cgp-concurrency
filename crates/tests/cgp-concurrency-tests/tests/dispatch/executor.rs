@@ -1,7 +1,9 @@
+mod branch_errors;
 mod combinators;
 mod lifecycle;
 pub(super) mod local;
 mod nested_limit;
+mod ordered_batches;
 pub(super) mod parallel;
 mod stream_map;
 

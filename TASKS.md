@@ -391,6 +391,19 @@ contract.
 **Task API.** Revisit single-task `spawn_cancellable` if callers still repeat token
 setup after the fork refactor. Preserve explicit token sharing.
 
+### Regression checks for existing requirements
+
+- [x] **Collect branch failures in declaration order**. On Tokio and Smol local and
+  worker executors, fail the right branch while the left is pending. Both groups wait.
+  After the left fails, `Join` returns both errors in declaration order and
+  `ParallelHandlers` returns the left error.
+  [Branch failure tests](crates/tests/cgp-concurrency-tests/tests/dispatch/executor/branch_errors.rs)
+- [x] **Keep an ordered report within each map’s budget**. With outer and inner limits
+  of two, two batches each admit two items while the third batch waits. An item that
+  fails before its predecessor keeps its position, and batches return in input order
+  after closure.
+  [Ordered batch tests](crates/tests/cgp-concurrency-tests/tests/dispatch/executor/ordered_batches.rs)
+
 ### Graph behavior across executors
 
 Exercise these caller outcomes inline and on Tokio and Smol local and worker
