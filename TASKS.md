@@ -398,6 +398,11 @@ setup after the fork refactor. Preserve explicit token sharing.
   After the left fails, `Join` returns both errors in declaration order and
   `ParallelHandlers` returns the left error.
   [Branch failure tests](crates/tests/cgp-concurrency-tests/tests/dispatch/executor/branch_errors.rs)
+- [x] **Read a later match and error while the first item waits**. At a two-item limit, skip the second item. The
+  caller receives the next match and predicate error on the open feed, then
+  releases the first item and reads it before EOF. The same case passes inline
+  and on Tokio and Smol local and worker executors.
+  [Live filter tests](crates/tests/cgp-concurrency-tests/tests/dispatch/stream_map/selection.rs)
 - [x] **Keep an ordered report within each map’s budget**. With outer and inner limits
   of two, two batches each admit two items while the third batch waits. An item that
   fails before its predecessor keeps its position, and batches return in input order
