@@ -300,6 +300,7 @@ dependencies = [
  "mod-alloc",
  "proptest",
  "smol",
+ "tempfile",
  "tokio",
 ]
 

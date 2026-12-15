@@ -398,6 +398,10 @@ setup after the fork refactor. Preserve explicit token sharing.
   After the left fails, `Join` returns both errors in declaration order and
   `ParallelHandlers` returns the left error.
   [Branch failure tests](crates/tests/cgp-concurrency-tests/tests/dispatch/executor/branch_errors.rs)
+- [x] **Recover a file error from a completed blocking job**. Read a missing file in a
+  fresh directory on the Tokio and Smol blocking pools. Both return `Completed(Err(e))`
+  with `e.kind() == ErrorKind::NotFound`.
+  [Blocking pool tests](crates/tests/cgp-concurrency-tests/tests/blocking/lifecycle.rs)
 - [x] **Read a later match and error while the first item waits**. At a two-item limit, skip the second item. The
   caller receives the next match and predicate error on the open feed, then
   releases the first item and reads it before EOF. The same case passes inline

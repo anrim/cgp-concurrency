@@ -74,6 +74,7 @@ futures-util = { version = "0.3", default-features = false }
 futures-lite = "2.6"
 mod-alloc = "1.1"
 proptest = { version = "1", default-features = false, features = ["std"] }
+tempfile = { version = "3", default-features = false }
 
 [lints]
 workspace = true
