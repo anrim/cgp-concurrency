@@ -1,5 +1,6 @@
 //! The direct graph API under inline, local and worker execution.
 mod lifecycle;
+mod nested;
 
 use core::pin::{Pin, pin};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -205,6 +206,19 @@ macro_rules! spawned_failure_case {
 macro_rules! cases {
     ($spawned:tt, $_worker:literal) => {
         spawned_failure_case!($spawned);
+
+        #[test]
+        fn cancelling_a_child_lets_its_sibling_finish() {
+            run(1, async |app| nested::cancel_one_child(app).await);
+        }
+
+        #[test]
+        fn child_entered_during_parent_drain_starts_no_nodes() {
+            run(1, async |app| {
+                nested::late_child(app).await;
+                assert_eq!(app.runs.load(Ordering::Relaxed), 1, "only the parent ran");
+            });
+        }
 
         #[test]
         fn dropping_the_run_releases_each_value_once() {

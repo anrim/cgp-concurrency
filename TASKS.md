@@ -406,6 +406,12 @@ use the same executor configurations.
   Report an incomplete runner or a spawned node panic to the caller.
 - [x] Drop a direct graph before polling, during execution or during an error
   drain. Release each retained value once and skip queued handlers.
+- [x] Cancel one child while a sibling finishes. A nested graph entered during
+  its parent’s cancellation must skip every node.
+- [x] **Hold one parent slot until the nested graph finishes**. At parent limit one and
+  child limit two, both children start. The outer sibling waits for both to finish, then
+  starts and returns its output alongside the two child outputs.
+  [Nested graph tests](crates/tests/cgp-concurrency-tests/tests/dispatch/executor/nested_limit.rs)
 
 ### Graph performance follow-ups
 

@@ -1,6 +1,7 @@
 mod combinators;
 mod lifecycle;
 pub(super) mod local;
+mod nested_limit;
 pub(super) mod parallel;
 mod stream_map;
 

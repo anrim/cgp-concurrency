@@ -24,14 +24,14 @@ async fn released_once(dropped: &Receiver<()>, immediate: bool) {
     assert!(dropped.recv().await.is_err());
 }
 
-struct Gate {
-    started: Receiver<()>,
+pub(super) struct Gate {
+    pub(super) started: Receiver<()>,
     dropped: Receiver<()>,
-    release: Sender<Result<(), String>>,
+    pub(super) release: Sender<Result<(), String>>,
     finished: Receiver<()>,
 }
 
-fn gated_node() -> (Node, Gate) {
+pub(super) fn gated_node() -> (Node, Gate) {
     let (start, started) = bounded(1);
     let (release, gate) = bounded(1);
     let (finish, finished) = bounded(1);
