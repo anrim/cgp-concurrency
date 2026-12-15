@@ -2,6 +2,8 @@ use std::sync::mpsc;
 use std::time::Duration;
 
 use cgp_concurrency::hypershell::{Apply, Inputs, Shared, graph, hypershell};
+use cgp_concurrency::stream;
+use futures_lite::StreamExt;
 use futures_lite::future::poll_once;
 
 use super::*;
@@ -73,6 +75,39 @@ fn siblings<R: CanSpawnTask + Send + Sync + 'static>(runtime: Arc<R>) {
             expected
         );
         assert_eq!(app.runs.load(Ordering::Relaxed), 1);
+    });
+}
+
+struct SingleCheck;
+
+impl<R: CanSpawnTask + Send + Sync + 'static> DefineGraph<Worker<R>, Branch<1>, Arc<u8>>
+    for SingleCheck
+{
+    type Requests = OutputOf<Worker<R>, std::cell::Cell<u8>>;
+
+    fn register<'g>(
+        _: &'g Worker<R>,
+        graph: &mut HandlerGraph<'g, Worker<R>, Branch<1>>,
+        input: Arc<u8>,
+    ) -> (usize, Self::Requests)
+    where
+        Arc<u8>: 'g,
+    {
+        (1, graph.root::<UseContext, _>(input))
+    }
+}
+
+impl_send_handler!([R: CanSpawnTask + Send + Sync + 'static] (Worker<R>, Branch<1>, Arc<u8>) for GraphHandlers<SingleCheck>);
+
+fn overlapping_requests<R: CanSpawnTask + Send + Sync + 'static>(runtime: Arc<R>) {
+    overlap(runtime, |app| {
+        let inputs = stream::iter([40, 50].map(Arc::new));
+        let results =
+            Map::<GraphHandlers<SingleCheck>>::stream(app, PhantomData::<Branch<1>>, inputs);
+        let mut values = block_on(results.map(|r| r.unwrap().get()).collect::<Vec<_>>());
+        values.sort_unstable();
+        assert_eq!(values, [41, 51]);
+        assert_eq!(app.runs.load(Ordering::Relaxed), 2);
     });
 }
 
@@ -239,6 +274,18 @@ fn tokio_runs_siblings_on_distinct_workers() {
 #[test]
 fn smol_runs_siblings_on_distinct_workers() {
     with_smol(siblings);
+}
+
+#[cfg(feature = "tokio")]
+#[test]
+fn tokio_runs_separate_graph_requests_on_distinct_workers() {
+    overlapping_requests(tokio_pool());
+}
+
+#[cfg(feature = "smol")]
+#[test]
+fn smol_runs_separate_graph_requests_on_distinct_workers() {
+    with_smol(overlapping_requests);
 }
 
 #[cfg(feature = "tokio")]

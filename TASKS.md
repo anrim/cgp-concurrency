@@ -122,6 +122,9 @@ the caller workflow inline. [Execution configurations](crates/tests/cgp-concurre
   start in A and B. At (2, 1), one check starts per request and can return its
   error with the other gate still held. When A allows one node and B allows
   two, each enforces its own limit while C stays in the source.
+  On a two-thread Tokio or Smol pool, one node from each request starts on a
+  distinct worker before either finishes. The caller receives both results.
+  [Worker overlap tests](crates/tests/cgp-concurrency-tests/tests/dispatch/executor/parallel.rs) ·
   [`independent_request_and_node_limits`](crates/tests/cgp-concurrency-tests/tests/dispatch/mapped_graphs.rs) · [Limit scopes](DESIGN.md#scope-of-concurrency-limits)
 - [x] **Receive A’s scan error and B’s approval on the same feed (small).**
   Reject A’s scan while its smoke check is active. The caller receives A’s
