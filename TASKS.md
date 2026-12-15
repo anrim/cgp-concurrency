@@ -408,6 +408,8 @@ use the same executor configurations.
   drain. Release each retained value once and skip queued handlers.
 - [x] Cancel one child while a sibling finishes. A nested graph entered during
   its parent’s cancellation must skip every node.
+- [x] Select the same repeated commands and shared outputs in Hypershell and
+  Rust, and observe the configured limit while roots are gated.
 - [x] **Hold one parent slot until the nested graph finishes**. At parent limit one and
   child limit two, both children start. The outer sibling waits for both to finish, then
   starts and returns its output alongside the two child outputs.

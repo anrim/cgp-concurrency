@@ -5,14 +5,14 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use async_channel::{Receiver, bounded};
+use async_channel::{Receiver, Sender, bounded};
 use cgp::component::UseContext;
 use cgp::field::traits::HasField;
 use cgp::prelude::*;
 use cgp_concurrency::hypershell::{Apply, At, Inputs, Shared, graph, hypershell};
 use cgp_concurrency::prelude::*;
 use cgp_handler::CanHandle;
-use futures_lite::future::{block_on, poll_once};
+use futures_lite::future::{block_on, zip};
 
 #[derive(Clone, Default, HasField)]
 struct Context<R = ()> {
@@ -26,7 +26,8 @@ struct Context<R = ()> {
 struct Admission {
     limit: NonZeroUsize,
     reads: Arc<AtomicUsize>,
-    gate: Receiver<()>,
+    started: Sender<u8>,
+    gate: Receiver<bool>,
 }
 
 type App = Context<()>;
@@ -53,7 +54,10 @@ impl<R, const N: u8> Handler<Number<N>, ()> for Context<R> {
     async fn handle(&self, _: PhantomData<Number<N>>, _: ()) -> Result<u8, String> {
         self.roots.fetch_add(1, Ordering::Relaxed);
         if let Some(admission) = &self.admission {
-            admission.gate.recv().await.unwrap();
+            admission.started.try_send(N).unwrap();
+            if !admission.gate.recv().await.unwrap() {
+                return Err(format!("rejected root {N}"));
+            }
         }
         Ok(N)
     }
@@ -140,29 +144,55 @@ delegate_components! {
     }
 }
 
-#[test]
-fn the_same_graph_reads_its_limit_once_per_call_and_bounds_ready_roots() {
-    let mut app = App::default();
+async fn check_limits<R>(app: &mut Context<R>)
+where
+    Context<R>: HasErrorType<Error = String> + CanHandle<Configured, (), Output = Digits>,
+{
     let reads = Arc::new(AtomicUsize::new(0));
-    for limit in [1, 2] {
+    for (limit, reject) in [(1, false), (2, false), (1, true)] {
         let (release, gate) = bounded(2);
-        app.roots.store(0, Ordering::Relaxed);
+        let (started, roots) = bounded(2);
         app.admission = Some(Admission {
             limit: NonZeroUsize::new(limit).unwrap(),
             reads: reads.clone(),
+            started,
             gate,
         });
-        let mut run = std::pin::pin!(crate::first_response(
-            cgp_concurrency::stream::once(()),
-            |request| app.handle(PhantomData::<Configured>, request)
-        ));
-        assert!(block_on(poll_once(&mut run)).is_none());
-        assert_eq!(app.roots.load(Ordering::Relaxed), limit);
-        release.try_send(()).unwrap();
-        release.try_send(()).unwrap();
-        assert_eq!(block_on(run).unwrap(), product![7, 3]);
+        let run = crate::first_response(cgp_concurrency::stream::once(()), |request| {
+            app.handle(PhantomData::<Configured>, request)
+        });
+        let (result, first) = zip(run, async {
+            let first = roots.recv().await.unwrap();
+            if reject {
+                // With one slot the error must drain without a second gate release.
+                release.try_send(false).unwrap();
+            } else {
+                if limit == 1 {
+                    release.try_send(true).unwrap();
+                }
+                assert_ne!(roots.recv().await.unwrap(), first);
+                if limit == 2 {
+                    release.try_send(true).unwrap();
+                }
+                release.try_send(true).unwrap();
+            }
+            first
+        })
+        .await;
+        if reject {
+            assert_eq!(result, Err(format!("rejected root {first}")));
+            assert!(roots.is_empty());
+        } else {
+            assert_eq!(result.unwrap(), product![7, 3]);
+        }
         assert_eq!(reads.swap(0, Ordering::Relaxed), 1);
     }
+    app.admission = None;
+}
+
+#[test]
+fn the_same_graph_reads_its_limit_once_per_call_and_bounds_ready_roots() {
+    block_on(check_limits(&mut App::default()));
 }
 
 #[test]
@@ -183,64 +213,100 @@ fn generated_names_leave_command_and_limit_paths_in_scope() {
 #[graph(limit = 2)]
 type SharedPair = hypershell! { Graph[Shared<Number<7>>, Shared<Number<3>>] };
 
+type SharedDigits = Product![Arc<u8>, Arc<u8>];
+type FanOutResult = Product![Product![Arc<u8>, u8], Arc<u8>];
+
+async fn shared_terminals<R>(app: &Context<R>)
+where
+    SharedPair: Handler<Context<R>, (), (), Output = SharedDigits>,
+{
+    let mut graph = HandlerGraph::<App>::new();
+    let a = graph.root::<ReturnInput, _>(7u8).share();
+    let b = graph.root::<ReturnInput, _>(3u8).share();
+    let expected = graph.run(&App::default(), 2, product![a, b]).await.unwrap();
+    let actual = SharedPair::handle(app, PhantomData::<()>, ())
+        .await
+        .unwrap();
+    assert_eq!(actual, expected);
+    assert_eq!(actual, product![Arc::new(7), Arc::new(3)]);
+}
+
 #[test]
 fn shared_terminals_keep_their_declaration_order() {
-    let local = block_on(SharedPair::handle(&App::default(), PhantomData::<()>, ())).unwrap();
-    assert_eq!(local, product![Arc::new(7), Arc::new(3)]);
+    block_on(shared_terminals(&App::default()));
+}
+
+async fn zero_before_start<R>(app: &Context<R>)
+where
+    Context<R>: HasErrorType<Error = String> + CanHandle<ZeroLimit, (), Output = u8>,
+{
+    let before = app.roots.load(Ordering::Relaxed);
+    let result = crate::first_response(cgp_concurrency::stream::once(()), |request| {
+        app.handle(PhantomData::<ZeroLimit>, request)
+    })
+    .await;
+    assert_eq!(result, Err(GraphError::ZeroLimit.to_string()));
+    assert_eq!(app.roots.load(Ordering::Relaxed), before);
 }
 
 #[test]
 fn composite_validation_rejects_zero_before_a_command_starts() {
-    let app = App::default();
-    assert_eq!(
-        block_on(crate::first_response(
-            cgp_concurrency::stream::once(()),
-            |request| app.handle(PhantomData::<ZeroLimit>, request)
-        )),
-        Err(GraphError::ZeroLimit.to_string())
-    );
-    assert_eq!(app.roots.load(Ordering::Relaxed), 0);
+    block_on(zero_before_start(&App::default()));
 }
 
-#[test]
-fn shared_fan_out_matches_the_rust_builder() {
-    let app = App::default();
+async fn fan_out<R>(app: &Context<R>)
+where
+    Context<R>: CanHandle<FanOut, (), Output = FanOutResult>,
+{
     let mut graph = HandlerGraph::<App>::new();
     let first = graph.root::<ReturnInput, _>(7u8).share();
     let other = graph.root::<ReturnInput, _>(3u8);
     let pair = graph.then::<ReturnInput, _>(product![first.clone(), other]);
     let relay = graph.then::<ReturnInput, _>(first);
-    let expected = block_on(graph.run(&app, 2, product![pair, relay])).unwrap();
-    let actual = block_on(crate::first_response(
-        cgp_concurrency::stream::once(()),
-        |request| app.handle(PhantomData::<FanOut>, request),
-    ))
+    let expected = graph
+        .run(&App::default(), 2, product![pair, relay])
+        .await
+        .unwrap();
+    let before = app.roots.load(Ordering::Relaxed);
+    let actual = crate::first_response(cgp_concurrency::stream::once(()), |request| {
+        app.handle(PhantomData::<FanOut>, request)
+    })
+    .await
     .unwrap();
     assert_eq!(actual, expected);
     let product![product![a, _], b] = actual;
     assert!(Arc::ptr_eq(&a, &b));
-    assert_eq!(app.roots.load(Ordering::Relaxed), 2);
+    assert_eq!(app.roots.load(Ordering::Relaxed), before + 2);
 }
 
 #[test]
-fn repeated_command_edges_select_the_specified_registration() {
-    let app = App::default();
+fn shared_fan_out_matches_the_rust_builder() {
+    block_on(fan_out(&App::default()));
+}
+
+async fn repeated_edges<R>(app: &Context<R>)
+where
+    Context<R>: CanHandle<Repeat, (), Output = Digits>,
+{
     let mut graph = HandlerGraph::<App>::new();
     let seven = graph.root::<ReturnInput, _>(7u8);
     let three = graph.root::<ReturnInput, _>(3u8);
     let first = graph.then::<ReturnInput, _>(seven);
     let second = graph.then::<ReturnInput, _>(three);
     let reversed = graph.then::<ReturnInput, _>(product![second, first]);
-    let expected = block_on(graph.run(&app, 1, reversed)).unwrap();
-    assert_eq!(
-        block_on(crate::first_response(
-            cgp_concurrency::stream::once(()),
-            |request| app.handle(PhantomData::<Repeat>, request)
-        ))
-        .unwrap(),
-        expected
-    );
+    let expected = graph.run(&App::default(), 1, reversed).await.unwrap();
+    let actual = crate::first_response(cgp_concurrency::stream::once(()), |request| {
+        app.handle(PhantomData::<Repeat>, request)
+    })
+    .await
+    .unwrap();
+    assert_eq!(actual, expected);
     assert_eq!(expected, product![3, 7]);
+}
+
+#[test]
+fn repeated_command_edges_select_the_specified_registration() {
+    block_on(repeated_edges(&App::default()));
 }
 
 #[test]
@@ -274,30 +340,20 @@ mod spawned {
         }
     }
 
-    async fn check_limits<R>(app: &mut Context<R>)
+    async fn check_commands<R>(app: &mut Context<R>)
     where
-        Context<R>: CanHandle<Configured, (), Output = Digits>,
+        Context<R>: HasErrorType<Error = String>
+            + CanHandle<Configured, (), Output = Digits>
+            + CanHandle<ZeroLimit, (), Output = u8>
+            + CanHandle<FanOut, (), Output = FanOutResult>
+            + CanHandle<Repeat, (), Output = Digits>,
+        SharedPair: Handler<Context<R>, (), (), Output = SharedDigits>,
     {
-        let reads = Arc::new(AtomicUsize::new(0));
-        for limit in [1, 2] {
-            let (release, gate) = bounded(2);
-            app.admission = Some(Admission {
-                limit: NonZeroUsize::new(limit).unwrap(),
-                reads: reads.clone(),
-                gate,
-            });
-            release.try_send(()).unwrap();
-            release.try_send(()).unwrap();
-            assert_eq!(
-                crate::first_response(cgp_concurrency::stream::once(()), |request| app
-                    .handle(PhantomData::<Configured>, request))
-                .await
-                .unwrap(),
-                product![7, 3]
-            );
-            assert_eq!(reads.swap(0, Ordering::Relaxed), 1);
-        }
-        app.admission = None;
+        zero_before_start(app).await;
+        fan_out(app).await;
+        repeated_edges(app).await;
+        shared_terminals(app).await;
+        check_limits(app).await;
     }
 
     fn local<R: CanBlockOn + CanSpawnLocalTask + 'static>(runtime: R) {
@@ -309,14 +365,7 @@ mod spawned {
             admission: None,
         };
         runtime.block_on(async {
-            check_limits(&mut app).await;
-            let product![product![a, _], b] =
-                crate::first_response(cgp_concurrency::stream::once(()), |request| {
-                    app.handle(PhantomData::<FanOut>, request)
-                })
-                .await
-                .unwrap();
-            assert!(Arc::ptr_eq(&a, &b));
+            check_commands(&mut app).await;
             let parent = SpawnLocalTasks::<Product![Nested]>::on(app.clone());
             let product![outcome] = parent
                 .spawn(PhantomData::<()>, app.clone(), product![()])
@@ -380,44 +429,7 @@ mod spawned {
             roots: Arc::default(),
             admission: None,
         };
-        let inline = App::default();
-        assert_eq!(
-            crate::first_response(cgp_concurrency::stream::once(()), |request| worker
-                .handle(PhantomData::<ZeroLimit>, request))
-            .await,
-            Err(GraphError::ZeroLimit.to_string())
-        );
-        assert_eq!(worker.roots.load(Ordering::Relaxed), 0);
-        let actual = crate::first_response(cgp_concurrency::stream::once(()), |request| {
-            worker.handle(PhantomData::<FanOut>, request)
-        })
-        .await
-        .unwrap();
-        assert_eq!(
-            actual,
-            crate::first_response(cgp_concurrency::stream::once(()), |request| inline
-                .handle(PhantomData::<FanOut>, request))
-            .await
-            .unwrap()
-        );
-        let product![product![a, _], b] = actual;
-        assert!(Arc::ptr_eq(&a, &b));
-        assert_eq!(worker.roots.load(Ordering::Relaxed), 2);
-        assert_eq!(
-            crate::first_response(cgp_concurrency::stream::once(()), |request| worker
-                .handle(PhantomData::<Repeat>, request))
-            .await
-            .unwrap(),
-            product![3, 7]
-        );
-        assert_eq!(
-            SharedPair::handle(&worker, PhantomData::<()>, ())
-                .await
-                .unwrap(),
-            product![Arc::new(7), Arc::new(3)]
-        );
-
-        check_limits(&mut worker).await;
+        check_commands(&mut worker).await;
         let parent = SpawnWorkerTasks::<Product![Nested]>::on(worker.clone());
         let tasks = parent.spawn(PhantomData::<()>, worker, product![()]);
         drop(parent);
