@@ -23,7 +23,7 @@ pub(super) struct App<R = ()> {
     runtime: R,
     pub(super) map_limit: NonZeroUsize,
     graph_scope: GraphScope,
-    runs: Arc<AtomicUsize>,
+    pub(super) runs: Arc<AtomicUsize>,
     clones: CloneCount,
     arrivals: Option<std::sync::mpsc::Sender<parallel::Arrival>>,
 }

@@ -1,6 +1,8 @@
 //! Runtime entry points shared by direct and stream-based graph cases.
 use core::convert::Infallible;
 use core::num::NonZeroUsize;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use cgp::prelude::*;
 use cgp_concurrency::prelude::*;
@@ -10,6 +12,7 @@ use futures_lite::future::block_on;
 pub(super) struct InlineApp {
     graph_scope: GraphScope,
     map_limit: NonZeroUsize,
+    pub(super) runs: Arc<AtomicUsize>,
 }
 
 impl HasErrorType for InlineApp {
@@ -22,10 +25,23 @@ impl CanRaiseError<GraphRunError<Infallible>> for InlineApp {
     }
 }
 
+#[cgp_impl(new CountRuns)]
+impl HandlerGraphRunner for InlineApp {
+    type Scope = ();
+
+    async fn run_validated_graph(
+        &self,
+        graph: &mut ValidatedGraph<'_, String>,
+    ) -> Result<(), String> {
+        self.runs.fetch_add(1, Ordering::Relaxed);
+        RunDependencyGraph::run_validated_graph(self, graph).await
+    }
+}
+
 delegate_components! {
     InlineApp {
         AsyncExecutorComponent: InlineExecution,
-        HandlerGraphRunnerComponent: WithGraphScope<RunDependencyGraph>,
+        HandlerGraphRunnerComponent: WithGraphScope<CountRuns>,
     }
 }
 
@@ -33,13 +49,13 @@ pub(super) fn inline(limit: usize, case: impl AsyncFnOnce(&mut InlineApp)) {
     block_on(case(&mut InlineApp {
         graph_scope: GraphScope::default(),
         map_limit: NonZeroUsize::new(limit).unwrap(),
+        runs: Arc::default(),
     }));
 }
 
 #[cfg(any(feature = "tokio", feature = "smol"))]
 pub(super) mod spawned {
     use std::rc::Rc;
-    use std::sync::Arc;
 
     use cgp_concurrency_tests::executors;
 

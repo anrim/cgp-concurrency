@@ -391,6 +391,18 @@ contract.
 **Task API.** Revisit single-task `spawn_cancellable` if callers still repeat token
 setup after the fork refactor. Preserve explicit token sharing.
 
+### Graph behavior across executors
+
+Exercise these caller outcomes inline and on Tokio and Smol local and worker
+executors. The [stream cases](#request-behavior) cover overlapping requests.
+The [direct graph cases](crates/tests/cgp-concurrency-tests/tests/dispatch/graph_runs.rs)
+use the same executor configurations.
+
+- [x] Reject invalid graphs before starting the runner or any node, even
+  when the caller already requested cancellation.
+- [x] Return the requested owned and shared outputs and release values after
+  their last registered read. Wait for unrequested nodes to finish.
+
 ### Graph performance follow-ups
 
 Use the [mapped graph baseline](#run-more-than-one-request-at-once) to decide

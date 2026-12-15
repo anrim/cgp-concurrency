@@ -460,6 +460,9 @@ Run the matrix together with the inline approval workflow using
 cargo nextest run --locked -p cgp-concurrency-tests --all-features -E 'test(mapped_graphs::configurations) | test(graph_checks::)'
 ```
 
+For direct graph validation and lifecycle checks, run the shared executor cases
+using `cargo nextest run --locked -p cgp-concurrency-tests --all-features --test dispatch -E 'test(graph_runs::)'`.
+
 ### Handler extension checks
 
 The [Keep doctest](crates/main/cgp-handler-extra/README.md#keep-one-item)
