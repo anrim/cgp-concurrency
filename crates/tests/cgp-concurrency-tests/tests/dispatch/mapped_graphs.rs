@@ -198,23 +198,30 @@ async fn singleton(
     mapped.assert_built_once();
 }
 
-async fn ready_peer(mut feed: Feed<'_>) {
+async fn ready_peer(mut feed: Feed<'_>, scan_passes: bool) {
     let a = feed.submit('A', 2);
     let mut read = pin!(feed.results.next());
     try_finish(read.as_mut()).expect_err("A is gated");
     a.both_started().await;
 
-    // B arrives while the caller is already waiting for a result on an open feed.
+    // A's scan can reject it while its admitted smoke check still holds the run open.
     let (request, b) = request('B', 2);
     let (result, ()) = futures_lite::future::zip(read, async {
+        a.decisions[1].try_send(scan_passes).unwrap();
+        assert_eq!(a.checked.recv().await.unwrap(), 1);
         feed.submit.try_send(request).unwrap();
         b.both_started().await;
         b.approve();
     })
     .await;
     assert_eq!(approved(result.unwrap()), 'B');
-    a.approve();
-    assert_eq!(approved(feed.results.next().await.unwrap()), 'A');
+    a.decisions[0].try_send(true).unwrap();
+    let result = feed.results.next().await.unwrap();
+    if scan_passes {
+        assert_eq!(approved(result), 'A');
+    } else {
+        assert_eq!(result.unwrap_err(), "rejected A");
+    }
     drop(feed.submit);
     assert!(feed.results.next().await.is_none());
 }
@@ -255,24 +262,28 @@ async fn resume(mut feed: Feed<'_>) {
     assert!(feed.results.next().await.is_none());
 }
 
-async fn limits(mut feed: Feed<'_>, request_limit: usize, node_limit: usize) {
-    let probes = ['A', 'B', 'C'].map(|id| feed.submit(id, node_limit));
+async fn limits(mut feed: Feed<'_>, request_limit: usize, node_limits: [usize; 3]) {
+    let probes: Vec<_> = ['A', 'B', 'C']
+        .into_iter()
+        .zip(node_limits)
+        .map(|(id, limit)| feed.submit(id, limit))
+        .collect();
     try_finish(pin!(feed.results.next())).expect_err("all admitted checks are gated");
     assert_eq!(feed.submit.len(), 3 - request_limit);
     let mut admitted = Vec::new();
-    for probe in &probes[..request_limit] {
+    for (probe, node_limit) in probes[..request_limit].iter().zip(node_limits) {
         let first = probe.starts.recv().await.unwrap();
         if node_limit == 2 {
             assert_ne!(probe.starts.recv().await.unwrap(), first);
         }
-        admitted.push((probe, first));
+        admitted.push((probe, first, node_limit));
     }
     for probe in &probes[request_limit..] {
         assert_eq!(probe.starts.try_recv(), Err(TryRecvError::Empty));
     }
     // A one-slot graph can report its error with the other gate still held.
     // If it admitted both nodes, its drain would have to wait for that gate.
-    for (probe, first) in admitted {
+    for (probe, first, node_limit) in admitted {
         probe.decisions[first].try_send(false).unwrap();
         if node_limit == 2 {
             probe.decisions[1 - first].try_send(true).unwrap();

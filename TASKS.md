@@ -114,13 +114,14 @@ the caller workflow inline. [Execution configurations](crates/tests/cgp-concurre
   inline example also releases the smoke receiver while scan awaits policy.
   [`singleton_matches_direct`](crates/tests/cgp-concurrency-tests/tests/dispatch/mapped_graphs.rs) · [Approval workflow](crates/tests/cgp-concurrency-tests/tests/acceptance/graph_checks.rs)
 - [x] **Deliver B’s approval while A waits (medium).** With a read pending
-  and A waiting, submit B and release its checks. Read B, then release A
-  and read A on the same open feed.
+  and A’s smoke check waiting, submit B and read its approval. Release A
+  and read its own outcome on the same open feed, whether its scan passed or failed.
   [`ready_peer_on_open_feed`](crates/tests/cgp-concurrency-tests/tests/dispatch/mapped_graphs.rs)
 - [x] **Bound requests and nodes independently (medium).** With limits of
   (1 request, 2 nodes), both checks start in A alone. At (2, 2), both checks
   start in A and B. At (2, 1), one check starts per request and can return its
-  error with the other gate still held. Excess requests stay in the source.
+  error with the other gate still held. When A allows one node and B allows
+  two, each enforces its own limit while C stays in the source.
   [`independent_request_and_node_limits`](crates/tests/cgp-concurrency-tests/tests/dispatch/mapped_graphs.rs) · [Limit scopes](DESIGN.md#scope-of-concurrency-limits)
 - [x] **Receive A’s scan error and B’s approval on the same feed (small).**
   Reject A’s scan while its smoke check is active. The caller receives A’s
@@ -139,8 +140,9 @@ the caller workflow inline. [Execution configurations](crates/tests/cgp-concurre
 - [x] **Cancel both scoped graphs and await their cleanup (medium).** Close
   the input and signal the caller’s parent token. Queued inputs are released.
   Finishing A’s active node delivers its cancellation while B remains pending.
-  Finishing B’s delivers its cancellation, then EOF.
-  [`cancellation_drains_both_graphs`](crates/tests/cgp-concurrency-tests/tests/dispatch/stream_map/ownership/mapped_graphs.rs)
+  Finishing B’s delivers its cancellation, then EOF. The approval workflow
+  exercises the same shutdown and checks that neither build is approved.
+  [Approval workflow](crates/tests/cgp-concurrency-tests/tests/acceptance/graph_checks.rs) · [`cancellation_drains_both_graphs`](crates/tests/cgp-concurrency-tests/tests/dispatch/stream_map/ownership/mapped_graphs.rs)
 
 #### Benchmarks
 

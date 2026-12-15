@@ -18,12 +18,14 @@ macro_rules! behaviors {
 
         #[test]
         fn ready_peer_on_open_feed() {
-            run(2, async |app| ready_peer(feed(app)).await);
+            for scan_passes in [true, false] {
+                run(2, async |app| ready_peer(feed(app), scan_passes).await);
+            }
         }
 
         #[test]
         fn independent_request_and_node_limits() {
-            for (requests, nodes) in [(1, 2), (2, 2), (2, 1)] {
+            for (requests, nodes) in [(1, [2; 3]), (2, [2; 3]), (2, [1; 3]), (2, [1, 2, 1])] {
                 run(requests, async |app| {
                     limits(feed(app), requests, nodes).await
                 });
