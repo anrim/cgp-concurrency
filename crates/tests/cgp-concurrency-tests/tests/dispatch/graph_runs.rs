@@ -1,6 +1,7 @@
 //! The direct graph API under inline, local and worker execution.
 mod lifecycle;
 mod nested;
+mod parallel;
 
 use core::pin::{Pin, pin};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -206,6 +207,11 @@ macro_rules! spawned_failure_case {
 macro_rules! cases {
     ($spawned:tt, $_worker:literal) => {
         spawned_failure_case!($spawned);
+
+        #[test]
+        fn a_parallel_node_reports_failure_only_after_its_branches_finish() {
+            run(1, async |app| parallel::error_during_group(app).await);
+        }
 
         #[test]
         fn cancelling_a_child_lets_its_sibling_finish() {

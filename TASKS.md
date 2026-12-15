@@ -431,6 +431,10 @@ use the same executor configurations.
   their last registered read. Wait for unrequested nodes to finish.
 - [x] Preserve the first recorded failure through cancellation and cleanup.
   Report an incomplete runner or a spawned node panic to the caller.
+- [x] Start ready nodes while a parallel node waits for its last branch, even
+  if another branch has failed. If an independent node fails in the meantime,
+  wait for the group to finish and return the independent node’s error.
+  [Parallel node failure tests](crates/tests/cgp-concurrency-tests/tests/dispatch/graph_runs/parallel.rs)
 - [x] Drop a direct graph before polling, during execution or during an error
   drain. Release each retained value once and skip queued handlers.
 - [x] Cancel one child while a sibling finishes. A nested graph entered during
