@@ -402,6 +402,10 @@ use the same executor configurations.
   when the caller already requested cancellation.
 - [x] Return the requested owned and shared outputs and release values after
   their last registered read. Wait for unrequested nodes to finish.
+- [x] Preserve the first recorded failure through cancellation and cleanup.
+  Report an incomplete runner or a spawned node panic to the caller.
+- [x] Drop a direct graph before polling, during execution or during an error
+  drain. Release each retained value once and skip queued handlers.
 
 ### Graph performance follow-ups
 

@@ -24,6 +24,7 @@ pub(super) struct App<R = ()> {
     pub(super) map_limit: NonZeroUsize,
     graph_scope: GraphScope,
     pub(super) runs: Arc<AtomicUsize>,
+    pub(super) return_early: bool,
     clones: CloneCount,
     arrivals: Option<std::sync::mpsc::Sender<parallel::Arrival>>,
 }
@@ -48,6 +49,7 @@ impl<R> App<R> {
             map_limit: NonZeroUsize::new(2).unwrap(),
             graph_scope: GraphScope::default(),
             runs: Arc::default(),
+            return_early: false,
             clones: CloneCount::default(),
             arrivals: None,
         }
@@ -95,6 +97,9 @@ where
         graph: &mut ValidatedGraph<'_, String, <App<R> as HasAsyncExecutor>::Executor>,
     ) -> Result<(), String> {
         self.runs.fetch_add(1, Ordering::Relaxed);
+        if self.return_early {
+            return Ok(());
+        }
         RunDependencyGraph::run_validated_graph(self, graph).await
     }
 }

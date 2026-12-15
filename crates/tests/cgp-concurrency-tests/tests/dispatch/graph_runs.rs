@@ -1,4 +1,6 @@
 //! The direct graph API under inline, local and worker execution.
+mod lifecycle;
+
 use core::pin::{Pin, pin};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Weak};
@@ -190,8 +192,39 @@ where
     drop(spare);
 }
 
+macro_rules! spawned_failure_case {
+    (false) => {};
+    (true) => {
+        #[test]
+        fn node_panic_reaches_the_caller() {
+            run(1, async |app| lifecycle::panicking_node(app).await);
+        }
+    };
+}
+
 macro_rules! cases {
-    ($spawned:literal, $_worker:literal) => {
+    ($spawned:tt, $_worker:literal) => {
+        spawned_failure_case!($spawned);
+
+        #[test]
+        fn dropping_the_run_releases_each_value_once() {
+            run(1, async |app| lifecycle::drop_owner(app, $spawned).await);
+        }
+
+        #[test]
+        fn first_error_survives_cancellation_and_drain() {
+            run(1, async |app| lifecycle::failure_then_cancel(app).await);
+        }
+
+        #[test]
+        fn early_runner_success_reports_incomplete() {
+            run(1, async |app| {
+                app.return_early = true;
+                lifecycle::incomplete(app).await;
+                assert_eq!(app.runs.load(Ordering::Relaxed), 1);
+            });
+        }
+
         #[test]
         fn moves_owned_outputs_and_releases_last_shared_read() {
             run(1, async |app| output_ownership(app).await);

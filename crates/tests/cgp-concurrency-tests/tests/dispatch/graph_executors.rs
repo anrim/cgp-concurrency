@@ -13,6 +13,7 @@ pub(super) struct InlineApp {
     graph_scope: GraphScope,
     map_limit: NonZeroUsize,
     pub(super) runs: Arc<AtomicUsize>,
+    pub(super) return_early: bool,
 }
 
 impl HasErrorType for InlineApp {
@@ -34,6 +35,9 @@ impl HandlerGraphRunner for InlineApp {
         graph: &mut ValidatedGraph<'_, String>,
     ) -> Result<(), String> {
         self.runs.fetch_add(1, Ordering::Relaxed);
+        if self.return_early {
+            return Ok(());
+        }
         RunDependencyGraph::run_validated_graph(self, graph).await
     }
 }
@@ -50,6 +54,7 @@ pub(super) fn inline(limit: usize, case: impl AsyncFnOnce(&mut InlineApp)) {
         graph_scope: GraphScope::default(),
         map_limit: NonZeroUsize::new(limit).unwrap(),
         runs: Arc::default(),
+        return_early: false,
     }));
 }
 
