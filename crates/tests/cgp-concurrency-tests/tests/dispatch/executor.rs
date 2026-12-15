@@ -1,10 +1,11 @@
 mod combinators;
 mod lifecycle;
-mod local;
+pub(super) mod local;
 pub(super) mod parallel;
 mod stream_map;
 
 use core::convert::Infallible;
+use core::num::NonZeroUsize;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread::{self, ThreadId};
@@ -17,9 +18,10 @@ use cgp_handler::PipeHandlers;
 use futures_lite::future::{block_on, zip};
 use parallel::{Branch, Meet, Seed};
 
-#[derive(Clone, Default, HasField)]
-struct App<R = ()> {
+#[derive(Clone, HasField)]
+pub(super) struct App<R = ()> {
     runtime: R,
+    pub(super) map_limit: NonZeroUsize,
     graph_scope: GraphScope,
     runs: Arc<AtomicUsize>,
     clones: CloneCount,
@@ -28,7 +30,7 @@ struct App<R = ()> {
 
 // Count application clones independently of the executor's Rc or Arc handles.
 #[derive(Default)]
-struct CloneCount(Arc<AtomicUsize>);
+pub(super) struct CloneCount(Arc<AtomicUsize>);
 
 impl Clone for CloneCount {
     fn clone(&self) -> Self {
@@ -40,14 +42,21 @@ impl Clone for CloneCount {
 type Worker<R> = App<Arc<R>>;
 
 impl<R> App<R> {
-    fn new(runtime: R) -> Self {
+    pub(super) fn new(runtime: R) -> Self {
         Self {
             runtime,
+            map_limit: NonZeroUsize::new(2).unwrap(),
             graph_scope: GraphScope::default(),
             runs: Arc::default(),
             clones: CloneCount::default(),
             arrivals: None,
         }
+    }
+}
+
+impl<R: Default> Default for App<R> {
+    fn default() -> Self {
+        Self::new(R::default())
     }
 }
 

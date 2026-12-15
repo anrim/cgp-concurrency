@@ -97,13 +97,13 @@ async fn nested<R: CanSpawnLocalTask + 'static>(app: &Local<R>, cancel: bool) {
 }
 
 #[cfg(feature = "tokio")]
-pub(super) fn on_tokio(run: impl AsyncFnOnce(&Local<cgp_concurrency::tokio::LocalExecutor>)) {
+pub(crate) fn on_tokio(run: impl AsyncFnOnce(&Local<cgp_concurrency::tokio::LocalExecutor>)) {
     let runtime = Rc::new(cgp_concurrency::tokio::LocalExecutor::new().unwrap());
     runtime.block_on(run(&Local::new(runtime.clone())));
 }
 
 #[cfg(feature = "smol")]
-pub(super) fn on_smol(run: impl AsyncFnOnce(&Local<cgp_concurrency::smol::LocalExecutor>)) {
+pub(crate) fn on_smol(run: impl AsyncFnOnce(&Local<cgp_concurrency::smol::LocalExecutor>)) {
     let runtime = Rc::new(cgp_concurrency::smol::LocalExecutor::new());
     runtime.block_on(run(&Local::new(runtime.clone())));
 }

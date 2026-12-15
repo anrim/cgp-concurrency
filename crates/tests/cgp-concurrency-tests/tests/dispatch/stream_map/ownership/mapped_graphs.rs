@@ -1,5 +1,4 @@
 use core::convert::Infallible;
-use core::num::NonZeroUsize;
 
 use cgp::field::traits::HasFieldMut;
 
@@ -128,45 +127,4 @@ where
         assert!(graph.active.value.is_closed());
     }
     assert!(results.next().await.is_none());
-}
-
-#[derive(Clone, HasField)]
-struct InlineApp {
-    graph_scope: GraphScope,
-    map_limit: NonZeroUsize,
-}
-
-impl HasErrorType for InlineApp {
-    type Error = String;
-}
-
-impl CanRaiseError<GraphRunError<Infallible>> for InlineApp {
-    fn raise_error(error: GraphRunError<Infallible>) -> String {
-        error.to_string()
-    }
-}
-
-delegate_components! {
-    InlineApp {
-        AsyncExecutorComponent: InlineExecution,
-        HandlerGraphRunnerComponent: WithGraphScope<RunDependencyGraph>,
-    }
-}
-
-#[test]
-fn inline_mapped_graphs_release_nodes_on_owner_drop() {
-    let app = InlineApp {
-        graph_scope: GraphScope::default(),
-        map_limit: NonZeroUsize::new(2).unwrap(),
-    };
-    block_on(check_owner_drop(&app, false));
-}
-
-#[test]
-fn inline_mapped_graphs_drain_on_parent_cancellation() {
-    let app = InlineApp {
-        graph_scope: GraphScope::default(),
-        map_limit: NonZeroUsize::new(2).unwrap(),
-    };
-    block_on(check_cancellation(app));
 }

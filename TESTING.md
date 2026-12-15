@@ -448,6 +448,18 @@ For dependency updates, check compatibility with the CGP target and minimum Rust
 `cargo upgrade --dry-run --incompatible allow` shows possible requirement changes.
 Verify any cross-target support claim by checking the dependency chain on that target.
 
+### Mapped graph requests
+
+The [dispatch cases](crates/tests/cgp-concurrency-tests/tests/dispatch/mapped_graphs/configurations.rs)
+run seven caller behaviors inline and on both runtimes’ local and worker
+executors. Each test name identifies its configuration and behavior, for example
+`mapped_graphs::configurations::spawned::tokio_worker::resume_after_source_closure`.
+Run the matrix together with the inline approval workflow using
+
+```sh
+cargo nextest run --locked -p cgp-concurrency-tests --all-features -E 'test(mapped_graphs::configurations) | test(graph_checks::)'
+```
+
 ### Handler extension checks
 
 The [Keep doctest](crates/main/cgp-handler-extra/README.md#keep-one-item)

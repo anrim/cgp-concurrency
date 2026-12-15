@@ -20,7 +20,8 @@ supply a parent token with `GraphScope::from_token`, close the request feed,
 and signal the token. Keep reading the map as each cancelled run drains its
 admitted nodes. The default runner preserves a previously recorded handler
 failure and otherwise reports cancellation.
-[Graph ownership tests](crates/tests/cgp-concurrency-tests/tests/dispatch/stream_map/ownership/mapped_graphs.rs)
+The same seven request behaviors are verified inline and on Tokio and Smol
+local and worker executors. [Mapped graph checks](TESTING.md#mapped-graph-requests)
 
 ## v0.10.0 — 2026-12-12
 
