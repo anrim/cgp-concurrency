@@ -1,9 +1,11 @@
 # Changelog
 
-## Unreleased
+## v0.11.0 — 2026-12-15
 
-The [release checks example](crates/main/cgp-concurrency/examples/graph_checks.rs)
-uses the inline executor and existing graph runner to map a graph over a stream.
+### Run more than one request at once
+
+The [build approval example](crates/main/cgp-concurrency/examples/graph_checks.rs)
+runs the same dependency graph for multiple requests on the inline executor.
 A singleton yields the same approval as a direct call. With `map_limit` set to
 two, the caller receives B’s approval while A waits for smoke, then A’s
 approval on the same open feed. If A’s scan rejects its build, A finishes
