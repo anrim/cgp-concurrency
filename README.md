@@ -1,5 +1,7 @@
 # CGP Concurrency
 
+CGP Concurrency is a general-purpose concurrency framework for Rust applications. Use it to route requests to handlers, process streams with a limit on how many inputs are in flight, and run workflows with dependent steps. [Intended use](docs/REQUIREMENTS.md#intended-use)
+
 [Context-Generic Programming (CGP)](https://contextgeneric.dev/) already
 composes handlers **inline**. In CGP’s `cgp-handler` crate,
 `ComposeHandlers<A, B>` awaits `A` and passes its successful output to `B`
@@ -18,6 +20,17 @@ and requests abort for unfinished tasks if you drop it.
 [See the collection combinators](#collection-combinators-at-a-glance) ·
 [Choose how branches run](#choose-how-branches-run) ·
 [Run the examples](#run-the-examples)
+
+## Project guides
+
+| Question | Guide |
+| --- | --- |
+| What does the caller need, and what behavior can they rely on? | [Requirements and use cases](docs/REQUIREMENTS.md) |
+| Why does the implementation work this way? | [Design](docs/DESIGN.md) |
+| Which checks exercise a requirement or a caller’s workflow? | [Testing and coverage](docs/TESTING.md#caller-coverage) |
+| What will the next features deliver? | [Roadmap and backlog](docs/ROADMAP.md) |
+| What changed in a particular version? | [Changelog](CHANGELOG.md) |
+| How do I propose, review or release a change? | [Contributing](docs/CONTRIBUTING.md) |
 
 ## Which crate should I use?
 
@@ -81,7 +94,7 @@ report. Worker execution lets the reads run in parallel. The pipe still
 waits for the map to finish before starting the report. You can also
 [fork the whole pipeline](crates/main/cgp-concurrency/README.md#run-a-whole-pipeline-as-one-task)
 as one local or worker job. The child context chooses how branches run
-inside that job. [Design goals and ownership bounds](DESIGN.md#design-goals)
+inside that job. [Design goals and ownership bounds](docs/DESIGN.md#design-goals)
 
 ## Usage
 
@@ -103,8 +116,8 @@ compares inputs, error handling and when to keep an owned task group.
 | Stop at the first match, rejection or predicate error | [`Find<P>`, `Any<P>` and `All<P>`](crates/main/cgp-handler-extra/README.md#search-in-order) from `cgp-handler-extra` |
 | Accumulate in input order | [`Fold<H>` and `Reduce<H>`](crates/main/cgp-handler-extra/README.md) from `cgp-handler-extra` |
 | Schedule dependencies under one limit | `HandlerGraph::run` · [Run a graph](crates/main/cgp-concurrency/README.md#run-a-handler-graph) |
-| Run independent nodes on worker threads | `AsyncExecutorComponent: WorkerExecution` · [Parallel nodes](DESIGN.md#graphs-on-workers) |
-| Use a graph as a pipeline stage | `GraphHandlers<Definition>` · [Use a graph as a handler](DESIGN.md#use-a-graph-as-a-handler) |
+| Run independent nodes on worker threads | `AsyncExecutorComponent: WorkerExecution` · [Parallel nodes](docs/DESIGN.md#graphs-on-workers) |
+| Use a graph as a pipeline stage | `GraphHandlers<Definition>` · [Use a graph as a handler](docs/DESIGN.md#use-a-graph-as-a-handler) |
 | Start handlers as independent tasks | `Fork::<Jobs>::fork(&app, inputs)`, then `tasks.await` · [Fork handlers](crates/main/cgp-concurrency/README.md#fork-handlers) |
 | Handle an admission refusal | `Fork::<Jobs>::try_fork(&app, &token, inputs).await?` · [Fallible submission](crates/main/cgp-concurrency/README.md#fallible-submission) |
 | Cancel and drain a group | `Fork::<Jobs>::fork_cancellable(&app, make_child, inputs)`, then `tasks.cancel().await` · [Cancellable groups](crates/main/cgp-concurrency/README.md#cancel-and-drain-a-group) |
@@ -135,7 +148,7 @@ In the [document example](crates/main/cgp-handler-extra/examples/branch.rs),
 `BranchHandlers<PromoteRef<Ready>, Publish, Review>` lends one document to
 `Ready`. Each row shows a separate call under the `Submit` tag.
 
-![Ready borrows the Report and returns true, so Publish takes it. Notes goes to Review on false. A missing title returns an error and neither branch runs.](docs/branch.svg)
+![Ready borrows the Report and returns true, so Publish takes it. Notes goes to Review on false. A missing title returns an error and neither branch runs.](docs/diagrams/branch.svg)
 
 The selected handler takes ownership and returns its result directly. Both
 handlers must agree on the output type. Neither needs to clone the document.
@@ -145,7 +158,7 @@ To continue a pipe only when the predicate succeeds with `true`, use
 It returns the accepted input unchanged. On `false`, `MakeError` can keep
 the rejected document in the error for a retry. A predicate error also
 stops the pipe and skips `MakeError`.
-The [downstream example](DESIGN.md#validating-before-a-pipe-continues) uses the same
+The [downstream example](docs/DESIGN.md#validating-before-a-pipe-continues) uses the same
 check before a parallel group and a graph with inline, local and worker execution.
 
 ## Collection combinators at a glance
@@ -160,7 +173,7 @@ use the same executor and concurrency limit. In this example, each handler
 reports an error for a negative number. A crossed-out item was checked and
 skipped. Each other output is an `Ok` value or an `Err`.
 
-![For 1, 2, −1 and 4, Map doubles to 2, 4, Err and 8. Filter keeps 2, Err and 4. FilterMap doubles the even values to 4 and 8 with Err between them.](docs/batch.svg)
+![For 1, 2, −1 and 4, Map doubles to 2, 4, Err and 8. Filter keeps 2, Err and 4. FilterMap doubles the even values to 4 and 8 with Err between them.](docs/diagrams/batch.svg)
 
 `Filter` lends each item to its predicate and keeps the original on a match.
 `FilterMap` can change the output type. It skips only `Ok(None)`.
@@ -181,7 +194,7 @@ Call `app.handle(tag, (seed, source))` with a live stream, or pass
 saving each run once after the fold succeeds.
 [Runnable report](crates/tests/cgp-concurrency-tests/examples/stream_fold/main.rs) · [Failure cases](crates/tests/cgp-concurrency-tests/examples/stream_fold/tests.rs)
 
-![Fold starts at 10 and adds 2, 3 and 4 to reach 19. Reduce starts at 2 and adds 3 and 4 to reach Some(9).](docs/accumulate.svg)
+![Fold starts at 10 and adds 2, 3 and 4 to reach 19. Reduce starts at 2 and adds 3 and 4 to reach Some(9).](docs/diagrams/accumulate.svg)
 
 ### Search
 
@@ -189,7 +202,7 @@ saving each run once after the fold succeeds.
 test whether each number is even. Gold marks the deciding item. Dashed
 items remain unread. A predicate error also stops the search immediately.
 
-![Find returns 6 and Any returns true at the first even number, leaving 8 unread. All returns false at 3, leaving both 6 and 8 unread.](docs/search.svg)
+![Find returns 6 and Any returns true at the first even number, leaving 8 unread. All returns false at 3, leaving both 6 and 8 unread.](docs/diagrams/search.svg)
 
 ### Combine operations
 
@@ -199,7 +212,7 @@ FlatMap yields the lines from each ready log and carries read errors through. Pa
 each group in input order. ForEach attempts every delivery. Both Partition
 and ForEach report failures by the original zero-based index.
 
-![Zip pairs a with 1 and b with 2. FlatMap emits a, b and an error. Partition separates even and odd values. ForEach reports that the second delivery failed at index 1.](docs/compose.svg)
+![Zip pairs a with 1 and b with 2. FlatMap emits a, b and an error. Partition separates even and odd values. ForEach reports that the second delivery failed at index 1.](docs/diagrams/compose.svg)
 
 See the [throughput and heap measurements](crates/tests/cgp-concurrency-tests/benches/README.md#finite-combinators)
 for these operations at four batch sizes.
@@ -246,36 +259,15 @@ Run these from the workspace root.
 
 ## Workspace
 
-[v0.9 Combinators](TASKS.md#v090--combinators) covers finite collections,
-branching and validation. `FilterMap` and `Filter` share execution with `Map`.
-`Fold`, `Reduce`, `Find`, `Any` and `All` run sequentially in the calling task.
-[`BranchHandlers` and `Validate`](#choose-one-branch) act on a single input.
-The [site publisher](crates/tests/cgp-concurrency-tests/examples/publish_site/README.md) combines both with
-collection handlers under one command tag.
-With [stream-native combinators and pipelines](TASKS.md#v0100--stream-native-combinators-and-pipelines),
-the same stream of requests can drive a named pipeline, a sequential fold or
-search, or a bounded map or filter. [Caller checks](TASKS.md#stream-combinators)
-The [package plan](DESIGN.md#planned-packages)
-reserves `cgp-workflow` for shared orchestration.
-
 | Crate | Provides |
 | --- | --- |
 | [`cgp-concurrency`](crates/main/cgp-concurrency/README.md#handler-traits) | Handler groups, cancellation, joins, bounded batches and dependency graphs |
 | [`cgp-handler-extra`](crates/main/cgp-handler-extra/README.md) | General CGP handler extensions that run in the calling task |
 | [`cgp-concurrency-macros`](crates/macros/cgp-concurrency-macros) | Compile Hypershell graph definitions through the facade's `#[graph]` attribute |
 | [`cgp-concurrency-runtime`](crates/rtes/cgp-concurrency-runtime/README.md#runtime-consumer-traits) | Runtime selection, spawning, blocking, cancellation, and outcomes |
-| [`cgp-concurrency-tokio`](crates/rtes/cgp-concurrency-tokio) | Local tasks on a `LocalSet`, worker tasks through a `Handle` |
-| [`cgp-concurrency-smol`](crates/rtes/cgp-concurrency-smol) | Local tasks on a `LocalExecutor`, worker tasks on an `Executor` |
-| [`cgp-concurrency-tests`](crates/tests/cgp-concurrency-tests) | Shared conformance tests for both runtimes |
-
-## Project guides
-
-| Guide | Use it to |
-| --- | --- |
-| [Design](DESIGN.md) | Understand ownership, scheduling, and failure guarantees. |
-| [Release tasks](TASKS.md) and [changelog](CHANGELOG.md) | Find planned work and release changes. |
-| [Contributing](CONTRIBUTING.md) | Prepare a change or cut a release. |
-| [Testing strategy](TESTING.md) | Choose a test boundary and make concurrency observable. |
+| [`cgp-concurrency-tokio`](crates/rtes/cgp-concurrency-tokio/README.md) | Local tasks on a `LocalSet`, worker tasks through a `Handle` |
+| [`cgp-concurrency-smol`](crates/rtes/cgp-concurrency-smol/README.md) | Local tasks on a `LocalExecutor`, worker tasks on an `Executor` |
+| [`cgp-concurrency-tests`](crates/tests/cgp-concurrency-tests/README.md) | Shared conformance tests for both runtimes |
 
 ## License
 

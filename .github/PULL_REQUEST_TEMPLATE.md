@@ -1,6 +1,6 @@
 ## Outcome
 
-Describe what callers can do after this change. Link the relevant task in `TASKS.md`.
+Describe what a caller can now do. Link the feature in `docs/ROADMAP.md` and the named requirement in `docs/REQUIREMENTS.md` it changes. If an issue tracks the work, link it here.
 
 ## Boundary and risk
 
@@ -8,7 +8,9 @@ Describe what callers can do after this change. Link the relevant task in `TASKS
 - Main lifecycle, ordering, capacity, or compatibility risk:
 - Explicitly out of scope:
 
-## Verification
+## Verification and validation
+
+Link the check for the changed requirement and the use case it demonstrates. Record the observed result and execution mode.
 
 - [ ] Formatting and Clippy pass for the configurations in `.github/workflows/tests.yml`.
 - [ ] Facade builds with neither, Tokio, Smol, and both runtime features.
