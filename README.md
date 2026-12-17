@@ -30,7 +30,7 @@ and requests abort for unfinished tasks if you drop it.
 | Which checks exercise a requirement or a caller’s workflow? | [Testing and coverage](docs/TESTING.md#caller-coverage) |
 | What will the next features deliver? | [Roadmap and backlog](docs/ROADMAP.md) |
 | What changed in a particular version? | [Changelog](CHANGELOG.md) |
-| How do I propose, review or release a change? | [Contributing](CONTRIBUTING.md) |
+| How do I propose, review or release a change? | [Contributing](docs/CONTRIBUTING.md) |
 
 ## Which crate should I use?
 
