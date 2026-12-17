@@ -1,5 +1,7 @@
 # CGP Concurrency
 
+CGP Concurrency is a general-purpose concurrency framework for Rust applications. Use it to route requests to handlers, process streams with a limit on how many inputs are in flight, and run workflows with dependent steps. [Intended use](docs/REQUIREMENTS.md#intended-use)
+
 [Context-Generic Programming (CGP)](https://contextgeneric.dev/) already
 composes handlers **inline**. In CGP’s `cgp-handler` crate,
 `ComposeHandlers<A, B>` awaits `A` and passes its successful output to `B`
@@ -18,6 +20,17 @@ and requests abort for unfinished tasks if you drop it.
 [See the collection combinators](#collection-combinators-at-a-glance) ·
 [Choose how branches run](#choose-how-branches-run) ·
 [Run the examples](#run-the-examples)
+
+## Project guides
+
+| Question | Guide |
+| --- | --- |
+| What does the caller need, and what behavior can they rely on? | [Requirements and use cases](docs/REQUIREMENTS.md) |
+| Why does the implementation work this way? | [Design](DESIGN.md) |
+| Which checks exercise a requirement or a caller’s workflow? | [Testing and coverage](TESTING.md) |
+| What will the next features deliver? | [Roadmap and backlog](TASKS.md) |
+| What changed in a particular version? | [Changelog](CHANGELOG.md) |
+| How do I propose, review or release a change? | [Contributing](CONTRIBUTING.md) |
 
 ## Which crate should I use?
 
@@ -267,15 +280,6 @@ reserves `cgp-workflow` for shared orchestration.
 | [`cgp-concurrency-tokio`](crates/rtes/cgp-concurrency-tokio) | Local tasks on a `LocalSet`, worker tasks through a `Handle` |
 | [`cgp-concurrency-smol`](crates/rtes/cgp-concurrency-smol) | Local tasks on a `LocalExecutor`, worker tasks on an `Executor` |
 | [`cgp-concurrency-tests`](crates/tests/cgp-concurrency-tests) | Shared conformance tests for both runtimes |
-
-## Project guides
-
-| Guide | Use it to |
-| --- | --- |
-| [Design](DESIGN.md) | Understand ownership, scheduling, and failure guarantees. |
-| [Release tasks](TASKS.md) and [changelog](CHANGELOG.md) | Find planned work and release changes. |
-| [Contributing](CONTRIBUTING.md) | Prepare a change or cut a release. |
-| [Testing strategy](TESTING.md) | Choose a test boundary and make concurrency observable. |
 
 ## License
 
