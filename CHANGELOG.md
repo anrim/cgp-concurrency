@@ -13,7 +13,7 @@ its admitted smoke check and yields its policy error. B can still earn approval.
 After dropping a pending read and closing the request sender, the caller can
 resume the map and receive both admitted graphs’ outcomes before EOF.
 Each graph applies its own node limit to its ready nodes.
-[Limit examples](DESIGN.md#scope-of-concurrency-limits) · [Singleton latency and allocations](crates/tests/cgp-concurrency-tests/benches/README.md#singleton-approval) · [Overlapping graph throughput](crates/tests/cgp-concurrency-tests/benches/README.md#overlapping-approvals)
+[Limit examples](docs/DESIGN.md#scope-of-concurrency-limits) · [Singleton latency and allocations](crates/tests/cgp-concurrency-tests/benches/README.md#singleton-approval) · [Overlapping graph throughput](crates/tests/cgp-concurrency-tests/benches/README.md#overlapping-approvals)
 
 Dropping the owning map releases blocked inline nodes and the values held for
 their dependents. For local and worker tasks on Tokio and Smol, drop requests
@@ -23,7 +23,7 @@ and signal the token. Keep reading the map as each cancelled run drains its
 admitted nodes. The default runner preserves a previously recorded handler
 failure and otherwise reports cancellation.
 The same seven request behaviors are verified inline and on Tokio and Smol
-local and worker executors. [Mapped graph checks](TESTING.md#mapped-graph-requests)
+local and worker executors. [Mapped graph checks](docs/TESTING.md#mapped-graph-requests)
 
 ## v0.10.0 — 2026-12-12
 
@@ -49,7 +49,7 @@ poll. [Source and stage example](crates/main/cgp-handler-extra/examples/log_prev
 The facade prelude now selects stream-input providers. To keep an existing
 iterable pipeline, import its providers from the crate root. Ordinary
 `Computer`, `AsyncComputer`, and `Handler` nodes still process one request per
-invocation. [Stream input and migration](DESIGN.md#stream-inputs)
+invocation. [Stream input and migration](docs/DESIGN.md#stream-inputs)
 
 ## v0.9.0 — 2026-12-08
 
@@ -107,7 +107,7 @@ binding. Add the crate directly to use these operations.
   [partition](crates/main/cgp-concurrency/examples/partition/main.rs) and
   [process](crates/main/cgp-concurrency/examples/for_each/main.rs) items
   with existing handlers.
-- The [facade reorganization](DESIGN.md#inside-the-concurrency-facade)
+- The [facade reorganization](docs/DESIGN.md#inside-the-concurrency-facade)
   preserves existing imports and executor bindings. The crate root and
   prelude now also export `Filter`, `FilterMap` and `Keep`.
   Rust 1.89 and upstream CGP v0.8.0 remain supported.
@@ -120,7 +120,7 @@ Independent nodes of one graph can now run simultaneously on different Tokio
 or Smol worker threads. Define the graph once and choose where its nodes run
 through CGP wiring. The same choice applies to joins, default parallel groups
 and bounded maps. Sequential stages in a CGP pipe still run in order in the
-task that owns the pipe. [Execution contracts](DESIGN.md#design-goals)
+task that owns the pipe. [Execution contracts](docs/DESIGN.md#design-goals)
 
 ### Breaking changes
 
@@ -242,7 +242,7 @@ lists the corresponding CGP runner and component names.
 
 - Draining discarded blocking work reports `Panicked` if dropping the closure unwinds.
   Any reserved slot is released before the outcome is delivered. Ignoring the owner
-  returned by `unblock` now warns that dropping it requests cancellation. [Blocking contract](DESIGN.md#blocking-work)
+  returned by `unblock` now warns that dropping it requests cancellation. [Blocking contract](docs/DESIGN.md#blocking-work)
 - Drive borrowed, non-`Send` futures with `app.block_on(future)`. Offload owned closures with
   `app.unblock(work)`. On Tokio and Smol, `executor.with_blocking(slots)?` adds a positive
   limit to a worker or local executor. Its `blocking_pool()` handles share that limit on

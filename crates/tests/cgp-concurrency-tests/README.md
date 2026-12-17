@@ -7,8 +7,8 @@ The v0.10 acceptance tests exercise the three-source caller, the live HTTP
 preview, the finite report and agreement on the optional leading header. The `dispatch`, `graphs` and other feature suites
 cover scheduling, ownership, cancellation and compatibility. List the release cases with
 `cargo test --locked -p cgp-concurrency-tests --all-features --test acceptance -- --list`.
-The [migration inventory](../../../TESTING.md#stream-migration-coverage) links
-the callers and their checks.
+The [coverage guide](../../../docs/TESTING.md#caller-coverage) links each workflow
+to its requirements, execution modes and checks.
 
 ## Publish without a runtime
 
@@ -138,7 +138,7 @@ The composition tests run one pipe in a batch,
 a dependency graph and owned tasks. Other targets cover public imports, task
 ownership, typed joins, forked groups and blocking. Run the portable blocking tests with
 `cargo test --locked -p cgp-concurrency-tests --no-default-features --test blocking`.
-[Testing strategy](../../../TESTING.md) · [Benchmark commands and baselines](benches/README.md)
+[Testing strategy](../../../docs/TESTING.md) · [Benchmark commands and baselines](benches/README.md)
 
 ## Check native stream conversion
 

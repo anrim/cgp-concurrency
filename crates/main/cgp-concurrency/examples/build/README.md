@@ -91,9 +91,9 @@ type ReleaseBuild = PipeHandlers<Product![
 ]>;
 ```
 
-This sketch combines [`BranchHandlers` and `Validate` with planned error adapters](../../../../../DESIGN.md#general-handler-adapters).
+This sketch combines [`BranchHandlers` and `Validate` with planned error adapters](../../../../../docs/DESIGN.md#general-handler-adapters).
 `Predicate` adapts a pure boolean computer over a borrowed input. `ByPayload`
-uses the [upstream matcher](../../../../../DESIGN.md#dispatch-by-variant) because the two
+uses the [upstream matcher](../../../../../docs/DESIGN.md#dispatch-by-variant) because the two
 requests have distinct types. The application owns the build rules and uses
 `cgp-concurrency` for the parallel checks.
 Wire `BuildRequest` to `Workflow`, then its `DebugRequest` and `ReleaseRequest` payloads

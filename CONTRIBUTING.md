@@ -3,7 +3,7 @@
 ## Features and fixes
 
 1. Define the caller’s expected outcome, owning crate, and acceptance criteria in
-   [TASKS.md](TASKS.md). Record stable contracts in [DESIGN.md](DESIGN.md). Add a crate only
+   [TASKS.md](TASKS.md). Record stable contracts in [DESIGN.md](docs/DESIGN.md). Add a crate only
    for a new public boundary. Include a [forward compatibility review](#forward-compatibility-review).
 2. Fetch `origin` and start a short-lived `feat/<description>` or `fix/<description>` branch
    from `origin/main`. If a task depends on an open PR, branch from its tip and rebase
@@ -32,25 +32,25 @@ proposed API and identify what would force that caller to change.
   queued results, cancellation and drop affect the caller.
 - Try the uncertain boundary with a small compiling example or focused test.
   Reuse existing CGP components where they fit. Keep speculative providers private.
-- Record stable contracts and extension points in [DESIGN.md](DESIGN.md). Link
+- Record stable contracts and extension points in [DESIGN.md](docs/DESIGN.md). Link
   evidence and deferred decisions from [TASKS.md](TASKS.md). Summarize any
   remaining compatibility risk in the PR. Leave implementation of later features
   with their roadmap tasks.
 
-The composable concurrency review traces [one graph across executor bindings](DESIGN.md#design-goals)
-and checks how [handler extensions compose with concurrency](DESIGN.md#planned-packages).
-It also exercises a [borrowed predicate](DESIGN.md#borrowing-errors-and-worker-boundaries)
-and distinguishes [queue capacity from retained results](DESIGN.md#extending-beyond-finite-batches).
+The composable concurrency review traces [one graph across executor bindings](docs/DESIGN.md#design-goals)
+and checks how [handler extensions compose with concurrency](docs/DESIGN.md#planned-packages).
+It also exercises a [borrowed predicate](docs/DESIGN.md#borrowing-errors-and-worker-boundaries)
+and distinguishes [queue capacity from retained results](docs/DESIGN.md#extending-beyond-finite-batches).
 
 ## Verification and validation
 
 Verify acceptance criteria with focused tests, measurements, or review. Validate caller-facing changes
 in a representative workflow. Link the results in `TASKS.md` before checking off the task.
-[Verification](TESTING.md#verification) · [Validation](TESTING.md#validation)
+[Verification](docs/TESTING.md#verification) · [Validation](docs/TESTING.md#validation)
 
 Before review, run the CI checks locally for formatting, linting, compiler and runtime
 compatibility, tests, benchmark builds, and documentation.
-[Local checks](TESTING.md#local-checks-and-ci) · [CI commands and tool versions](.github/workflows/tests.yml)
+[Local checks](docs/TESTING.md#local-checks-and-ci) · [CI commands and tool versions](.github/workflows/tests.yml)
 
 ## Release
 
@@ -63,7 +63,7 @@ compatibility, tests, benchmark builds, and documentation.
    Remove the empty heading.
 3. Push the release branch and open a draft PR against `main`. Build each publishable crate
    from its archive and check the generated docs. Include the
-   [handler package](TESTING.md#handler-extension-checks). Mark the PR ready for review and merge
+   [handler package](docs/TESTING.md#handler-extension-checks). Mark the PR ready for review and merge
    after approval and passing CI on the final PR head.
 4. Wait for CI to pass on the release PR’s **merge commit** on `main`. Set `pr` to that PR’s
    number and `tag` to its `vX.Y.Z` version. Create and verify the signed tag on that SHA.
