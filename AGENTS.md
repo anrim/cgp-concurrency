@@ -2,7 +2,7 @@
 
 ## Orient first
 
-Read [the design](docs/DESIGN.md) and the active release in [TASKS.md](TASKS.md).
+Read [the design](docs/DESIGN.md) and the active release in the [roadmap](docs/ROADMAP.md).
 
 This workspace targets CGP v0.8.0 and versions itself independently. Do not describe manifest
 pre-release suffixes in prose.

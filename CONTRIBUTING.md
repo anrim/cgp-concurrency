@@ -3,7 +3,7 @@
 ## Features and fixes
 
 1. Define the caller’s expected outcome, owning crate, and acceptance criteria in
-   [TASKS.md](TASKS.md). Record stable contracts in [DESIGN.md](docs/DESIGN.md). Add a crate only
+   [docs/ROADMAP.md](docs/ROADMAP.md). Record stable contracts in [DESIGN.md](docs/DESIGN.md). Add a crate only
    for a new public boundary. Include a [forward compatibility review](#forward-compatibility-review).
 2. Fetch `origin` and start a short-lived `feat/<description>` or `fix/<description>` branch
    from `origin/main`. If a task depends on an open PR, branch from its tip and rebase
@@ -33,7 +33,7 @@ proposed API and identify what would force that caller to change.
 - Try the uncertain boundary with a small compiling example or focused test.
   Reuse existing CGP components where they fit. Keep speculative providers private.
 - Record stable contracts and extension points in [DESIGN.md](docs/DESIGN.md). Link
-  evidence and deferred decisions from [TASKS.md](TASKS.md). Summarize any
+  evidence and deferred decisions from [docs/ROADMAP.md](docs/ROADMAP.md). Summarize any
   remaining compatibility risk in the PR. Leave implementation of later features
   with their roadmap tasks.
 
@@ -45,7 +45,7 @@ and distinguishes [queue capacity from retained results](docs/DESIGN.md#extendin
 ## Verification and validation
 
 Verify acceptance criteria with focused tests, measurements, or review. Validate caller-facing changes
-in a representative workflow. Link the results in `TASKS.md` before checking off the task.
+in a representative workflow. Link the results in `docs/ROADMAP.md` before checking off the task.
 [Verification](docs/TESTING.md#verification) · [Validation](docs/TESTING.md#validation)
 
 Before review, run the CI checks locally for formatting, linting, compiler and runtime
@@ -54,7 +54,7 @@ compatibility, tests, benchmark builds, and documentation.
 
 ## Release
 
-1. When `main` meets the [release criteria](TASKS.md), fetch `origin` and create
+1. When `main` meets the [release criteria](docs/ROADMAP.md), fetch `origin` and create
    `release/vX.Y.Z` from `origin/main`. Keep next-version work on its feature branches until
    the signed tag is pushed. Rebase any such branch that predates the release onto updated
    `origin/main` before merging it.

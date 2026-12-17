@@ -1,6 +1,6 @@
 ## Outcome
 
-Describe what callers can do after this change. Link the relevant task in `TASKS.md`.
+Describe what callers can do after this change. Link the relevant task in `docs/ROADMAP.md`.
 
 ## Boundary and risk
 

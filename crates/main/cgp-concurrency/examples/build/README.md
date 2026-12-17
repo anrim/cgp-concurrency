@@ -65,7 +65,7 @@ construct the value required by signing.
 ## Proposed application extensions
 
 The runnable example above uses a local tool provider and one release path. The
-[application backlog](../../../../../TASKS.md#build-application) explores a configurable
+[application backlog](../../../../../docs/ROADMAP.md#build-application) explores a configurable
 version. A caller could select Debug or Release directly with a typed request.
 
 ```rust

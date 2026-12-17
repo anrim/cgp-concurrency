@@ -31,7 +31,7 @@ features work together in the release’s caller workflow and the
 Verify each [functional or non-functional requirement](REQUIREMENTS.md#user-needs)
 against its expected behavior. Link each acceptance scenario to the user need
 and each check to the requirement row. Record open checks with the feature in the
-[roadmap](../TASKS.md) and link the evidence in [caller coverage](#caller-coverage).
+[roadmap](ROADMAP.md) and link the evidence in [caller coverage](#caller-coverage).
 Use the [changelog](../CHANGELOG.md) to find which outcomes changed.
 
 Check each requirement at the smallest boundary that can expose a regression. For behavior,
