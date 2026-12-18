@@ -2,18 +2,18 @@
 
 ## Features and fixes
 
-1. In the [roadmap](ROADMAP.md), name the workflow a release enables, the capability
+1. In the [roadmap](ROADMAP.md#roadmap), name the workflow a release enables, the capability
    each feature adds and the smallest observable outcome each task delivers. Give a
    condition and expected result for each task. Compare the proposed outcome with
    what a caller can already do. Fold setup, failure handling and regression checks
    into the change that needs them.
-   In the [requirements](REQUIREMENTS.md), use the caller’s need as the heading. Give one
+   In the [requirements](REQUIREMENTS.md#user-needs-and-requirements), use the caller’s need as the heading. Give one
    acceptance scenario with a condition and an observable outcome. Give each FR or NFR
    its own row with a unique name, type and expected behavior. Split outcomes that can fail
    independently, even when one test exercises both. Order needs by the caller’s workflow.
-   Keep decisions in the [design](DESIGN.md), checks and evidence in the
-   [testing guide](TESTING.md) and release plans in the roadmap. Link from
-   those documents and the changelog back to the need or requirement.
+   Keep decisions in the [design](DESIGN.md#composing-concurrent-handlers), checks in the
+   [testing guide](TESTING.md#testing) and release plans in the roadmap. Maintain
+   their links in the [traceability matrix](TRACEABILITY.md#requirements-traceability).
    Use the scenario to decide which execution modes could change the answer.
    If the wording permits different outcomes that matter to the caller,
    settle the difference in the requirement and exercise it in the same feature.
@@ -42,24 +42,41 @@
 
 ## Linking requirements
 
-Edit [REQUIREMENTS.md](REQUIREMENTS.md) directly. Give each need a stable
+Edit [REQUIREMENTS.md](REQUIREMENTS.md#user-needs-and-requirements) directly. Give each need a stable
 Pandoc ID on its heading and each requirement a stable ID on its name in the
 table. Keep IDs when rewording either one. The row’s `satisfies` attribute
 names the need it belongs to.
 
 - Heading — `### Read results as they become ready {#need-live-results .need}`
 - Row label — `[Resume an interrupted stream read]{#req-stream-resume .requirement satisfies="need-live-results"}`
-- Test link — `[Resume an interrupted stream read](REQUIREMENTS.md#req-stream-resume "Verifies")`
+- Matrix row link — `[Resume an interrupted stream read](REQUIREMENTS.md#req-stream-resume)`
 
-Use the link title to say how the documents relate. Design rules realize
-requirements, tests verify requirements and acceptance scenarios validate
-needs. Link each decision and check directly to the applicable rows. A planned
-check remains open until it has passing evidence. The roadmap addresses needs
-or requirements and the changelog records what a release delivers.
+Use one [matrix section](TRACEABILITY.md#live-results) per user need.
+Link the need by ID and its acceptance workflow with the title `Validates`.
+Keep one row per requirement, in the same order as the requirements table.
+Use the link titles below to describe how each target relates to that row.
+
+| Column | What to link |
+| --- | --- |
+| Requirement | The exact name and stable ID from `REQUIREMENTS.md`. Check that `satisfies` names this section's need. |
+| Design | The rule that explains the behavior, titled `Realizes`. |
+| Task or implementation | Each applicable roadmap task, titled `Addresses`, or the implementation, titled `Implements`. Give individual checkboxes a stable anchor. |
+| Verification | The focused tests, build checks, measurements or reviews, titled `Verifies`. Include any open check. |
+| Status | Use the [matrix legend](TRACEABILITY.md#requirements-traceability). Keep workflow validation gaps beside the workflow link. |
+
+Link to the matrix section from the feature or caller workflow. Keep the
+full set of requirement links in the matrix. Changelog entries still link
+directly to the delivered requirements with the title `Delivers`.
+
+When adding or moving a row, check that its ID occurs once in the matrix,
+under the right need. Follow the design, task and verification links.
+Before retiring a task, replace its link with an implementation link and
+preserve any outstanding checks. Keep the need and requirement IDs stable.
 
 Pandoc renders these IDs as anchors. GitHub shows the attributes as text
-and does not resolve the custom fragments. To inspect a linked pair without
-writing files, run `cd docs && pandoc --file-scope REQUIREMENTS.md TESTING.md -t html5`.
+and does not resolve the custom fragments. To inspect the rendered links
+and targets without writing files, run
+`cd docs && pandoc --file-scope REQUIREMENTS.md TRACEABILITY.md DESIGN.md ROADMAP.md TESTING.md -t html5`.
 
 ## Forward compatibility review
 
@@ -85,7 +102,7 @@ check it with the feature that introduces it.
 - Try the uncertain boundary with a small compiling example or focused test.
   Reuse existing CGP components where they fit. Keep speculative providers private.
 - Keep proposed work and its acceptance tasks in the [roadmap](ROADMAP.md#release-roadmap).
-  Link the relevant design decision and supporting evidence from the task. Summarize any
+  Link the design decision, task and supporting evidence in the matrix. Summarize any
   remaining compatibility risk in the PR. Leave implementation of later features
   with their roadmap tasks.
 
@@ -98,10 +115,12 @@ and distinguishes [queue capacity from retained results](DESIGN.md#extending-bey
 
 Validate the user need by running its acceptance scenario and observing the caller’s outcome.
 Verify each functional or non-functional requirement with a focused test, measurement or review.
-Link the results to the user need and requirements in the [coverage guide](TESTING.md#caller-coverage). In the PR, record what ran,
-the commit and the observed result. Use commit permalinks for evidence that must remain
-readable after a test moves or a completed roadmap task is retired. When a feature lands, update
-the evidence and retire the completed roadmap checklist. Preserve the need and requirement IDs.
+Update [caller coverage](TESTING.md#caller-coverage) with the workflow and
+its execution modes. Link the evidence from each applicable matrix row.
+In the PR, record the command, configuration, commit and observed result
+for each mode. Explain exclusions. Use commit permalinks for evidence that
+must remain readable after a test moves. A link alone leaves the check open.
+Apply the [definition of done](TESTING.md#definition-of-done) before retiring the checklist.
 [Verification](TESTING.md#verification) · [Validation](TESTING.md#validation)
 
 Before review, run the CI checks locally for formatting, linting, compiler and runtime
@@ -110,7 +129,7 @@ compatibility, tests, benchmark builds, and documentation.
 
 ## Release
 
-1. When `main` meets the [release criteria](ROADMAP.md), fetch `origin` and create
+1. When `main` meets the [release criteria](ROADMAP.md#roadmap), fetch `origin` and create
    `release/vX.Y.Z` from `origin/main`. Keep next-version work on its feature branches until
    the signed tag is pushed. Rebase any such branch that predates the release onto updated
    `origin/main` before merging it.

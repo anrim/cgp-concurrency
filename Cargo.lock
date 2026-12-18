@@ -370,6 +370,7 @@ dependencies = [
  "cgp-handler",
  "futures-lite",
  "futures-util",
+ "pin-project-lite",
 ]
 
 [[package]]

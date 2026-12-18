@@ -2,6 +2,20 @@
 
 Each entry records the change in that version. Its requirement links describe the current contract under the relevant caller need. The original task checklists and test receipts for v0.1 through v0.10 are preserved at the v0.10 tag. [Tagged task records](https://github.com/anrim/cgp-concurrency/blob/v0.10.0/TASKS.md) · [Planning](docs/ROADMAP.md)
 
+## Unreleased
+
+### Read from two connected stages inline
+
+[`stream::connect(capacity, source).start(&app, consumer)`](crates/main/cgp-concurrency/examples/connect_inline.rs)
+lets a caller read results while the source stays open. Choose a positive
+queue capacity. The connection holds at most one more item waiting to enter
+the queue. Polling the reader drives both stages without a runtime binding.
+Drop a pending read to pause, or drop the owner to release both inline stages
+and their queued and pending items immediately.
+Long ready feeds yield before exhaustion. A borrowed source can resume at
+its first unread item.
+[Caller need](docs/REQUIREMENTS.md#need-connected-stages "Addresses") · [Queue capacity](docs/REQUIREMENTS.md#req-bound-the-queue-between-stages "Delivers") · [Resumable read](docs/REQUIREMENTS.md#req-resume-a-connection-read "Delivers") · [Inline owner drop](docs/REQUIREMENTS.md#req-release-a-dropped-connection "Delivers") · [Forwarding responsiveness](docs/REQUIREMENTS.md#req-yield-during-continuous-forwarding "Delivers")
+
 ## v0.11.0 — 2026-12-15
 
 ### Run more than one request at once

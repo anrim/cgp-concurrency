@@ -16,7 +16,7 @@ mod tests;
 pub(crate) use context::{BindBranches, BranchContext};
 pub(crate) use task::{Guard, local_handler_task, worker_handler_task};
 
-/// Selects branch execution for joins, bounded batches, default parallel groups and graphs.
+/// Selects execution for joins, bounded batches, connected streams, default parallel groups and graphs.
 /// Wire [`AsyncExecutorComponent`] to [`InlineExecution`], [`LocalExecution`] or [`WorkerExecution`].
 #[cgp_component(AsyncExecutor)]
 pub trait HasAsyncExecutor {

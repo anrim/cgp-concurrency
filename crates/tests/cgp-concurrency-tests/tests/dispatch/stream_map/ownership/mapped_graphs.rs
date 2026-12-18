@@ -81,29 +81,47 @@ where
     assert_eq!(c.active.started.try_recv(), Err(TryRecvError::Empty));
 }
 
-pub(crate) async fn check_cancellation<App>(mut app: App)
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Intake {
+    Closed,
+    FirstTwo,
+    Open,
+}
+
+pub(crate) async fn check_cancellation<App>(mut app: App, intake: Intake)
 where
     App: HasFieldMut<Symbol!("graph_scope"), Value = GraphScope>,
     for<'a> Map<GraphHandlers<GatedGraph>>: Computer<
             &'a App,
             (),
             (),
-            Output: AttachStream<Receiver<Request>, Item = Result<Product![], String>>,
+            Output: AttachStream<LocalBoxStream<'a, Request>, Item = Result<Product![], String>>,
         >,
 {
     let parent = CancellationToken::new();
     *app.get_field_mut(PhantomData) = GraphScope::from_token(parent.clone());
-    let (submit, requests) = bounded(2);
+    let (submit, requests) = bounded(3);
     let [a, b] = [1, 2].map(|id| GraphProbe::submit(&submit, id));
-    let mut results = pin!(Map::<GraphHandlers<GatedGraph>>::stream(
+    let mut requests = pin!(requests);
+    let input = match intake {
+        Intake::FirstTwo => requests.as_mut().take(2).boxed_local(),
+        Intake::Closed | Intake::Open => requests.as_mut().boxed_local(),
+    };
+    let mut results = Box::pin(Map::<GraphHandlers<GatedGraph>>::stream(
         &app,
         PhantomData::<()>,
-        requests
+        input,
     ));
     assert!(try_finish(pin!(results.next())).is_err());
     a.wait_for_start().await;
     b.wait_for_start().await;
-    drop(submit);
+    let c = match intake {
+        Intake::Closed => {
+            submit.close();
+            None
+        }
+        Intake::FirstTwo | Intake::Open => Some(GraphProbe::submit(&submit, 3)),
+    };
     parent.request_cancel();
 
     // Drive the inline coordinators into their drains. Spawned coordinators
@@ -119,7 +137,20 @@ where
     }
 
     let cancelled = Some(Err(GraphRunError::<Infallible>::Cancelled.to_string()));
-    for graph in [a, b] {
+    for (index, graph) in [a, b].into_iter().enumerate() {
+        if index == 1 && intake == Intake::Open {
+            // A has freed a map slot. B is still gated, so only C can return.
+            assert_eq!(submit.len(), 1, "C was read before the next poll");
+            let mut next = pin!(results.next());
+            let poll = try_finish(next.as_mut());
+            assert!(submit.is_empty(), "scope cancellation stopped intake");
+            let result = match poll {
+                Ok(result) => result,
+                Err(_) => next.await,
+            };
+            assert_eq!(result, cancelled);
+            submit.close();
+        }
         let mut next = pin!(results.next());
         assert!(try_finish(next.as_mut()).is_err(), "cleanup is still gated");
         graph.active.gate.try_send(()).unwrap();
@@ -127,4 +158,14 @@ where
         assert!(graph.active.value.is_closed());
     }
     assert!(results.next().await.is_none());
+    drop(results);
+    if let Some(c) = c {
+        assert!(c.active.started.is_empty() && c.queued.started.is_empty());
+    }
+    if intake == Intake::FirstTwo {
+        assert!(!submit.is_closed());
+        assert_eq!(submit.len(), 1);
+        let [active, _] = requests.next().await.unwrap();
+        assert_eq!(active.value.try_recv(), Ok(3));
+    }
 }

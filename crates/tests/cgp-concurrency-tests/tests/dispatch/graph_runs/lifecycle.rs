@@ -60,12 +60,20 @@ struct Gates {
     queued: Gate,
 }
 
-fn add_gates<App>(graph: &mut HandlerGraph<'_, App>) -> (Gates, NodeId)
+fn gated_panic() -> (Node, Gate) {
+    let (wait, gate) = gated_node();
+    let node = Box::pin(async move {
+        wait.await.unwrap();
+        panic!("failed step")
+    });
+    (node, gate)
+}
+
+fn add_gates<App>(graph: &mut HandlerGraph<'_, App>, (a, first): (Node, Gate)) -> (Gates, NodeId)
 where
     App: HasAsyncExecutor + HasErrorType<Error = String>,
     Supplied<Node>: RegisterNode<App, (), AwaitNode, Output = Node>,
 {
-    let (a, first) = gated_node();
     let (b, sibling) = gated_node();
     let (c, queued) = gated_node();
     let first_node = graph.root::<AwaitNode, _>(a);
@@ -90,6 +98,10 @@ impl Gates {
 
     async fn fail_and_observe_drain<F: Future>(&self, run: Pin<&mut F>) {
         self.first.release.try_send(Err("first".into())).unwrap();
+        self.observe_drain(run).await;
+    }
+
+    async fn observe_drain<F: Future>(&self, run: Pin<&mut F>) {
         // The runner discards the queued factory only after it records the error.
         assert!(
             while_pending(run, self.queued.started.recv())
@@ -107,7 +119,7 @@ where
     Supplied<Node>: RegisterNode<App, (), AwaitNode, Output = Node>,
 {
     let mut graph = HandlerGraph::<App>::new();
-    let (gates, _) = add_gates(&mut graph);
+    let (gates, _) = add_gates(&mut graph, gated_node());
     let token = graph.cancellation_token();
     let mut run = graph.run(app, 2, product![]);
     while_pending(Pin::new(&mut run), gates.both_started()).await;
@@ -143,6 +155,39 @@ where
     assert!(gate.started.recv().await.is_err());
 }
 
+#[cfg(panic = "unwind")]
+#[test]
+fn inline_panic_reaches_the_caller_and_drop_releases_the_run() {
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+
+    crate::graph_executors::inline(1, async |app| {
+        let mut graph = HandlerGraph::<crate::graph_executors::InlineApp>::new();
+        let (gates, first) = add_gates(&mut graph, gated_panic());
+        let (payload, retained) = tracked();
+        let output = graph.root::<ReturnInput, _>(payload);
+        graph.order(output.id(), first);
+        let mut run = graph.run(app, 2, output);
+        while_pending(Pin::new(&mut run), gates.both_started()).await;
+        assert!(!retained.is_closed());
+        gates.first.release.try_send(Ok(())).unwrap();
+        let panic = catch_unwind(AssertUnwindSafe(|| {
+            let _ = cgp_concurrency_tests::try_finish(Pin::new(&mut run));
+        }))
+        .unwrap_err();
+        assert_eq!(panic.downcast_ref::<&str>(), Some(&"failed step"));
+        drop(run);
+        for receipt in [
+            &retained,
+            &gates.first.dropped,
+            &gates.sibling.dropped,
+            &gates.queued.dropped,
+        ] {
+            released_once(receipt, true).await;
+        }
+        assert!(gates.queued.started.recv().await.is_err());
+    });
+}
+
 #[cfg(any(feature = "tokio", feature = "smol"))]
 pub(super) async fn panicking_node<App>(app: &App)
 where
@@ -151,12 +196,17 @@ where
     Supplied<Node>: RegisterNode<App, (), AwaitNode, Output = Node>,
 {
     let mut graph = HandlerGraph::<App>::new();
-    let result = graph.root::<AwaitNode, Node>(Box::pin(async { panic!("failed step") }));
+    let (gates, _) = add_gates(&mut graph, gated_panic());
+    let mut run = graph.run(app, 2, product![]);
+    while_pending(Pin::new(&mut run), gates.both_started()).await;
+    gates.first.release.try_send(Ok(())).unwrap();
+    gates.observe_drain(Pin::new(&mut run)).await;
+    assert!(poll_once(&mut run).await.is_none());
+    gates.sibling.release.try_send(Ok(())).unwrap();
     let error = TaskFailure::Panicked(Some("failed step".into())).to_string();
-    assert_eq!(
-        graph.run(app, 1, result).await,
-        Err(GraphRunError::Handler(error))
-    );
+    assert_eq!(run.await, Err(GraphRunError::Handler(error)));
+    assert_eq!(gates.sibling.finished.try_recv(), Ok(()));
+    released_once(&gates.sibling.dropped, true).await;
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -179,7 +229,7 @@ where
         DropAt::DuringErrorDrain,
     ] {
         let mut graph = HandlerGraph::<App>::new();
-        let (gates, first) = add_gates(&mut graph);
+        let (gates, first) = add_gates(&mut graph, gated_node());
         let (payload, dropped) = tracked();
         let retained = graph.root::<ReturnInput, _>(payload);
         let (payload, shared_dropped) = tracked();

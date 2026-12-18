@@ -22,6 +22,29 @@ cargo run --locked -p cgp-concurrency-tests --no-default-features --example publ
 cargo test --locked -p cgp-concurrency-tests --no-default-features --example publish_site
 ```
 
+## Run the caller workflows
+
+The log collector retries a rejected entry and groups file contents in source
+order. The graph examples share a parsed record and reuse an endpoint lookup.
+Both examples run inline. The file service keeps answering requests during a
+blocked read on Tokio and Smol.
+
+```rust
+# extern crate cgp_core as cgp;
+# mod log_collector { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/examples/log_collector.rs")); }
+# mod graph_workflows { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/examples/graph_workflows.rs")); }
+log_collector::main();
+graph_workflows::main();
+```
+
+```rust
+# #[cfg(all(feature = "tokio", feature = "smol"))]
+# {
+# mod file_service { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/examples/file_service.rs")); }
+file_service::main();
+# }
+```
+
 ## Summarize HTTP logs
 
 ```sh
@@ -91,6 +114,31 @@ use cgp_handler::Handler;
 
 let app = App { runtime: (), map_limit: NonZeroUsize::MIN };
 let _run = Parse::handle(&app, PhantomData::<Ingest>, "125 GET /cart 200 40");
+```
+
+With the correct tag, the command still requires text as input.
+
+```compile_fail,E0308
+# extern crate cgp_core as cgp;
+# mod app { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/examples/http_logs/app.rs")); }
+# use core::{marker::PhantomData, num::NonZeroUsize};
+# use app::{App, command::Ingest, report::Summary};
+# use cgp_handler::CanHandle;
+# let app = App { runtime: (), map_limit: NonZeroUsize::MIN };
+let _run = app.handle(PhantomData::<Ingest>, (Summary::default(), 125_u32));
+```
+
+The successful result must also match the selected command's `Summary` type.
+
+```compile_fail,E0308
+# extern crate cgp_core as cgp;
+# mod app { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/examples/http_logs/app.rs")); }
+# use core::{marker::PhantomData, num::NonZeroUsize};
+# use app::{App, command::Ingest, report::Summary};
+# use cgp_handler::CanHandle;
+# let app = App { runtime: (), map_limit: NonZeroUsize::MIN };
+let run = app.handle(PhantomData::<Ingest>, (Summary::default(), "125 GET /cart 200 40"));
+let _report: u32 = futures_lite::future::block_on(run).unwrap();
 ```
 
 ### Run the report across executors
