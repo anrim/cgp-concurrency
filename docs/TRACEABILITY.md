@@ -170,32 +170,33 @@ Only passing evidence for the relevant commit and modes meets the
 
 ## Connected stages {#connected-stages .traceability}
 
-[Finish or stop connected stages together](REQUIREMENTS.md#need-connected-stages) · [Caller workflow](TESTING.md#case-connected-stages "Validates") · [Inline example](../crates/main/cgp-concurrency/examples/connect_inline.rs "Validates") · [Two live feeds](TESTING.md#two-live-feeds "Validates") · [Planned failure cases](TESTING.md#failure-on-a-live-feed "Validates")
+[Finish or stop connected stages together](REQUIREMENTS.md#need-connected-stages) · [Caller workflow](TESTING.md#case-connected-stages "Validates") · [Inline example](../crates/main/cgp-concurrency/examples/connect_inline.rs "Validates") · [Execution selection](TESTING.md#connection-execution "Validates") · [Two live feeds](TESTING.md#two-live-feeds "Validates") · [Planned failure cases](TESTING.md#failure-on-a-live-feed "Validates")
 
-Inline checks cover queue capacity, interrupted reads, normal drain and
-resumable waits. The [owned feed workflow](TESTING.md#owned-stage-progress "Validates")
-will also check progress during a reader pause on both runtimes.
-Failure, cancellation and spawned cleanup remain open.
+The [owned feed workflow](TESTING.md#owned-stage-progress "Validates")
+covers independent progress on Tokio and Smol local and worker executors.
+All five modes cover normal drain. Map composition, application failures,
+send recovery and explicit cancellation remain open.
 
 | Requirement | Design | Task or implementation | Verification | Status |
 | --- | --- | --- | --- | --- |
-| [Finish a bounded connection](REQUIREMENTS.md#req-finish-a-bounded-connection) | [Drain] | [Inline], [Owned stages], [Live map] | [Two feeds], [Both stages released at EOF][Inline checks], [Delivery order][Map checks] | Partial |
-| [Stop waiting for unread output](REQUIREMENTS.md#req-stop-waiting-for-unread-output) | [Wait ownership][Drain] | [Inline], [Owned stages], [Cancel] | [Repeated waits leave the next item queued][Inline checks], [Cancel without reading][Waits] | Partial |
-| [Drain feeds independently](REQUIREMENTS.md#req-drain-feeds-independently) | [Feed order][Drain] | [Inline], [Owned stages] | [Two feeds] | Documented |
-| [Advance owned stages while reading pauses](REQUIREMENTS.md#req-advance-owned-stages-while-reading-pauses) | [Connection progress] | [Owned stages] | [Idle reader] | Planned |
+| [Finish a bounded connection](REQUIREMENTS.md#req-finish-a-bounded-connection) | [Drain] | [Inline], [Owned stages], [Live map] | [Two feeds], [Both stages released at EOF][Inline checks], [Owned checks], [Delivery order][Map checks] | Partial |
+| [Stop waiting for unread output](REQUIREMENTS.md#req-stop-waiting-for-unread-output) | [Wait ownership][Drain] | [Inline], [Owned stages], [Cancel] | [Repeated waits][Inline checks], [Output receipt][Owned handoff], [Cancel without reading][Waits] | Partial |
+| [Drain feeds independently](REQUIREMENTS.md#req-drain-feeds-independently) | [Feed order][Drain] | [Inline], [Owned stages] | [Two feeds], [Owned feeds][Owned checks] | Documented |
+| [Select connection execution](REQUIREMENTS.md#req-select-connection-execution) | [Execution policy], [Generic callers](DESIGN.md#shutdown-of-a-bounded-connection "Realizes"), [Connection progress] | [Connection binding], [Owned stages] | [Context and transfer checks](TESTING.md#connection-execution "Verifies") | Documented |
+| [Advance owned stages while reading pauses](REQUIREMENTS.md#req-advance-owned-stages-while-reading-pauses) | [Connection progress] | [Owned stages] | [Idle reader], [Owned checks] | Documented |
 | [Wake the peer after a stage fails](REQUIREMENTS.md#req-wake-the-peer-after-a-stage-fails) | [Peer shutdown] | [Consumer exit], [Producer failure] | [Blocked send][Consumer checks], [Blocked receive][Producer checks] | Planned |
 | [Release pending work after producer failure](REQUIREMENTS.md#req-release-pending-work-after-producer-failure) | [Peer shutdown] | [Producer failure] | [Retained and delivered records][Producer checks] | Planned |
-| [Report early consumer exit](REQUIREMENTS.md#req-report-early-consumer-exit) | [Drain], [Peer shutdown] | [Inline], [Consumer exit] | [Inline checks], [Producer wake][Consumer checks] | Partial |
+| [Report early consumer exit](REQUIREMENTS.md#req-report-early-consumer-exit) | [Drain], [Peer shutdown] | [Inline], [Owned stages], [Consumer exit] | [Inline checks], [Open source][Owned checks], [Closed queue][Owned handoff], [Blocked send][Consumer checks] | Partial |
 | [Recover from an abandoned connection](REQUIREMENTS.md#req-recover-from-an-abandoned-connection) | [Peer shutdown] | [Consumer exit] | [Recover or drop the send][Consumer checks] | Planned |
-| [Bound the queue between stages](REQUIREMENTS.md#req-bound-the-queue-between-stages) | [Admission] | [Inline], [Owned stages] | [Queue occupancy], [Inline checks], [Owned checks][Read checks] | Documented |
-| [Yield during continuous forwarding](REQUIREMENTS.md#req-yield-during-continuous-forwarding) | [Cooperative polling][Map admission] | [Forwarding][Inline], [Polling budget][Stream adapters] | [Wake and borrowed tail][Inline checks] | Documented |
+| [Bound the queue between stages](REQUIREMENTS.md#req-bound-the-queue-between-stages) | [Admission] | [Inline], [Owned stages] | [Queue occupancy], [Inline checks], [Owned checks] | Documented |
+| [Yield during continuous forwarding](REQUIREMENTS.md#req-yield-during-continuous-forwarding) | [Cooperative polling][Map admission] | [Forwarding][Inline], [Fold][Accumulator], [Polling budget][Stream adapters] | [Wake and borrowed tail][Inline checks] | Documented |
 | [Bound adjacent stages independently](REQUIREMENTS.md#req-bound-adjacent-stages-independently) | [Admission] | [Live map] | [One refill][Map checks] | Planned |
 | [Pause a producer with a result waiting](REQUIREMENTS.md#req-pause-a-producer-with-a-result-waiting) | [Admission] | [Live map] | [Upstream map][Map checks] | Planned |
-| [Resume a connection read](REQUIREMENTS.md#req-resume-a-connection-read) | [Read ownership][Drain] | [Inline], [Owned stages] | [Inline checks], [Owned checks][Read checks] | Documented |
-| [Resume a connection shutdown wait](REQUIREMENTS.md#req-resume-a-connection-shutdown-wait) | [Wait ownership][Drain] | [Inline], [Owned stages], [Consumer exit], [Producer failure], [Cancel] | [One success](TESTING.md#inline-shutdown "Verifies"), [Other outcomes][Waits] | Partial |
+| [Resume a connection read](REQUIREMENTS.md#req-resume-a-connection-read) | [Read ownership][Drain] | [Inline], [Owned stages] | [Inline checks], [Owned checks], [Interrupted reads](TESTING.md#queue-capacity-and-reads "Verifies") | Documented |
+| [Resume a connection shutdown wait](REQUIREMENTS.md#req-resume-a-connection-shutdown-wait) | [Wait ownership][Drain] | [Inline], [Owned stages], [Consumer exit], [Producer failure], [Cancel] | [One success](TESTING.md#inline-shutdown "Verifies"), [Owned checks], [Other outcomes][Waits] | Partial |
 | [Stop a blocked connection](REQUIREMENTS.md#req-stop-a-blocked-connection) | [Cancellation] | [Cancel] | [Full and empty queues][Cleanup], [Waits] | Planned |
 | [Account for items after cancellation](REQUIREMENTS.md#req-account-for-items-after-cancellation) | [Cancellation] | [Cancel] | [Items and slots][Cleanup] | Planned |
-| [Release a dropped connection](REQUIREMENTS.md#req-release-a-dropped-connection) | [Owner drop][Cancellation] | [Inline], [Owned stages], [Cancel] | [Inline checks], [Exit guards][Cleanup] | Partial |
+| [Release a dropped connection](REQUIREMENTS.md#req-release-a-dropped-connection) | [Owner drop][Cancellation] | [Inline], [Owned stages] | [Inline checks], [Both tasks released][Owned checks] | Documented |
 | [Report the first terminal cause](REQUIREMENTS.md#req-report-the-first-terminal-cause) | [First cause][Peer shutdown] | [Consumer exit], [Producer failure], [Cancel] | [Both event orders][Races], [Waits] | Planned |
 | [Continue past a connected item error](REQUIREMENTS.md#req-continue-past-a-connected-item-error) | [Admission] | [Live map] | [Error then success][Map checks] | Planned |
 
@@ -609,7 +610,6 @@ Failure, cancellation and spawned cleanup remain open.
 [Local release]: ROADMAP.md#keep-signed-release "Addresses"
 [Original image]: ROADMAP.md#approve-original-image "Addresses"
 [Other keys]: ROADMAP.md#other-keys "Addresses"
-[Owned stages]: ROADMAP.md#owned-stages "Addresses"
 [Parent trace]: ROADMAP.md#parent-trace "Addresses"
 [Producer failure]: ROADMAP.md#producer-failure "Addresses"
 [Recover claim]: ROADMAP.md#queue-crash "Addresses"
@@ -672,6 +672,8 @@ Failure, cancellation and spawned cleanup remain open.
 [Mapped graphs]: ../crates/main/cgp-concurrency/examples/graph_checks.rs "Implements"
 [Offload]: ../crates/rtes/cgp-concurrency-runtime/src/offload.rs "Implements"
 [Owned predicate]: ../crates/main/cgp-handler-extra/src/keep.rs "Implements"
+[Connection binding]: ../crates/main/cgp-concurrency/src/stream/connection/execution.rs "Implements"
+[Owned stages]: ../crates/main/cgp-concurrency/src/stream/connection/owned.rs "Implements"
 [Parallel group]: ../crates/main/cgp-concurrency/src/parallel.rs "Implements"
 [Parallel policy]: ../crates/main/cgp-concurrency/src/parallel.rs "Implements"
 [Partition]: ../crates/main/cgp-concurrency/examples/partition/main.rs "Implements"
@@ -761,6 +763,8 @@ Failure, cancellation and spawned cleanup remain open.
 [Nested scopes]: ../crates/tests/cgp-concurrency-tests/tests/dispatch/graph_runs/nested.rs "Verifies"
 [Observation checks]: TESTING.md#stream-observation "Verifies"
 [Overlap timings]: ../crates/tests/cgp-concurrency-tests/benches/README.md#overlapping-approvals "Verifies"
+[Owned checks]: ../crates/tests/cgp-concurrency-tests/tests/dispatch/connection/owned.rs "Verifies"
+[Owned handoff]: ../crates/main/cgp-concurrency/src/stream/connection/owned.rs "Verifies"
 [Owner scenarios]: ../crates/tests/cgp-concurrency-tests/tests/task_ownership/scenarios.rs "Verifies"
 [Parallel cases]: ../crates/tests/cgp-concurrency-tests/tests/parallel.rs "Verifies"
 [Parallel failure]: ../crates/tests/cgp-concurrency-tests/tests/dispatch/graph_runs/parallel.rs "Verifies"
@@ -774,7 +778,6 @@ Failure, cancellation and spawned cleanup remain open.
 [Profile checks]: TESTING.md#build-profiles "Verifies"
 [Queue occupancy]: ../crates/main/cgp-concurrency/src/stream/connection.rs "Verifies"
 [Races]: TESTING.md#competing-shutdown-causes "Verifies"
-[Read checks]: TESTING.md#queue-capacity-and-reads "Verifies"
 [Rejected input]: ../crates/tests/cgp-concurrency-tests/tests/facade/composition/validation.rs "Verifies"
 [Replay checks]: TESTING.md#workflow-checkpoints "Verifies"
 [Report doctest]: ../crates/main/cgp-concurrency/src/join.rs "Verifies"

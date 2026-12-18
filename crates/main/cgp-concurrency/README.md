@@ -29,8 +29,17 @@ for bounded, ready-order results. `Map::<Job>::map(&app, requests)` collects
 finite results in input order. Both use the same executor and admission limit.
 
 Use [`stream::connect(capacity, source).start(&app, consumer)`][connect_inline]
-with `InlineExecution`. Pin the owner and poll `next()` to drive both stages.
-The stages can borrow the caller's data and need no runtime binding.
+to put a bounded queue between two stages. The consumer factory runs once
+on the caller. Pin the owner and call `next()` to read. Import `Connection`
+from the prelude for `wait()`. Both operations can be interrupted and resumed.
+
+The application's `AsyncExecutorComponent` selects where the stages run.
+`InlineExecution` drives borrowed stages during reads and waits. It needs
+no runtime. [`LocalExecution`][connect_owned] uses `CanSpawnLocalTask` and
+accepts owned non-`Send` streams. `WorkerExecution` uses `CanSpawnTask` and
+requires `Send` streams and items. Keep the executor running for either
+owned mode. One unread output pauses the consumer and a full queue can
+hold back one pending send from the producer.
 
 After the source closes, read to EOF, then call `owner.wait().await`
 for `Some(ConnectionOutcome::Drained)`.
@@ -39,6 +48,12 @@ use `owner.as_mut().wait()` and drop the pending wait before reading.
 To [merge two feeds][drain_feeds], pass pinned borrows to
 `futures_util::stream::select`. Release the merged reader before waiting
 on each owner.
+
+Dropping an owned connection requests abort of both tasks. The executor
+finishes cleanup. If a task panics or loses its runtime, polling the reader
+or wait observes the failure, requests abort of the other task and discards
+any unread output. `wait()` reports `ConnectionOutcome::TaskFailed` after
+both exits.
 
 Use `CollectMap<H>::compute_async(&app, tag, source)` when a caller needs
 all results in input order. A later completion frees its slot while an earlier
@@ -1287,6 +1302,7 @@ A provider that submits its own tasks can wrap their join future with `HandlerTa
 [map]: examples/map.rs
 [map_limits]: examples/map_limits.rs
 [connect_inline]: examples/connect_inline.rs
+[connect_owned]: examples/connect_owned.rs
 [drain_feeds]: examples/drain_feeds.rs
 [zip]: examples/zip/main.rs
 [flat_map]: examples/flat_map/main.rs

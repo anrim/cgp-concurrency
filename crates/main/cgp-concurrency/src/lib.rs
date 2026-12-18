@@ -8,7 +8,8 @@
 [map]: crate::Map
 [map_limits]: crate::Map#select-limits-per-stage
 [connect_inline]: crate::stream::connect
-[drain_feeds]: crate::stream::InlineConnection::wait
+[connect_owned]: crate::stream::ConnectionBuilder::start
+[drain_feeds]: crate::stream::Connection::wait
 [zip]: crate::Map#pair-inputs-with-zip
 [flat_map]: crate::Map#flatten-successful-batches
 [partition]: crate::Map#partition-by-a-borrowed-predicate

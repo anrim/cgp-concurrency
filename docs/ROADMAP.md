@@ -29,10 +29,10 @@ delivered records and can resume an interrupted wait for the original error.
 
 ### Connect handler stages {#connect-handler-stages}
 
-The [inline connection](../crates/main/cgp-concurrency/examples/connect_inline.rs)
-owns the queue and both stages. It supports normal drain and an interruptible
-wait. Keep the application's `Handler<App, Code, Item>` wiring as owned
-execution, failure handling and cancellation are added. Deliver one feature PR
+The connection owns the queue and both stages, whether the reader or an
+executor drives them. It supports normal drain and an interruptible wait.
+Keep the application's `Handler<App, Code, Item>` wiring as map composition,
+failure handling and cancellation are added. Deliver one feature PR
 with one commit per outcome, including its [workflow and checks](TESTING.md#case-connected-stages).
 [Requirements and design](TRACEABILITY.md#connected-stages)
 
@@ -51,11 +51,16 @@ with one commit per outcome, including its [workflow and checks](TESTING.md#case
   Drain buffered output across polling yields without another input wake.
   [Drain checks](TESTING.md#two-live-feeds)
 
-- [ ] [**Run connected stages using the application’s executor.**]{#owned-stages .task}
-  Medium after graceful drain. Use the portable task bindings to run local
-  and worker stages up to their limits [while the reader and wait are idle](TESTING.md#owned-stage-progress).
-  Repeat the interrupted read, drain and borrowed wait checks on both runtimes.
-  Drop the owner mid-run to request abort and observe cleanup as the executor runs.
+- [x] [**Run connected stages using the application’s executor.**]{#owned-stages .task}
+  [Change `AsyncExecutorComponent` to run the same stages inline, locally
+  or on workers.]{#connection-execution} Inline stages can borrow. Local
+  and worker tasks own their stages. Only work crossing threads needs
+  to be transferable. A nested map can use its own application.
+  Local and worker stages advance up to their limits while reads and waits
+  pause. Dropping the owner requests abort and the executor completes cleanup.
+  [Local example](../crates/main/cgp-concurrency/examples/connect_owned.rs) ·
+  [Wiring checks](TESTING.md#connection-execution) ·
+  [Owned checks](TESTING.md#owned-stage-progress)
 
 - [ ] [**Bound a live map on either side of the queue.**]{#connected-map .task}
   Medium after owned execution. With two map slots and one queue slot,

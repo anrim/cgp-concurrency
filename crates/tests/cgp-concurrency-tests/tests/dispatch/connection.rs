@@ -1,4 +1,7 @@
-//! Inline stage progress, backpressure and shutdown.
+//! Inline and owned stage progress, backpressure and shutdown.
+
+#[cfg(any(feature = "tokio", feature = "smol"))]
+mod owned;
 
 use core::cell::Cell;
 use core::num::NonZeroUsize;
@@ -7,16 +10,33 @@ use core::task::{Context, Poll};
 
 use async_channel::{Sender, bounded};
 use cgp_concurrency::prelude::ErrorOnly;
-use cgp_concurrency::stream::{self, ConnectionOutcome, Stream};
+use cgp_concurrency::stream::{self, Connection, ConnectionOutcome, Stream};
 use cgp_concurrency_tests::{try_finish, wake_channel};
 use futures_lite::future::{block_on, poll_once};
 use futures_util::{FutureExt, StreamExt};
 
 type App = ErrorOnly<()>;
 
+// One caller for all executors. The factory can borrow even when its output
+// runs on a worker. Returning the executor's owner preserves its auto traits.
+fn start<A, P, T, C, Owner>(
+    app: &A,
+    source: stream::ConnectionBuilder<P, T>,
+    consumer: impl FnOnce(stream::StageInput<T>) -> C,
+) -> Owner
+where
+    A: cgp_concurrency::HasAsyncExecutor,
+    P: Future<Output = ()>,
+    C: Stream,
+    A::Executor: stream::StartConnection<A, P, stream::ConnectionItems<C>, T, Owner = Owner>,
+{
+    source.start(app, consumer)
+}
+
 fn gated_connection<T>(producer: impl Stream<Item = T>) -> (Sender<()>, impl Stream<Item = T>) {
     let (release, gate) = bounded(1);
-    let owner = stream::connect(NonZeroUsize::MIN, producer).start(&App::default(), |input| {
+    let feed = stream::connect(NonZeroUsize::MIN, producer);
+    let owner = start(&App::default(), feed, |input| {
         async move {
             gate.recv().await.unwrap();
             input

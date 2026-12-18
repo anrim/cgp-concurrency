@@ -30,7 +30,12 @@ use crate::{HasAsyncExecutor, Keep};
 
 mod connection;
 
-pub use connection::{ConnectionBuilder, ConnectionOutcome, InlineConnection, StageInput, connect};
+pub use connection::{
+    Connection, ConnectionBuilder, ConnectionItems, ConnectionOutcome, StageInput, StartConnection,
+    connect,
+};
+#[doc(hidden)]
+pub use connection::{ConnectionStages, InlineConnection, OwnedConnection};
 
 /// Bounded [`crate::Map`] over a raw stream. Attach with [`crate::StreamPipeline`]
 /// for ready-order results or bind [`cgp_handler::AsyncComputer`] for input-order collection.
