@@ -227,6 +227,7 @@ mod tests {
     #[test]
     fn a_closed_queue_with_unread_input_is_not_drained() {
         let (produce, consume, _reader) = connect(NonZeroUsize::MIN, crate::stream::once(1))
+            .producer
             .attach(|input| input.take(0).map(Ok::<_, Infallible>))
             .prepare();
         assert!(block_on(produce));
@@ -238,6 +239,7 @@ mod tests {
         let taken = Cell::new(0);
         let (produce, consume, reader) =
             connect(NonZeroUsize::new(2).unwrap(), crate::stream::iter([1, 2]))
+                .producer
                 .attach(|input| {
                     input
                         .inspect(|_| taken.set(taken.get() + 1))

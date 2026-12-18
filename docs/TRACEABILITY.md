@@ -170,12 +170,12 @@ Only passing evidence for the relevant commit and modes meets the
 
 ## Connected stages {#connected-stages .traceability}
 
-[Finish or stop connected stages together](REQUIREMENTS.md#need-connected-stages) · [Caller workflow](TESTING.md#case-connected-stages "Validates") · [Inline example](../crates/main/cgp-concurrency/examples/connect_inline.rs "Validates") · [Execution selection](TESTING.md#connection-execution "Validates") · [Two live feeds](TESTING.md#two-live-feeds "Validates") · [Planned failure cases](TESTING.md#failure-on-a-live-feed "Validates")
+[Finish or stop connected stages together](REQUIREMENTS.md#need-connected-stages) · [Caller workflow](TESTING.md#case-connected-stages "Validates") · [Inline example](../crates/main/cgp-concurrency/examples/connect_inline.rs "Validates") · [Execution selection](TESTING.md#connection-execution "Validates") · [Two live feeds](TESTING.md#two-live-feeds "Validates") · [Consumer exit](TESTING.md#consumer-exit "Validates") · [Planned producer failure](TESTING.md#failure-on-a-live-feed "Validates")
 
 The [owned feed workflow](TESTING.md#owned-stage-progress "Validates")
 covers independent progress on Tokio and Smol local and worker executors.
-All five modes cover normal drain and independent map limits. Application
-failures, send recovery and explicit cancellation remain open.
+All five modes cover normal drain, independent map limits and send
+recovery. Producer failure and explicit cancellation remain open.
 
 [Shared bounded processing][Shared processing]
 connects [live maps](#live-results), [ordered reports](#ordered-report)
@@ -186,22 +186,23 @@ and forwarding. [Capacity checks] cover refill, caller types and allocation cost
 | [Finish a bounded connection](REQUIREMENTS.md#req-finish-a-bounded-connection) | [Drain] | [Inline], [Owned stages], [Live dispatcher] | [Two feeds], [Both stages released at EOF][Inline checks], [Delivery after input closure][Owned checks], [Delivery order][Map checks] | Documented |
 | [Stop waiting for unread output](REQUIREMENTS.md#req-stop-waiting-for-unread-output) | [Wait ownership][Drain], [Connection delivery] | [Inline], [Owned stages], [Output delivery], [Fold][Accumulator], [Cancel] | [Repeated waits][Inline checks], [Output receipt][Owned handoff], [Unread map result][Map checks], [Cancel without reading][Waits] | Partial |
 | [Drain feeds independently](REQUIREMENTS.md#req-drain-feeds-independently) | [Feed order][Drain] | [Inline], [Owned stages] | [Two feeds], [Owned feeds][Owned checks] | Documented |
-| [Select connection execution](REQUIREMENTS.md#req-select-connection-execution) | [Execution policy], [Generic callers](DESIGN.md#shutdown-of-a-bounded-connection "Realizes"), [Connection progress] | [Connection binding], [Owned stages] | [Context and transfer checks](TESTING.md#connection-execution "Verifies") | Documented |
+| [Select connection execution](REQUIREMENTS.md#req-select-connection-execution) | [Execution policy], [Generic callers](DESIGN.md#shutdown-of-a-bounded-connection "Realizes"), [Connection progress] | [Connection binding], [Owned stages] | [Context and transfer checks](TESTING.md#connection-execution "Verifies"), [Borrowed factories][Consumer checks] | Documented |
 | [Advance owned stages while reading pauses](REQUIREMENTS.md#req-advance-owned-stages-while-reading-pauses) | [Connection progress] | [Owned stages] | [Idle reader], [Owned checks] | Documented |
-| [Wake the peer after a stage fails](REQUIREMENTS.md#req-wake-the-peer-after-a-stage-fails) | [Peer shutdown] | [Consumer exit], [Producer failure] | [Blocked send][Consumer checks], [Blocked receive][Producer checks] | Planned |
+| [Wake the peer after a stage fails](REQUIREMENTS.md#req-wake-the-peer-after-a-stage-fails) | [Peer shutdown] | [Inline], [Owned stages], [Producer failure] | [Blocked send and idle source][Consumer checks], [Blocked receive][Producer checks] | Partial |
 | [Release pending work after producer failure](REQUIREMENTS.md#req-release-pending-work-after-producer-failure) | [Peer shutdown] | [Producer failure] | [Retained and delivered records][Producer checks] | Planned |
-| [Report early consumer exit](REQUIREMENTS.md#req-report-early-consumer-exit) | [Drain], [Peer shutdown] | [Inline], [Owned stages], [Consumer exit] | [Inline checks], [Open source][Owned checks], [Closed queue][Owned handoff], [Blocked send][Consumer checks] | Partial |
-| [Recover from an abandoned connection](REQUIREMENTS.md#req-recover-from-an-abandoned-connection) | [Peer shutdown] | [Consumer exit] | [Recover or drop the send][Consumer checks] | Planned |
+| [Report early consumer exit](REQUIREMENTS.md#req-report-early-consumer-exit) | [Drain], [Peer shutdown] | [Inline], [Owned stages] | [Inline checks], [Open source][Owned checks], [Closed queue][Owned handoff], [Queue closure before final output][Consumer checks] | Documented |
+| [Recover from an abandoned connection](REQUIREMENTS.md#req-recover-from-an-abandoned-connection) | [Peer shutdown], [Connection delivery] | [Inline], [Owned stages], [Call preparation][Live dispatcher] | [Rejected sends][Consumer checks] | Documented |
+| [Resume interrupted forwarding](REQUIREMENTS.md#req-resume-interrupted-forwarding) | [Connection delivery], [Peer shutdown] | [Forwarding][Inline], [Call preparation][Live dispatcher] | [Reuse the sender][Consumer checks] | Documented |
 | [Bound the queue between stages](REQUIREMENTS.md#req-bound-the-queue-between-stages) | [Admission], [Capacity rules], [Shared processing] | [Inline], [Owned stages], [Call preparation][Live dispatcher] | [Queue occupancy], [Capacity checks], [Inline checks], [Owned checks] | Documented |
 | [Yield during continuous forwarding](REQUIREMENTS.md#req-yield-during-continuous-forwarding) | [Cooperative polling][Shared processing] | [Forwarding][Inline], [Call preparation][Live dispatcher], [Polling budget][Stream adapters] | [Wake and borrowed tail][Inline checks], [Custom stage](TESTING.md#inline-connection "Verifies") | Documented |
 | [Bound adjacent stages independently](REQUIREMENTS.md#req-bound-adjacent-stages-independently) | [Capacity rules], [Bounded composition], [Admission] | [Live dispatcher], [Output delivery] | [One refill and two connected maps][Map checks], [Receipt before refill][Owned handoff], [Different map limits][Compose streams], [Skipped items][Selection cases] | Documented |
 | [Pause a producer with a result waiting](REQUIREMENTS.md#req-pause-a-producer-with-a-result-waiting) | [Admission], [Delivery][Connection delivery] | [Live dispatcher], [Forwarding][Inline] | [Upstream map][Map checks] | Documented |
 | [Resume a connection read](REQUIREMENTS.md#req-resume-a-connection-read) | [Read ownership][Drain] | [Inline], [Owned stages] | [Inline checks], [Owned checks], [Interrupted reads](TESTING.md#queue-capacity-and-reads "Verifies") | Documented |
-| [Resume a connection shutdown wait](REQUIREMENTS.md#req-resume-a-connection-shutdown-wait) | [Wait ownership][Drain] | [Inline], [Owned stages], [Consumer exit], [Producer failure], [Cancel] | [One success](TESTING.md#inline-shutdown "Verifies"), [Owned checks], [Other outcomes][Waits] | Partial |
+| [Resume a connection shutdown wait](REQUIREMENTS.md#req-resume-a-connection-shutdown-wait) | [Wait ownership][Drain] | [Inline], [Owned stages], [Producer failure], [Cancel] | [One success](TESTING.md#inline-shutdown "Verifies"), [Owned checks], [Consumer exit][Consumer checks], [Other outcomes][Waits] | Partial |
 | [Stop a blocked connection](REQUIREMENTS.md#req-stop-a-blocked-connection) | [Cancellation] | [Cancel] | [Full and empty queues][Cleanup], [Waits] | Planned |
 | [Account for items after cancellation](REQUIREMENTS.md#req-account-for-items-after-cancellation) | [Cancellation] | [Cancel] | [Items and slots][Cleanup] | Planned |
-| [Release a dropped connection](REQUIREMENTS.md#req-release-a-dropped-connection) | [Owner drop][Cancellation] | [Inline], [Owned stages] | [Inline checks], [Both tasks released][Owned checks], [Nested map cleanup][Map checks] | Documented |
-| [Report the first terminal cause](REQUIREMENTS.md#req-report-the-first-terminal-cause) | [First cause][Peer shutdown] | [Consumer exit], [Producer failure], [Cancel] | [Both event orders][Races], [Waits] | Planned |
+| [Release a dropped connection](REQUIREMENTS.md#req-release-a-dropped-connection) | [Owner drop][Cancellation], [Queue ownership][Peer shutdown] | [Inline], [Owned stages] | [Inline checks], [Both tasks released][Owned checks], [Nested map cleanup][Map checks], [Builder and closure listener][Consumer checks] | Documented |
+| [Report the first terminal cause](REQUIREMENTS.md#req-report-the-first-terminal-cause) | [First cause][Peer shutdown] | [Inline], [Owned stages], [Producer failure], [Cancel] | [Cleanup rejection][Consumer checks], [Both event orders][Races], [Waits] | Partial |
 | [Continue past a connected item error](REQUIREMENTS.md#req-continue-past-a-connected-item-error) | [Admission], [Capacity rules] | [Live dispatcher], [Output delivery] | [Error then success][Map checks] | Documented |
 
 ## Stream routing {#stream-routing .traceability}
@@ -603,7 +604,6 @@ and forwarding. [Capacity checks] cover refill, caller types and allocation cost
 [Build batch]: ROADMAP.md#report-batch-builds "Addresses"
 [Cancel]: ROADMAP.md#cancel-connection "Addresses"
 [Close the pool]: ROADMAP.md#pool-closure "Addresses"
-[Consumer exit]: ROADMAP.md#consumer-exit "Addresses"
 [Convert input]: ROADMAP.md#convert-value "Addresses"
 [Count jobs]: ROADMAP.md#count-jobs "Addresses"
 [Diagnose failure]: ROADMAP.md#diagnose-report "Addresses"

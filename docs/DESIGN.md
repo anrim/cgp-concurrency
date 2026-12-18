@@ -419,7 +419,7 @@ of the policy key.
 | `ParallelHandlers<Jobs, Select>` | A `TypeProvider` keyed by the full stage selects an `AsyncComputer`. Defaults to `Join<Jobs>`. | The provider can vary admission and polling order. |
 | `Join<Jobs>` | `AsyncExecutorComponent` starts each branch. | One input per job. |
 | `Map<H, Limit>` | `AsyncExecutorComponent` starts each item. A `FieldGetter` keyed by the stage defaults to the `map_limit` field. | The positive item limit. |
-| `stream::connect` | `AsyncExecutorComponent` on the context passed to `start` runs both stages. | Queue capacity and the context of any nested map. |
+| `stream::connect` and `stream::connect_with` | `AsyncExecutorComponent` on the context passed to `start` runs both stages. | Queue capacity and the context of any nested map. |
 | `GraphHandlers<Definition>` | Bind `AsyncExecutorComponent` and `HandlerGraphRunnerComponent` independently. | The definition registers nodes, edges, requested outputs and a node limit. |
 | `Fork<Jobs>` | `HasForkConfig<Jobs>` selects a spawner per job list. | The child context and the runtime's admission decision. |
 
@@ -1826,9 +1826,9 @@ still drain the first match. The publisher can recover or drop the unsent
 match and the untouched tail.
 
 This recovery path depends on awaiting the failed send. Dropping the send
-future gives the caller no returned value. An [inline connection](#shutdown-of-a-bounded-connection)
-owns the send and reports early consumer exit. Returning an unsent item
-to the caller is [planned](#stage-failure-and-early-exit).
+future releases the item. With [connected stages](#stage-failure-and-early-exit),
+the producer can also recover the unsent item. The connection discards
+queued items when its consumer exits.
 Queue capacity cannot limit a vector the publisher already built. To pause
 intake earlier, feed smaller batches or hand off individual results.
 
@@ -1962,14 +1962,18 @@ individual payloads.
 
 ### Shutdown of a bounded connection {#shutdown-of-a-bounded-connection .design}
 
-[`stream::connect(capacity, source).start(&app, consumer)`](../crates/main/cgp-concurrency/src/stream/connection/execution.rs) uses `App::Executor`. The application selects `InlineExecution`, `LocalExecution`
+[`stream::connect(capacity, source).start(&app, consumer)`](../crates/main/cgp-concurrency/src/stream/connection/execution.rs)
+and `stream::connect_with(capacity, producer).start(&app, consumer)` both use
+`App::Executor`. The application selects `InlineExecution`, `LocalExecution`
 or `WorkerExecution` once through `AsyncExecutorComponent`. A [nested map](../crates/main/cgp-concurrency/examples/connect_map.rs)
 uses its own context for each handler call. The two contexts can share a
 policy or run inline handlers inside a local consumer task.
 
 A generic caller can accept the builder so Rust infers the producer future.
 The [`StartConnection` bound](../crates/main/cgp-concurrency/src/stream/connection/execution.rs)
-on `App::Executor` uses `ConnectionItems<C>` for `connect`.
+on `App::Executor` uses `ConnectionItems<C>` for `connect` and the fallible
+consumer stream `C` for `connect_with`. The builder runs the factories on
+the caller, so they can borrow local configuration even for worker stages.
 
 [Connected stage requirements and checks](TRACEABILITY.md#connected-stages)
 
@@ -1998,7 +2002,7 @@ executor and [capacity limit](#bounded-processing).
 | [`Enqueue`](../crates/main/cgp-concurrency/src/stream/connection.rs) in `StageSender::forward` | The input queue accepts the item. | A rejected send returns the original item. An idle source stops on closure. |
 | [`Publish`](../crates/main/cgp-concurrency/src/stream/connection/owned.rs) in the owned consumer | The reader takes the result. | A terminal error records the cause. Shutdown interrupts a blocked handler or receipt. |
 
-`Enqueue` uses
+`Enqueue` also handles a single send. Its private context uses
 `SendError<T>` so a caller can recover an item without implementing
 `Debug` on it. `Publish` passes the exclusive publisher borrow from one
 step to the next. The owner retains the original error across interrupted
@@ -2030,12 +2034,16 @@ both inline stages. If it encounters an output, the owner holds that one
 item and stops polling both stages. Drop the pending wait to read the
 item, then resume waiting. Neither stage restarts.
 
-At consumer EOF the inline owner drops both stages, even if the caller has never
-polled `wait()`. It records `ConnectionOutcome::Drained` only if the producer
-closed the queue and the consumer took every queued item. Otherwise it
-records `ConsumerEndedEarly`, including when the consumer drops its input
-during a send and the queue is empty. A wait takes the outcome once.
-Later waits return `None`.
+At consumer EOF the inline owner closes the queue and keeps driving any
+producer cleanup. A read reaches EOF once both stages exit, even if the
+caller never polls `wait()`. Normal drain requires the producer to close
+the queue first and the consumer to take every queued item. Otherwise
+successful consumer exit reports `ConsumerEndedEarly`, even if the consumer
+drops its input during a send and the queue is empty. A closed, empty queue
+alone cannot establish who closed it. At consumer EOF, use the identity
+of the stage that closed the queue to record an early exit before a later
+cleanup error can replace it. A wait takes the outcome once. Later waits
+return `None`.
 
 An owned connection keeps both task handles across interrupted reads and
 waits. Only a read acknowledges delivery. On normal shutdown a wait stays
@@ -2047,18 +2055,28 @@ An error carried as a stream item remains data.
 
 #### Stage failure and early exit {#stage-failure-and-early-exit .design}
 
-**Planned failure handling.** The owner will record the first stage error,
-early consumer exit with work outstanding or explicit cancellation before
-signalling the peer. Later events cannot replace that cause. The caller
-will receive it after both stages exit.
+[`stream::connect_with`](../crates/main/cgp-concurrency/examples/recover_send.rs)
+gives the producer exclusive access to a `StageSender`. Awaiting a failed
+send returns the original item. Dropping the send releases it.
+`forward` stops before reading another item and watches for closure while
+the source is idle. A custom producer waiting on other work can watch
+`closed()`. Queue closure can precede the consumer’s final result. The
+owner waits for both exits. The builder guards queued input until `start`
+hands it to the consumer, so a closure listener cannot keep abandoned
+items alive.
 
-- Producer failure stops intake and wakes a blocked consumer. Release
-  the internal queue, unfinished calls and retained results.
-- Consumer failure or early success wakes the producer and discards
-  the abandoned queue. Awaiting a failed send returns the unsent item.
-  Dropping the send releases it. A borrowed source resumes at the first
-  unread item. Early success reports downstream closure even if the
-  producer's send fails during cleanup.
+The consumer's outer `Err` ends the stage. An inner item error in
+`Ok(Err(item_error))` stays visible to the reader. `stream::connect`
+wraps every item in `Ok`. Consumer failure or early success
+closes intake, wakes blocked sends and discards queued items. The owned
+consumer publishes a terminal error through the output slot without
+waiting for a receipt. The reader or wait retains the original error
+until both stages exit. A failed cleanup send cannot replace that error
+or turn early success into a failure.
+
+**Planned producer failure and cancellation.** Record the first cause
+before signalling the peer. Producer failure must wake a blocked consumer
+and release the internal queue, unfinished calls and retained results.
 
 #### Cancellation and owner drop {#cancellation-and-owner-drop .design}
 

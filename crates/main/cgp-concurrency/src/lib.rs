@@ -10,6 +10,7 @@
 [connect_inline]: crate::stream::connect
 [connect_owned]: crate::stream::ConnectionBuilder::start
 [connect_map]: crate::Map::owned
+[recover_send]: crate::stream::connect_with
 [drain_feeds]: crate::stream::Connection::wait
 [zip]: crate::Map#pair-inputs-with-zip
 [flat_map]: crate::Map#flatten-successful-batches

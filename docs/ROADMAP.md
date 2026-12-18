@@ -31,7 +31,7 @@ delivered records and can resume an interrupted wait for the original error.
 
 The connection owns the queue and both stages, whether the reader or an
 executor drives them. Live maps on either side have independent limits.
-Keep the application's `Handler<App, Code, Item>` wiring as failure
+Keep the application's `Handler<App, Code, Item>` wiring as producer failure
 handling and cancellation are added. Deliver one feature PR with one commit per outcome, including its
 [workflow and checks](TESTING.md#case-connected-stages).
 [Requirements and design](TRACEABILITY.md#connected-stages)
@@ -78,11 +78,13 @@ handling and cancellation are added. Deliver one feature PR with one commit per 
   [Check refill and allocation costs](TESTING.md#bounded-processing-comparison)
   with independent map and queue limits.
 
-- [ ] [**Recover a blocked send when the consumer exits.**]{#consumer-exit .task}
-  Medium after owned execution. Fail the right consumer or let it finish
-  early. Discard queued A, recover B on await or release it on send drop,
-  and leave C unread. Resume the wait for the original error or a distinct
-  downstream-closed outcome after both exits.
+- [x] [**Recover a blocked send when the consumer exits.**]{#consumer-exit .task}
+  With A queued, await the failed send to recover B and leave C unread.
+  Resume the wait for the original consumer error or early closure after
+  both exits. Separately, drop a blocked forward while the consumer stays
+  open. Release B and reuse the sender to deliver A and C in order.
+  [Recovery example](../crates/main/cgp-concurrency/examples/recover_send.rs) ·
+  [Consumer checks](TESTING.md#consumer-exit)
 
 - [ ] [**Keep delivered records when the producer fails.**]{#producer-failure .task}
   Medium after map composition and consumer shutdown. Fail the right producer

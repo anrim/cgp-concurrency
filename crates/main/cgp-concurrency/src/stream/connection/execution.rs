@@ -11,7 +11,8 @@ use crate::{HasAsyncExecutor, InlineExecution};
 /// For a generic application, take the builder returned by [`connect`] so Rust
 /// infers the producer future `P`. Use [`ConnectionItems<C>`](ConnectionItems)
 /// for a consumer stream `C` that treats every item as data. The executor
-/// supplies the ownership and transfer bounds.
+/// supplies the ownership and transfer bounds. For [`crate::stream::connect_with`],
+/// use the fallible consumer stream `C` directly in place of `ConnectionItems<C>`.
 ///
 /// ```rust
 /// use core::{num::NonZeroUsize, pin::pin};
@@ -64,7 +65,7 @@ impl<App, P: Future<Output = ()>, C: TryStream, T> StartConnection<App, P, C, T>
 /// The consumer factory runs once on the caller. A queue slot counts from
 /// enqueue until the consumer takes the item. One additional item can wait
 /// to enter. The producer is not polled again until that send succeeds.
-/// All output items are data, including errors.
+/// All output items are data, including errors. Use [`crate::stream::connect_with`] for stage errors.
 ///
 /// - [`InlineExecution`] drives both stages on reads and waits. They can borrow
 ///   local data. Dropping the owner releases both immediately.
@@ -85,9 +86,11 @@ pub fn connect<T>(
     capacity: NonZeroUsize,
     producer: impl Stream<Item = T>,
 ) -> ConnectionBuilder<impl Future<Output = ()>, T> {
-    ConnectionBuilder::new(capacity, |mut output| async move {
-        let _ = output.forward(producer).await;
-    })
+    ConnectionBuilder {
+        producer: super::connect_with(capacity, |mut output| async move {
+            let _ = output.forward(producer).await;
+        }),
+    }
 }
 
 /// Consumer type for a generic [`StartConnection`] bound with [`connect`].
@@ -141,9 +144,8 @@ impl<P: Future<Output = ()>, T> ConnectionBuilder<P, T> {
         C: Stream,
         App::Executor: StartConnection<App, P, ConnectionItems<C>, T>,
     {
-        App::Executor::start(
-            app,
-            self.attach(|input| -> ConnectionItems<C> { consumer(input).map(Ok) }),
-        )
+        self.producer.start(app, |input| -> ConnectionItems<C> {
+            consumer(input).map(Ok)
+        })
     }
 }

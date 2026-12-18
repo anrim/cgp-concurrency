@@ -53,10 +53,24 @@ the facade prelude to yield during long runs of ready items. Existing
 applications need no new bindings.
 [Caller need](docs/REQUIREMENTS.md#need-connected-stages "Addresses") · [Normal drain](docs/REQUIREMENTS.md#req-finish-a-bounded-connection "Delivers") · [Independent limits](docs/REQUIREMENTS.md#req-bound-adjacent-stages-independently "Delivers") · [Upstream pause](docs/REQUIREMENTS.md#req-pause-a-producer-with-a-result-waiting "Delivers") · [Item errors](docs/REQUIREMENTS.md#req-continue-past-a-connected-item-error "Delivers")
 
+### Recover a blocked send when the consumer exits
+
+Use [`stream::connect_with`](crates/main/cgp-concurrency/examples/recover_send.rs)
+to recover an unsent record or drop the blocked send to release it.
+Run inline or use the same local or worker task bindings as an owned
+connection. The wait returns `ConsumerFailed(error)` or `ConsumerEndedEarly`
+once both stages exit. `stream::connect` treats every output as data.
+Dropping a blocked `StageSender::forward` releases the pending item.
+Reuse the sender to continue from the borrowed source while the consumer stays open.
+[Caller need](docs/REQUIREMENTS.md#need-connected-stages "Addresses") · [Producer wake](docs/REQUIREMENTS.md#req-wake-the-peer-after-a-stage-fails "Delivers") · [Early exit](docs/REQUIREMENTS.md#req-report-early-consumer-exit "Delivers") · [Send recovery](docs/REQUIREMENTS.md#req-recover-from-an-abandoned-connection "Delivers") · [Resume a wait](docs/REQUIREMENTS.md#req-resume-a-connection-shutdown-wait "Delivers") · [Original cause](docs/REQUIREMENTS.md#req-report-the-first-terminal-cause "Delivers") · [Resume forwarding](docs/REQUIREMENTS.md#req-resume-interrupted-forwarding "Delivers")
+
 ### Choose connection execution through the application
 
 Use the same `AsyncExecutorComponent` binding as `Map` and `Join`.
-
+Start a source with `stream::connect(capacity, source).start(&app, consumer)`
+or explicit stages with `stream::connect_with(capacity, producer).start(&app, consumer)`.
+A [nested map](crates/main/cgp-concurrency/examples/connect_map.rs) can
+use its own application context. Import `Connection` for the borrowed wait.
 [Caller need](docs/REQUIREMENTS.md#need-connected-stages "Addresses") · [Execution selection](docs/REQUIREMENTS.md#req-select-connection-execution "Delivers")
 
 ## v0.11.0 — 2026-12-15
