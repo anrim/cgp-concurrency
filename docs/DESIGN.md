@@ -42,7 +42,8 @@ that choice. Three decisions determine how a pipeline runs.
    chains these pairs. Composition itself adds no task and needs no executor
    binding. Inline execution here simply means awaiting the next stage directly.
 2. **Run independent branches.** Bind `AsyncExecutorComponent` on the
-   application for joins, default parallel groups, bounded batches and graph nodes.
+   application for joins, default parallel groups, bounded batches, connected
+   stages and graph nodes.
 3. **Place the whole pipeline.** Await it directly in the current task or
    submit it as one owned job through `Fork`. The child context supplies the
    branch binding inside that job.
@@ -413,6 +414,7 @@ of the policy key.
 | `ParallelHandlers<Jobs, Select>` | A `TypeProvider` keyed by the full stage selects an `AsyncComputer`. Defaults to `Join<Jobs>`. | The provider can vary admission and polling order. |
 | `Join<Jobs>` | `AsyncExecutorComponent` starts each branch. | One input per job. |
 | `Map<H, Limit>` | `AsyncExecutorComponent` starts each item. A `FieldGetter` keyed by the stage defaults to the `map_limit` field. | The positive item limit. |
+| `stream::connect` | `AsyncExecutorComponent` on the context passed to `start` runs both stages. | Queue capacity and the context of any nested map. |
 | `GraphHandlers<Definition>` | Bind `AsyncExecutorComponent` and `HandlerGraphRunnerComponent` independently. | The definition registers nodes, edges, requested outputs and a node limit. |
 | `Fork<Jobs>` | `HasForkConfig<Jobs>` selects a spawner per job list. | The child context and the runtime's admission decision. |
 
@@ -1895,23 +1897,22 @@ individual payloads.
 
 ### Shutdown of a bounded connection {#shutdown-of-a-bounded-connection .design}
 
-[`stream::connect`](../crates/main/cgp-concurrency/src/stream/connection.rs)
-builds the consumer once from a single input stream. The owner retains the
-consumer and a future that forwards the producer's output. To make progress
-it polls that future before polling the consumer. Taking an item wakes a blocked
-send. Dropping the read leaves both stages in place. Dropping the owner
-releases them immediately. The caller can borrow data in either stage.
+[`stream::connect(capacity, source).start(&app, consumer)`](../crates/main/cgp-concurrency/src/stream/connection/execution.rs) uses `App::Executor`. The application selects `InlineExecution`, `LocalExecution`
+or `WorkerExecution` once through `AsyncExecutorComponent`.
 
 [Connected stage requirements and checks](TRACEABILITY.md#connected-stages)
 
 #### Progress while the reader pauses {#owned-stage-progress .design}
 
-Today a read or borrowed wait drives both inline stages. The planned
-[owned connection](ROADMAP.md#owned-stages) will give each stage its own
-task through the [local or worker bindings](#tasks-and-ownership). Once
-started, those tasks can run while the caller polls neither operation.
-Input arriving wakes the consumer. Taking an item wakes a blocked producer.
-Each stage still observes its limits. The owner keeps both task handles.
+A read or borrowed wait polls the inline producer before the consumer.
+Both stages can borrow data. The [owned implementations](../crates/main/cgp-concurrency/src/stream/connection/owned.rs)
+start two tasks through the [portable task bindings](#tasks-and-ownership).
+Local stages can own non-`Send` values. Worker stages and values crossing
+threads must be `Send`. Both use `'static` stages. The consumer factory
+can borrow configuration because it runs once on the caller.
+
+While the executor runs, receiving an item wakes a blocked producer even
+if the reader is idle. The consumer can yield one output ahead of the reader.
 
 #### Reading and waiting {#reading-and-waiting .design}
 
@@ -1926,12 +1927,20 @@ both inline stages. If it encounters an output, the owner holds that one
 item and stops polling both stages. Drop the pending wait to read the
 item, then resume waiting. Neither stage restarts.
 
-At consumer EOF the owner drops both stages, even if the caller has never
+At consumer EOF the inline owner drops both stages, even if the caller has never
 polled `wait()`. It records `ConnectionOutcome::Drained` only if the producer
 closed the queue and the consumer took every queued item. Otherwise it
 records `ConsumerEndedEarly`, including when the consumer drops its input
 during a send and the queue is empty. A wait takes the outcome once.
 Later waits return `None`.
+
+An owned connection keeps both task handles across interrupted reads and
+waits. Only a read acknowledges delivery. On normal shutdown a wait stays
+pending while output is unread. If the owner observes a task panic or
+runtime failure, it requests abort of the peer, closes the output channel
+and discards any unread result. Both tasks must exit before the reader
+sees EOF or the wait returns its outcome, including `TaskFailed`.
+An error carried as a stream item remains data.
 
 #### Stage failure and early exit {#stage-failure-and-early-exit .design}
 
@@ -1959,11 +1968,12 @@ blocked sends and receives, and release unread output. In the
 [map example](#admit-individual-stream-items), releasing A through D frees
 both map slots and the queue slot. E stays unread.
 
-**Planned owned stages.** Dropping the owner will request abort of
-[spawned work](../crates/rtes/cgp-concurrency-runtime/src/spawn.rs).
-An explicit shutdown will use [borrowed task waits](../crates/rtes/cgp-concurrency-runtime/src/control.rs)
-to await both stage exits. Calls aborted by a dropped nested map can
-finish cleanup later as the executor runs.
+**Owned stages.** Dropping the owner requests abort through both
+[task handles](../crates/rtes/cgp-concurrency-runtime/src/spawn.rs).
+Drive the executor to reclaim their work. The connection uses
+[borrowed task waits](../crates/rtes/cgp-concurrency-runtime/src/control.rs)
+to observe both exits. Calls aborted by a dropped nested map can finish
+cleanup later as the executor runs.
 
 ### Worker pool ownership {#worker-pool-ownership .design}
 

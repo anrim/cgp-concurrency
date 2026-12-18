@@ -89,7 +89,7 @@ The table summarizes existing evidence by execution mode. See the
 | [Pair, expand or group items and trace failures](TRACEABILITY.md#grouping){#case-grouping .verification .validation} | The inline [zip](../crates/main/cgp-concurrency/examples/zip/tests.rs), [flat-map](../crates/main/cgp-concurrency/examples/flat_map/tests.rs), [partition](../crates/main/cgp-concurrency/examples/partition/tests.rs) and [notification](../crates/main/cgp-concurrency/examples/for_each/tests.rs) cases check these operations separately. | [File grouping](../crates/tests/cgp-concurrency-tests/examples/log_collector.rs) pairs names with contents and expands files into lines. The last file finishes first. After the caller drains a full warning queue, both groups keep input order and the failed middle file keeps index 1 in all five modes. |
 | [Summarize a stream](TRACEABILITY.md#summary){#case-summary .verification .validation} | [Sequential steps and errors](../crates/main/cgp-handler-extra/tests/accumulate.rs) run on the caller. [Facade cases](../crates/tests/cgp-concurrency-tests/tests/facade/accumulate.rs) cover local values and whole worker jobs. The HTTP caller folds dispatched results in all five. | The [HTTP report](../crates/tests/cgp-concurrency-tests/tests/acceptance/http_logs.rs) checks the same counts and latency totals over the same six records. |
 | [Recover an item when its receiver closes](TRACEABILITY.md#send-recovery){#case-send-recovery .verification .validation} | The [publishing tests](../crates/tests/cgp-concurrency-tests/tests/dispatch/input_combinators/publishing.rs) close a full inbox or drop a pending send and check where each document ends up. | The receiver keeps the queued item. The sender recovers the waiting item and resumes at the unread tail. |
-| [Finish or stop connected stages together](TRACEABILITY.md#connected-stages){#case-connected-stages .verification .validation} | [Inline checks](#inline-connection) cover capacity, interrupted reads and waits, stage exits and owner drop. | [Two live feeds](#two-live-feeds) drain independently inline. [Failure and recovery](#failure-on-a-live-feed) remain open. |
+| [Finish or stop connected stages together](TRACEABILITY.md#connected-stages){#case-connected-stages .verification .validation} | [Inline](#inline-connection) and [owned checks](#queue-capacity-and-reads) cover capacity, interrupted reads and waits, exits and owner drop. | [Two live feeds](#two-live-feeds) drain independently in all five modes. [Failure and recovery](#failure-on-a-live-feed) remain open. |
 | [Build with the runtimes the application uses](TRACEABILITY.md#runtime-choice){#case-runtime-choice .verification .validation} | The [consumer build checks](../scripts/check-facade-features.sh) inspect the dependency tree, build the runtime combinations and compile a consumer using a Cargo alias. [CI](../.github/workflows/tests.yml) checks the minimum Rust version. | The handler extensions build alone. Each service can select one runtime without depending on the other. |
 | [Choose where work runs](TRACEABILITY.md#execution-placement){#case-execution-placement .verification .validation} | Borrowing and transfer rules have [type checks](../crates/main/cgp-concurrency/src/executor/mod.rs). Both [local executors](../crates/tests/cgp-concurrency-tests/tests/dispatch/executor/local.rs) retain owned local values. Both [worker pools](../crates/tests/cgp-concurrency-tests/tests/dispatch/executor/parallel.rs) run two branches simultaneously on distinct threads. | The [same report](../crates/tests/cgp-concurrency-tests/examples/http_logs/tests/executors.rs) keeps its borrowed input on the caller and reports one 40 ms request in all five modes. |
 | [Change how an application runs the same pipeline](TRACEABILITY.md#execution-policy){#case-execution-policy .verification .validation} | [Admission](../crates/tests/cgp-concurrency-tests/tests/fork_handlers/admission.rs) covers refusals on all four spawned configurations. A [custom owner](../crates/tests/cgp-concurrency-tests/tests/task_ownership/native_control.rs) checks cooperative and forced shutdown. [Tagged calls](#tagged-calls-and-group-shutdown) check the input and result types at compile time. | The [same report](../crates/main/cgp-concurrency/examples/parallel.rs) returns two words with either execution choice. The counting version records one group. |
@@ -111,6 +111,14 @@ To repeat the focused verification run, use
 ```sh
 cargo nextest run --locked -p cgp-concurrency-tests -p cgp-handler-extra --all-features
 ```
+
+### Connection execution {#connection-execution .verification .validation}
+
+Run `cargo test --locked -p cgp-concurrency --all-features --doc stream::connection`.
+The [compile checks](../crates/main/cgp-concurrency/src/stream/connection/execution.rs)
+reject borrowed local inputs and non-`Send` worker inputs. The [owned
+checks](#queue-capacity-and-reads) keep the worker owner transferable even
+when the factory borrows local data.
 
 ### Inline connection {#inline-connection .verification .validation}
 
@@ -136,8 +144,8 @@ blocked send of B while the read is still pending. Interrupting that
 read leaves A in the consumer. The next read returns the pair once.
 
 These checks passed inline without a runtime. The reader drives both
-stages, even in builds that enable Tokio and Smol. Independent progress
-on a runtime belongs to [owned stages](ROADMAP.md#owned-stages).
+stages, even in builds that enable Tokio and Smol. For independent
+progress, see [owned connections](#owned-connections).
 
 ```sh
 cargo test --locked -p cgp-concurrency --no-default-features --lib connection::
@@ -180,6 +188,48 @@ right ends the merge. The reader compares IDs against successful sends per
 feed, leaving cross-feed order free. Releasing the merged reader lets both
 waits return `Drained`.
 
+### Owned connections {#owned-connections .verification .validation}
+
+The [shared scenarios](../crates/tests/cgp-concurrency-tests/tests/dispatch/connection/owned.rs)
+run on Tokio and Smol local and worker executors. They check the thread
+that polls each stage. The [local example](../crates/main/cgp-concurrency/examples/connect_owned.rs)
+shares a non-`Send` counter. The worker factory borrows a counter on the
+caller and moves a `Send` value that lacks `Sync` through the queue. Inline
+execution has no independent task to advance while the reader pauses.
+
+Run `cargo test --locked -p cgp-concurrency-tests --all-features --test dispatch connection::owned`.
+
+#### Queue capacity and reads {#queue-capacity-and-reads .verification}
+
+Interrupt a read with A queued and B waiting. Check C stays unread,
+then drain A through C and deliver a fresh D. Interrupt the wait with
+the last output unread and again during consumer cleanup. Only one wait
+can collect success. The [handoff tests](../crates/main/cgp-concurrency/src/stream/connection/owned.rs)
+check that withholding a receipt keeps the next item queued and that a
+closed queue with unread input cannot count as drained.
+
+After the producer closes, let the consumer expand one input into 256
+outputs. Check each ID in order and collect `Drained` once. Delivery
+must resume without another input wake.
+
+Gate the consumer with two items queued and a third send pending. Drop
+the owner. Both receivers close as the executor runs and the fourth item
+stays unread. Panic each stage separately and require the original task
+failure once both exit. With a result waiting when the producer panics,
+the next read after `TaskFailed` must return EOF.
+
+#### Progress while the reader pauses {#owned-stage-progress .verification .validation}
+
+Pause the [merged reader](#two-live-feeds) after one record per feed.
+Both producers request a third record, proving the second entered each
+one-slot queue. Close left, drain it to EOF, then release right. Deliver
+the queued and fresh right records and collect both outcomes.
+
+On a single connection, poll neither the reader nor the wait. With A
+queued and B waiting, release the consumer. It takes A, B enters the
+queue and C waits while D stays unread. Observe both stages through
+signals and counters before reading. Drain A through D once in order.
+
 ### Checks for planned features {#checks-for-planned-features .verification .validation}
 
 Use independent observations to detect missed or duplicate work. Run each
@@ -187,10 +237,9 @@ scenario in every supported execution mode and record any exclusions.
 
 #### Connected stages {#connected-stages .verification .validation}
 
-Extend the [inline checks](#inline-connection) and [two-feed workflow](#two-live-feeds)
-to Tokio and Smol local and worker executors. Run the remaining scenarios
-through the facade in all five modes. Use gates, wake observations,
-successful-read counters and drop guards. Track open checks in the
+Run the remaining scenarios through the facade in all five modes.
+Use gates, wake observations, successful-read counters and drop guards.
+Track open checks in the
 [connected stage matrix](TRACEABILITY.md#connected-stages).
 
 ##### Failure on a live feed {#failure-on-a-live-feed .verification .validation}
@@ -199,29 +248,6 @@ Repeat the [two-feed workflow](#two-live-feeds) for each failure below
 after the fresh right record arrives. Keep that record in both runs.
 Interrupt the right wait, resume it and require the original error once
 both stages exit. The left connection must still report success.
-
-##### Queue capacity and reads {#queue-capacity-and-reads .verification}
-
-For owned stages, count two source reads at the first pause and check that
-neither stage restarts.
-
-##### Progress while the reader pauses {#owned-stage-progress .verification .validation}
-
-Repeat the [two-feed workflow](#two-live-feeds) on Tokio and Smol,
-locally and on workers. After the first record from each feed, pause the
-merged reader. Keep the executor running and both consumers gated until
-both producers signal that their one-slot queues are full. Close left,
-release the consumers and resume reading. Check the fresh right record
-and both outcomes.
-
-In each mode, isolate one connection and start both stages behind gates.
-Poll neither the reader nor the shutdown wait. Release the producer with
-A through D available. Observe A in the one-slot queue and B waiting
-to enter. Let the consumer take only A. Require B to enter and C to
-wait while D stays unread. Observe
-both transitions through stage signals and counters before resuming reads.
-Then drain A through D once in order. With the same gates inline, require
-a read or wait poll before each stage can advance.
 
 ##### Map limits and delivery {#map-limits-and-delivery .verification}
 
@@ -260,8 +286,7 @@ without caller signalling.
 
 ##### Interrupted waits {#interrupted-waits .verification}
 
-Repeat [normal shutdown](#inline-shutdown) with owned stages. In every
-mode, cancel with the last result unread and require one release without
+In every mode, cancel with the last result unread and require one release without
 another read. For either stage failure, early consumer exit and cancellation,
 gate the last exit. Interrupt and resume the wait. It must stay pending
 until that exit, then yield one unchanged outcome without restarting either

@@ -1,92 +1,152 @@
+use core::convert::Infallible;
 use core::future::poll_fn;
 use core::num::NonZeroUsize;
-use core::pin::{Pin, pin};
+use core::pin::Pin;
 use core::task::{Context, Poll, ready};
 
-use async_channel::{Receiver, Sender, bounded};
-use cgp_handler_extra::stream::{AttachStream, CooperativeReads};
-use futures_util::{Stream, StreamExt};
+use async_channel::{Receiver, SendError, Sender, bounded};
+use cgp::prelude::*;
+use cgp_handler::{Handler, HandlerComponent};
+use futures_util::{Stream, StreamExt, TryStream};
 use pin_project_lite::pin_project;
 
-/// A bounded source ready to start on an inline application.
-#[must_use = "call start with the application and consumer"]
-pub struct ConnectionBuilder<P, T> {
-    producer: P,
-    receiver: Receiver<T>,
-    queue: Sender<T>,
+use super::Fold;
+use crate::runtime::{TaskFailure, discard};
+
+mod execution;
+mod owned;
+pub use execution::{ConnectionItems, StartConnection, connect};
+pub use owned::OwnedConnection;
+
+/// A result stream that owns the two connected stages. Pin it once,
+/// then borrow it for each read or shutdown wait.
+#[must_use = "read the connection or wait for its outcome"]
+pub trait Connection: Stream {
+    /// Application error shared by the two stages.
+    type Error;
+
+    /// Drive shutdown without consuming output. Returns the outcome once,
+    /// then `None` on subsequent waits.
+    ///
+    /// On normal shutdown, unread output holds the wait open. It borrows the owner
+    /// exclusively. Reborrow with `owner.as_mut().wait()` and drop the
+    /// pending wait to read again. The owner keeps the
+    /// next item and both stages across interruptions. After reading to
+    /// EOF, `owner.wait().await` completes immediately. A task failure releases unread output without another read.
+    ///
+    /// Merge two live feeds, close one, and keep reading the other.
+    ///
+    /// ```rust
+    #[doc = include_str!("../../examples/drain_feeds.rs")]
+    /// ```
+    fn wait(self: Pin<&mut Self>) -> impl Future<Output = Option<ConnectionOutcome<Self::Error>>>;
 }
 
-/// Run two stream stages in the reader's task with a bounded queue between them.
-///
-/// Pass the first stage's output as `producer`. The second stage receives a
-/// single [`StageInput`]. Its closure runs once at construction. Polling the
-/// returned stream drives both stages, which may borrow local, non-`Send` data.
-///
-/// A slot counts from enqueue until the second stage takes the item. While
-/// the queue is full, the connection can hold one additional item waiting
-/// to enter. It won't poll the producer again until that send succeeds.
-/// Work buffered inside either stage has its own limits.
-///
-/// Dropping a pending read leaves both stages in the owner. Dropping the
-/// owner releases its queue, pending send and both inline stages immediately.
-/// After the source closes, read the remaining output and call
-/// [`InlineConnection::wait`] to collect the final outcome.
-/// Bind `InlineExecution` on the application. No runtime is needed.
-///
-/// ```rust
-#[doc = include_str!("../../examples/connect_inline.rs")]
-/// ```
-pub fn connect<T>(
-    capacity: NonZeroUsize,
-    producer: impl Stream<Item = T>,
-) -> ConnectionBuilder<impl Future<Output = ()>, T> {
-    let (sender, receiver) = bounded(capacity.get());
-    let queue = sender.clone();
-    let forward = async move {
-        let mut source = pin!(CooperativeReads.attach(producer));
-        while let Some(item) = source.next().await {
-            if sender.send(item).await.is_err() {
-                break;
-            }
-        }
-    };
-    ConnectionBuilder {
-        producer: forward,
-        receiver,
-        queue,
+/// The single producer endpoint of a bounded connection.
+/// Each send borrows it exclusively until the send completes or is dropped.
+struct StageSender<T> {
+    sender: Sender<T>,
+}
+
+// Keep the handler context private. Only the producer's exclusive borrow
+// can start a send. SendError carries the rejected item without a Debug bound.
+struct Intake<'a, T>(&'a StageSender<T>);
+
+impl<T> HasErrorType for Intake<'_, T> {
+    type Error = SendError<T>;
+}
+
+#[cgp_impl(new Enqueue)]
+impl<'a, T> Handler<(), ((), T)> for Intake<'a, T> {
+    type Output = ();
+
+    async fn handle(&self, _: PhantomData<()>, ((), item): ((), T)) -> Result<(), SendError<T>> {
+        self.0.sender.send(item).await
     }
 }
 
-impl<P: Future<Output = ()>, T> ConnectionBuilder<P, T> {
-    /// Build the consumer once. Poll the returned stream to drive both stages.
-    pub fn start<App: crate::HasAsyncExecutor<Executor = crate::InlineExecution>, C: Stream>(
-        self,
-        _app: &App,
-        consumer: impl FnOnce(StageInput<T>) -> C,
-    ) -> InlineConnection<P, C, T> {
-        let Self {
-            producer: forward,
-            receiver,
+impl<T> StageSender<T> {
+    /// Forward one item at a time until EOF or shutdown. Recover the
+    /// unsent item if a send fails. When idle, stop without reading again.
+    pub async fn forward(&mut self, source: impl Stream<Item = T>) -> Result<(), T> {
+        let source = source.take_until(self.sender.closed());
+        Fold::<Enqueue>::fold_stream(&Intake(self), PhantomData::<()>, (), source)
+            .await
+            .map_err(SendError::into_inner)
+    }
+}
+
+pin_project! {
+    // Keep each shutdown handle alive exactly as long as its stage.
+    struct Stage<W, Q> {
+        #[pin]
+        work: W,
+        queue: Q,
+    }
+}
+
+/// The pair of stages supplied to the selected executor.
+#[must_use]
+pub struct ConnectionStages<P, C: TryStream, T> {
+    producer: Stage<P, Sender<T>>,
+    consumer: Stage<C, QueueGuard<T>>,
+    shutdown: Shutdown<C::Error>,
+}
+
+/// A bounded stream source. Call [`start`](Self::start) with the application and consumer.
+#[must_use = "call start to supply the context and consumer"]
+pub struct ConnectionBuilder<P, T, E = Infallible> {
+    producer: Stage<P, Sender<T>>,
+    queue: Receiver<T>,
+    shutdown: Shutdown<E>,
+}
+
+impl<P, T, E> ConnectionBuilder<P, T, E> {
+    fn new(capacity: NonZeroUsize, producer: impl FnOnce(StageSender<T>) -> P) -> Self {
+        let (sender, queue) = bounded(capacity.get());
+        let (report, cause) = bounded(1);
+        Self {
+            producer: Stage {
+                work: producer(StageSender {
+                    sender: sender.clone(),
+                }),
+                queue: sender,
+            },
             queue,
-        } = self;
-        InlineConnection {
-            stages: Some(Stages {
-                producer: forward,
-                producer_closed_queue: false,
-                queue,
-                consumer: consumer(StageInput { receiver }),
-            }),
-            unread: None,
-            outcome: None,
+            shutdown: Shutdown { report, cause },
+        }
+    }
+
+    fn attach<C: TryStream<Error = E>>(
+        self,
+        consumer: impl FnOnce(StageInput<T>) -> C,
+    ) -> ConnectionStages<P, C, T> {
+        ConnectionStages {
+            producer: self.producer,
+            consumer: Stage {
+                work: consumer(StageInput {
+                    receiver: self.queue.clone(),
+                }),
+                queue: QueueGuard {
+                    receiver: self.queue,
+                },
+            },
+            shutdown: self.shutdown,
         }
     }
 }
 
 pin_project! {
-    /// The receiving side of [`connect`]. Each read frees one queue slot.
+    /// The receiving side of a connection. Each read frees one queue slot.
     pub struct StageInput<T> {
         #[pin]
         receiver: Receiver<T>,
+    }
+
+    impl<T> PinnedDrop for StageInput<T> {
+        fn drop(this: Pin<&mut Self>) {
+            this.receiver.close();
+        }
     }
 }
 
@@ -101,52 +161,72 @@ impl<T> Stream for StageInput<T> {
 /// How a connection ended. Individual output items travel through the reader.
 #[derive(Debug, PartialEq, Eq)]
 #[non_exhaustive]
-pub enum ConnectionOutcome {
+pub enum ConnectionOutcome<E = Infallible> {
     /// Both stages finished and the reader received all output.
     Drained,
     /// The consumer ended with input outstanding.
     ConsumerEndedEarly,
+    /// The consumer ended with a terminal application error.
+    ConsumerFailed(E),
+    /// A spawned task panicked, was cancelled or lost its executor.
+    TaskFailed(TaskFailure),
 }
 
-pin_project! {
-    struct Stages<P, C, T> {
-        #[pin]
-        producer: P,
-        producer_closed_queue: bool,
-        #[pin]
-        consumer: C,
-        // A sender can inspect the queue without keeping an abandoned reader alive.
-        queue: Sender<T>,
+// Keep the first cause separate from output. A failure can arrive while
+// the single output slot is full. Only the final wait removes the cause.
+struct Shutdown<E> {
+    report: Sender<ConnectionOutcome<E>>,
+    cause: Receiver<ConnectionOutcome<E>>,
+}
+
+fn record<E>(report: &Sender<ConnectionOutcome<E>>, cause: ConnectionOutcome<E>) {
+    if let Err(later) = report.try_send(cause) {
+        discard(later.into_inner());
+    } else {
+        report.close();
+    }
+}
+
+// A closed() listener can outlive both stages. Release accepted input
+// with the consumer even if that listener still holds a sender.
+struct QueueGuard<T> {
+    receiver: Receiver<T>,
+}
+
+impl<T> QueueGuard<T> {
+    fn drained(&self) -> bool {
+        self.receiver.is_closed() && self.receiver.is_empty()
+    }
+}
+
+impl<T> Drop for QueueGuard<T> {
+    fn drop(&mut self) {
+        self.receiver.close();
+        while let Ok(item) = self.receiver.try_recv() {
+            discard(item);
+        }
     }
 }
 
 pin_project! {
-    /// Owns both stages created by [`connect`]. Pin it once and borrow
-    /// it for each read or [wait](Self::wait).
+    /// Owns both inline stages. Pin it once and borrow it for each read
+    /// or [wait](Self::wait).
     #[must_use = "poll the connection to drive both stages"]
-    pub struct InlineConnection<P, C: Stream, T> {
+    pub struct InlineConnection<P, C: TryStream, T> {
         #[pin]
-        stages: Option<Stages<P, C, T>>,
-        unread: Option<C::Item>,
-        outcome: Option<ConnectionOutcome>,
+        producer: Option<Stage<P, Sender<T>>>,
+        #[pin]
+        consumer: Option<Stage<C, QueueGuard<T>>>,
+        producer_closed: bool,
+        unread: Option<C::Ok>,
+        shutdown: Shutdown<C::Error>,
     }
 }
 
-impl<P: Future<Output = ()>, C: Stream, T> InlineConnection<P, C, T> {
-    /// Drive shutdown without consuming output. Returns the outcome once,
-    /// then `None` on subsequent waits.
-    ///
-    /// If output remains, the wait stays pending. It borrows the owner
-    /// exclusively, so drop the wait to read again. The owner keeps the
-    /// next item and both stages across interruptions. After reading to
-    /// EOF, `owner.as_mut().wait().await` completes immediately.
-    ///
-    /// Merge two live feeds, close one, and keep reading the other.
-    ///
-    /// ```rust
-    #[doc = include_str!("../../examples/drain_feeds.rs")]
-    /// ```
-    pub async fn wait(mut self: Pin<&mut Self>) -> Option<ConnectionOutcome> {
+impl<P: Future<Output = ()>, C: TryStream, T> Connection for InlineConnection<P, C, T> {
+    type Error = C::Error;
+
+    async fn wait(mut self: Pin<&mut Self>) -> Option<ConnectionOutcome<C::Error>> {
         poll_fn(|cx| {
             // Only a read can remove this item. Further polls of the wait
             // must not advance either stage while the reader is blocked.
@@ -158,41 +238,52 @@ impl<P: Future<Output = ()>, C: Stream, T> InlineConnection<P, C, T> {
                     *self.as_mut().project().unread = Some(item);
                     Poll::Pending
                 }
-                None => Poll::Ready(self.as_mut().project().outcome.take()),
+                None => Poll::Ready(self.shutdown.cause.try_recv().ok()),
             }
         })
         .await
     }
+}
 
-    fn poll_stages(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<C::Item>> {
+impl<P: Future<Output = ()>, C: TryStream, T> InlineConnection<P, C, T> {
+    fn poll_stages(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<C::Ok>> {
         let mut this = self.project();
-        let Some(stages) = this.stages.as_mut().as_pin_mut() else {
-            return Poll::Ready(None);
-        };
-        let stages = stages.project();
-        if !stages.queue.is_closed() && stages.producer.poll(cx).is_ready() {
-            // A failed send also finishes the producer. Only a successful
-            // close here means the producer reached EOF before the reader left.
-            *stages.producer_closed_queue = stages.queue.close();
+        if let Some(mut producer) = this.producer.as_mut().as_pin_mut()
+            && producer.as_mut().project().work.poll(cx).is_ready()
+        {
+            *this.producer_closed = producer.queue.close();
+            this.producer.set(None);
         }
-        if let Some(item) = ready!(stages.consumer.poll_next(cx)) {
-            return Poll::Ready(Some(item));
+        if this.shutdown.report.is_closed() {
+            this.consumer.set(None);
+        } else if let Some(consumer) = this.consumer.as_mut().as_pin_mut() {
+            let consumer = consumer.project();
+            let error = match ready!(consumer.work.try_poll_next(cx)) {
+                Some(Ok(item)) => return Poll::Ready(Some(item)),
+                Some(Err(error)) => Some(error),
+                None => None,
+            };
+            let cause = match error {
+                Some(error) => ConnectionOutcome::ConsumerFailed(error),
+                None if *this.producer_closed && consumer.queue.drained() => {
+                    ConnectionOutcome::Drained
+                }
+                None => ConnectionOutcome::ConsumerEndedEarly,
+            };
+            record(&this.shutdown.report, cause);
+            this.consumer.set(None);
         }
-
-        // Consumer EOF alone does not prove the producer or queue drained.
-        let drained = *stages.producer_closed_queue && stages.queue.is_empty();
-        this.stages.set(None);
-        *this.outcome = Some(if drained {
-            ConnectionOutcome::Drained
-        } else {
-            ConnectionOutcome::ConsumerEndedEarly
-        });
+        // Closing the queue wakes the pending send. Let the producer observe
+        // its result and finish cleanup, even across interrupted waits.
+        if this.producer.is_some() {
+            return Poll::Pending;
+        }
         Poll::Ready(None)
     }
 }
 
-impl<P: Future<Output = ()>, C: Stream, T> Stream for InlineConnection<P, C, T> {
-    type Item = C::Item;
+impl<P: Future<Output = ()>, C: TryStream, T> Stream for InlineConnection<P, C, T> {
+    type Item = C::Ok;
 
     fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
         if let Some(item) = self.as_mut().project().unread.take() {
@@ -205,6 +296,7 @@ impl<P: Future<Output = ()>, C: Stream, T> Stream for InlineConnection<P, C, T> 
 #[cfg(test)]
 mod tests {
     use core::cell::OnceCell;
+    use core::pin::pin;
 
     use futures_lite::future::block_on;
 

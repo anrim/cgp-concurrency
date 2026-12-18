@@ -1,4 +1,7 @@
-//! Inline stage progress, backpressure and shutdown.
+//! Inline and owned stage progress, backpressure and shutdown.
+
+#[cfg(any(feature = "tokio", feature = "smol"))]
+mod owned;
 
 use core::cell::Cell;
 use core::num::NonZeroUsize;
@@ -7,7 +10,7 @@ use core::task::{Context, Poll};
 
 use async_channel::{Sender, bounded};
 use cgp_concurrency::prelude::ErrorOnly;
-use cgp_concurrency::stream::{self, ConnectionOutcome, Stream};
+use cgp_concurrency::stream::{self, Connection, ConnectionOutcome, Stream};
 use cgp_concurrency_tests::{try_finish, wake_channel};
 use futures_lite::future::{block_on, poll_once};
 use futures_util::{FutureExt, StreamExt};

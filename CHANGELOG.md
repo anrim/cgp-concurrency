@@ -27,6 +27,22 @@ If the [consumer exits early](docs/REQUIREMENTS.md#req-report-early-consumer-exi
 with input outstanding, the outcome is `ConsumerEndedEarly`.
 [Caller need](docs/REQUIREMENTS.md#need-connected-stages "Addresses") · [Normal drain](docs/REQUIREMENTS.md#req-finish-a-bounded-connection "Delivers") · [Independent feeds](docs/REQUIREMENTS.md#req-drain-feeds-independently "Delivers") · [Read the last result](docs/REQUIREMENTS.md#req-stop-waiting-for-unread-output "Delivers") · [Resume a wait](docs/REQUIREMENTS.md#req-resume-a-connection-shutdown-wait "Delivers")
 
+### Run owned stages while the reader pauses
+
+Wire [`LocalExecution`](crates/main/cgp-concurrency/examples/connect_owned.rs)
+with a `CanSpawnLocalTask` binding or `WorkerExecution` with
+`CanSpawnTask`. Both stages progress while the executor runs. The consumer
+holds one unread output. Resume reading to let it continue, or drop the
+owner to request abort. A borrowed wait observes both exits and returns
+the outcome once.
+[Caller need](docs/REQUIREMENTS.md#need-connected-stages "Addresses") · [Independent progress](docs/REQUIREMENTS.md#req-advance-owned-stages-while-reading-pauses "Delivers") · [Queue capacity](docs/REQUIREMENTS.md#req-bound-the-queue-between-stages "Delivers") · [Independent feeds](docs/REQUIREMENTS.md#req-drain-feeds-independently "Delivers") · [Resume a read](docs/REQUIREMENTS.md#req-resume-a-connection-read "Delivers") · [Resume a wait](docs/REQUIREMENTS.md#req-resume-a-connection-shutdown-wait "Delivers") · [Owner drop](docs/REQUIREMENTS.md#req-release-a-dropped-connection "Delivers")
+
+### Choose connection execution through the application
+
+Use the same `AsyncExecutorComponent` binding as `Map` and `Join`.
+
+[Caller need](docs/REQUIREMENTS.md#need-connected-stages "Addresses") · [Execution selection](docs/REQUIREMENTS.md#req-select-connection-execution "Delivers")
+
 ## v0.11.0 — 2026-12-15
 
 ### Run more than one request at once

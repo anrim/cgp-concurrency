@@ -46,6 +46,10 @@ name = "spawn"
 required-features = ["smol"]
 
 [[example]]
+name = "connect_owned"
+required-features = ["smol"]
+
+[[example]]
 name = "fork"
 required-features = ["smol"]
 
