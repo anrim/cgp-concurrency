@@ -39,7 +39,7 @@ impl<T> Publisher<T> {
 
 impl<T> Drop for Publisher<T> {
     fn drop(&mut self) {
-        // Shutdown can interrupt publication with the reader idle.
+        // A producer failure can interrupt publication with the reader idle.
         discard_queued(&self.unread);
     }
 }

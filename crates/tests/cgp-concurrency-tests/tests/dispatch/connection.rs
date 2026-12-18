@@ -1,8 +1,11 @@
 //! Inline and owned stage progress, backpressure and shutdown.
 
+mod cancellation;
 mod consumer_exit;
+mod feeds;
 #[cfg(any(feature = "tokio", feature = "smol"))]
 mod owned;
+mod producer_failure;
 
 use core::cell::Cell;
 use core::num::NonZeroUsize;

@@ -63,6 +63,15 @@ Dropping a blocked `StageSender::forward` releases the pending item.
 Reuse the sender to continue from the borrowed source while the consumer stays open.
 [Caller need](docs/REQUIREMENTS.md#need-connected-stages "Addresses") · [Producer wake](docs/REQUIREMENTS.md#req-wake-the-peer-after-a-stage-fails "Delivers") · [Early exit](docs/REQUIREMENTS.md#req-report-early-consumer-exit "Delivers") · [Send recovery](docs/REQUIREMENTS.md#req-recover-from-an-abandoned-connection "Delivers") · [Resume a wait](docs/REQUIREMENTS.md#req-resume-a-connection-shutdown-wait "Delivers") · [Original cause](docs/REQUIREMENTS.md#req-report-the-first-terminal-cause "Delivers") · [Resume forwarding](docs/REQUIREMENTS.md#req-resume-interrupted-forwarding "Delivers")
 
+### Keep delivered records when the producer fails
+
+Call [`output.fail(error)`](crates/main/cgp-concurrency/examples/producer_failure.rs)
+to stop the consumer and release queued and undelivered work. Readers and
+external destinations keep the records they received. Resume a borrowed
+wait for `ProducerFailed(error)` once both stages exit. The existing
+inline, local and worker bindings apply.
+[Caller need](docs/REQUIREMENTS.md#need-connected-stages "Addresses") · [Consumer wake](docs/REQUIREMENTS.md#req-wake-the-peer-after-a-stage-fails "Delivers") · [Release pending work](docs/REQUIREMENTS.md#req-release-pending-work-after-producer-failure "Delivers") · [Resume a wait](docs/REQUIREMENTS.md#req-resume-a-connection-shutdown-wait "Delivers") · [Original cause](docs/REQUIREMENTS.md#req-report-the-first-terminal-cause "Delivers")
+
 ### Choose connection execution through the application
 
 Use the same `AsyncExecutorComponent` binding as `Map` and `Join`.

@@ -26,7 +26,8 @@ impl<App, P: Future<Output = ()>, C: TryStream, T> StartConnection<App, P, C, T>
             consumer: Some(stages.consumer),
             producer_closed: false,
             unread: None,
-            shutdown: stages.shutdown,
+            report: stages.shutdown.report,
+            cause: stages.shutdown.cause.peekable(),
         }
     }
 }

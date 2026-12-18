@@ -9,6 +9,7 @@ use core::task::{Context, Poll, ready};
 use async_channel::{Receiver, SendError, Sender, bounded};
 use cgp::prelude::*;
 use cgp_handler::{Handler, HandlerComponent};
+use futures_util::stream::Peekable;
 use futures_util::{Stream, StreamExt, TryStream};
 use pin_project_lite::pin_project;
 
@@ -34,7 +35,8 @@ pub trait Connection: Stream {
     /// exclusively. Reborrow with `owner.as_mut().wait()` and drop the
     /// pending wait to read again. The owner keeps the
     /// next item and both stages across interruptions. After reading to
-    /// EOF, `owner.wait().await` completes immediately. A task failure releases unread output without another read.
+    /// EOF, `owner.wait().await` completes immediately. A producer
+    /// or task failure releases unread output without another read.
     ///
     /// Merge two live feeds, close one, and keep reading the other.
     ///
@@ -46,28 +48,32 @@ pub trait Connection: Stream {
 
 /// The single producer endpoint of a [bounded connection](connect_with).
 /// Each send borrows it exclusively until the send completes or is dropped.
-pub struct StageSender<T> {
+pub struct StageSender<T, E = Infallible> {
     sender: Sender<T>,
+    report: Report<E>,
 }
 
 // Keep the handler context private. Only the producer's exclusive borrow
 // can start a send. SendError carries the rejected item without a Debug bound.
-struct Intake<'a, T>(&'a StageSender<T>);
+struct Intake<'a, T, E>(&'a StageSender<T, E>);
 
-impl<T> HasErrorType for Intake<'_, T> {
+impl<T, E> HasErrorType for Intake<'_, T, E> {
     type Error = SendError<T>;
 }
 
 #[cgp_impl(new Enqueue)]
-impl<'a, T> Handler<(), ((), T)> for Intake<'a, T> {
+impl<'a, T, E> Handler<(), ((), T)> for Intake<'a, T, E> {
     type Output = ();
 
     async fn handle(&self, _: PhantomData<()>, ((), item): ((), T)) -> Result<(), SendError<T>> {
+        if self.0.report.recorded() {
+            return Err(SendError(item));
+        }
         self.0.sender.send(item).await
     }
 }
 
-impl<T> StageSender<T> {
+impl<T, E> StageSender<T, E> {
     /// Wait for a queue slot. Recover the original item if intake has stopped.
     /// Dropping a pending send drops the item instead.
     pub async fn send(&mut self, item: T) -> Result<(), T> {
@@ -78,16 +84,31 @@ impl<T> StageSender<T> {
 
     /// Observe consumer exit while waiting for input or racing a pending send.
     /// Keeping this future alive does not retain queued items after shutdown.
-    pub fn closed(&self) -> impl Future<Output = ()> + use<T> {
+    pub fn closed(&self) -> impl Future<Output = ()> + use<T, E> {
         let sender = self.sender.clone();
         async move { sender.closed().await }
+    }
+
+    /// Stop delivery and release unfinished consumer work. The caller keeps
+    /// records already delivered or accepted elsewhere. Finish any producer
+    /// cleanup before returning. The owner's wait reports the first cause
+    /// once both stages have exited.
+    ///
+    /// ```rust
+    #[doc = include_str!("../../examples/producer_failure.rs")]
+    /// ```
+    pub fn fail(self, error: E) {
+        self.report.record(ConnectionOutcome::ProducerFailed(error));
+        self.sender.close();
     }
 
     /// Forward one item at a time until EOF or shutdown. Recover the
     /// unsent item if a send fails. Both EOF and shutdown while waiting
     /// for input return `Ok(())`. Check [`Connection::wait`] for the outcome.
     pub async fn forward(&mut self, source: impl Stream<Item = T>) -> Result<(), T> {
-        let source = source.take_until(self.sender.closed());
+        let source = source
+            .take_until(self.sender.closed())
+            .take_until(self.report.closed());
         Fold::<Enqueue>::fold_stream(&Intake(self), PhantomData::<()>, (), source)
             .await
             .map_err(SendError::into_inner)
@@ -124,6 +145,8 @@ pub struct ConnectionBuilder<P, T> {
 /// The producer receives a [`StageSender`]. Stop after a failed send and
 /// finish any cleanup before returning. Use [`StageSender::forward`] or
 /// watch [`StageSender::closed`] when waiting on an open source.
+/// Call [`StageSender::fail`] to report a producer error. Both stages use
+/// the same application error type. Returning normally closes the feed.
 ///
 /// The consumer returns a stream of `Result<Output, Error>`. Its first
 /// `Err` ends the stage and reaches the owner's wait as
@@ -135,7 +158,7 @@ pub struct ConnectionBuilder<P, T> {
 /// ```
 pub fn connect_with<T, E, P: Future<Output = ()>>(
     capacity: NonZeroUsize,
-    producer: impl FnOnce(StageSender<T>) -> P,
+    producer: impl FnOnce(StageSender<T, E>) -> P,
 ) -> ProducerBuilder<P, T, E> {
     let (sender, queue) = bounded(capacity.get());
     let shutdown = Shutdown::new();
@@ -143,6 +166,7 @@ pub fn connect_with<T, E, P: Future<Output = ()>>(
         producer: Stage {
             work: producer(StageSender {
                 sender: sender.clone(),
+                report: shutdown.report.clone(),
             }),
             queue: sender,
         },
@@ -232,6 +256,8 @@ pub enum ConnectionOutcome<E = Infallible> {
     Drained,
     /// The consumer ended with input outstanding.
     ConsumerEndedEarly,
+    /// The producer stopped the connection with [`StageSender::fail`].
+    ProducerFailed(E),
     /// The consumer ended with a terminal application error.
     ConsumerFailed(E),
     /// A spawned task panicked, was cancelled or lost its executor.
@@ -272,6 +298,18 @@ impl<E> Report<E> {
 
     fn closed(&self) -> impl Future<Output = ()> {
         self.0.closed()
+    }
+
+    // Keep the first cause for wait(). A peek may free the channel slot
+    // before the recording thread closes it.
+    fn poll_closed(
+        &self,
+        cause: Pin<&mut Peekable<Receiver<ConnectionOutcome<E>>>>,
+        cx: &mut Context<'_>,
+    ) -> Poll<()> {
+        ready!(cause.poll_peek(cx));
+        self.0.close();
+        Poll::Ready(())
     }
 
     // Only the winner can start shutdown.
@@ -335,7 +373,9 @@ pin_project! {
         consumer: Option<Stage<C, QueueGuard<T>>>,
         producer_closed: bool,
         unread: Option<C::Ok>,
-        shutdown: Shutdown<C::Error>,
+        report: Report<C::Error>,
+        #[pin]
+        cause: Peekable<Receiver<ConnectionOutcome<C::Error>>>,
     }
 }
 
@@ -343,21 +383,18 @@ impl<P: Future<Output = ()>, C: TryStream, T> Connection for InlineConnection<P,
     type Error = C::Error;
 
     async fn wait(mut self: Pin<&mut Self>) -> Option<ConnectionOutcome<C::Error>> {
-        poll_fn(|cx| {
-            // Only a read can remove this item. Further polls of the wait
-            // must not advance either stage while the reader is blocked.
+        loop {
             if self.unread.is_some() {
-                return Poll::Pending;
+                // A retained producer endpoint can fail while the reader is
+                // paused. Keep both stages paused until then or a new read.
+                self.report.closed().await;
+                discard(self.as_mut().project().unread.take());
             }
-            match ready!(self.as_mut().poll_stages(cx)) {
-                Some(item) => {
-                    *self.as_mut().project().unread = Some(item);
-                    Poll::Pending
-                }
-                None => Poll::Ready(self.shutdown.cause.try_recv().ok()),
-            }
-        })
-        .await
+            let Some(item) = poll_fn(|cx| self.as_mut().poll_stages(cx)).await else {
+                return self.as_mut().project().cause.next().await;
+            };
+            *self.as_mut().project().unread = Some(item);
+        }
     }
 }
 
@@ -370,25 +407,34 @@ impl<P: Future<Output = ()>, C: TryStream, T> InlineConnection<P, C, T> {
             *this.producer_closed = producer.queue.close();
             this.producer.set(None);
         }
-        if this.shutdown.report.recorded() {
-            this.consumer.set(None);
-        } else if let Some(consumer) = this.consumer.as_mut().as_pin_mut() {
+        if !this.report.recorded()
+            && let Some(consumer) = this.consumer.as_mut().as_pin_mut()
+        {
             let consumer = consumer.project();
-            let error = match ready!(consumer.work.try_poll_next(cx)) {
-                Some(Ok(item)) => return Poll::Ready(Some(item)),
-                Some(Err(error)) => Some(error),
-                None => None,
-            };
-            let cause = match error {
-                Some(error) => ConnectionOutcome::ConsumerFailed(error),
-                None if *this.producer_closed && consumer.queue.drained() => {
-                    ConnectionOutcome::Drained
+            match consumer.work.try_poll_next(cx) {
+                Poll::Pending => {
+                    // A handler may be waiting on something other than input.
+                    ready!(this.report.poll_closed(this.cause, cx));
                 }
-                None => ConnectionOutcome::ConsumerEndedEarly,
-            };
-            this.shutdown.report.record(cause);
-            this.consumer.set(None);
+                Poll::Ready(Some(Ok(item))) => {
+                    if let Some(item) = this.report.deliver(item) {
+                        return Poll::Ready(Some(item));
+                    }
+                }
+                Poll::Ready(Some(Err(error))) => {
+                    this.report.record(ConnectionOutcome::ConsumerFailed(error));
+                }
+                Poll::Ready(None) => {
+                    let cause = if *this.producer_closed && consumer.queue.drained() {
+                        ConnectionOutcome::Drained
+                    } else {
+                        ConnectionOutcome::ConsumerEndedEarly
+                    };
+                    this.report.record(cause);
+                }
+            }
         }
+        this.consumer.set(None);
         // Closing the queue wakes the pending send. Let the producer observe
         // its result and finish cleanup, even across interrupted waits.
         if this.producer.is_some() {
@@ -402,7 +448,9 @@ impl<P: Future<Output = ()>, C: TryStream, T> Stream for InlineConnection<P, C, 
     type Item = C::Ok;
 
     fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
-        if let Some(item) = self.as_mut().project().unread.take() {
+        if let Some(item) = self.as_mut().project().unread.take()
+            && let Some(item) = self.report.deliver(item)
+        {
             return Poll::Ready(Some(item));
         }
         self.poll_stages(cx)

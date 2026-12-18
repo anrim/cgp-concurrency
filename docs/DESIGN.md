@@ -2026,8 +2026,8 @@ step to the next. The owner retains the original error across interrupted
 waits, so this fold only needs to know when to stop.
 
 Inline and owned stages use a queue and a separate channel for the first cause.
-An error sent through a full data queue could wait forever. The owned
-consumer checks for shutdown before delivery.
+An error sent through a full data queue could wait forever. A shared
+delivery check discards a result if shutdown won during a handler poll.
 
 Inline, the caller controls the next poll. An owned consumer runs
 independently, so [delivery](../crates/main/cgp-concurrency/src/stream/connection/owned/delivery.rs)
@@ -2049,7 +2049,9 @@ merged reader to release the borrows before waiting on the owners.
 `owner.as_mut().wait()` borrows the pinned owner exclusively and drives
 both inline stages. If it encounters an output, the owner holds that one
 item and stops polling both stages. Drop the pending wait to read the
-item, then resume waiting. Neither stage restarts.
+item, then resume waiting. Neither stage restarts. A producer endpoint
+can still report failure while the item is held. That signal wakes the
+wait, which releases the item and resumes producer cleanup.
 
 At consumer EOF the inline owner closes the queue and keeps driving any
 producer cleanup. A read reaches EOF once both stages exit, even if the
@@ -2082,15 +2084,22 @@ the source is idle. A custom producer waiting on other work can watch
 The consumer's outer `Err` ends the stage. An inner item error in
 `Ok(Err(item_error))` stays visible to the reader. `stream::connect`
 wraps every item in `Ok`. Consumer failure or early success
-closes intake, wakes blocked sends and discards queued items. The owned
-consumer publishes a terminal error through the output slot without
-waiting for a receipt. The reader or wait retains the original error
-until both stages exit. A failed cleanup send cannot replace that error
-or turn early success into a failure.
+closes intake, wakes blocked sends and discards queued items. A rejected
+cleanup send cannot change the outcome.
 
-**Planned producer failure and cancellation.** Record the first cause
-before signalling the peer. Producer failure must wake a blocked consumer
-and release the internal queue, unfinished calls and retained results.
+[`output.fail(error)`](../crates/main/cgp-concurrency/examples/producer_failure.rs)
+consumes the sender. Both stages share one error type. A separate slot
+holds the first cause, even when the output slot is full. A failure wakes
+the inline owner or the owned consumer even if a handler is waiting on
+something other than the input queue. Both paths check for failure again
+before delivery, then release queued input, unfinished calls and undelivered
+results if shutdown has started. Records already read or accepted by an
+external destination stay with the recipient.
+
+The producer can finish cleanup after reporting failure. An interrupted
+wait leaves the cause with the owner. Only a wait after both exits takes
+the outcome, including the original `ProducerFailed` or `ConsumerFailed`
+error.
 
 #### Cancellation and owner drop {#cancellation-and-owner-drop .design}
 

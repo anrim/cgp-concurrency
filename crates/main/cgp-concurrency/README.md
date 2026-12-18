@@ -65,6 +65,13 @@ the producer needs the unsent item. Pass the consumer to
 releases the item. Use `output.forward(source)` to stop at the first
 failed send or when the consumer leaves an idle source.
 
+If the source fails, call [`output.fail(error)`][producer_failure] before
+finishing producer cleanup. This consumes the sender, stops the consumer
+and releases any queued or undelivered work. Readers and external
+destinations keep records already received. The wait reports
+`ProducerFailed(error)` after both stages exit. Both stages use the
+same error type.
+
 The consumer yields `Ok(item)` for delivery and `Err(error)` to stop.
 Use `Ok(Err(item_error))` to deliver a recoverable error. Early success
 with work outstanding reports `ConsumerEndedEarly`. Failure reports
@@ -1329,6 +1336,7 @@ A provider that submits its own tasks can wrap their join future with `HandlerTa
 [connect_owned]: examples/connect_owned.rs
 [connect_map]: examples/connect_map.rs
 [recover_send]: examples/recover_send.rs
+[producer_failure]: examples/producer_failure.rs
 [drain_feeds]: examples/drain_feeds.rs
 [zip]: examples/zip/main.rs
 [flat_map]: examples/flat_map/main.rs
