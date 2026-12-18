@@ -324,11 +324,6 @@ macro_rules! check_empty_queue_exit {
 }
 
 #[test]
-fn empty_queue_exit_precedes_cleanup_failure() {
-    block_on(async { check_empty_queue_exit!(&App::default()) });
-}
-
-#[test]
 fn dropping_an_unstarted_builder_releases_queued_input() {
     let (held, item) = prefilled_inbox(b'A');
     let mut listener = None;
@@ -345,6 +340,11 @@ fn dropping_an_unstarted_builder_releases_queued_input() {
     assert!(held.is_closed());
     assert!(wake.try_recv().is_ok());
     block_on(closed);
+}
+
+#[test]
+fn empty_queue_exit_precedes_cleanup_failure() {
+    block_on(async { check_empty_queue_exit!(&App::default()) });
 }
 
 #[test]
