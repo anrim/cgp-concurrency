@@ -7,6 +7,7 @@
 [filter_map]: crate::FilterMap
 [map]: crate::Map
 [map_limits]: crate::Map#select-limits-per-stage
+[connect_inline]: crate::stream::connect
 [zip]: crate::Map#pair-inputs-with-zip
 [flat_map]: crate::Map#flatten-successful-batches
 [partition]: crate::Map#partition-by-a-borrowed-predicate

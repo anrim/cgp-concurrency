@@ -14,8 +14,19 @@ use cgp_handler::Computer;
 use futures_util::stream::{LocalBoxStream, StreamExt};
 
 struct Checks;
-type Request = (usize, Image);
-type Receipts = Product![Arc<Image>, Arc<Image>];
+struct Request {
+    limit: usize,
+    image: Image,
+    sign_scan: bool,
+}
+
+#[derive(Debug)]
+struct Receipt {
+    image: Arc<Image>,
+    signed: bool,
+}
+
+type Receipts = Product![Receipt, Receipt];
 type ChecksMap = Map<GraphHandlers<Checks>>;
 
 // Both check nodes must see the same build. Each has a separate decision gate.
@@ -48,17 +59,38 @@ impl<const INDEX: usize> Handler<(), Arc<Image>>
 where
     Self: HasErrorType<Error = String>,
 {
-    type Output = Arc<Image>;
+    type Output = Receipt;
 
-    async fn handle(&self, _: PhantomData<()>, image: Arc<Image>) -> Result<Arc<Image>, String> {
+    async fn handle(&self, _: PhantomData<()>, image: Arc<Image>) -> Result<Receipt, String> {
         image.starts.try_send(INDEX).unwrap();
         let approved = image.decisions[INDEX].recv().await.unwrap();
         image.checked.try_send(INDEX).unwrap();
         if approved {
-            Ok(image)
+            Ok(Receipt {
+                image,
+                signed: false,
+            })
         } else {
             Err(format!("rejected {}", image.id))
         }
+    }
+}
+
+#[cgp_impl(new Sign)]
+impl Handler<(), Receipt>
+where
+    Self: HasErrorType,
+{
+    type Output = Receipt;
+
+    async fn handle(
+        &self,
+        _: PhantomData<()>,
+        mut receipt: Receipt,
+    ) -> Result<Receipt, Self::Error> {
+        receipt.image.starts.try_send(2).unwrap();
+        receipt.signed = true;
+        Ok(receipt)
     }
 }
 
@@ -69,13 +101,18 @@ where
     Supplied<Image>: RegisterNode<App, (), Build, Output = Image>,
     SharedOf<App, Image>: RegisterNode<App, (), Check<0>, Output = Arc<Image>>
         + RegisterNode<App, (), Check<1>, Output = Arc<Image>>,
+    OutputOf<App, Receipt>: RegisterNode<App, (), Sign, Output = Receipt>,
 {
-    type Requests = Product![OutputOf<App, Arc<Image>>, OutputOf<App, Arc<Image>>];
+    type Requests = Product![OutputOf<App, Receipt>, OutputOf<App, Receipt>];
 
     fn register<'g>(
         _: &'g App,
         graph: &mut HandlerGraph<'g, App>,
-        (limit, image): Request,
+        Request {
+            limit,
+            image,
+            sign_scan,
+        }: Request,
     ) -> (usize, Self::Requests)
     where
         Request: 'g,
@@ -84,6 +121,11 @@ where
         let shared = graph.share(build);
         let smoke = graph.then::<Check<0>, _>(shared.clone());
         let scan = graph.then::<Check<1>, _>(shared);
+        let scan = if sign_scan {
+            graph.then::<Sign, _>(scan)
+        } else {
+            scan
+        };
         (limit, product![smoke, scan])
     }
 }
@@ -113,7 +155,14 @@ fn request(id: char, node_limit: usize) -> (Request, Probe) {
         checked: finished,
         builds,
     };
-    ((node_limit, image), probe)
+    (
+        Request {
+            limit: node_limit,
+            image,
+            sign_scan: false,
+        },
+        probe,
+    )
 }
 
 impl Probe {
@@ -139,8 +188,12 @@ impl Probe {
 
 fn approved(result: Result<Receipts, String>) -> char {
     let product![smoke, scan] = result.unwrap();
-    assert!(Arc::ptr_eq(&smoke, &scan), "checks used different builds");
-    smoke.id
+    assert!(
+        Arc::ptr_eq(&smoke.image, &scan.image),
+        "checks used different builds"
+    );
+    assert!(!smoke.signed && !scan.signed);
+    smoke.image.id
 }
 
 struct Feed<'a> {
@@ -196,6 +249,31 @@ async fn singleton(
     assert_eq!(approved(feed.results.next().await.unwrap()), expected);
     assert!(feed.results.next().await.is_none());
     mapped.assert_built_once();
+}
+
+async fn request_specific_steps(mut feed: Feed<'_>) {
+    let a = feed.submit('A', 2);
+    let (mut request, b) = request('B', 2);
+    request.sign_scan = true;
+    feed.submit.try_send(request).unwrap();
+    drop(feed.submit);
+    try_finish(pin!(feed.results.next())).expect_err("both requests are gated");
+    a.both_started().await;
+    b.both_started().await;
+
+    b.approve();
+    let product![smoke, scan] = feed.results.next().await.unwrap().unwrap();
+    assert_eq!(smoke.image.id, 'B');
+    assert!(Arc::ptr_eq(&smoke.image, &scan.image));
+    assert!(!smoke.signed && scan.signed);
+    assert_eq!(b.starts.try_recv(), Ok(2));
+    assert!(b.starts.is_empty());
+    a.approve();
+    assert_eq!(approved(feed.results.next().await.unwrap()), 'A');
+    assert!(a.starts.is_empty());
+    assert!(feed.results.next().await.is_none());
+    a.assert_built_once();
+    b.assert_built_once();
 }
 
 async fn ready_peer(mut feed: Feed<'_>, scan_passes: bool) {

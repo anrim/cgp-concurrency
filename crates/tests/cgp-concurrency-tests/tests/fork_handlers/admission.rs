@@ -13,6 +13,69 @@ use futures_lite::{Stream, future};
 
 use super::{Child, Gate, Inputs, Local, Outcomes, PairGates, Parent, ReadPair, Rejected, Workers};
 
+#[cgp_impl(new ObserveCancellation)]
+impl Handler<(), Sender<bool>> for Child<CancellationToken> {
+    type Output = ();
+
+    async fn handle(&self, _: PhantomData<()>, started: Sender<bool>) -> Result<(), Rejected> {
+        started.try_send(self.value.is_cancelled()).unwrap();
+        Ok(())
+    }
+}
+
+impl_send_handler!((Child<CancellationToken>, (), Sender<bool>) for ObserveCancellation);
+
+type Watch = Product![ObserveCancellation];
+type WatchInputs = Product![Sender<bool>];
+type WatchOutcomes = Product![TaskOutcome<Result<(), Rejected>>];
+
+async fn already_cancelled<App, Spawner>(parent: &App)
+where
+    App: HasForkConfig<Watch, Spawner = Spawner>,
+    Spawner: HandlerTaskSpawner<App, (), Child<CancellationToken>, WatchInputs, Outcomes = WatchOutcomes>
+        + TryHandlerTaskSpawner<
+            App,
+            (),
+            Child<CancellationToken>,
+            WatchInputs,
+            Outcomes = WatchOutcomes,
+        >,
+{
+    let token = CancellationToken::new();
+    token.request_cancel();
+    let (started, observed) = bounded(1);
+    let tasks = Fork::<Watch>::fork_cancellable_with(
+        parent,
+        token.clone(),
+        PhantomData,
+        |value| Child { value },
+        product![started],
+    );
+    assert_eq!(tasks.join().await, product![TaskOutcome::Completed(Ok(()))]);
+    assert_eq!(observed.try_recv(), Ok(true));
+    assert_eq!(
+        observed.try_recv(),
+        Err(async_channel::TryRecvError::Closed)
+    );
+
+    let (started, observed) = bounded(1);
+    let refused = Fork::<Watch>::try_fork_with(
+        parent,
+        &token,
+        PhantomData,
+        Child {
+            value: token.clone(),
+        },
+        product![started],
+    )
+    .await;
+    assert!(matches!(refused, Err(SpawnError::Cancelled)));
+    assert_eq!(
+        observed.try_recv(),
+        Err(async_channel::TryRecvError::Closed)
+    );
+}
+
 async fn accepted<T: Clone, P>(parent: P, value: T, local: bool) -> T
 where
     P: CanSpawnHandlerTasks<
@@ -482,6 +545,7 @@ async fn local(runtime: impl CanSpawnLocalTask) {
         runtime,
         branches: PhantomData::<Local>,
     };
+    already_cancelled(&parent).await;
     let result = accepted(parent, value.clone(), true).await;
     assert!(std::rc::Rc::ptr_eq(&value, &result));
 }
@@ -495,6 +559,7 @@ async fn worker(runtime: impl CanSpawnTask) {
         runtime,
         branches: PhantomData::<Workers>,
     };
+    already_cancelled(&parent).await;
     assert_eq!(accepted(parent, Cell::new(42), false).await.get(), 42);
 }
 

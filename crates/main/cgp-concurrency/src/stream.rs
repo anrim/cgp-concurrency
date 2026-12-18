@@ -6,6 +6,8 @@
 //! Bind [`Fold`], [`Reduce`], [`Find`], [`Any`] or [`All`] to pass the source
 //! directly to a tagged handler. Bind [`Map`], [`Filter`] or [`FilterMap`] as an
 //! async computer to return input-ordered results after the source closes.
+//! Use [`CooperativeReads`] with [`AttachStream`] to yield periodically in a custom stage.
+//! Use [`connect`] for a bounded queue between stages on the application's executor.
 
 #![expect(
     clippy::needless_lifetimes,
@@ -19,12 +21,16 @@ use cgp::prelude::*;
 use cgp_handler::{Computer, ComputerComponent, Handler};
 use cgp_handler_extra::stream::Native;
 pub use cgp_handler_extra::stream::{
-    All, Any, AttachStream, Find, Fold, IntoStream, Reduce, Stream, iter, once,
+    All, Any, AttachStream, CooperativeReads, Find, Fold, IntoStream, Reduce, Stream, iter, once,
 };
 use futures_util::StreamExt;
 
 use crate::executor::{BindBranches, StartBranch};
 use crate::{HasAsyncExecutor, Keep};
+
+mod connection;
+
+pub use connection::{ConnectionBuilder, InlineConnection, StageInput, connect};
 
 /// Bounded [`crate::Map`] over a raw stream. Attach with [`crate::StreamPipeline`]
 /// for ready-order results or bind [`cgp_handler::AsyncComputer`] for input-order collection.
@@ -157,45 +163,8 @@ pub(crate) fn dispatch_bounded<Bound: Clone, Input, Work: Future>(
 ) -> impl Stream<Item = Work::Output> {
     // Budget intake as well as delivery. A large limit can otherwise drain
     // a ready source before buffered jobs receive their first poll.
-    let jobs = Cooperative::new(inputs).map(move |input| start(bound.clone(), input));
-    Cooperative::new(jobs.buffer_unordered(limit.get()))
-}
-
-pin_project_lite::pin_project! {
-    struct Cooperative<S> {
-        #[pin]
-        source: S,
-        remaining: usize,
-    }
-}
-
-impl<S> Cooperative<S> {
-    const BUDGET: usize = 64;
-    fn new(source: S) -> Self {
-        Self {
-            source,
-            remaining: Self::BUDGET,
-        }
-    }
-}
-
-impl<S: Stream> Stream for Cooperative<S> {
-    type Item = S::Item;
-    fn poll_next(
-        self: core::pin::Pin<&mut Self>,
-        cx: &mut core::task::Context<'_>,
-    ) -> core::task::Poll<Option<S::Item>> {
-        use core::task::Poll;
-        let this = self.project();
-        if *this.remaining == 0 {
-            *this.remaining = Self::BUDGET;
-            cx.waker().wake_by_ref();
-            return Poll::Pending;
-        }
-        let item = this.source.poll_next(cx);
-        if matches!(item, Poll::Ready(Some(_))) {
-            *this.remaining -= 1;
-        }
-        item
-    }
+    let jobs = CooperativeReads
+        .attach(inputs)
+        .map(move |input| start(bound.clone(), input));
+    CooperativeReads.attach(jobs.buffer_unordered(limit.get()))
 }

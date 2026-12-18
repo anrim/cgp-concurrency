@@ -4,7 +4,7 @@ use cgp::prelude::*;
 use cgp_handler::{Handler, HandlerComponent};
 use futures_lite::StreamExt;
 
-use crate::stream::{PipelineInput, Stream, cooperative_reads};
+use crate::stream::{AttachStream, CooperativeReads, PipelineInput, Stream};
 
 /// Select asynchronous reads in a wired fold, reduction or search. Pass
 /// `(seed, StreamInput(stream))` to [`Fold`], or `StreamInput(stream)` to [`Reduce`] or [`crate::Find`].
@@ -69,8 +69,7 @@ impl<H, Mode> Fold<H, Mode> {
         App: HasErrorType,
         H: Handler<App, Code, (A, S::Item), Output = A>,
     {
-        let mut stream = pin!(source());
-        let mut items = cooperative_reads(stream.as_mut());
+        let mut items = pin!(CooperativeReads.attach(source()));
         while let Some(item) = items.next().await {
             accumulator = H::handle(app, PhantomData::<Code>, (accumulator, item)).await?;
         }

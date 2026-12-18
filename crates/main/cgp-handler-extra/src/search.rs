@@ -4,7 +4,7 @@ use cgp::prelude::*;
 use cgp_handler::{Handler, HandlerComponent, HandlerRef};
 use futures_lite::StreamExt;
 
-use crate::stream::{PipelineInput, Stream, cooperative_reads};
+use crate::stream::{AttachStream, CooperativeReads, PipelineInput, Stream};
 
 /// Move out the first matching item, or return `None` if the input runs out.
 ///
@@ -156,8 +156,7 @@ where
     S: Stream,
     P: HandlerRef<App, Code, S::Item, Output = bool>,
 {
-    let mut source = pin!(source);
-    let mut items = cooperative_reads(source.as_mut());
+    let mut items = pin!(CooperativeReads.attach(source));
     while let Some(item) = items.next().await {
         if P::handle_ref(app, PhantomData::<Code>, &item).await? == decision {
             return Ok(Some(item));

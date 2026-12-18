@@ -28,6 +28,10 @@ Import `StreamPipeline` and call `Map::<Job>::stream(&app, tag, source)`
 for bounded, ready-order results. `Map::<Job>::map(&app, requests)` collects
 finite results in input order. Both use the same executor and admission limit.
 
+Use [`stream::connect(capacity, source).start(&app, consumer)`][connect_inline]
+with `InlineExecution`. Pin the owner and poll `next()` to drive both stages.
+The stages can borrow the caller's data and need no runtime binding.
+
 Use `CollectMap<H>::compute_async(&app, tag, source)` when a caller needs
 all results in input order. A later completion frees its slot while an earlier
 job waits. Closing the source lets the collector finish once all jobs drain.
@@ -50,13 +54,14 @@ cargo add --path ../cgp-concurrency/crates/main/cgp-concurrency --features smol
 ```
 
 Enable `smol`, `tokio`, or both for native executors. `Join`, `ParallelHandlers`,
-`Map`, `FilterMap`, `Filter` and dependency graphs work without either feature. The examples use
-`cgp-core` for macros and `futures-lite` to drive futures.
+`Map`, `FilterMap`, `Filter`, `stream::connect` and dependency graphs work
+without either feature. The examples use `cgp-core` for macros, `futures-lite`
+to drive futures and `futures-util` for stream adapters.
 Several examples import traits or providers such as `PromoteRef` from `cgp-handler`.
 Some use `async-channel` to pass inputs, publish results or coordinate tasks.
 
 ```sh
-cargo add cgp-core@0.8 cgp-handler@0.8 futures-lite@2 async-channel@2
+cargo add cgp-core@0.8 cgp-handler@0.8 futures-lite@2 futures-util@0.3 async-channel@2
 ```
 
 ## Usage
@@ -1273,6 +1278,7 @@ A provider that submits its own tasks can wrap their join future with `HandlerTa
 [filter_map]: examples/filter_map.rs
 [map]: examples/map.rs
 [map_limits]: examples/map_limits.rs
+[connect_inline]: examples/connect_inline.rs
 [zip]: examples/zip/main.rs
 [flat_map]: examples/flat_map/main.rs
 [partition]: examples/partition/main.rs

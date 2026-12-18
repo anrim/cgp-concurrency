@@ -1,8 +1,8 @@
 use super::*;
 use crate::graph_executors::graph_executors;
-use crate::stream_map::ownership::mapped_graphs::{check_cancellation, check_owner_drop};
+use crate::stream_map::ownership::mapped_graphs::{Intake, check_cancellation, check_owner_drop};
 
-// Each executor runs the same seven named cases. Only the runtime setup and
+// Each executor runs the same named cases. Only the runtime setup and
 // whether owner-drop cleanup can be observed synchronously differ.
 macro_rules! behaviors {
     ($spawned:literal, $_worker:literal) => {
@@ -14,6 +14,11 @@ macro_rules! behaviors {
                 })
                 .await;
             });
+        }
+
+        #[test]
+        fn requests_choose_their_own_steps_and_outputs() {
+            run(2, async |app| request_specific_steps(feed(app)).await);
         }
 
         #[test]
@@ -50,7 +55,16 @@ macro_rules! behaviors {
 
         #[test]
         fn cancellation_drains_both_graphs() {
-            run(2, async |app| check_cancellation(app.clone()).await);
+            run(2, async |app| {
+                check_cancellation(app.clone(), Intake::Closed).await
+            });
+        }
+
+        #[test]
+        fn only_an_intake_cutoff_leaves_the_next_request_unread() {
+            for intake in [Intake::FirstTwo, Intake::Open] {
+                run(2, async |app| check_cancellation(app.clone(), intake).await);
+            }
         }
     };
 }
@@ -64,6 +78,7 @@ mod worker_handlers {
 
     impl_send_handler!([R: Send + Sync] (Worker<R>, (), Image) for Build);
     impl_send_handler!([R: Send + Sync, const INDEX: usize] (Worker<R>, (), Arc<Image>) for Check<INDEX>);
+    impl_send_handler!([R: Send + Sync] (Worker<R>, (), Receipt) for Sign);
     impl_send_handler!([R: CanSpawnTask + Send + Sync + 'static] (Worker<R>, (), Request) for GraphHandlers<Checks>);
 }
 
