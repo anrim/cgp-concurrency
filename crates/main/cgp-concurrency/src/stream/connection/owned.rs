@@ -151,7 +151,7 @@ impl<T, E, H: TaskHandle<bool>> Connection for OwnedConnection<T, H, E> {
 
     /// Borrow the owner until both tasks exit. During normal shutdown an
     /// unread result holds the consumer open. Drop the wait to read it,
-    /// then wait again. A task failure releases any unread result.
+    /// then wait again. A producer or task failure releases any unread result.
     /// The outcome is returned once, even after reading to EOF.
     async fn wait(mut self: Pin<&mut Self>) -> Option<ConnectionOutcome<E>> {
         poll_fn(|cx| self.as_mut().poll_exits(cx)).await;
@@ -218,10 +218,11 @@ mod tests {
     use core::convert::Infallible;
     use core::num::NonZeroUsize;
 
+    use async_channel::bounded;
     use futures_lite::future::{block_on, poll_once};
     use futures_util::StreamExt;
 
-    use super::super::connect;
+    use super::super::{connect, connect_with};
     use super::*;
 
     #[test]
@@ -232,6 +233,33 @@ mod tests {
             .prepare();
         assert!(block_on(produce));
         assert!(!block_on(consume));
+    }
+
+    #[test]
+    fn producer_failure_releases_an_output_awaiting_its_receipt() {
+        let (fail, trigger) = bounded(1);
+        let (held, item) = bounded::<()>(1);
+        let taken = Cell::new(false);
+        let (produce, consume, reader) = connect_with(NonZeroUsize::MIN, |mut output| async move {
+            output.send(item).await.unwrap();
+            trigger.recv().await.unwrap();
+            output.fail("broken feed");
+        })
+        .attach(|input| input.inspect(|_| taken.set(true)).map(Ok))
+        .prepare();
+        let mut produce = pin!(produce);
+        let mut consume = pin!(consume);
+        assert!(block_on(poll_once(produce.as_mut())).is_none());
+        assert!(block_on(poll_once(consume.as_mut())).is_none());
+        assert!(taken.get() && !held.is_closed());
+        fail.try_send(()).unwrap();
+        assert!(!block_on(produce));
+        block_on(consume);
+        assert!(held.is_closed());
+        assert_eq!(
+            reader.shutdown.cause.try_recv(),
+            Ok(ConnectionOutcome::ProducerFailed("broken feed"))
+        );
     }
 
     #[test]

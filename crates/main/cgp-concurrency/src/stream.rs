@@ -9,7 +9,7 @@
 //! Use [`CooperativeReads`] with [`AttachStream`] to yield periodically in a custom stage.
 //! Use [`connect`] for a bounded queue between stages on the application's executor.
 //! Use [`Map::owned`] to move a tagged map into either stage.
-//! Use [`connect_with`] to recover an unsent item or report a terminal consumer error.
+//! Use [`connect_with`] to recover an unsent item or report an error from either stage.
 
 #![expect(
     clippy::needless_lifetimes,

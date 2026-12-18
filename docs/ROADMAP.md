@@ -31,8 +31,8 @@ delivered records and can resume an interrupted wait for the original error.
 
 The connection owns the queue and both stages, whether the reader or an
 executor drives them. Live maps on either side have independent limits.
-Keep the application's `Handler<App, Code, Item>` wiring as producer failure
-handling and cancellation are added. Deliver one feature PR with one commit per outcome, including its
+Keep the application's `Handler<App, Code, Item>` wiring when adding
+cancellation. Deliver one feature PR with one commit per outcome, including its
 [workflow and checks](TESTING.md#case-connected-stages).
 [Requirements and design](TRACEABILITY.md#connected-stages)
 
@@ -86,11 +86,13 @@ handling and cancellation are added. Deliver one feature PR with one commit per 
   [Recovery example](../crates/main/cgp-concurrency/examples/recover_send.rs) ·
   [Consumer checks](TESTING.md#consumer-exit)
 
-- [ ] [**Keep delivered records when the producer fails.**]{#producer-failure .task}
-  Medium after map composition and consumer shutdown. Fail the right producer
-  and wake its blocked peer. Release queued and unfinished work once. Keep
-  records already read or accepted externally and return the producer error
-  after both exits, even across an interrupted wait.
+- [x] [**Keep delivered records when the producer fails.**]{#producer-failure .task}
+  Fail the right producer and wake its blocked peer. Release queued and
+  unfinished work while keeping records already read or accepted externally.
+  Fail during a handler poll and withhold its result in every mode.
+  Resume the wait for the original error after both exits.
+  [Example](../crates/main/cgp-concurrency/examples/producer_failure.rs) ·
+  [Producer checks](TESTING.md#producer-failure)
 
 - [ ] [**Cancel without draining unread output.**]{#cancel-connection .task}
   Medium after both failure directions. Wake either blocked side, release

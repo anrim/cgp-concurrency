@@ -1,13 +1,14 @@
 //! The queue, a pending send and the map each account for different work.
 use core::num::NonZeroUsize;
 use core::pin::{Pin, pin};
+use core::task::Poll;
 
 use async_channel::{Receiver, Sender, bounded, unbounded};
 use cgp::field::traits::FieldGetter;
 use cgp::prelude::*;
 use cgp_concurrency::prelude::*;
-use cgp_concurrency::stream::{AttachStream, ConnectionOutcome, Stream};
-use cgp_concurrency_tests::try_finish;
+use cgp_concurrency::stream::{AttachStream, ConnectionOutcome, StageSender, Stream};
+use cgp_concurrency_tests::{join_notification, try_finish};
 use futures_lite::future::poll_once;
 use futures_util::{FutureExt, StreamExt};
 
@@ -188,6 +189,47 @@ async fn upstream(
 #[cfg(any(feature = "tokio", feature = "smol"))]
 mod paused;
 
+async fn fail_after_c(
+    mut output: StageSender<GatedItem, String>,
+    source: Receiver<GatedItem>,
+    trigger: Receiver<()>,
+) {
+    for _ in 0..2 {
+        assert!(output.send(source.recv().await.unwrap()).await.is_ok());
+    }
+    trigger.recv().await.unwrap();
+    assert!(output.send(source.recv().await.unwrap()).await.is_ok());
+    output.fail("source failed".to_string());
+}
+
+// Pause the map once A and B occupy both slots. Only B can wake the
+// stalled map. Alternatively let B move to the reader's output slot.
+fn pause_map<S: Stream>(
+    calls: S,
+    admitted: Receiver<()>,
+    retain: bool,
+    ready: Sender<Option<Receiver<()>>>,
+) -> impl Stream<Item = S::Item> {
+    let mut calls = Box::pin(calls);
+    let mut hold = false;
+    futures_util::stream::poll_fn(move |cx| {
+        if hold {
+            return Poll::Pending;
+        }
+        let result = calls.as_mut().poll_next(cx);
+        if retain && admitted.len() == 2 {
+            assert!(result.is_pending());
+            hold = true;
+            ready
+                .try_send(Some(join_notification(&mut calls.next())))
+                .unwrap();
+        } else if result.is_ready() {
+            ready.try_send(None).unwrap();
+        }
+        result
+    })
+}
+
 // The same stage definitions run with each application's executor binding.
 macro_rules! cases {
     (false, false) => { cases!(@maps app, false); };
@@ -207,6 +249,63 @@ macro_rules! cases {
         }
     };
     (@maps $app:ident, $spawned:literal) => {
+        #[test]
+        fn producer_failure_releases_the_queue_and_both_map_slots() {
+            run(2, async |$app| {
+                for retain in [true, false].into_iter().take(if $spawned { 2 } else { 1 }) {
+                    let (feed, source) = bounded(4);
+                    let [a, b, c, d] = (*b"ABCD").map(|id| {
+                        let (item, probe) = job(id);
+                        feed.try_send(item).unwrap();
+                        probe
+                    });
+                    let (fail, trigger) = bounded(1);
+                    let (ready, paused) = bounded(1);
+                    let map = Map::<WaitForRelease>::owned($app.clone(), PhantomData::<()>);
+                    let owner = stream::connect_with(NonZeroUsize::MIN, |output| fail_after_c(output, source, trigger)).start(&*$app, |input| {
+                            let (take, admitted) = bounded(2);
+                            let calls = map.attach(input.inspect(move |_| take.try_send(()).unwrap()));
+                            pause_map(calls, admitted, retain, ready)
+                        });
+                    let mut owner = pin!(owner);
+                    try_finish(pin!(owner.as_mut().wait())).expect_err("A and B are gated");
+                    a.started.recv().await.unwrap();
+                    b.started.recv().await.unwrap();
+                    if retain {
+                        let wake = paused.recv().await.unwrap().unwrap();
+                        assert!(wake.is_empty());
+                        if $spawned {
+                            b.gate.try_send(()).unwrap();
+                            wake.recv().await.unwrap();
+                            assert!(b.gate.is_closed());
+                        }
+                    } else {
+                        b.gate.try_send(()).unwrap();
+                        assert!(paused.recv().await.unwrap().is_none());
+                    }
+                    assert!(!a.gate.is_closed() && !b.value.is_closed());
+                    fail.try_send(()).unwrap();
+                    if $spawned {
+                        // Neither a reader poll nor receipt drives cleanup.
+                        c.value.closed().await;
+                        b.value.closed().await;
+                    }
+                    assert_eq!(owner.as_mut().wait().await,
+                        Some(ConnectionOutcome::ProducerFailed("source failed".to_string())));
+                    assert!(feed.is_closed());
+                    assert_eq!(feed.len(), 1);
+                    assert!(!d.value.is_closed());
+                    drop(feed);
+                    assert!(c.started.is_empty() && d.started.is_empty());
+                    for probe in [a, b, c, d] {
+                        probe.assert_released($spawned).await;
+                    }
+                    assert!(owner.next().await.is_none());
+                    assert_eq!(owner.as_mut().wait().await, None);
+                }
+            });
+        }
+
         #[test]
         fn two_maps_account_for_each_handoff() {
             run(2, async |$app| {

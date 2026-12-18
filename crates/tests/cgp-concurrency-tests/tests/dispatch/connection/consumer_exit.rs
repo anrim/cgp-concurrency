@@ -1,20 +1,18 @@
 //! A blocked send belongs to the producer until the queue accepts it.
 use core::num::NonZeroUsize;
-use core::pin::{Pin, pin};
-use core::task::{Poll, ready};
+use core::pin::pin;
+use core::task::Poll;
 use std::sync::Arc;
 
 use async_channel::{Receiver, Sender, bounded};
-use cgp_concurrency::stream::{self, Connection, ConnectionOutcome, StageSender, Stream};
+use cgp_concurrency::stream::{self, Connection, ConnectionOutcome, StageSender};
 use cgp_concurrency_tests::{join_notification, prefilled_inbox, try_finish};
 use futures_lite::future::{block_on, poll_once};
-use futures_util::FutureExt;
-use futures_util::stream::{StreamExt, poll_fn, select};
+use futures_util::stream::poll_fn;
+use futures_util::{FutureExt, StreamExt};
 
 use super::App;
-
-type Item = Receiver<u8>;
-type Cause = Arc<str>;
+use super::feeds::*;
 
 struct Shutdown {
     blocked: Sender<()>,
@@ -24,7 +22,11 @@ struct Shutdown {
 }
 
 impl Shutdown {
-    async fn publish(self, mut output: StageSender<Item>, mut source: impl Iterator<Item = Item>) {
+    async fn publish<E>(
+        self,
+        mut output: StageSender<Item, E>,
+        mut source: impl Iterator<Item = Item>,
+    ) {
         output.send(source.next().unwrap()).await.unwrap();
         let mut send = Box::pin(output.send(source.next().unwrap()));
         // Only the send's own waker can release this producer.
@@ -42,84 +44,6 @@ impl Shutdown {
         self.recovered.try_send(rejected).unwrap();
         self.cleanup.recv().await.unwrap();
     }
-}
-
-struct Log {
-    feed: Sender<u8>,
-    sent: Receiver<u8>,
-    resume: Sender<()>,
-}
-
-fn log() -> (Log, Receiver<u8>, Sender<u8>, Receiver<()>) {
-    let (feed, lines) = bounded(1);
-    let (signal, sent) = bounded(1);
-    let (resume, gate) = bounded(1);
-    (Log { feed, sent, resume }, lines, signal, gate)
-}
-
-async fn forward_log(output: &mut StageSender<Item>, lines: Receiver<u8>, sent: Sender<u8>) {
-    while let Ok(id) = lines.recv().await {
-        output.send(prefilled_inbox(id).1).await.unwrap();
-        sent.try_send(id).unwrap();
-    }
-}
-
-// Pause each consumer after one record. After the fresh right record,
-// wait for the test to choose failure or early EOF without taking A.
-fn records(
-    input: stream::StageInput<Item>,
-    gate: Receiver<()>,
-    exit: Receiver<Cause>,
-) -> impl Stream<Item = Result<u8, Cause>> {
-    let mut input = Box::pin(input);
-    let mut gate = Box::pin(gate);
-    let mut exit = Box::pin(exit);
-    let mut count = 0;
-    poll_fn(move |cx| {
-        if count == 1 {
-            ready!(gate.as_mut().poll_next(cx));
-        }
-        if count == 3 {
-            return exit.as_mut().poll_next(cx).map(|cause| cause.map(Err));
-        }
-        let item = ready!(input.as_mut().poll_next(cx));
-        count += 1;
-        Poll::Ready(item.map(|item| Ok(item.try_recv().unwrap())))
-    })
-}
-
-async fn read_feeds(
-    left: Pin<&mut impl Stream<Item = u8>>,
-    right: Pin<&mut impl Stream<Item = u8>>,
-    a: Log,
-    b: Log,
-) -> u8 {
-    let observed = left.map(Some).chain(stream::once(None));
-    let mut merged = select(observed, right.map(Some));
-    a.feed.try_send(10).unwrap();
-    b.feed.try_send(20).unwrap();
-    let mut first = [merged.next().await, merged.next().await];
-    first.sort();
-    assert_eq!(first, [Some(Some(10)), Some(Some(20))]);
-    assert_eq!(a.sent.recv().await, Ok(10));
-    assert_eq!(b.sent.recv().await, Ok(20));
-    a.feed.try_send(11).unwrap();
-    b.feed.try_send(21).unwrap();
-    assert!(poll_once(merged.next()).await.is_none());
-    assert_eq!(a.sent.recv().await, Ok(11));
-    assert_eq!(b.sent.recv().await, Ok(21));
-    a.feed.close();
-    a.resume.close();
-    assert_eq!(merged.next().await, Some(Some(11)));
-    assert_eq!(merged.next().await, Some(None));
-    b.resume.close();
-    assert_eq!(merged.next().await, Some(Some(21)));
-    let mut next = pin!(merged.next());
-    assert!(poll_once(next.as_mut()).await.is_none());
-    b.feed.try_send(22).unwrap();
-    let fresh = next.await.unwrap().unwrap();
-    assert_eq!(b.sent.recv().await, Ok(22));
-    fresh
 }
 
 // Cell<Item> is Send but neither Sync, Clone nor Debug. The original inbox
@@ -237,7 +161,11 @@ macro_rules! run_cases {
                     stream::connect_with(NonZeroUsize::MIN, |mut output| async move {
                         forward_log(&mut output, lines, sent).await
                     })
-                    .start($app, |input| records(input, gate, open))
+                    .start($app, |input| records(
+                        input,
+                        gate,
+                        AfterThird::Exit(open)
+                    ))
                 );
 
                 let (right, lines, sent, gate) = log();
@@ -261,7 +189,11 @@ macro_rules! run_cases {
                         forward_log(&mut output, lines, sent).await;
                         shutdown.publish(output, source).await;
                     })
-                    .start($app, |input| records(input, gate, ending))
+                    .start($app, |input| records(
+                        input,
+                        gate,
+                        AfterThird::Exit(ending)
+                    ))
                 );
 
                 let fresh = read_feeds(left_owner.as_mut(), owner.as_mut(), left, right).await;
@@ -290,8 +222,7 @@ macro_rules! run_cases {
                     drop(item);
                 } else {
                     assert!(unsent.is_none());
-                    // Any terminal error is in the output slot by the time A
-                    // is released. Interrupt the read that observes it.
+                    // Interrupt a read after the cause has been recorded.
                     try_finish(pin!(owner.next())).expect_err("EOF must wait for cleanup");
                 }
                 assert!(b.is_closed());
@@ -358,6 +289,43 @@ macro_rules! run_cases {
         item.closed().await;
         closed.await;
     }};
+}
+
+macro_rules! check_empty_queue_exit {
+    ($app:expr) => {{
+        for error in [None, Some("consumer")] {
+            let (cleanup, consumer_alive) = bounded::<()>(1);
+            let mut owner = pin!(
+                stream::connect_with(NonZeroUsize::MIN, |mut output| async move {
+                    // Wait for the stream to drop. Input closure alone can wake
+                    // the producer before the consumer returns EOF or its error.
+                    cleanup.closed().await;
+                    assert_eq!(output.send(b'A').await, Err(b'A'));
+                    output.fail("cleanup");
+                })
+                .start($app, |input| {
+                    let mut input = Some(input);
+                    poll_fn(move |_| {
+                        assert!(!consumer_alive.is_closed());
+                        drop(input.take());
+                        Poll::Ready(error.map(Err::<(), _>))
+                    })
+                })
+            );
+            let expected = error.map_or(
+                ConnectionOutcome::ConsumerEndedEarly,
+                ConnectionOutcome::ConsumerFailed,
+            );
+            assert_eq!(owner.as_mut().wait().await, Some(expected));
+            assert_eq!(owner.as_mut().wait().await, None);
+            assert_eq!(owner.next().await, None);
+        }
+    }};
+}
+
+#[test]
+fn empty_queue_exit_precedes_cleanup_failure() {
+    block_on(async { check_empty_queue_exit!(&App::default()) });
 }
 
 #[test]
@@ -486,6 +454,11 @@ macro_rules! cases {
         #[test]
         fn shutdown() {
             run(2, async |app| run_cases!(&*app));
+        }
+
+        #[test]
+        fn empty_queue_exit_precedes_cleanup_failure() {
+            run(2, async |app| check_empty_queue_exit!(&*app));
         }
     };
 }
