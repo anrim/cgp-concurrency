@@ -67,6 +67,8 @@ construct the value required by signing.
 The runnable example above uses a local tool provider and one release path. The
 [application backlog](../../../../../docs/ROADMAP.md#build-application) explores a configurable
 version. A caller could select Debug or Release directly with a typed request.
+The matrix tracks the planned [image approval](../../../../../docs/TRACEABILITY.md#build-approval)
+and [build request](../../../../../docs/TRACEABILITY.md#build-requests) checks.
 
 ```rust
 // Application aliases for existing CGP providers.

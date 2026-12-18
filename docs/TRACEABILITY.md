@@ -1,9 +1,9 @@
-# Requirements traceability
+# Requirements traceability {#requirements-traceability}
 
 Find a caller need below. Its workflow validates the need. Each row links
 one requirement to the design rule, the open task or existing implementation,
 and the checks that verify it. See [Testing](TESTING.md#tracing-results-to-requirements)
-for results and the [changelog](../CHANGELOG.md) for release history.
+for results and the [changelog](../CHANGELOG.md#changelog) for release history.
 
 | Status | Evidence |
 | --- | --- |
@@ -20,8 +20,9 @@ Only passing evidence for the relevant commit and modes meets the
 - **Graphs** — [Validation](#graph-validation) · [Execution](#graph-execution) · [Reuse](#graph-reuse) · [Concurrent requests](#concurrent-graphs) · [Shutdown](#graph-shutdown)
 - **Service instances** — [Durable queue](#durable-queue) · [Remote retry](#remote-retry) · [Remote workers](#remote-workers) · [Partition handoff](#partition-handoff)
 - **Measurement** — [Diagnostics](#diagnostics) · [Performance](#performance)
+- **Independent proposals** — [Conversion](#conversion) · [Image approval](#build-approval) · [Build requests](#build-requests) · [Run history and recovery](#workflow-recovery)
 
-## Pipeline
+## Pipeline {#pipeline .traceability}
 
 [Pass one handler’s result to the next](REQUIREMENTS.md#need-pipeline) · [Caller workflow](TESTING.md#case-pipeline "Validates")
 
@@ -31,7 +32,7 @@ Only passing evidence for the relevant commit and modes meets the
 | [Keep individual results available](REQUIREMENTS.md#req-keep-individual-results-available) | [Pipe handoff] | [Join] | [Report doctest] | Documented |
 | [Stop a pipeline on a stage error](REQUIREMENTS.md#req-stop-a-pipeline-on-a-stage-error) | [Pipe handoff] | [Validate] | [Rejected input] | Documented |
 
-## Routing
+## Routing {#routing .traceability}
 
 [Choose a handler or reject an item](REQUIREMENTS.md#need-routing) · [Caller workflow](TESTING.md#case-routing "Validates") · [Log collector](../crates/tests/cgp-concurrency-tests/examples/log_collector.rs "Validates")
 
@@ -45,7 +46,7 @@ Only passing evidence for the relevant commit and modes meets the
 | [Return a validation error](REQUIREMENTS.md#req-return-a-validation-error) | [Validation] | [Validate] | [Validation tests], [Rejected input] | Documented |
 | [Distinguish a failed check from rejection](REQUIREMENTS.md#req-distinguish-a-failed-check-from-rejection) | [Validation] | [Validate] | [Validation tests] | Documented |
 
-## Open stream
+## Open stream {#open-stream .traceability}
 
 [Process records as they arrive on an open stream](REQUIREMENTS.md#need-open-stream) · [Caller workflow](TESTING.md#case-open-stream "Validates")
 
@@ -62,7 +63,7 @@ Only passing evidence for the relevant commit and modes meets the
 | [Avoid extra storage when adapting a source](REQUIREMENTS.md#req-avoid-extra-storage-when-adapting-a-source) | [Stage setup] | [Stream adapters] | [Storage checks], [Construction] | Documented |
 | [Avoid duplicate array storage](REQUIREMENTS.md#req-avoid-duplicate-array-storage) | [Stream inputs] | [Stream adapters] | [Storage checks] | Documented |
 
-## Parallel checks
+## Parallel checks {#parallel-checks .traceability}
 
 [Run independent checks together](REQUIREMENTS.md#need-parallel-checks) · [Caller workflow](TESTING.md#case-parallel-checks "Validates")
 
@@ -78,7 +79,7 @@ Only passing evidence for the relevant commit and modes meets the
 | [Bound application copies](REQUIREMENTS.md#req-bound-application-copies) | [Map admission] | [Context binding] | [Application clones], [Worker source] | Documented |
 | [Bound the size of an inline join](REQUIREMENTS.md#req-bound-the-size-of-an-inline-join) | [Branch execution] | [Join] | [Join checks] | Documented |
 
-## Live results
+## Live results {#live-results .traceability}
 
 [Read results as they become ready](REQUIREMENTS.md#need-live-results) · [Caller workflow](TESTING.md#case-live-results "Validates")
 
@@ -99,7 +100,7 @@ Only passing evidence for the relevant commit and modes meets the
 | [Stop a mapped stream](REQUIREMENTS.md#req-stop-a-mapped-stream) | [Map admission] | [Live dispatcher] | [Map ownership] | Documented |
 | [Yield during long runs of skips](REQUIREMENTS.md#req-yield-during-long-runs-of-skips) | [Map admission] | [Live dispatcher], [Polling budget][Stream adapters] | [Selection cases] | Documented |
 
-## Ordered report
+## Ordered report {#ordered-report .traceability}
 
 [Get a report in input order](REQUIREMENTS.md#need-ordered-report) · [Caller workflow](TESTING.md#case-ordered-report "Validates")
 
@@ -114,7 +115,7 @@ Only passing evidence for the relevant commit and modes meets the
 | [Stop an ordered batch](REQUIREMENTS.md#req-stop-an-ordered-batch) | [Batch execution] | [Batch collector] | [Collection cases], [Spawned batches] | Documented |
 | [Interrupt an ordered report](REQUIREMENTS.md#req-interrupt-an-ordered-report) | [Map admission] | [Batch collector] | [Admission checks], [Collection cases] | Documented |
 
-## Search
+## Search {#search .traceability}
 
 [Stop reading once the answer is known](REQUIREMENTS.md#need-search) · [Caller workflow](TESTING.md#case-search "Validates")
 
@@ -127,7 +128,7 @@ Only passing evidence for the relevant commit and modes meets the
 | [Search empty input](REQUIREMENTS.md#req-search-empty-input) | [Sequential operations] | [Search] | [Search cases] | Documented |
 | [Finish a search with no early decision](REQUIREMENTS.md#req-finish-a-search-with-no-early-decision) | [Sequential operations] | [Search] | [Search cases], [Composed search] | Documented |
 
-## Grouping
+## Grouping {#grouping .traceability}
 
 [Pair, expand or group items and trace failures](REQUIREMENTS.md#need-grouping) · [Caller workflow](TESTING.md#case-grouping "Validates") · [File grouping](../crates/tests/cgp-concurrency-tests/examples/log_collector.rs "Validates")
 
@@ -140,7 +141,7 @@ Only passing evidence for the relevant commit and modes meets the
 | [Preserve original positions when grouping items](REQUIREMENTS.md#req-preserve-original-positions-when-grouping-items) | [Sequential operations] | [Partition] | [Group positions] | Documented |
 | [Trace notification failures](REQUIREMENTS.md#req-trace-notification-failures) | [Sequential operations] | [For each] | [Failure positions] | Documented |
 
-## Summary
+## Summary {#summary .traceability}
 
 [Summarize a stream](REQUIREMENTS.md#need-summary) · [Caller workflow](TESTING.md#case-summary "Validates")
 
@@ -155,7 +156,7 @@ Only passing evidence for the relevant commit and modes meets the
 | [Yield during long folds](REQUIREMENTS.md#req-yield-during-long-folds) | [Map admission] | [Accumulator], [Polling budget][Stream adapters] | [Admission checks], [Yielding] | Documented |
 | [Bound array storage for a fold](REQUIREMENTS.md#req-bound-array-storage-for-a-fold) | [Stream inputs] | [Accumulator] | [Array comparison][Fold cases], [Storage checks] | Documented |
 
-## Send recovery
+## Send recovery {#send-recovery .traceability}
 
 [Recover an item when its receiver closes](REQUIREMENTS.md#need-send-recovery) · [Caller workflow](TESTING.md#case-send-recovery "Validates")
 
@@ -165,36 +166,38 @@ Only passing evidence for the relevant commit and modes meets the
 | [Release undelivered items](REQUIREMENTS.md#req-release-undelivered-items) | [Batch handoff] | [Publishing fixture] | [Send ownership] | Documented |
 | [Release an unfinished batch](REQUIREMENTS.md#req-release-an-unfinished-batch) | [Batch drop] | [Publishing fixture] | [Send ownership] | Documented |
 
-## Connected stages
+## Connected stages {#connected-stages .traceability}
 
-[Finish or stop connected stages together](REQUIREMENTS.md#need-connected-stages) · [Inline example](../crates/main/cgp-concurrency/examples/connect_inline.rs "Validates") · [Planned workflow](TESTING.md#two-live-feeds "Validates")
+[Finish or stop connected stages together](REQUIREMENTS.md#need-connected-stages) · [Inline example](../crates/main/cgp-concurrency/examples/connect_inline.rs "Validates") · [Two live feeds](TESTING.md#two-live-feeds "Validates") · [Planned failure cases](TESTING.md#failure-on-a-live-feed "Validates")
 
-Queue capacity and interrupted reads are documented for inline execution.
-Owner drop is partial until spawned cleanup is verified. The owned stages
-task extends the checks to both runtimes.
+Inline checks cover queue capacity, interrupted reads, normal drain and
+resumable waits. The [owned feed workflow](TESTING.md#owned-stage-progress "Validates")
+will also check progress during a reader pause on both runtimes.
+Failure, cancellation and spawned cleanup remain open.
 
 | Requirement | Design | Task or implementation | Verification | Status |
 | --- | --- | --- | --- | --- |
-| [Finish a bounded connection](REQUIREMENTS.md#req-finish-a-bounded-connection) | [Drain] | [Drain feeds], [Owned stages], [Live map] | [Two feeds], [Delivery order][Map checks], [Waits] | Planned |
-| [Stop waiting for unread output](REQUIREMENTS.md#req-stop-waiting-for-unread-output) | [Wait ownership][Drain] | [Drain feeds], [Owned stages], [Cancel] | [Read or cancel][Waits] | Planned |
-| [Drain feeds independently](REQUIREMENTS.md#req-drain-feeds-independently) | [Feed order][Drain] | [Drain feeds], [Owned stages] | [Two feeds] | Planned |
+| [Finish a bounded connection](REQUIREMENTS.md#req-finish-a-bounded-connection) | [Drain] | [Inline], [Owned stages], [Live map] | [Two feeds], [Both stages released at EOF][Inline checks], [Delivery order][Map checks] | Partial |
+| [Stop waiting for unread output](REQUIREMENTS.md#req-stop-waiting-for-unread-output) | [Wait ownership][Drain] | [Inline], [Owned stages], [Cancel] | [Repeated waits leave the next item queued][Inline checks], [Cancel without reading][Waits] | Partial |
+| [Drain feeds independently](REQUIREMENTS.md#req-drain-feeds-independently) | [Feed order][Drain] | [Inline], [Owned stages] | [Two feeds] | Documented |
+| [Advance owned stages while reading pauses](REQUIREMENTS.md#req-advance-owned-stages-while-reading-pauses) | [Connection progress] | [Owned stages] | [Idle reader] | Planned |
 | [Wake the peer after a stage fails](REQUIREMENTS.md#req-wake-the-peer-after-a-stage-fails) | [Peer shutdown] | [Consumer exit], [Producer failure] | [Blocked send][Consumer checks], [Blocked receive][Producer checks] | Planned |
 | [Release pending work after producer failure](REQUIREMENTS.md#req-release-pending-work-after-producer-failure) | [Peer shutdown] | [Producer failure] | [Retained and delivered records][Producer checks] | Planned |
-| [Report early consumer exit](REQUIREMENTS.md#req-report-early-consumer-exit) | [Peer shutdown] | [Consumer exit] | [Downstream closure][Consumer checks] | Planned |
+| [Report early consumer exit](REQUIREMENTS.md#req-report-early-consumer-exit) | [Drain], [Peer shutdown] | [Inline], [Consumer exit] | [Inline checks], [Producer wake][Consumer checks] | Partial |
 | [Recover from an abandoned connection](REQUIREMENTS.md#req-recover-from-an-abandoned-connection) | [Peer shutdown] | [Consumer exit] | [Recover or drop the send][Consumer checks] | Planned |
 | [Bound the queue between stages](REQUIREMENTS.md#req-bound-the-queue-between-stages) | [Admission] | [Inline], [Owned stages] | [Queue occupancy], [Inline checks], [Owned checks][Read checks] | Documented |
 | [Yield during continuous forwarding](REQUIREMENTS.md#req-yield-during-continuous-forwarding) | [Cooperative polling][Map admission] | [Forwarding][Inline], [Polling budget][Stream adapters] | [Wake and borrowed tail][Inline checks] | Documented |
 | [Bound adjacent stages independently](REQUIREMENTS.md#req-bound-adjacent-stages-independently) | [Admission] | [Live map] | [One refill][Map checks] | Planned |
 | [Pause a producer with a result waiting](REQUIREMENTS.md#req-pause-a-producer-with-a-result-waiting) | [Admission] | [Live map] | [Upstream map][Map checks] | Planned |
 | [Resume a connection read](REQUIREMENTS.md#req-resume-a-connection-read) | [Read ownership][Drain] | [Inline], [Owned stages] | [Inline checks], [Owned checks][Read checks] | Documented |
-| [Resume a connection shutdown wait](REQUIREMENTS.md#req-resume-a-connection-shutdown-wait) | [Wait ownership][Drain] | [Drain feeds], [Owned stages], [Consumer exit], [Producer failure], [Cancel] | [Waits] | Planned |
+| [Resume a connection shutdown wait](REQUIREMENTS.md#req-resume-a-connection-shutdown-wait) | [Wait ownership][Drain] | [Inline], [Owned stages], [Consumer exit], [Producer failure], [Cancel] | [One success after interrupted waits][Inline checks], [Other outcomes][Waits] | Partial |
 | [Stop a blocked connection](REQUIREMENTS.md#req-stop-a-blocked-connection) | [Cancellation] | [Cancel] | [Full and empty queues][Cleanup], [Waits] | Planned |
 | [Account for items after cancellation](REQUIREMENTS.md#req-account-for-items-after-cancellation) | [Cancellation] | [Cancel] | [Items and slots][Cleanup] | Planned |
 | [Release a dropped connection](REQUIREMENTS.md#req-release-a-dropped-connection) | [Owner drop][Cancellation] | [Inline], [Owned stages], [Cancel] | [Inline checks], [Exit guards][Cleanup] | Partial |
 | [Report the first terminal cause](REQUIREMENTS.md#req-report-the-first-terminal-cause) | [First cause][Peer shutdown] | [Consumer exit], [Producer failure], [Cancel] | [Both event orders][Races], [Waits] | Planned |
 | [Continue past a connected item error](REQUIREMENTS.md#req-continue-past-a-connected-item-error) | [Admission] | [Live map] | [Error then success][Map checks] | Planned |
 
-## Stream routing
+## Stream routing {#stream-routing .traceability}
 
 [Route an open feed to bounded outputs](REQUIREMENTS.md#need-stream-routing) · [Planned workflow](TESTING.md#router-shutdown "Validates")
 
@@ -212,7 +215,7 @@ task extends the checks to both runtimes.
 | [Resolve a send during shutdown](REQUIREMENTS.md#req-resolve-a-send-during-shutdown) | [Publishing] | [Recover send] | [Router shutdown] | Planned |
 | [Drain outputs after the router stops](REQUIREMENTS.md#req-drain-outputs-after-the-router-stops) | [Publishing] | [Recover send], [Drain outputs] | [Router shutdown] | Planned |
 
-## Runtime choice
+## Runtime choice {#runtime-choice .traceability}
 
 [Build with the runtimes the application uses](REQUIREMENTS.md#need-runtime-choice) · [Caller workflow](TESTING.md#case-runtime-choice "Validates")
 
@@ -223,7 +226,7 @@ task extends the checks to both runtimes.
 | [Preserve iterable imports](REQUIREMENTS.md#req-preserve-iterable-imports) | [Source compatibility] | [Prelude] | [Migration cases] | Documented |
 | [Allow a renamed dependency](REQUIREMENTS.md#req-allow-a-renamed-dependency) | [Workspace] | [Macro exports] | [Consumer builds] | Documented |
 
-## Execution placement
+## Execution placement {#execution-placement .traceability}
 
 [Choose where work runs](REQUIREMENTS.md#need-execution-placement) · [Caller workflow](TESTING.md#case-execution-placement "Validates")
 
@@ -235,7 +238,7 @@ task extends the checks to both runtimes.
 | [Require transferable worker inputs](REQUIREMENTS.md#req-require-transferable-worker-inputs) | [Map admission] | [Worker handlers] | [Executor type checks] | Documented |
 | [Allow exclusive access on workers](REQUIREMENTS.md#req-allow-exclusive-access-on-workers) | [Worker transfers] | [Owned predicate] | [Worker branches] | Documented |
 
-## Execution policy
+## Execution policy {#execution-policy .traceability}
 
 [Change how an application runs the same pipeline](REQUIREMENTS.md#need-execution-policy) · [Caller workflow](TESTING.md#case-execution-policy "Validates")
 
@@ -250,7 +253,7 @@ task extends the checks to both runtimes.
 | [Check the types selected by a tag](REQUIREMENTS.md#req-check-the-types-selected-by-a-tag) | [Tag dispatch] | [Log command] | [Command doctests] | Documented |
 | [Keep a selection tag local](REQUIREMENTS.md#req-keep-a-selection-tag-local) | [Batch execution] | [Batch dispatcher] | [Worker branches] | Documented |
 
-## Blocking work
+## Blocking work {#blocking-work .traceability}
 
 [Run blocking work without tying up the executor](REQUIREMENTS.md#need-blocking-work) · [Caller workflow](TESTING.md#case-blocking-work "Validates") · [File service](../crates/tests/cgp-concurrency-tests/examples/file_service.rs "Validates")
 
@@ -265,7 +268,7 @@ task extends the checks to both runtimes.
 | [Reject a zero blocking limit](REQUIREMENTS.md#req-reject-a-zero-blocking-limit) | [Blocking work] | [Blocking pool] | [Pool settings] | Documented |
 | [Return the original file error](REQUIREMENTS.md#req-return-the-original-file-error) | [Blocking work] | [File read] | [Pool lifecycle] | Documented |
 
-## Owned task
+## Owned task {#owned-task .traceability}
 
 [Own a task and await its outcome](REQUIREMENTS.md#need-owned-task) · [Caller workflow](TESTING.md#case-owned-task "Validates")
 
@@ -281,7 +284,7 @@ task extends the checks to both runtimes.
 | [Report a spawned handler failure](REQUIREMENTS.md#req-report-a-spawned-handler-failure) | [Task ownership] | [Task dispatch] | [Branch errors] | Documented |
 | [Propagate an inline panic](REQUIREMENTS.md#req-propagate-an-inline-panic) | [Task outcomes] | [Inline dispatch] | [Inline panic], [Graph lifecycle] | Documented |
 
-## Worker pool
+## Worker pool {#worker-pool .traceability}
 
 [Share a bounded worker pool](REQUIREMENTS.md#need-worker-pool) · [Planned workflow](TESTING.md#worker-pool-shutdown "Validates")
 
@@ -300,7 +303,7 @@ task extends the checks to both runtimes.
 | [Serialize jobs for the same key](REQUIREMENTS.md#req-serialize-jobs-for-the-same-key) | [Pool ownership] | [Serialize jobs] | [Pool shutdown] | Planned |
 | [Keep unrelated jobs moving](REQUIREMENTS.md#req-keep-unrelated-jobs-moving) | [Pool ownership] | [Other keys] | [Pool shutdown] | Planned |
 
-## Job group
+## Job group {#job-group .traceability}
 
 [Account for every job in a group at shutdown](REQUIREMENTS.md#need-job-group) · [Caller workflow](TESTING.md#case-job-group "Validates")
 
@@ -315,7 +318,7 @@ task extends the checks to both runtimes.
 | [Submit a group after cancellation](REQUIREMENTS.md#req-submit-a-group-after-cancellation) | [Forking] | [Fork] | [Admission cases] | Documented |
 | [Drop a group independently](REQUIREMENTS.md#req-drop-a-group-independently) | [Forking] | [Fork] | [Group cancellation] | Documented |
 
-## Graph validation
+## Graph validation {#graph-validation .traceability}
 
 [Catch invalid dependencies before work starts](REQUIREMENTS.md#need-graph-validation) · [Caller workflow](TESTING.md#case-graph-validation "Validates")
 
@@ -327,7 +330,7 @@ task extends the checks to both runtimes.
 | [Validate the whole graph](REQUIREMENTS.md#req-validate-the-whole-graph) | [Scheduling] | [Graph runner] | [Direct runs], [Generated graphs] | Documented |
 | [Validate before cancellation](REQUIREMENTS.md#req-validate-before-cancellation) | [Graph failure] | [Graph runner] | [Direct runs] | Documented |
 
-## Graph execution
+## Graph execution {#graph-execution .traceability}
 
 [Run steps when their dependencies are ready](REQUIREMENTS.md#need-graph-execution) · [Caller workflow](TESTING.md#case-graph-execution "Validates") · [Log report](../crates/tests/cgp-concurrency-tests/examples/graph_workflows.rs "Validates")
 
@@ -341,7 +344,7 @@ task extends the checks to both runtimes.
 | [Return requested outputs in caller order](REQUIREMENTS.md#req-return-requested-outputs-in-caller-order) | [Scheduling] | [Graph outputs] | [Graph schedules], [Executor cases] | Documented |
 | [Run unrequested steps](REQUIREMENTS.md#req-run-unrequested-steps) | [Scheduling] | [Graph runner] | [Direct runs] | Documented |
 
-## Graph reuse
+## Graph reuse {#graph-reuse .traceability}
 
 [Reuse a graph in a pipeline or another graph](REQUIREMENTS.md#need-graph-reuse) · [Caller workflow](TESTING.md#case-graph-reuse "Validates") · [Endpoint lookup](../crates/tests/cgp-concurrency-tests/examples/graph_workflows.rs "Validates")
 
@@ -355,7 +358,7 @@ task extends the checks to both runtimes.
 | [Set one limit per graph run](REQUIREMENTS.md#req-set-one-limit-per-graph-run) | [Hypershell] | [Graph commands] | [Command graphs] | Documented |
 | [Reject incomplete graph runs](REQUIREMENTS.md#req-reject-incomplete-graph-runs) | [Scheduling] | [Graph runner] | [Direct runs] | Documented |
 
-## Concurrent graphs
+## Concurrent graphs {#concurrent-graphs .traceability}
 
 [Run the same graph for several requests at once](REQUIREMENTS.md#need-concurrent-graphs) · [Caller workflow](TESTING.md#case-concurrent-graphs "Validates")
 
@@ -372,7 +375,7 @@ task extends the checks to both runtimes.
 | [Stop graph intake on an open feed](REQUIREMENTS.md#req-stop-graph-intake-on-an-open-feed) | [Graph handlers] | [Graph scope] | [Graph intake], [Mapped requests] | Documented |
 | [Drop a stream of active graphs](REQUIREMENTS.md#req-drop-a-stream-of-active-graphs) | [Graph handlers] | [Mapped graphs] | [Mapped requests], [Mapped cleanup] | Documented |
 
-## Graph shutdown
+## Graph shutdown {#graph-shutdown .traceability}
 
 [Stop a graph and keep the original error](REQUIREMENTS.md#need-graph-shutdown) · [Caller workflow](TESTING.md#case-graph-shutdown "Validates")
 
@@ -386,7 +389,7 @@ task extends the checks to both runtimes.
 | [Await a cancelled graph](REQUIREMENTS.md#req-await-a-cancelled-graph) | [Graph failure] | [Graph runner] | [Graph lifecycle], [Nested scopes] | Documented |
 | [Release a dropped graph run](REQUIREMENTS.md#req-release-a-dropped-graph-run) | [Graph failure] | [Graph runner] | [Graph lifecycle] | Documented |
 
-## Durable queue
+## Durable queue {#durable-queue .traceability}
 
 [Recover queued work after a restart](REQUIREMENTS.md#need-durable-queue) · [Planned workflow](TESTING.md#durable-queue-recovery "Validates")
 
@@ -410,7 +413,7 @@ task extends the checks to both runtimes.
 | [Stop a queue consumer safely](REQUIREMENTS.md#req-stop-a-queue-consumer-safely) | [Queue recovery] | [Stop consumer] | [Restart checks] | Planned |
 | [Inspect outstanding queue work](REQUIREMENTS.md#req-inspect-outstanding-queue-work) | [Queue recovery] | [Stop consumer] | [Restart checks] | Planned |
 
-## Remote retry
+## Remote retry {#remote-retry .traceability}
 
 [Decide whether to retry a remote request](REQUIREMENTS.md#need-remote-retry) · [Planned workflow](TESTING.md#test-remote-retry "Validates")
 
@@ -424,7 +427,7 @@ task extends the checks to both runtimes.
 | [Retry a remote request safely](REQUIREMENTS.md#req-retry-a-remote-request-safely) | [Service boundaries] | [Retry decision] | [Retry checks] | Planned |
 | [Avoid an unsafe retry](REQUIREMENTS.md#req-avoid-an-unsafe-retry) | [Service boundaries] | [Retry decision] | [Retry checks] | Planned |
 
-## Remote workers
+## Remote workers {#remote-workers .traceability}
 
 [Share worker capacity across gateways](REQUIREMENTS.md#need-remote-workers) · [Planned workflow](TESTING.md#test-remote-workers "Validates")
 
@@ -436,7 +439,7 @@ task extends the checks to both runtimes.
 | [Account for a job after worker loss](REQUIREMENTS.md#req-account-for-a-job-after-worker-loss) | [Service boundaries] | [Worker loss] | [Loss checks] | Planned |
 | [Avoid duplicate work after worker loss](REQUIREMENTS.md#req-avoid-duplicate-work-after-worker-loss) | [Service boundaries] | [Worker loss] | [Loss checks] | Planned |
 
-## Partition handoff
+## Partition handoff {#partition-handoff .traceability}
 
 [Keep related work in order when its owner changes](REQUIREMENTS.md#need-partition-handoff) · [Planned workflow](TESTING.md#test-partition-handoff "Validates")
 
@@ -447,7 +450,7 @@ task extends the checks to both runtimes.
 | [Protect the new owner’s result](REQUIREMENTS.md#req-protect-the-new-owners-result) | [Service boundaries] | [Transfer key] | [Handoff checks] | Planned |
 | [Keep other keys moving](REQUIREMENTS.md#req-keep-other-keys-moving) | [Service boundaries] | [Transfer key] | [Handoff checks] | Planned |
 
-## Diagnostics
+## Diagnostics {#diagnostics .traceability}
 
 [Find out why a stream is stalled or failed](REQUIREMENTS.md#need-diagnostics) · [Planned workflow](TESTING.md#stream-observation "Validates")
 
@@ -468,7 +471,7 @@ task extends the checks to both runtimes.
 | [Close each trace once](REQUIREMENTS.md#req-close-each-trace-once) | [Observation] | [Trace cleanup] | [Observation checks] | Planned |
 | [Exclude raw log entries by default](REQUIREMENTS.md#req-exclude-raw-log-entries-by-default) | [Observation] | [Diagnose failure] | [Observation checks] | Planned |
 
-## Performance
+## Performance {#performance .traceability}
 
 [Measure the cost of concurrency](REQUIREMENTS.md#need-performance) · [Caller workflow](TESTING.md#case-performance "Validates")
 
@@ -479,6 +482,60 @@ task extends the checks to both runtimes.
 | [Compare graph concurrency limits](REQUIREMENTS.md#req-compare-graph-concurrency-limits) | [Cost comparisons] | [Graph workload] | [Overlap timings] | Documented |
 | [Measure group overhead](REQUIREMENTS.md#req-measure-group-overhead) | [Cost comparisons] | [Group workload] | [Fork baseline] | Documented |
 
+## Conversion {#conversion .traceability}
+
+[Convert an input before handing it to a handler](REQUIREMENTS.md#need-conversion) · [Planned workflow](TESTING.md#conversion "Validates")
+
+| Requirement | Design | Task or implementation | Verification | Status |
+| --- | --- | --- | --- | --- |
+| [Pass a converted value to the next handler](REQUIREMENTS.md#req-convert-handler-input) | [Conversion rule] | [Convert input] | [Conversion checks] | Planned |
+| [Preserve a conversion failure](REQUIREMENTS.md#req-preserve-conversion-error) | [Conversion rule] | [Convert input] | [Conversion checks] | Planned |
+
+## Image approval {#build-approval .traceability}
+
+[Approve the image built for this release](REQUIREMENTS.md#need-build-approval) · [Planned workflow](TESTING.md#build-approval "Validates")
+
+| Requirement | Design | Task or implementation | Verification | Status |
+| --- | --- | --- | --- | --- |
+| [Isolate concurrent release runs](REQUIREMENTS.md#req-isolate-build-runs) | [Build ownership] | [Isolate releases] | [Run isolation] | Planned |
+| [Keep build resources through the last tool call](REQUIREMENTS.md#req-retain-build-resources) | [Build ownership] | [Isolate releases] | [Run isolation] | Planned |
+| [Check one build without Docker](REQUIREMENTS.md#req-check-image-in-memory) | [Image providers] | [In-memory checks] | [Image checks] | Planned |
+| [Publish a release without external tools](REQUIREMENTS.md#req-publish-image-in-memory) | [Image providers] | [In-memory release] | [Image checks] | Planned |
+| [Identify a failed build operation](REQUIREMENTS.md#req-preserve-build-failure) | [Image providers] | [Service failures] | [Image checks] | Planned |
+| [Reject receipts for another image](REQUIREMENTS.md#req-approve-original-image) | [Image providers] | [Original image] | [Image checks] | Planned |
+
+## Build requests {#build-requests .traceability}
+
+[Choose the build profile and release destination](REQUIREMENTS.md#need-build-requests) · [Planned workflow](TESTING.md#build-requests "Validates")
+
+| Requirement | Design | Task or implementation | Verification | Status |
+| --- | --- | --- | --- | --- |
+| [Run the CLI in both profiles](REQUIREMENTS.md#req-run-image-cli) | [Build profiles] | [Image CLI] | [Profile checks] | Planned |
+| [Distinguish Debug and Release images](REQUIREMENTS.md#req-distinguish-image-contents) | [Build profiles] | [Image CLI] | [Profile checks] | Planned |
+| [Reject a blank build source](REQUIREMENTS.md#req-reject-blank-build-source) | [Build profiles] | [Typed build] | [Profile checks] | Planned |
+| [Select the requested build pipeline](REQUIREMENTS.md#req-dispatch-build-request) | [Build profiles] | [Typed build] | [Profile checks] | Planned |
+| [Skip reporting a failed build](REQUIREMENTS.md#req-skip-failed-build-report) | [Build profiles] | [Typed build] | [Profile checks] | Planned |
+| [Keep a signed artifact locally](REQUIREMENTS.md#req-keep-local-signature) | [Build destinations] | [Local release] | [Destination checks] | Planned |
+| [Publish the staged image](REQUIREMENTS.md#req-publish-staged-release) | [Build destinations] | [Local release] | [Destination checks] | Planned |
+| [Account for artifacts after a release failure](REQUIREMENTS.md#req-account-for-staged-artifacts) | [Build destinations] | [Local release] | [Destination checks] | Planned |
+| [Choose the first compatible image format](REQUIREMENTS.md#req-choose-registry-format) | [Build destinations] | [Registry formats] | [Destination checks] | Planned |
+| [Report incompatible image formats](REQUIREMENTS.md#req-reject-registry-formats) | [Build destinations] | [Registry formats] | [Destination checks] | Planned |
+| [Return one outcome per build request](REQUIREMENTS.md#req-order-build-outcomes) | [Build admission] | [Build batch] | [Batch checks] | Planned |
+| [Bound build requests independently of image checks](REQUIREMENTS.md#req-bound-build-requests) | [Build admission] | [Build batch] | [Batch checks] | Planned |
+
+## Run history and recovery {#workflow-recovery .traceability}
+
+[Track and resume a workflow across attempts](REQUIREMENTS.md#need-workflow-recovery) · [Planned workflow](TESTING.md#workflow-recovery "Validates")
+
+| Requirement | Design | Task or implementation | Verification | Status |
+| --- | --- | --- | --- | --- |
+| [Keep each run’s history separate](REQUIREMENTS.md#req-isolate-run-history) | [Run history] | [Run events] | [History checks] | Planned |
+| [Record one terminal event per run](REQUIREMENTS.md#req-finish-run-history) | [Run history] | [Run events] | [History checks] | Planned |
+| [Bound retries of transient failures](REQUIREMENTS.md#req-limit-workflow-attempts) | [Run history] | [Retry operation] | [History checks] | Planned |
+| [Stop retries on permanent failure or cancellation](REQUIREMENTS.md#req-stop-workflow-retries) | [Run history] | [Retry operation] | [History checks] | Planned |
+| [Resume from the last saved step](REQUIREMENTS.md#req-resume-saved-step) | [Checkpoint policy] | [Resume workflow] | [Replay checks] | Planned |
+| [Avoid duplicate effects during recovery](REQUIREMENTS.md#req-account-for-unconfirmed-effect) | [Checkpoint policy] | [Resume workflow] | [Replay checks] | Planned |
+
 [Admission]: DESIGN.md#admit-individual-stream-items "Realizes"
 [Batch drop]: DESIGN.md#stop-consuming-a-stream-of-batches "Realizes"
 [Batch execution]: DESIGN.md#shared-execution-for-finite-inputs "Realizes"
@@ -486,7 +543,14 @@ task extends the checks to both runtimes.
 [Blocking work]: DESIGN.md#blocking-work "Realizes"
 [Branch execution]: DESIGN.md#one-input-per-handler "Realizes"
 [Branch selection]: DESIGN.md#choosing-one-branch "Realizes"
+[Build admission]: DESIGN.md#build-admission "Realizes"
+[Build destinations]: DESIGN.md#build-destinations "Realizes"
+[Build ownership]: DESIGN.md#build-ownership "Realizes"
+[Build profiles]: DESIGN.md#build-profiles "Realizes"
 [Cancellation]: DESIGN.md#cancellation-and-owner-drop "Realizes"
+[Checkpoint policy]: DESIGN.md#checkpoint-replay "Realizes"
+[Connection progress]: DESIGN.md#owned-stage-progress "Realizes"
+[Conversion rule]: DESIGN.md#conversion-and-error-lifting "Realizes"
 [Cost comparisons]: DESIGN.md#measuring-the-effect-of-a-limit "Realizes"
 [Drain]: DESIGN.md#reading-and-waiting "Realizes"
 [Execution policy]: DESIGN.md#choosing-execution-policy "Realizes"
@@ -496,6 +560,7 @@ task extends the checks to both runtimes.
 [Graph handlers]: DESIGN.md#use-a-graph-as-a-handler "Realizes"
 [Group selection]: DESIGN.md#selecting-execution-for-a-parallel-group "Realizes"
 [Hypershell]: DESIGN.md#hypershell-graph-definitions "Realizes"
+[Image providers]: DESIGN.md#image-approval "Realizes"
 [Limit scope]: DESIGN.md#scope-of-concurrency-limits "Realizes"
 [Map admission]: DESIGN.md#admission-errors-and-drop "Realizes"
 [Observation]: DESIGN.md#observing-stream-progress "Realizes"
@@ -506,6 +571,7 @@ task extends the checks to both runtimes.
 [Provider contracts]: DESIGN.md#provider-contracts "Realizes"
 [Publishing]: DESIGN.md#publish-into-a-stream-or-router "Realizes"
 [Queue recovery]: DESIGN.md#durable-queue-recovery "Realizes"
+[Run history]: DESIGN.md#workflow-history "Realizes"
 [Scheduling]: DESIGN.md#validation-and-scheduling "Realizes"
 [Sequential operations]: DESIGN.md#combining-inputs-searching-and-running-effects "Realizes"
 [Service boundaries]: DESIGN.md#work-across-service-instances "Realizes"
@@ -521,16 +587,23 @@ task extends the checks to both runtimes.
 [Workspace]: DESIGN.md#current-concurrency-workspace "Realizes"
 
 [Bound backlog]: ROADMAP.md#queue-limits "Addresses"
+[Build batch]: ROADMAP.md#report-batch-builds "Addresses"
 [Cancel]: ROADMAP.md#cancel-connection "Addresses"
 [Close the pool]: ROADMAP.md#pool-closure "Addresses"
 [Consumer exit]: ROADMAP.md#consumer-exit "Addresses"
+[Convert input]: ROADMAP.md#convert-value "Addresses"
 [Count jobs]: ROADMAP.md#count-jobs "Addresses"
 [Diagnose failure]: ROADMAP.md#diagnose-report "Addresses"
-[Drain feeds]: ROADMAP.md#drain-feeds "Addresses"
 [Drain outputs]: ROADMAP.md#drain-routing "Addresses"
 [Identify limits]: ROADMAP.md#identify-limits "Addresses"
+[Image CLI]: ROADMAP.md#run-image-cli "Addresses"
+[In-memory checks]: ROADMAP.md#check-image-without-docker "Addresses"
+[In-memory release]: ROADMAP.md#publish-in-memory "Addresses"
+[Isolate releases]: ROADMAP.md#isolate-build-runs "Addresses"
 [Isolate settings]: ROADMAP.md#independent-settings "Addresses"
 [Live map]: ROADMAP.md#connected-map "Addresses"
+[Local release]: ROADMAP.md#keep-signed-release "Addresses"
+[Original image]: ROADMAP.md#approve-original-image "Addresses"
 [Other keys]: ROADMAP.md#other-keys "Addresses"
 [Owned stages]: ROADMAP.md#owned-stages "Addresses"
 [Parent trace]: ROADMAP.md#parent-trace "Addresses"
@@ -538,16 +611,22 @@ task extends the checks to both runtimes.
 [Recover claim]: ROADMAP.md#queue-crash "Addresses"
 [Recover receipt]: ROADMAP.md#queue-receipt "Addresses"
 [Recover send]: ROADMAP.md#recover-send "Addresses"
+[Registry formats]: ROADMAP.md#negotiate-registry-formats "Addresses"
+[Resume workflow]: ROADMAP.md#resume-checkpoint "Addresses"
 [Retry decision]: ROADMAP.md#remote-retry "Addresses"
+[Retry operation]: ROADMAP.md#retry-operation "Addresses"
 [Rotate workers]: ROADMAP.md#rotate-workers "Addresses"
 [Route by key]: ROADMAP.md#route-by-key "Addresses"
 [Route files]: ROADMAP.md#route-files "Addresses"
 [Route variants]: ROADMAP.md#route-variants "Addresses"
+[Run events]: ROADMAP.md#read-run-history "Addresses"
 [Serialize jobs]: ROADMAP.md#serialize-jobs "Addresses"
+[Service failures]: ROADMAP.md#preserve-service-failures "Addresses"
 [Share capacity]: ROADMAP.md#pool-capacity "Addresses"
 [Stop consumer]: ROADMAP.md#queue-shutdown "Addresses"
 [Trace cleanup]: ROADMAP.md#trace-cleanup "Addresses"
 [Transfer key]: ROADMAP.md#partition-handoff "Addresses"
+[Typed build]: ROADMAP.md#select-build-profile "Addresses"
 [Wait for space]: ROADMAP.md#wait-for-output "Addresses"
 [Worker loss]: ROADMAP.md#remote-workers "Addresses"
 
@@ -612,6 +691,7 @@ task extends the checks to both runtimes.
 [Admission cases]: ../crates/tests/cgp-concurrency-tests/tests/fork_handlers/admission.rs "Verifies"
 [Admission checks]: TESTING.md#admission-and-cleanup "Verifies"
 [Application clones]: ../crates/tests/cgp-concurrency-tests/tests/dispatch/executor/combinators.rs "Verifies"
+[Batch checks]: TESTING.md#build-batch "Verifies"
 [Batch unit tests]: ../crates/main/cgp-concurrency/src/batch/mod.rs "Verifies"
 [Borrowed result]: ../crates/tests/cgp-concurrency-tests/tests/blocking/native.rs "Verifies"
 [Branch errors]: ../crates/tests/cgp-concurrency-tests/tests/dispatch/executor/branch_errors.rs "Verifies"
@@ -628,7 +708,9 @@ task extends the checks to both runtimes.
 [Construction]: ../crates/tests/cgp-concurrency-tests/benches/README.md#stream-construction "Verifies"
 [Consumer builds]: ../scripts/check-facade-features.sh "Verifies"
 [Consumer checks]: TESTING.md#consumer-exit "Verifies"
+[Conversion checks]: TESTING.md#conversion "Verifies"
 [Custom runner]: ../crates/tests/cgp-concurrency-tests/tests/dispatch/graph_runs.rs "Verifies"
+[Destination checks]: TESTING.md#build-destinations "Verifies"
 [Direct runs]: ../crates/tests/cgp-concurrency-tests/tests/dispatch/graph_runs.rs "Verifies"
 [Dual source]: ../crates/tests/cgp-concurrency-tests/examples/stream_fold/tests.rs "Verifies"
 [Executor cases]: ../crates/tests/cgp-concurrency-tests/tests/dispatch/executor.rs "Verifies"
@@ -652,8 +734,11 @@ task extends the checks to both runtimes.
 [Group cancellation]: ../crates/tests/cgp-concurrency-tests/tests/fork_handlers/cancellation.rs "Verifies"
 [Group positions]: ../crates/main/cgp-concurrency/examples/partition/tests.rs "Verifies"
 [Handoff checks]: TESTING.md#test-partition-handoff "Verifies"
-[Inline checks]: ../crates/tests/cgp-concurrency-tests/tests/dispatch/connection.rs "Verifies"
+[History checks]: TESTING.md#workflow-attempts "Verifies"
+[Idle reader]: TESTING.md#owned-stage-progress "Verifies"
+[Image checks]: TESTING.md#build-receipts "Verifies"
 [Independent build]: TESTING.md#handler-extension-checks "Verifies"
+[Inline checks]: ../crates/tests/cgp-concurrency-tests/tests/dispatch/connection.rs "Verifies"
 [Inline panic]: ../crates/tests/cgp-concurrency-tests/tests/typed_join.rs "Verifies"
 [Invalid edges]: ../crates/macros/cgp-concurrency-macros/src/lib.rs "Verifies"
 [Join checks]: ../crates/main/cgp-concurrency/src/join.rs "Verifies"
@@ -682,16 +767,19 @@ task extends the checks to both runtimes.
 [Pool shutdown]: TESTING.md#worker-pool-shutdown "Verifies"
 [Predicate tests]: ../crates/tests/cgp-concurrency-tests/tests/dispatch/input_combinators.rs "Verifies"
 [Producer checks]: TESTING.md#producer-failure "Verifies"
+[Profile checks]: TESTING.md#build-profiles "Verifies"
 [Queue occupancy]: ../crates/main/cgp-concurrency/src/stream/connection.rs "Verifies"
 [Races]: TESTING.md#competing-shutdown-causes "Verifies"
 [Read checks]: TESTING.md#queue-capacity-and-reads "Verifies"
 [Rejected input]: ../crates/tests/cgp-concurrency-tests/tests/facade/composition/validation.rs "Verifies"
+[Replay checks]: TESTING.md#workflow-checkpoints "Verifies"
 [Report doctest]: ../crates/main/cgp-concurrency/src/join.rs "Verifies"
 [Request-specific steps]: ../crates/tests/cgp-concurrency-tests/tests/dispatch/mapped_graphs.rs "Verifies"
 [Restart checks]: TESTING.md#durable-queue-recovery "Verifies"
 [Result type]: ../crates/main/cgp-concurrency/src/group/handlers.rs "Verifies"
 [Retry checks]: TESTING.md#test-remote-retry "Verifies"
 [Router shutdown]: TESTING.md#router-shutdown "Verifies"
+[Run isolation]: TESTING.md#build-isolation "Verifies"
 [Search cases]: ../crates/main/cgp-handler-extra/tests/search.rs "Verifies"
 [Selection cases]: ../crates/tests/cgp-concurrency-tests/tests/dispatch/stream_map/selection.rs "Verifies"
 [Send ownership]: TESTING.md#case-send-recovery "Verifies"
@@ -702,7 +790,7 @@ task extends the checks to both runtimes.
 [Spawned nesting]: ../crates/tests/cgp-concurrency-tests/tests/dispatch/executor/nested_limit.rs "Verifies"
 [Storage checks]: TESTING.md#check-stream-storage "Verifies"
 [Stream comparison]: ../crates/tests/cgp-concurrency-tests/benches/README.md#bounded-map-comparison "Verifies"
-[Two feeds]: TESTING.md#two-live-feeds "Verifies"
+[Two feeds]: ../crates/main/cgp-concurrency/examples/drain_feeds.rs "Verifies"
 [Validation tests]: ../crates/main/cgp-handler-extra/tests/validate.rs "Verifies"
 [Waits]: TESTING.md#interrupted-waits "Verifies"
 [Worker branches]: ../crates/tests/cgp-concurrency-tests/tests/dispatch/executor/combinators.rs "Verifies"

@@ -32,6 +32,14 @@ Use [`stream::connect(capacity, source).start(&app, consumer)`][connect_inline]
 with `InlineExecution`. Pin the owner and poll `next()` to drive both stages.
 The stages can borrow the caller's data and need no runtime binding.
 
+After the source closes, read to EOF, then call `owner.wait().await`
+for `Some(ConnectionOutcome::Drained)`.
+An unread result keeps this wait pending. If you may need to read again,
+use `owner.as_mut().wait()` and drop the pending wait before reading.
+To [merge two feeds][drain_feeds], pass pinned borrows to
+`futures_util::stream::select`. Release the merged reader before waiting
+on each owner.
+
 Use `CollectMap<H>::compute_async(&app, tag, source)` when a caller needs
 all results in input order. A later completion frees its slot while an earlier
 job waits. Closing the source lets the collector finish once all jobs drain.
@@ -1279,6 +1287,7 @@ A provider that submits its own tasks can wrap their join future with `HandlerTa
 [map]: examples/map.rs
 [map_limits]: examples/map_limits.rs
 [connect_inline]: examples/connect_inline.rs
+[drain_feeds]: examples/drain_feeds.rs
 [zip]: examples/zip/main.rs
 [flat_map]: examples/flat_map/main.rs
 [partition]: examples/partition/main.rs

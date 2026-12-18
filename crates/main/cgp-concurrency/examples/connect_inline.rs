@@ -5,7 +5,7 @@ use core::pin::pin;
 
 use cgp::prelude::*;
 use cgp_concurrency::prelude::*;
-use futures_lite::future::block_on;
+use futures_lite::future::{block_on, poll_once};
 use futures_util::{StreamExt, TryStreamExt};
 
 struct Log;
@@ -61,5 +61,19 @@ fn main() {
     assert_eq!(
         block_on(reports.next()),
         Some(Ok("cart returned 200".into()))
+    );
+
+    feed.try_send("GET /cart 404").unwrap();
+    feed.close();
+    // The last report is unread. poll_once drops the pending wait, so we
+    // can borrow the connection again to read it before collecting success.
+    assert!(block_on(poll_once(reports.as_mut().wait())).is_none());
+    assert_eq!(
+        block_on(reports.next()),
+        Some(Ok("cart returned 404".into()))
+    );
+    assert_eq!(
+        block_on(reports.as_mut().wait()),
+        Some(stream::ConnectionOutcome::Drained)
     );
 }

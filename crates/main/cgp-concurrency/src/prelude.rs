@@ -15,7 +15,9 @@ pub use crate::runtime::{
     TaskCancellationRequesterComponent, TaskFailure, TaskHandle, TaskOutcome, TaskSpawner,
     TaskSpawnerComponent, Unblock, UnblockComponent, UseTaskControl,
 };
-pub use crate::stream::{All, Any, CollectMap, Filter, FilterMap, Find, Fold, Map, Reduce};
+pub use crate::stream::{
+    All, Any, CollectMap, ConnectionOutcome, Filter, FilterMap, Find, Fold, Map, Reduce,
+};
 pub use crate::{
     AsyncExecutor, AsyncExecutorComponent, BranchExecutor, CanRunHandlerGraph,
     CanSpawnCancellableHandlerTasks, CanSpawnHandlerTasks, CanTrySpawnHandlerTasks, DefineGraph,

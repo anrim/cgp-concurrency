@@ -16,6 +16,17 @@ Long ready feeds yield before exhaustion. A borrowed source can resume at
 its first unread item.
 [Caller need](docs/REQUIREMENTS.md#need-connected-stages "Addresses") · [Queue capacity](docs/REQUIREMENTS.md#req-bound-the-queue-between-stages "Delivers") · [Resumable read](docs/REQUIREMENTS.md#req-resume-a-connection-read "Delivers") · [Inline owner drop](docs/REQUIREMENTS.md#req-release-a-dropped-connection "Delivers") · [Forwarding responsiveness](docs/REQUIREMENTS.md#req-yield-during-continuous-forwarding "Delivers")
 
+### Drain a closed feed while another stays live
+
+Use [`futures_util::stream::select`](crates/main/cgp-concurrency/examples/drain_feeds.rs)
+to read two inline connections. Closing one feed drains its queued records
+and leaves the other live. Each owner's `wait()` borrows it until the
+wait finishes or is dropped. Interrupt a pending wait to read the last
+result, then resume to collect `Drained` once after both stages exit.
+If the [consumer exits early](docs/REQUIREMENTS.md#req-report-early-consumer-exit "Delivers")
+with input outstanding, the outcome is `ConsumerEndedEarly`.
+[Caller need](docs/REQUIREMENTS.md#need-connected-stages "Addresses") · [Normal drain](docs/REQUIREMENTS.md#req-finish-a-bounded-connection "Delivers") · [Independent feeds](docs/REQUIREMENTS.md#req-drain-feeds-independently "Delivers") · [Read the last result](docs/REQUIREMENTS.md#req-stop-waiting-for-unread-output "Delivers") · [Resume a wait](docs/REQUIREMENTS.md#req-resume-a-connection-shutdown-wait "Delivers")
+
 ## v0.11.0 — 2026-12-15
 
 ### Run more than one request at once
