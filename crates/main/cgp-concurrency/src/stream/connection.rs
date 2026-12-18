@@ -1,7 +1,9 @@
+use alloc::sync::Arc;
 use core::convert::Infallible;
 use core::future::poll_fn;
 use core::num::NonZeroUsize;
 use core::pin::Pin;
+use core::sync::atomic::{AtomicBool, Ordering};
 use core::task::{Context, Poll, ready};
 
 use async_channel::{Receiver, SendError, Sender, bounded};
@@ -42,9 +44,9 @@ pub trait Connection: Stream {
     fn wait(self: Pin<&mut Self>) -> impl Future<Output = Option<ConnectionOutcome<Self::Error>>>;
 }
 
-/// The single producer endpoint of a bounded connection.
+/// The single producer endpoint of a [bounded connection](connect_with).
 /// Each send borrows it exclusively until the send completes or is dropped.
-struct StageSender<T> {
+pub struct StageSender<T> {
     sender: Sender<T>,
 }
 
@@ -66,8 +68,24 @@ impl<'a, T> Handler<(), ((), T)> for Intake<'a, T> {
 }
 
 impl<T> StageSender<T> {
+    /// Wait for a queue slot. Recover the original item if intake has stopped.
+    /// Dropping a pending send drops the item instead.
+    pub async fn send(&mut self, item: T) -> Result<(), T> {
+        Enqueue::handle(&Intake(self), PhantomData, ((), item))
+            .await
+            .map_err(SendError::into_inner)
+    }
+
+    /// Observe consumer exit while waiting for input or racing a pending send.
+    /// Keeping this future alive does not retain queued items after shutdown.
+    pub fn closed(&self) -> impl Future<Output = ()> + use<T> {
+        let sender = self.sender.clone();
+        async move { sender.closed().await }
+    }
+
     /// Forward one item at a time until EOF or shutdown. Recover the
-    /// unsent item if a send fails. When idle, stop without reading again.
+    /// unsent item if a send fails. Both EOF and shutdown while waiting
+    /// for input return `Ok(())`. Check [`Connection::wait`] for the outcome.
     pub async fn forward(&mut self, source: impl Stream<Item = T>) -> Result<(), T> {
         let source = source.take_until(self.sender.closed());
         Fold::<Enqueue>::fold_stream(&Intake(self), PhantomData::<()>, (), source)
@@ -95,40 +113,83 @@ pub struct ConnectionStages<P, C: TryStream, T> {
 
 /// A bounded stream source. Call [`start`](Self::start) with the application and consumer.
 #[must_use = "call start to supply the context and consumer"]
-pub struct ConnectionBuilder<P, T, E = Infallible> {
+pub struct ConnectionBuilder<P, T> {
+    producer: ProducerBuilder<P, T, Infallible>,
+}
+
+/// Configure a custom producer that can recover a rejected send.
+/// Pass the consumer to [`start`](ProducerBuilder::start). Both factories
+/// run on the caller. Only the resulting stages run on the chosen executor.
+///
+/// The producer receives a [`StageSender`]. Stop after a failed send and
+/// finish any cleanup before returning. Use [`StageSender::forward`] or
+/// watch [`StageSender::closed`] when waiting on an open source.
+///
+/// The consumer returns a stream of `Result<Output, Error>`. Its first
+/// `Err` ends the stage and reaches the owner's wait as
+/// [`ConnectionOutcome::ConsumerFailed`]. Use a nested result for item
+/// errors, or [`connect`] when every output is data.
+///
+/// ```rust
+#[doc = include_str!("../../examples/recover_send.rs")]
+/// ```
+pub fn connect_with<T, E, P: Future<Output = ()>>(
+    capacity: NonZeroUsize,
+    producer: impl FnOnce(StageSender<T>) -> P,
+) -> ProducerBuilder<P, T, E> {
+    let (sender, queue) = bounded(capacity.get());
+    let shutdown = Shutdown::new();
+    ProducerBuilder {
+        producer: Stage {
+            work: producer(StageSender {
+                sender: sender.clone(),
+            }),
+            queue: sender,
+        },
+        queue,
+        shutdown,
+    }
+}
+
+/// A custom producer ready to [start](Self::start) with a fallible consumer.
+#[must_use = "call start with the application and consumer"]
+pub struct ProducerBuilder<P, T, E> {
     producer: Stage<P, Sender<T>>,
     queue: Receiver<T>,
     shutdown: Shutdown<E>,
 }
 
-impl<P, T, E> ConnectionBuilder<P, T, E> {
-    fn new(capacity: NonZeroUsize, producer: impl FnOnce(StageSender<T>) -> P) -> Self {
-        let (sender, queue) = bounded(capacity.get());
-        let shutdown = Shutdown::new();
-        Self {
-            producer: Stage {
-                work: producer(StageSender {
-                    sender: sender.clone(),
-                }),
-                queue: sender,
-            },
-            queue,
-            shutdown,
-        }
+impl<P: Future<Output = ()>, T, E> ProducerBuilder<P, T, E> {
+    /// Start both stages on the application's executor. The first outer
+    /// error from the consumer stops the connection.
+    pub fn start<App, C>(
+        self,
+        app: &App,
+        consumer: impl FnOnce(StageInput<T>) -> C,
+    ) -> <App::Executor as StartConnection<App, P, C, T>>::Owner
+    where
+        App: crate::HasAsyncExecutor,
+        C: TryStream<Error = E>,
+        App::Executor: StartConnection<App, P, C, T>,
+    {
+        App::Executor::start(app, self.attach(consumer))
     }
 
     fn attach<C: TryStream<Error = E>>(
         self,
         consumer: impl FnOnce(StageInput<T>) -> C,
     ) -> ConnectionStages<P, C, T> {
+        let closed_by_input = Arc::new(AtomicBool::new(false));
         ConnectionStages {
             producer: self.producer,
             consumer: Stage {
                 work: consumer(StageInput {
                     receiver: self.queue.clone(),
+                    closed_by_input: closed_by_input.clone(),
                 }),
                 queue: QueueGuard {
                     receiver: self.queue,
+                    closed_by_input,
                 },
             },
             shutdown: self.shutdown,
@@ -141,11 +202,16 @@ pin_project! {
     pub struct StageInput<T> {
         #[pin]
         receiver: Receiver<T>,
+        closed_by_input: Arc<AtomicBool>,
     }
 
     impl<T> PinnedDrop for StageInput<T> {
         fn drop(this: Pin<&mut Self>) {
-            this.receiver.close();
+            // Dropping input can precede the consumer's final result or error.
+            // Remember who closed the queue, but decide the outcome at EOF.
+            if this.receiver.close() {
+                this.closed_by_input.store(true, Ordering::Relaxed);
+            }
         }
     }
 }
@@ -241,11 +307,14 @@ fn discard_queued<T>(queue: &Receiver<T>) {
 // with the consumer even if that listener still holds a sender.
 struct QueueGuard<T> {
     receiver: Receiver<T>,
+    closed_by_input: Arc<AtomicBool>,
 }
 
 impl<T> QueueGuard<T> {
     fn drained(&self) -> bool {
-        self.receiver.is_closed() && self.receiver.is_empty()
+        self.receiver.is_closed()
+            && self.receiver.is_empty()
+            && !self.closed_by_input.load(Ordering::Relaxed)
     }
 }
 

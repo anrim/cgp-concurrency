@@ -8,6 +8,7 @@
 //! async computer to return input-ordered results after the source closes.
 //! Use [`connect`] for a bounded queue between stages on the application's executor.
 //! Use [`Map::owned`] to move a tagged map into either stage.
+//! Use [`connect_with`] to recover an unsent item or report a terminal consumer error.
 
 #![expect(
     clippy::needless_lifetimes,
@@ -31,7 +32,8 @@ use crate::{HasAsyncExecutor, Keep};
 mod connection;
 
 pub use connection::{
-    Connection, ConnectionBuilder, ConnectionOutcome, StageInput, StartConnection, connect,
+    Connection, ConnectionBuilder, ConnectionOutcome, ProducerBuilder, StageInput, StageSender,
+    StartConnection, connect, connect_with,
 };
 #[doc(hidden)]
 pub use connection::{ConnectionItems, ConnectionStages, InlineConnection, OwnedConnection};

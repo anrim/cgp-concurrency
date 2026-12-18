@@ -58,6 +58,19 @@ To [merge two feeds][drain_feeds], pass pinned borrows to
 `futures_util::stream::select`. Release the merged reader before waiting
 on each owner.
 
+Use [`stream::connect_with(capacity, producer)`][recover_send] when
+the producer needs the unsent item. Pass the consumer to
+`.start(&app, consumer)`. The producer gets a `StageSender`. Await
+`output.send(item)` to recover `Err(item)` on closure. Dropping the send
+releases the item. Use `output.forward(source)` to stop at the first
+failed send or when the consumer leaves an idle source.
+
+The consumer yields `Ok(item)` for delivery and `Err(error)` to stop.
+Use `Ok(Err(item_error))` to deliver a recoverable error. Early success
+with work outstanding reports `ConsumerEndedEarly`. Failure reports
+`ConsumerFailed(error)`. Both close the queue and wake the producer.
+The wait stays pending until the producer finishes cleanup.
+
 Dropping an owned connection requests abort of both tasks. The executor
 finishes cleanup. If a task panics or loses its runtime, polling the reader
 or wait observes the failure, requests abort of the other task and discards
@@ -1315,6 +1328,7 @@ A provider that submits its own tasks can wrap their join future with `HandlerTa
 [connect_inline]: examples/connect_inline.rs
 [connect_owned]: examples/connect_owned.rs
 [connect_map]: examples/connect_map.rs
+[recover_send]: examples/recover_send.rs
 [drain_feeds]: examples/drain_feeds.rs
 [zip]: examples/zip/main.rs
 [flat_map]: examples/flat_map/main.rs

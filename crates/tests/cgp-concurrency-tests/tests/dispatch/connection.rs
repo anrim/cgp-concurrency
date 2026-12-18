@@ -1,5 +1,6 @@
 //! Inline and owned stage progress, backpressure and shutdown.
 
+mod consumer_exit;
 #[cfg(any(feature = "tokio", feature = "smol"))]
 mod owned;
 
