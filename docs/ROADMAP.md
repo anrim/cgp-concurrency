@@ -30,10 +30,10 @@ delivered records and can resume an interrupted wait for the original error.
 ### Connect handler stages {#connect-handler-stages}
 
 The connection owns the queue and both stages, whether the reader or an
-executor drives them. It supports normal drain and an interruptible wait.
-Keep the application's `Handler<App, Code, Item>` wiring as map composition,
-failure handling and cancellation are added. Deliver one feature PR
-with one commit per outcome, including its [workflow and checks](TESTING.md#case-connected-stages).
+executor drives them. Live maps on either side have independent limits.
+Keep the application's `Handler<App, Code, Item>` wiring as failure
+handling and cancellation are added. Deliver one feature PR with one commit per outcome, including its
+[workflow and checks](TESTING.md#case-connected-stages).
 [Requirements and design](TRACEABILITY.md#connected-stages)
 
 - [x] [**Read from two connected stages inline.**]{#inline-connection .task}
@@ -62,11 +62,21 @@ with one commit per outcome, including its [workflow and checks](TESTING.md#case
   [Wiring checks](TESTING.md#connection-execution) ·
   [Owned checks](TESTING.md#owned-stage-progress)
 
-- [ ] [**Bound a live map on either side of the queue.**]{#connected-map .task}
-  Medium after owned execution. With two map slots and one queue slot,
-  deliver B before A and admit exactly one replacement. Repeat with B an
-  item error and read a later success. Upstream, hold at most one yielded
-  result outside the map limit until its send completes.
+- [x] [**Bound a live map on either side of the queue.**]{#connected-map .task}
+  Connect two maps with independent limits. A ready result or item
+  error can pass an earlier call. Yielding it frees one map slot.
+  Count the queued item, pending send and unread output separately.
+  The forwarder waits for acceptance and the owned consumer waits for
+  the reader before taking more work. [Capacity rules](DESIGN.md#bounded-processing) ·
+  [Admission and delivery](DESIGN.md#connection-admission-and-delivery) ·
+  [Log example](../crates/main/cgp-concurrency/examples/connect_map.rs) ·
+  [Map checks](TESTING.md#map-limits-and-delivery)
+
+  [**Shared bounded processing.**]{#bounded-processing-plan .plan}
+  Maps and forwarding [start calls on demand](DESIGN.md#shared-bounded-processing).
+  Ordered batches and owned consumers use the same fold for delivery.
+  [Check refill and allocation costs](TESTING.md#bounded-processing-comparison)
+  with independent map and queue limits.
 
 - [ ] [**Recover a blocked send when the consumer exits.**]{#consumer-exit .task}
   Medium after owned execution. Fail the right consumer or let it finish
@@ -86,9 +96,11 @@ with one commit per outcome, including its [workflow and checks](TESTING.md#case
   Trigger each pair of competing shutdown causes in both orders. Resume
   the wait and collect only the first recorded cause.
 
-**Forward compatibility.** Preserve records accepted by a router destination.
-Keep graceful drain distinct from cancellation so a pool
-can close admission and account for each accepted job.
+**Forward compatibility.** A router can use the same one-at-a-time send
+to the selected destination. Its reader keeps accepted records. A pool
+needs the queue to arbitrate competing submissions for the last slot.
+Keep graceful drain distinct from cancellation so a pool can close
+admission and account for each accepted job.
 
 ## v0.13.0 — Route stream items by predicate, variant, or key {#v0.13.0-route-stream-items-by-predicate-variant-or-key}
 
@@ -104,6 +116,8 @@ immediately afterward. Predicate, variant and key routing share the same
 ### Route an open feed to bounded outputs {#route-an-open-feed-to-bounded-outputs}
 
 An application can already route one item and recover a failed send.
+Reuse [sequential forwarding](DESIGN.md#connection-admission-and-delivery)
+for the selected output. Its reader keeps accepted items when routing stops.
 
 - [ ] [**Deliver files to the matching output before input closes.**]{#route-files .task} Adapt the
   [Partition example](../crates/main/cgp-concurrency/examples/partition/main.rs).
@@ -164,7 +178,9 @@ accepted job. [Pool ownership](DESIGN.md#worker-pool-ownership) · [Pool accepta
 
 ### Submit jobs to a bounded pool and drain accepted work {#submit-jobs-to-a-bounded-pool-and-drain-accepted-work}
 
-An owned group already accounts for jobs submitted together.
+An owned group already accounts for jobs submitted together. Apply the
+[capacity rules](DESIGN.md#bounded-processing) across all submitters.
+Count queued and running jobs separately.
 
 - [ ] [**Share capacity across submitters.**]{#pool-capacity .task} Have two callers compete for one
   free slot. Accept one submission. Withdraw the other
@@ -218,7 +234,9 @@ the example can check the diagnosis against the inputs.
 
 ### Explain stream backpressure with metrics {#explain-stream-backpressure-with-metrics}
 
-The map already charges undelivered results to its limit.
+Observe the [existing stage boundaries](DESIGN.md#bounded-composition).
+Count each admission and release once. Verify that observation preserves
+intake, delivery and cleanup.
 
 - [ ] [**See running jobs and results waiting for delivery.**]{#count-jobs .task} In the
   [HTTP report](../crates/tests/cgp-concurrency-tests/examples/http_logs/report.rs),
@@ -262,6 +280,7 @@ The map already charges undelivered results to its limit.
   two occupied map slots, and one producer blocked on a send, the caller
   sees those three counts separately. Deliver one map result. On the next
   poll, admitting the queued item frees the queue slot and wakes the sender.
+  A receipt confirms the reader's delivery without counting it again.
   Use bounded labels such as stage, executor, and outcome.
   [Queue and map limits](#connect-handler-stages)
 

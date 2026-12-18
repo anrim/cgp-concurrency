@@ -9,6 +9,7 @@
 [map_limits]: crate::Map#select-limits-per-stage
 [connect_inline]: crate::stream::connect
 [connect_owned]: crate::stream::ConnectionBuilder::start
+[connect_map]: crate::Map::owned
 [drain_feeds]: crate::stream::Connection::wait
 [zip]: crate::Map#pair-inputs-with-zip
 [flat_map]: crate::Map#flatten-successful-batches

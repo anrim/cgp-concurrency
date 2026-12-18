@@ -41,6 +41,15 @@ requires `Send` streams and items. Keep the executor running for either
 owned mode. One unread output pauses the consumer and a full queue can
 hold back one pending send from the producer.
 
+To [run a live map in either stage][connect_map], use
+`AttachStream` from the prelude. Prepare
+`let map = Map::<Job>::owned(app, tag);` and pass `|input| map.attach(input)`
+as the consumer or `map.attach(source)` as the producer. The calls share
+one application. The map uses its own context, so a local connection can
+run inline handlers. Set `map_limit` separately from queue capacity. Results
+arrive as they finish, including item errors. A blocked upstream send can
+hold one result outside the map limit.
+
 After the source closes, read to EOF, then call `owner.wait().await`
 for `Some(ConnectionOutcome::Drained)`.
 An unread result keeps this wait pending. If you may need to read again,
@@ -130,9 +139,11 @@ its future must be `Send`, including any inline state it carries across awaits.
 
 #### Spawn local or worker tasks
 
-Both spawning modes require a `Clone + 'static` application that implements
-`CanRaiseError<TaskFailure>`. Each invocation shares one context clone among
-its tasks. Branch inputs, outputs and errors must be `'static`. This means
+Spawned branches share a `'static` application that implements
+`CanRaiseError<TaskFailure>`. When the caller lends the application, each
+invocation clones it once for all branches. [`Map::owned`][connect_map]
+moves the application into the map and needs no `Clone` implementation.
+Branch inputs, outputs and errors must be `'static`. This means
 they can outlive the caller's stack frame. They can still be dropped promptly,
 and a handler can borrow from data its task owns. A map's input iterator stays
 with the caller. Only the admitted items enter the branch tasks.
@@ -1303,6 +1314,7 @@ A provider that submits its own tasks can wrap their join future with `HandlerTa
 [map_limits]: examples/map_limits.rs
 [connect_inline]: examples/connect_inline.rs
 [connect_owned]: examples/connect_owned.rs
+[connect_map]: examples/connect_map.rs
 [drain_feeds]: examples/drain_feeds.rs
 [zip]: examples/zip/main.rs
 [flat_map]: examples/flat_map/main.rs
