@@ -1,10 +1,10 @@
-# Roadmap
+# Roadmap {#roadmap}
 
 The next release, **v0.12**, lets callers [connect stream stages](#connect-handler-stages),
 merge their outputs and wait for both stages to finish. See the
-[changelog](../CHANGELOG.md) for released features.
+[changelog](../CHANGELOG.md#changelog) for released features.
 
-## Release roadmap
+## Release roadmap {#release-roadmap}
 
 Each checkbox represents one commit that delivers an observable improvement for
 a caller and includes its checks. Before closing a feature or releasing it, apply the
@@ -21,18 +21,19 @@ the feature they cover. Unscheduled work stays in the [package backlog](#indepen
 | v0.15 | [Explain stream backpressure with metrics](#explain-stream-backpressure-with-metrics) | [Find out why a stream is stalled or failed](TRACEABILITY.md#diagnostics) |
 | v0.15 | [Trace failures and cancellation across tasks](#trace-failures-and-cancellation-across-tasks) | [Find out why a stream is stalled or failed](TRACEABILITY.md#diagnostics) |
 
-## v0.12.0 — Connect stream stages and merge their outputs
+## v0.12.0 — Connect stream stages and merge their outputs {#v0.12.0-connect-stream-stages-and-merge-their-outputs}
 
 A log reader can pause two bounded feeds, drain one after it closes and
 receive new records from the other. If either stage fails, the reader keeps
 delivered records and can resume an interrupted wait for the original error.
 
-### Connect handler stages
+### Connect handler stages {#connect-handler-stages}
 
 The [inline connection](../crates/main/cgp-concurrency/examples/connect_inline.rs)
-owns the queue and both stages. Keep the application's `Handler<App, Code, Item>`
-wiring as shutdown and owned execution are added. Deliver one feature PR
-with one commit per outcome, including its [checks](TESTING.md#connected-stages).
+owns the queue and both stages. It supports normal drain and an interruptible
+wait. Keep the application's `Handler<App, Code, Item>` wiring as owned
+execution, failure handling and cancellation are added. Deliver one feature PR
+with one commit per outcome, including its [workflow and checks](TESTING.md#case-connected-stages).
 [Requirements and design](TRACEABILITY.md#connected-stages)
 
 - [x] [**Read from two connected stages inline.**]{#inline-connection .task}
@@ -43,18 +44,17 @@ with one commit per outcome, including its [checks](TESTING.md#connected-stages)
   resume a borrowed source at the first unread item.
   [Inline checks](TESTING.md#inline-connection)
 
-- [ ] [**Drain a closed feed while another stays live.**]{#drain-feeds .task}
-  Medium after inline connection. Add graceful drain and a wait that mutably
-  borrows the owner. Drop the pending wait to read the last result, then
-  resume it for one success after both exits. In a facade doctest and the
-  [acceptance suite](../crates/tests/cgp-concurrency-tests/tests/acceptance/main.rs),
-  merge two log feeds with `futures_util::stream::select`. Drain left, read a
-  fresh right record and check both feeds' IDs and final outcomes.
+- [x] [**Drain a closed feed while another stays live.**]{#drain-feeds .task}
+  The [two-feed reader](../crates/main/cgp-concurrency/examples/drain_feeds.rs)
+  drains left and receives a fresh right record. Drop a borrowed wait to
+  read the last result, then resume for one success after both stages exit.
+  Drain buffered output across polling yields without another input wake.
+  [Drain checks](TESTING.md#two-live-feeds)
 
 - [ ] [**Run connected stages using the application’s executor.**]{#owned-stages .task}
   Medium after graceful drain. Use the portable task bindings to run local
-  and worker stages up to their limits without another reader poll. Repeat
-  the interrupted read, drain and borrowed wait checks on both runtimes.
+  and worker stages up to their limits [while the reader and wait are idle](TESTING.md#owned-stage-progress).
+  Repeat the interrupted read, drain and borrowed wait checks on both runtimes.
   Drop the owner mid-run to request abort and observe cleanup as the executor runs.
 
 - [ ] [**Bound a live map on either side of the queue.**]{#connected-map .task}
@@ -85,7 +85,7 @@ with one commit per outcome, including its [checks](TESTING.md#connected-stages)
 Keep graceful drain distinct from cancellation so a pool
 can close admission and account for each accepted job.
 
-## v0.13.0 — Route stream items by predicate, variant, or key
+## v0.13.0 — Route stream items by predicate, variant, or key {#v0.13.0-route-stream-items-by-predicate-variant-or-key}
 
 The [publishing tests](../crates/tests/cgp-concurrency-tests/tests/dispatch/input_combinators/publishing.rs)
 already select an inbox for one document and recover a failed send. The
@@ -96,7 +96,7 @@ gives the destination ownership of that revision, even if the caller cancels
 immediately afterward. Predicate, variant and key routing share the same
 [shutdown rules](DESIGN.md#publish-into-a-stream-or-router).
 
-### Route an open feed to bounded outputs
+### Route an open feed to bounded outputs {#route-an-open-feed-to-bounded-outputs}
 
 An application can already route one item and recover a failed send.
 
@@ -138,7 +138,7 @@ An application can already route one item and recover a failed send.
   Drain both outputs to the end
   and check that each receives its items exactly once in arrival order.
 
-#### Keep related items on one output
+#### Keep related items on one output {#keep-related-items-on-one-output}
 
 - [ ] [**Partition by a stable key.**]{#route-by-key .task} Interleave revisions from several articles.
   Keep each article ID on the same output for the router’s lifetime. Verify
@@ -146,7 +146,7 @@ An application can already route one item and recover a failed send.
   Repeat the [router shutdown checks](TESTING.md#router-shutdown) with a full
   partition.
 
-## v0.14.0 — Balance jobs by worker capacity or route by key
+## v0.14.0 — Balance jobs by worker capacity or route by key {#v0.14.0-balance-jobs-by-worker-capacity-or-route-by-key}
 
 [Worker execution](DESIGN.md#choosing-execution-policy) already runs transferable
 tasks on runtime worker threads. A [map limit](DESIGN.md#scope-of-concurrency-limits)
@@ -157,7 +157,7 @@ Finish B1 on a different worker. Let A1's submitter leave, close admission
 and fail A1. A2 must still run after A1 exits. Collect one outcome per
 accepted job. [Pool ownership](DESIGN.md#worker-pool-ownership) · [Pool acceptance scenario](TESTING.md#worker-pool-shutdown)
 
-### Submit jobs to a bounded pool and drain accepted work
+### Submit jobs to a bounded pool and drain accepted work {#submit-jobs-to-a-bounded-pool-and-drain-accepted-work}
 
 An owned group already accounts for jobs submitted together.
 
@@ -186,7 +186,7 @@ An owned group already accounts for jobs submitted together.
   space opens. Wait if all queues are full. Ship this default with the pool so
   callers can submit jobs without selecting a worker.
 
-### Run jobs for the same key in order
+### Run jobs for the same key in order {#run-jobs-for-the-same-key-in-order}
 
 The stream router preserves arrival order at a destination. The pool must
 also wait for the previous job to finish before starting the next for that key.
@@ -202,7 +202,7 @@ also wait for the previous job to finish before starting the next for that key.
   verify the waiting revision runs on its assigned worker. Skew submissions
   toward one key and check that its queue stays within capacity.
 
-## v0.15.0 — Stream observability for backpressure and failures
+## v0.15.0 — Stream observability for backpressure and failures {#v0.15.0-stream-observability-for-backpressure-and-failures}
 
 Today the [HTTP report](../crates/tests/cgp-concurrency-tests/examples/http_logs/main.rs) returns a summary or a typed
 error. Run two reports with the same handler tag. Pause one and use its
@@ -211,7 +211,7 @@ use its trace to name the run, stage, and item that failed. The other report
 must keep its own counts and finish normally. Use an in-memory recorder so
 the example can check the diagnosis against the inputs.
 
-### Explain stream backpressure with metrics
+### Explain stream backpressure with metrics {#explain-stream-backpressure-with-metrics}
 
 The map already charges undelivered results to its limit.
 
@@ -274,7 +274,7 @@ The map already charges undelivered results to its limit.
   Include recording in the timed operation and format or export the measurements
   afterward.
 
-### Trace failures and cancellation across tasks
+### Trace failures and cancellation across tasks {#trace-failures-and-cancellation-across-tasks}
 
 The caller already receives a typed outcome when a task ends.
 
@@ -312,7 +312,7 @@ The live counts above describe stream stages. Showing which prerequisite a parti
 Durable run history, retries, and checkpoints are tracked under
 [workflow orchestration](#workflow-orchestration).
 
-## Independent work by package
+## Independent work by package {#independent-work-by-package}
 
 These proposals can proceed independently of the release schedule. Keep a
 proposal here until a caller needs it. Links in this backlog identify the existing behavior a proposal would extend. Promote it to a task when the existing
@@ -339,7 +339,7 @@ contract.
 **Task API.** Revisit single-task `spawn_cancellable` if callers still repeat token
 setup after the fork refactor. Preserve explicit token sharing. [Own a task](TRACEABILITY.md#owned-task)
 
-### Work across service instances
+### Work across service instances {#work-across-service-instances}
 
 These needs are unscheduled. Before selecting a release, try each proposed workflow
 across separate processes with a downstream caller and its existing transport.
@@ -359,7 +359,7 @@ the next job for the same key waits until the earlier outcome is settled.
 | [Load balancing](TRACEABILITY.md#remote-workers){#remote-workers .task} | Who reports membership and free slots? When can capacity be reassigned after a disconnect, and who resolves the accepted job’s outcome? |
 | [Partitioning by key](TRACEABILITY.md#partition-handoff){#partition-handoff .task} | Who authorizes a change of owner and settles an update left unfinished by its old owner? |
 
-#### Durable queues
+#### Durable queues {#durable-queues}
 
 Keep this proposal unscheduled until a downstream caller can run the
 [recovery scenario](TESTING.md#durable-queue-recovery) across processes.
@@ -383,7 +383,7 @@ repeated IDs. [Ownership and recovery](DESIGN.md#durable-queue-recovery)
   Check backlog counts and age against the
   accepted IDs before and after restart.
 
-### Graph performance follow-ups
+### Graph performance follow-ups {#graph-performance-follow-ups}
 
 Use the [mapped graph baseline](../crates/tests/cgp-concurrency-tests/benches/README.md#mapped-request-graphs) to decide
 whether either change warrants a feature. Compare **fixed-layout preparation**
@@ -392,14 +392,14 @@ Evaluate **shared scheduling** separately for overlapping-run throughput and
 cancellation isolation. Preserve input-dependent registration and per-request state
 in both comparisons. [Measure concurrency costs](TRACEABILITY.md#performance)
 
-### General handler adapters
+### General handler adapters {#general-handler-adapters}
 
 These proposals operate on one value in a pipeline. Schedule them with the
 application or handler change that needs them. Keep them usable without
 concurrency and check [upstream alternatives](DESIGN.md#general-handler-adapters).
 Propose reusable extensions to upstream `cgp-handler` once callers establish the need.
 
-#### Compose a named report
+#### Compose a named report {#compose-a-named-report}
 
 Revisit `WithStreamInput` when a second application repeats the forwarding
 handler in the [ordinary log command](DESIGN.md#one-pipeline-for-a-live-feed-and-a-report).
@@ -409,7 +409,7 @@ pass the same borrowed inputs, select the same tag, and run under the same
 executor. Keep the existing `Fold` signature and stage construction inside
 the application. [Summarize a stream](TRACEABILITY.md#summary)
 
-#### Bind values to a context
+#### Bind values to a context {#bind-values-to-a-context}
 
 Revisit [general binding](DESIGN.md#bind-a-value-to-its-context) when a caller
 has to repeat context and tag selection across ad hoc calls. Compare its
@@ -418,13 +418,14 @@ The candidate must produce the same borrowed output, propagate the same
 failure, and preserve transfer of a compatible binding. Check upstream CGP
 and fixed composition with that caller before scheduling a new adapter. [Execution choices](TRACEABILITY.md#execution-placement)
 
-#### Convert and dispatch
+#### Convert and dispatch {#convert-and-dispatch}
 
-- [ ] **Pass a converted value to the next handler.** Use Rust conversions in
+- [ ] [**Pass a converted value to the next handler.**]{#convert-value .task} Use Rust conversions in
   `ConvertTo<T>` and `TryConvertTo<T>`. On success the next stage receives
   the converted value exactly once. On failure it runs zero times and the
   caller receives the original cause through `RaiseResult`. Use
   [CGP promotion](DESIGN.md#adapting-a-computation-to-a-handler) when the error already matches.
+  [Conversion requirements and checks](TRACEABILITY.md#conversion)
 
 Use the [upstream matcher aliases](DESIGN.md#dispatch-by-variant) with the
 typed build request below. Distinct payloads select by type and variants
@@ -432,76 +433,78 @@ sharing a payload type select by field. Preserve the tag, run only the
 selected handler, and propagate its error. Revisit an adapter only if that
 caller still has a gap. [Choose a handler](TRACEABILITY.md#routing)
 
-#### Initialize a fold
+#### Initialize a fold {#initialize-a-fold}
 
 The [summary](../crates/tests/cgp-concurrency-tests/examples/publish_summary.rs)
 starts with empty counters. The [site report](DESIGN.md#publishing-a-site)
 needs a section name from outside the results. Keep both initializers
 local. Revisit a shared adapter if another caller repeats the setup.
 
-### Build application
+### Build application {#build-application}
 
 These optional extensions follow the [proposed build workflow](../crates/main/cgp-concurrency/examples/build/README.md#proposed-application-extensions).
-Keep them in the application. Preserve the runnable local release path at each step. [Choose a handler](TRACEABILITY.md#routing)
+Keep them in the application. Preserve the runnable local release path at each step.
+[Image approval](TRACEABILITY.md#build-approval) · [Build requests](TRACEABILITY.md#build-requests)
 
-- [ ] **Isolate concurrent runs.** Run two releases sharing clients and the blocking
+- [ ] [**Isolate concurrent runs.**]{#isolate-build-runs .task} Run two releases sharing clients and the blocking
   pool. Verify distinct workspaces, candidates and temporary keys. Keep each run's
   artifacts alive through its last tool call, even if the caller drops the run.
   Drop A during that call and finish B. B must publish its own candidate and
   retain access to its own keys while A is being cleaned up.
-- [ ] **Run the image checks without Docker.** Bind the builder and both checks
+- [ ] [**Run the image checks without Docker.**]{#check-image-without-docker .task} Bind the builder and both checks
   to in-memory providers and verify they use the same build. Move image records
   and handlers into application modules as needed for that substitution. Keep
   the named pipeline visible in the [entry point](../crates/main/cgp-concurrency/examples/build/main.rs)
   and the local command and tool provider working. Run the approval test, compile
   the Docker preview test, and link the modules from the [build guide](../crates/main/cgp-concurrency/examples/build/README.md).
-- [ ] **Stage, sign, and publish a release in memory.** Run the same pipeline
+- [ ] [**Stage, sign, and publish a release in memory.**]{#publish-in-memory .task} Run the same pipeline
   with the local or in-memory providers. In the in-memory case observe zero
   external tool calls and the same approved digest at staging, signing, and
   publication.
-- [ ] **Preserve service failures.** Use CGP error raising and wrapping. Inject a failure
+- [ ] [**Preserve service failures.**]{#preserve-service-failures .task} Use CGP error raising and wrapping. Inject a failure
   before an image exists and another after staging. Report the operation, original
   cause and digest when available.
-- [ ] **Approve the original image.** Carry its digest through `ReturnInput`. In
+- [ ] [**Approve the original image.**]{#approve-original-image .task} Carry its digest through `ReturnInput`. In
   `CheckImage`, reject even unanimous receipts for a different image. Identify the
   failed check and both digests. Only approval produces the input required by signing.
-- [ ] **Run the CLI from Debug and Release images.** Both images pass the same
+- [ ] [**Run the CLI from Debug and Release images.**]{#run-image-cli .task} Both images pass the same
   `HasImage` smoke test. Inspect their contents and find debug symbols and
   debugging tools in Debug and a stripped binary in the minimal Release image.
-- [ ] **Choose Debug or Release with a typed request.** A blank source causes
+- [ ] [**Choose Debug or Release with a typed request.**]{#select-build-profile .task} A blank source causes
   zero service calls. Each valid `BuildRequest` invokes only its chosen
   pipeline and returns the common outcome. A failing build returns its error
   and makes zero report calls.
-- [ ] **Keep a signed release locally.** Omit the registry repository. Skip registry
+- [ ] [**Keep a signed release locally.**]{#keep-signed-release .task} Omit the registry repository. Skip registry
   calls and verify the returned artifact and signature remain usable after run cleanup.
   With a repository, preserve concurrent staging and checks, require the staged receipt
   and verify the published tag and signature. Inject a failure after staging
   and check the surviving artifacts against the documented ownership policy.
-- [ ] **Negotiate registry formats.** Select the first compatible builder preference
+- [ ] [**Negotiate registry formats.**]{#negotiate-registry-formats .task} Select the first compatible builder preference
   before building once. On mismatch, report both sets and skip the build. Local builds
   use their local format without registry discovery.
-- [ ] **Receive a batch result for every build request.** Submit Debug, local
+- [ ] [**Receive a batch result for every build request.**]{#report-batch-builds .task} Submit Debug, local
   Release, and published Release in that order. Hold the Debug build, fail the
   local Release, and let the published Release succeed. The ordered map returns
   three outcomes in submission order, including the error in position two.
   Count admitted requests against the batch limit separately from the checks
   running within each release.
 
-### Workflow orchestration
+### Workflow orchestration {#workflow-orchestration}
 
 Introduce `crates/main/cgp-workflow` when applications share a concrete need
 across attempts or runs. Schedule its first release with a caller and tests.
-Keep domain decisions and storage bindings in the application. [Own a task and await its outcome](TRACEABILITY.md#owned-task)
+Keep domain decisions and storage bindings in the application.
+[Run history and recovery](TRACEABILITY.md#workflow-recovery)
 
-- [ ] **Read one history per run.** Start two runs, interleave their progress,
+- [ ] [**Read one history per run.**]{#read-run-history .task} Start two runs, interleave their progress,
   and fail one while the other succeeds. Each history contains its own start,
   progress, and exactly one terminal event with the matching outcome.
-- [ ] **Retry a failed operation.** Let the application classify failures and
+- [ ] [**Retry a failed operation.**]{#retry-operation .task} Let the application classify failures and
   set an attempt limit. With a limit of two, a transient failure followed by
   success makes two attempts. Two transient failures exhaust the limit.
   A permanent error or cancellation after the first failure starts no second
   attempt.
-- [ ] **Resume from a checkpoint.** Use application-provided storage. Interrupt
+- [ ] [**Resume from a checkpoint.**]{#resume-checkpoint .task} Use application-provided storage. Interrupt
   a run after saving step A, then resume it. B receives A’s saved result and
   A’s invocation count stays at one. Separately interrupt B after its external
   effect but before its checkpoint. Record whether B is replayed under the

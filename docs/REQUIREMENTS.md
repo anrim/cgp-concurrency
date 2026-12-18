@@ -1,20 +1,20 @@
-# User needs and requirements
+# User needs and requirements {#user-needs-and-requirements}
 
-## Purpose
+## Purpose {#purpose}
 
 This document describes what callers need from CGP Concurrency and the behavior they can expect for each need.
 
-## Scope
+## Scope {#scope}
 
-The requirements cover streams, batches, dependency graphs, coordination within and across services, and visibility into progress and resource use.
+The requirements cover streams, batches, dependency graphs, coordination within and across services, and visibility into progress and resource use. The [matrix](TRACEABILITY.md#requirements-traceability) distinguishes current checks from planned work, including proposals for the build application and workflow recovery.
 
-## Intended use
+## Intended use {#intended-use}
 
 CGP Concurrency is a stream-native asynchronous framework for building distributed streaming applications in Rust. Callers combine handlers into pipelines, limit concurrent work and read results while input is still arriving. The same pipeline can process a live feed, a batch or a single request.
 
 Callers can express dependencies between steps as a directed acyclic graph (DAG). Independent steps can run concurrently. Several requests can follow the same graph at once, with separate limits on active requests and on steps within each request.
 
-## User needs
+## User needs {#user-needs}
 
 Each need has an acceptance scenario and a table of requirements. Functional requirements (FR) describe what callers can do and observe. Non-functional requirements (NFR) specify constraints on resource use, responsiveness and compatibility.
 
@@ -164,13 +164,14 @@ Each need has an acceptance scenario and a table of requirements. Functional req
 
 ### Finish or stop connected stages together {#need-connected-stages .need}
 
-**Acceptance.** A reader gets one item from each of two open feeds. Closing the left feed drains its queued records once, and a new right-hand record still arrives. If either stage on the right fails, the reader keeps that record. The caller can interrupt the wait for shutdown, resume it and receive the original error once both stages exit.
+**Acceptance.** A reader gets one item from each of two open feeds. With owned stages, the reader pauses while both feeds fill their queues. Closing the left feed drains its queued records once, and a new right-hand record still arrives. If either stage on the right fails, the reader keeps that record. The caller can interrupt the wait for shutdown, resume it and receive the original error once both stages exit.
 
 | Requirement | Type | Expected behavior |
 | --- | --- | --- |
 | [Finish a bounded connection]{#req-finish-a-bounded-connection .requirement satisfies="need-connected-stages"} | FR | On normal closure the next stage receives each accepted item once in send order. A concurrent stage can return results as they become ready. Success follows delivery and both stage exits. |
 | [Stop waiting for unread output]{#req-stop-waiting-for-unread-output .requirement satisfies="need-connected-stages"} | FR | A normal shutdown wait stays pending while output remains unread. The caller can keep reading to finish or cancel to release the unread output and await both exits. |
 | [Drain feeds independently]{#req-drain-feeds-independently .requirement satisfies="need-connected-stages"} | FR | A reader can drain one closed feed and continue reading the other. Merging preserves the order each feed emits and ends only after both drain. |
+| [Advance owned stages while reading pauses]{#req-advance-owned-stages-while-reading-pauses .requirement satisfies="need-connected-stages"} | FR | Once started on a running executor, both owned stages can advance without the caller polling the reader or the shutdown wait. Each stops when it needs input or reaches its limit and can resume when input or capacity becomes available. |
 | [Wake the peer after a stage fails]{#req-wake-the-peer-after-a-stage-fails .requirement satisfies="need-connected-stages"} | FR | A stage failure wakes its blocked peer without a separate signal from the caller. |
 | [Release pending work after producer failure]{#req-release-pending-work-after-producer-failure .requirement satisfies="need-connected-stages"} | FR | If the producer fails, the connection stops taking input and releases queued items and unfinished or undelivered work once. Readers and external destinations keep what they already received. |
 | [Report early consumer exit]{#req-report-early-consumer-exit .requirement satisfies="need-connected-stages"} | FR | If the consumer finishes successfully with input outstanding, the producer wakes. If this exit starts shutdown, the caller receives a distinct downstream-closed outcome after both stages exit. |
@@ -471,3 +472,57 @@ Each need has an acceptance scenario and a table of requirements. Functional req
 | [Compare throughput and memory use]{#req-compare-throughput-and-memory-use .requirement satisfies="need-performance"} | FR | For equivalent reports, callers can compare time to first result, throughput and peak heap use under the same execution conditions. |
 | [Compare graph concurrency limits]{#req-compare-graph-concurrency-limits .requirement satisfies="need-performance"} | FR | Callers can compare throughput at one and two concurrent graph requests with the same workload and account for every result. |
 | [Measure group overhead]{#req-measure-group-overhead .requirement satisfies="need-performance"} | FR | Callers can measure the cost of starting and waiting for a group at a given job count and execution setting. |
+
+### Convert an input before handing it to a handler {#need-conversion .need}
+
+**Acceptance.** A caller passes a port number to a handler that accepts a narrower integer type. The handler receives 443 once. A value above the target range returns the conversion error without contacting the handler.
+
+| Requirement | Type | Expected behavior |
+| --- | --- | --- |
+| [Pass a converted value to the next handler]{#req-convert-handler-input .requirement satisfies="need-conversion"} | FR | For an infallible conversion or a successful fallible conversion, the next handler receives the converted value exactly once. |
+| [Preserve a conversion failure]{#req-preserve-conversion-error .requirement satisfies="need-conversion"} | FR | If conversion fails, the caller receives the original cause in the application error and no later handler runs. |
+
+### Approve the image built for this release {#need-build-approval .need}
+
+**Acceptance.** Two releases share a pool. The caller drops A during a tool call. B passes its checks and publishes its own signed image while A finishes cleanup. Repeating B with all receipts naming A’s image stops the release before signing.
+
+| Requirement | Type | Expected behavior |
+| --- | --- | --- |
+| [Isolate concurrent release runs]{#req-isolate-build-runs .requirement satisfies="need-build-approval"} | FR | Releases sharing clients and a blocking pool use distinct workspaces, candidates and temporary keys. Ending one run leaves the others usable. |
+| [Keep build resources through the last tool call]{#req-retain-build-resources .requirement satisfies="need-build-approval"} | NFR (resource use) | Even if the caller drops a run, its temporary files and keys remain usable through the last active tool call and are released once that call exits. |
+| [Check one build without Docker]{#req-check-image-in-memory .requirement satisfies="need-build-approval"} | FR | With in-memory providers, the same pipeline builds once and both checks inspect that image without invoking Docker. |
+| [Publish a release without external tools]{#req-publish-image-in-memory .requirement satisfies="need-build-approval"} | FR | In-memory staging, signing and publication use the same approved digest and make zero external tool calls. |
+| [Identify a failed build operation]{#req-preserve-build-failure .requirement satisfies="need-build-approval"} | FR | A service error reports the failed operation, its original cause and the image digest when available. |
+| [Reject receipts for another image]{#req-approve-original-image .requirement satisfies="need-build-approval"} | FR | Signing starts only when all required receipts match the original build digest. Even if they all agree on another image, the caller sees the failed check and both digests. |
+
+### Choose the build profile and release destination {#need-build-requests .need}
+
+**Acceptance.** A caller submits Debug, local Release and published Release together. Debug finishes last. The caller gets the requested profiles in order, can verify the local artifact after cleanup and can verify the published tag. If the local build fails, only its result becomes an error.
+
+| Requirement | Type | Expected behavior |
+| --- | --- | --- |
+| [Run the CLI in both profiles]{#req-run-image-cli .requirement satisfies="need-build-requests"} | FR | The same smoke test runs the CLI successfully in both Debug and Release images. |
+| [Distinguish Debug and Release images]{#req-distinguish-image-contents .requirement satisfies="need-build-requests"} | FR | Debug includes symbols and debugging tools. The minimal Release image contains a stripped binary. |
+| [Reject a blank build source]{#req-reject-blank-build-source .requirement satisfies="need-build-requests"} | FR | A blank source fails before any service call. |
+| [Select the requested build pipeline]{#req-dispatch-build-request .requirement satisfies="need-build-requests"} | FR | A valid typed request runs only the selected profile under the caller’s tag and returns the common build outcome. |
+| [Skip reporting a failed build]{#req-skip-failed-build-report .requirement satisfies="need-build-requests"} | FR | A failed build returns its error without calling the reporting service. |
+| [Keep a signed artifact locally]{#req-keep-local-signature .requirement satisfies="need-build-requests"} | FR | Without a repository, the build uses the local format and makes no registry calls. The returned artifact and signature remain usable after cleanup. |
+| [Publish the staged image]{#req-publish-staged-release .requirement satisfies="need-build-requests"} | FR | With a repository, staging can overlap the checks. Publication requires a matching staging receipt and the caller can verify the tag and signature against the approved digest. |
+| [Account for artifacts after a release failure]{#req-account-for-staged-artifacts .requirement satisfies="need-build-requests"} | FR | If the run fails after staging, the caller can determine which artifacts remain under the application’s ownership policy. |
+| [Choose the first compatible image format]{#req-choose-registry-format .requirement satisfies="need-build-requests"} | FR | For a registry build the first builder preference supported by the registry is selected before building exactly once. |
+| [Report incompatible image formats]{#req-reject-registry-formats .requirement satisfies="need-build-requests"} | FR | If no format is shared, the caller receives both supported sets and the builder never runs. |
+| [Return one outcome per build request]{#req-order-build-outcomes .requirement satisfies="need-build-requests"} | FR | A batch returns every success and error in submission order, even when later builds finish first. |
+| [Bound build requests independently of image checks]{#req-bound-build-requests .requirement satisfies="need-build-requests"} | NFR (resource use) | At a batch limit of two, a third request waits for an admitted request to finish. Checks within a release use their own limit. |
+
+### Track and resume a workflow across attempts {#need-workflow-recovery .need}
+
+**Acceptance.** Two runs overlap. One fails permanently. The other retries a transient failure and saves step A. After interruption, the caller resumes at B using A’s saved result. Each run has its own history and one final outcome.
+
+| Requirement | Type | Expected behavior |
+| --- | --- | --- |
+| [Keep each run’s history separate]{#req-isolate-run-history .requirement satisfies="need-workflow-recovery"} | FR | A run’s history starts with its own start event and contains only its own progress, even when two runs interleave. |
+| [Record one terminal event per run]{#req-finish-run-history .requirement satisfies="need-workflow-recovery"} | FR | Each completed run has exactly one terminal event matching its outcome, including when it needed several attempts. |
+| [Bound retries of transient failures]{#req-limit-workflow-attempts .requirement satisfies="need-workflow-recovery"} | FR | The application sets the attempt limit, including the first call. A transient failure permits another attempt within that limit. Success or exhaustion ends retries. |
+| [Stop retries on permanent failure or cancellation]{#req-stop-workflow-retries .requirement satisfies="need-workflow-recovery"} | FR | A failure classified as permanent or cancellation before the next attempt prevents that attempt from starting. |
+| [Resume from the last saved step]{#req-resume-saved-step .requirement satisfies="need-workflow-recovery"} | FR | After restoring a checkpoint for A, B receives the saved output without another invocation of A. |
+| [Avoid duplicate effects during recovery]{#req-account-for-unconfirmed-effect .requirement satisfies="need-workflow-recovery"} | FR | If B produced an external effect before its checkpoint was saved, the caller can determine whether B is replayed and prevent the same effect from being applied twice. |

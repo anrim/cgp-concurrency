@@ -1,6 +1,6 @@
-# Contributing
+# Contributing {#contributing}
 
-## Features and fixes
+## Features and fixes {#features-and-fixes}
 
 1. In the [roadmap](ROADMAP.md#roadmap), name the workflow a release enables, the capability
    each feature adds and the smallest observable outcome each task delivers. Give a
@@ -31,7 +31,7 @@
 3. Work through the checklist in order, one commit per task. Use an imperative subject and
    include the relevant tests and docs. Describe user-visible changes and required provider bindings
    under `Unreleased`, linking the affected requirement under its user need. Create the heading with the first entry. Reserve version bumps and
-   dated notes for the release PR. [Changelog](../CHANGELOG.md)
+   dated notes for the release PR. [Changelog](../CHANGELOG.md#changelog)
 4. Push with `git push -u origin HEAD` and open a PR against `main`. Keep the description
    short. Explain what changed and why it matters in plain language. Include a small example
    when it helps readers see the change in use. Link the task, report check results, and
@@ -40,45 +40,66 @@
 5. Resolve review comments and wait for CI on the reviewed commit to pass. Use a merge
    commit to preserve the task history, then delete the branch.
 
-## Linking requirements
+## Linking requirements {#linking-requirements}
 
-Edit [REQUIREMENTS.md](REQUIREMENTS.md#user-needs-and-requirements) directly. Give each need a stable
-Pandoc ID on its heading and each requirement a stable ID on its name in the
-table. Keep IDs when rewording either one. The row’s `satisfies` attribute
-names the need it belongs to.
+Give each target a stable Pandoc ID and a class describing its role. Keep
+the ID when rewording or moving the target. In [REQUIREMENTS.md](REQUIREMENTS.md#user-needs),
+put the need ID on the heading and the requirement ID on its table label.
+The `satisfies` attribute names the need by its original ID.
 
 - Heading — `### Read results as they become ready {#need-live-results .need}`
 - Row label — `[Resume an interrupted stream read]{#req-stream-resume .requirement satisfies="need-live-results"}`
 - Matrix row link — `[Resume an interrupted stream read](REQUIREMENTS.md#req-stream-resume)`
 
-Use one [matrix section](TRACEABILITY.md#live-results) per user need.
-Link the need by ID and its acceptance workflow with the title `Validates`.
-Keep one row per requirement, in the same order as the requirements table.
-Use the link titles below to describe how each target relates to that row.
+Use one [matrix section](TRACEABILITY.md#live-results) with class
+`.traceability` per need. Link the need by ID and give its acceptance
+workflow link the title `Validates`. Keep one row per requirement in the
+same order as the requirements table.
 
 | Column | What to link |
 | --- | --- |
-| Requirement | The exact name and stable ID from `REQUIREMENTS.md`. Check that `satisfies` names this section's need. |
-| Design | The rule that explains the behavior, titled `Realizes`. |
-| Task or implementation | Each applicable roadmap task, titled `Addresses`, or the implementation, titled `Implements`. Give individual checkboxes a stable anchor. |
-| Verification | The focused tests, build checks, measurements or reviews, titled `Verifies`. Include any open check. |
+| Requirement | The exact name and ID of the `.requirement` that satisfies this section’s `.need`. |
+| Design | Use `Realizes` for the `.design` rule that explains the behavior. |
+| Task or implementation | Use `Addresses` for each open roadmap `.task` and `Implements` for existing code. Put the task ID on the label beside the checkbox. |
+| Verification | Use `Verifies` for focused tests, measurements, reviews or a `.verification` section. Include open checks. |
 | Status | Use the [matrix legend](TRACEABILITY.md#requirements-traceability). Keep workflow validation gaps beside the workflow link. |
 
-Link to the matrix section from the feature or caller workflow. Keep the
-full set of requirement links in the matrix. Changelog entries still link
-directly to the delivered requirements with the title `Delivers`.
+Mark acceptance scenarios in the testing guide with `.validation`. Use both
+`.verification` and `.validation` when the target covers both. Link back to
+the matrix section from the feature or workflow. In the changelog, link
+the need with `Addresses` and each delivered requirement with `Delivers`.
 
-When adding or moving a row, check that its ID occurs once in the matrix,
-under the right need. Follow the design, task and verification links.
+Write the relationship once, in the link title. For example, use `[Drain]`
+in the table and define `[Drain]: DESIGN.md#reading-and-waiting "Realizes"`.
+The [Pandoc filter](../scripts/traceability.lua) adds the lowercase class
+`.realizes` to each rendered link. Inline links follow the same rule.
+
+When adding or moving a row, check that its ID occurs once in the matrix
+and that the section links to the need named by `satisfies`. Follow the
+design, task and verification links. Record any missing behavior or check
+in the affected row, even if the other links are complete.
 Before retiring a task, replace its link with an implementation link and
 preserve any outstanding checks. Keep the need and requirement IDs stable.
 
-Pandoc renders these IDs as anchors. GitHub shows the attributes as text
-and does not resolve the custom fragments. To inspect the rendered links
-and targets without writing files, run
-`cd docs && pandoc --file-scope REQUIREMENTS.md TRACEABILITY.md DESIGN.md ROADMAP.md TESTING.md -t html5`.
+Check the reverse direction when adding a task, including a backlog task.
+Find its ID in the matrix under every requirement it addresses. If the
+caller can observe a new outcome that no row covers, add the requirement
+and its planned check. Keep unscheduled work marked `Planned`.
 
-## Forward compatibility review
+Use Pandoc attributes for anchors and include a heading fragment even
+when linking to the top of another guide. With `--file-scope`, Pandoc
+prefixes IDs and rewrites links between included files. Raw HTML anchors
+keep their original names. GitHub displays Pandoc attributes as text and
+may not resolve custom fragments.
+
+From `docs/`, check both renders. Each local fragment should resolve to
+exactly one target and each relationship link should retain its title
+and have the corresponding class.
+
+- Individual guide — `pandoc --lua-filter=../scripts/traceability.lua TRACEABILITY.md -t html5`
+- Combined guides — `pandoc --lua-filter=../scripts/traceability.lua --file-scope REQUIREMENTS.md TRACEABILITY.md DESIGN.md ROADMAP.md TESTING.md CONTRIBUTING.md -t html5`
+
+## Forward compatibility review {#forward-compatibility-review}
 
 Before settling a public API, read the **next two roadmap features**. Revisit the
 review before opening the PR. For each feature, sketch one caller using the
@@ -111,7 +132,7 @@ and checks how [handler extensions compose with concurrency](DESIGN.md#planned-p
 It also exercises a [borrowed predicate](DESIGN.md#borrowing-errors-and-worker-boundaries)
 and distinguishes [queue capacity from retained results](DESIGN.md#extending-beyond-finite-batches).
 
-## Verification and validation
+## Verification and validation {#verification-and-validation}
 
 Validate the user need by running its acceptance scenario and observing the caller’s outcome.
 Verify each functional or non-functional requirement with a focused test, measurement or review.
@@ -127,9 +148,9 @@ Before review, run the CI checks locally for formatting, linting, compiler and r
 compatibility, tests, benchmark builds, and documentation.
 [Local checks](TESTING.md#local-checks-and-ci) · [CI commands and tool versions](../.github/workflows/tests.yml)
 
-## Release
+## Release {#release}
 
-1. When `main` meets the [release criteria](ROADMAP.md#roadmap), fetch `origin` and create
+1. When `main` meets the [release criteria](TESTING.md#definition-of-done), fetch `origin` and create
    `release/vX.Y.Z` from `origin/main`. Keep next-version work on its feature branches until
    the signed tag is pushed. Rebase any such branch that predates the release onto updated
    `origin/main` before merging it.

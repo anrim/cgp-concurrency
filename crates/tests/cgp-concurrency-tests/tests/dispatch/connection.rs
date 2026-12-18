@@ -7,9 +7,9 @@ use core::task::{Context, Poll};
 
 use async_channel::{Sender, bounded};
 use cgp_concurrency::prelude::ErrorOnly;
-use cgp_concurrency::stream::{self, Stream};
+use cgp_concurrency::stream::{self, ConnectionOutcome, Stream};
 use cgp_concurrency_tests::{try_finish, wake_channel};
-use futures_lite::future::block_on;
+use futures_lite::future::{block_on, poll_once};
 use futures_util::{FutureExt, StreamExt};
 
 type App = ErrorOnly<()>;
@@ -137,6 +137,193 @@ impl Drop for Tracked<'_> {
     fn drop(&mut self) {
         self.0.set(self.0.get() + 1);
     }
+}
+
+fn track_exit<T>(exits: &Cell<usize>) -> impl FnMut(&T) + '_ {
+    let guard = Tracked(exits);
+    move |_| {
+        let _ = &guard;
+    }
+}
+
+#[test]
+fn reading_to_eof_releases_both_stages_before_the_first_wait() {
+    let exits = [const { Cell::new(0) }; 2];
+    let source = stream::once('A').inspect(track_exit(&exits[0]));
+    let connection = stream::connect(NonZeroUsize::MIN, source).start(&App::default(), |input| {
+        input.inspect(track_exit(&exits[1]))
+    });
+    let mut owner = pin!(connection);
+    assert_eq!(block_on(owner.next()), Some('A'));
+    assert_eq!(block_on(owner.next()), None);
+    assert_eq!(exits.each_ref().map(Cell::get), [1, 1]);
+    assert_eq!(
+        block_on(owner.as_mut().wait()),
+        Some(ConnectionOutcome::Drained)
+    );
+    assert_eq!(block_on(owner.as_mut().wait()), None);
+}
+
+#[test]
+fn wait_preserves_the_last_result_and_drives_both_exits_once() {
+    let exits = [const { Cell::new(0) }; 2];
+    let (finish, gate) = bounded(1);
+    let source = stream::iter(['A', 'B']).inspect(track_exit(&exits[0]));
+    let connection = stream::connect(NonZeroUsize::MIN, source).start(&App::default(), |input| {
+        let cleanup = async move {
+            gate.recv().await.unwrap();
+            futures_util::stream::empty()
+        };
+        input
+            .chain(cleanup.flatten_stream())
+            .inspect(track_exit(&exits[1]))
+    });
+    let mut owner = pin!(connection);
+    assert_eq!(block_on(owner.next()), Some('A'));
+    // No read of B yet. Even a second attempt to wait must leave B intact.
+    for _ in 0..2 {
+        assert!(block_on(poll_once(owner.as_mut().wait())).is_none());
+        assert_eq!(exits.each_ref().map(Cell::get), [1, 0]);
+    }
+    assert_eq!(block_on(owner.next()), Some('B'));
+
+    try_finish(pin!(owner.as_mut().wait())).expect_err("consumer is still exiting");
+    {
+        let mut resumed = pin!(owner.as_mut().wait());
+        let wake = try_finish(resumed.as_mut()).expect_err("same cleanup is still gated");
+        wake.assert_triggered_by(|| finish.try_send(()).unwrap());
+        assert_eq!(block_on(resumed), Some(ConnectionOutcome::Drained));
+    }
+    assert_eq!(exits.each_ref().map(Cell::get), [1, 1]);
+    assert_eq!(block_on(owner.next()), None);
+    assert_eq!(block_on(owner.as_mut().wait()), None);
+}
+
+#[test]
+fn interrupted_wait_holds_one_output_and_stops_polling_both_stages() {
+    let reads = Cell::new(0);
+    let taken = Cell::new(0);
+    let source = stream::iter(0..4).inspect(|_| reads.set(reads.get() + 1));
+    let connection = stream::connect(NonZeroUsize::MIN, source).start(&App::default(), |input| {
+        input.inspect(|_| taken.set(taken.get() + 1))
+    });
+    let mut owner = pin!(connection);
+    for _ in 0..2 {
+        assert!(block_on(poll_once(owner.as_mut().wait())).is_none());
+        assert_eq!((reads.get(), taken.get()), (2, 1));
+    }
+    assert_eq!(block_on(owner.next()), Some(0));
+    assert_eq!((reads.get(), taken.get()), (2, 1));
+    assert_eq!(block_on(owner.by_ref().collect::<Vec<_>>()), [1, 2, 3]);
+    assert_eq!(
+        block_on(owner.as_mut().wait()),
+        Some(ConnectionOutcome::Drained)
+    );
+}
+
+#[test]
+fn repeated_waits_leave_the_next_item_queued_behind_unread_output() {
+    let taken = Cell::new(0);
+    let source = stream::iter(['A', 'B', 'C']);
+    let connection = stream::connect(NonZeroUsize::new(2).unwrap(), source)
+        .start(&App::default(), |input| {
+            input.inspect(|_| taken.set(taken.get() + 1))
+        });
+    let mut owner = pin!(connection);
+    // A is held for the reader. B is ready if the wait polls the consumer again.
+    for _ in 0..2 {
+        assert!(block_on(poll_once(owner.as_mut().wait())).is_none());
+        assert_eq!(taken.get(), 1);
+    }
+    assert_eq!(
+        block_on(owner.by_ref().collect::<Vec<_>>()),
+        ['A', 'B', 'C']
+    );
+    assert_eq!(
+        block_on(owner.as_mut().wait()),
+        Some(ConnectionOutcome::Drained)
+    );
+}
+
+#[test]
+fn owner_drop_releases_the_output_held_by_an_interrupted_wait() {
+    let drops = Cell::new(0);
+    {
+        let connection = stream::connect(NonZeroUsize::MIN, stream::once(()))
+            .start(&App::default(), |input| input.map(|()| Tracked(&drops)));
+        let mut owner = pin!(connection);
+        assert!(block_on(poll_once(owner.as_mut().wait())).is_none());
+        assert_eq!(drops.get(), 0);
+    }
+    assert_eq!(drops.get(), 1);
+}
+
+#[test]
+fn a_wait_can_drive_an_empty_feed_to_completion() {
+    let (feed, source) = bounded::<u8>(1);
+    let mut owner =
+        pin!(stream::connect(NonZeroUsize::MIN, source).start(&App::default(), |input| { input }));
+    try_finish(pin!(owner.as_mut().wait())).expect_err("producer is still open");
+    let mut resumed = pin!(owner.as_mut().wait());
+    let wake = try_finish(resumed.as_mut()).expect_err("producer is still open");
+    wake.assert_triggered_by(|| assert!(feed.close()));
+    assert_eq!(block_on(resumed), Some(ConnectionOutcome::Drained));
+}
+
+#[test]
+fn consumer_eof_with_unread_input_is_not_a_successful_drain() {
+    for count in [2, 3] {
+        // With two inputs the producer can exit before the consumer.
+        // With three it is blocked on the last send when the consumer ends.
+        let mut owner = pin!(
+            stream::connect(NonZeroUsize::MIN, stream::iter(0..count))
+                .start(&App::default(), |input| input.take(1))
+        );
+        assert_eq!(block_on(owner.next()), Some(0));
+        assert_eq!(block_on(owner.next()), None);
+        assert_eq!(
+            block_on(owner.as_mut().wait()),
+            Some(ConnectionOutcome::ConsumerEndedEarly)
+        );
+        assert_eq!(block_on(owner.as_mut().wait()), None);
+    }
+}
+
+#[test]
+fn a_receiver_dropped_during_a_source_read_cannot_report_a_drain() {
+    let reader = Cell::new(None);
+    let mut items = 0..3;
+    {
+        // Close the receiving side after the producer has started reading
+        // but before it can enqueue the first item.
+        let source = stream::iter(&mut items).inspect(|_| drop(reader.take()));
+        let connection =
+            stream::connect(NonZeroUsize::MIN, source).start(&App::default(), |input| {
+                reader.set(Some(input));
+                futures_util::stream::empty::<u8>()
+            });
+        let mut owner = pin!(connection);
+        assert_eq!(
+            block_on(owner.as_mut().wait()),
+            Some(ConnectionOutcome::ConsumerEndedEarly)
+        );
+    }
+    assert_eq!(items.next(), Some(1));
+}
+
+#[test]
+fn observing_drain_does_not_keep_an_abandoned_reader_open() {
+    let mut items = 0..3;
+    {
+        let connection = stream::connect(NonZeroUsize::MIN, stream::iter(&mut items))
+            .start(&App::default(), |_| futures_util::stream::empty::<u8>());
+        let mut owner = pin!(connection);
+        assert_eq!(
+            block_on(owner.as_mut().wait()),
+            Some(ConnectionOutcome::ConsumerEndedEarly)
+        );
+    }
+    assert_eq!(items.next(), Some(0));
 }
 
 #[test]

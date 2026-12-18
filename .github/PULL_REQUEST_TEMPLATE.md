@@ -1,6 +1,9 @@
 ## Outcome
 
-Describe what a caller can now do. Link the feature in `docs/ROADMAP.md` and the named requirement in `docs/REQUIREMENTS.md` it changes. If an issue tracks the work, link it here.
+Describe what a caller can now do. Link the [roadmap feature](../docs/ROADMAP.md)
+and the affected [requirements](../docs/REQUIREMENTS.md) from the
+[traceability matrix](../docs/TRACEABILITY.md).
+If an issue tracks the work, link it here.
 
 ## Boundary and risk
 
@@ -10,7 +13,9 @@ Describe what a caller can now do. Link the feature in `docs/ROADMAP.md` and the
 
 ## Verification and validation
 
-Link the check for the changed requirement and the use case it demonstrates. Record the observed result and execution mode.
+Link the checks and caller workflow in the same matrix section. Record the
+command, commit, configuration and observed result for each applicable mode.
+Explain any exclusions.
 
 - [ ] Formatting and Clippy pass for the configurations in `.github/workflows/tests.yml`.
 - [ ] Facade builds with neither, Tokio, Smol, and both runtime features.
