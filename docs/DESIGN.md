@@ -32,6 +32,10 @@ CGP Concurrency extends CGP’s inline handler composition with structured
 concurrency and parallel execution. Define the data flow once. Keep each
 group responsible for the work it starts, including cancellation and cleanup.
 
+**Use one [model for bounded processing](#bounded-processing).** For each
+limit, specify what admission counts, who owns the item, what constitutes
+delivery and which event releases capacity.
+
 **Execution is selected through CGP wiring.** The application chooses where
 independent work runs. Tokio and Smol implement the task operations behind
 that choice. Three decisions determine how a pipeline runs.
@@ -133,8 +137,9 @@ alone imposes no `Send` bound, even when a worker runs the entire group
 with inline branches. Check the complete composition when moving it. A wrapper
 or handler that retains the marker across an await can still require `Code: Send`.
 
-Both spawning providers share one owned clone of the application per group,
-map or graph. Local tasks share it through `Rc`. Their inputs, results and
+For a borrowed application, both spawning providers share one clone per
+group, map or graph. [An owned map](#admission-errors-and-drop) shares the
+application moved into it. Local tasks use `Rc`. Their inputs, results and
 errors must be `'static`. Workers share the context through `Arc`, so it must
 also be `Send + Sync`. A result moved between workers can be `Send` without
 `Sync`, such as `Cell<usize>`. Sharing it across threads requires `Sync`.
@@ -1648,17 +1653,101 @@ retained the tag while `through` changed the value. It also supported
 `handle`, `map_value` and `into_inner`. This let a caller reuse the binding across a sequence of ad hoc calls.
 Stream construction and named reports use the application’s existing handler wiring.
 
+### Bounded asynchronous processing {#bounded-processing .design}
+
+Count capacity separately at each stage. **Demand** comes from the
+immediate consumer. An owned stage can request work while the final
+reader pauses. **Admission** takes one available slot. **Completion**
+means processing has finished, even if the stage still holds the result.
+**Delivery** transfers it to the next owner. **Disposal** releases work
+that will never be delivered. Each slot is released exactly once.
+
+| What the limit counts | When a slot becomes occupied | When the slot becomes available again |
+| --- | --- | --- |
+| [Live map calls](#admission-errors-and-drop) | The map admits an item, even before its first poll. | The map yields the result or item error, observes a skip or discards the work. A finished result still waiting in the map counts. |
+| [Connection queue entries](#admit-individual-stream-items) | A send succeeds and the queue takes the item. | The consumer takes the item or shutdown discards it. |
+| [Unread connection output](#connection-admission-and-delivery) | The consumer yields a result for the reader. | The reader takes it or shutdown discards it. Interrupting a wait leaves the result in place. |
+| [Router output entries](#publish-into-a-stream-or-router) (planned) | The selected destination accepts the item. | Its reader takes the item. Stopping the router leaves accepted items available to drain. |
+| [Worker queue entries](#worker-pool-ownership) (planned) | A worker’s queue accepts a job from any submitter. | The worker takes the job or shutdown removes it. Running jobs count separately. |
+
+A pending send still belongs to the sender and uses no queue slot.
+For example, when a map yields B to a forwarding producer, B leaves the
+map limit. If the destination is full, the producer holds B and stops
+reading. Once the send succeeds, the queue owns B. Count B once at each
+step, including the interval between map delivery and queue admission.
+
+#### How the bounded stages compose {#bounded-composition .design}
+
+Today live maps and ordered batches share `dispatch_bounded`. Connections
+share executor selection and cooperative polling with maps. They use
+separate code to decide when another item can enter and when space returns.
+
+| Responsibility | Application choice or library mechanism |
+| --- | --- |
+| Execution | Wire `AsyncExecutorComponent` on each application. A connection and its nested maps can use different applications. |
+| Capacity | A map reads a positive limit once through its `FieldGetter`. The caller supplies queue capacity separately when building the connection. |
+| Work | The application selects a `Handler<App, Code, Item>`. `AttachStream` connects the prepared stage to its source. |
+| Admission | The private `dispatch_bounded` uses `buffer_unordered` for concurrent calls. `async_channel::bounded` counts accepted queue entries. Each releases capacity at its own boundary. |
+| Handoff | [Two private handlers](#connection-admission-and-delivery) use `Fold` to await queue acceptance or a reader receipt before polling again. |
+| Shutdown | The private `Report` records the [first cause](#stage-failure-and-early-exit) and checks it before delivery. |
+
+Maps, folds and searches use [`CooperativeReads`](../crates/main/cgp-handler-extra/src/stream.rs)
+for cooperative polling. Each attachment has its own budget and yields
+before the next read when it runs out. A yield changes neither ownership
+nor capacity. Forwarding inherits this behavior through `Fold`.
+
+#### Proposed reuse between maps and connections {#shared-bounded-processing .design}
+
+Share how a stage starts a call on demand and how a consumer accepts a
+result. Let the Rust primitive that holds the work decide when it has room.
+The [follow-up plan](ROADMAP.md#bounded-processing-plan) keeps the public API
+and application bindings unchanged.
+
+1. **Admission and backpressure.** Give maps and `StageSender::forward` one
+   private adapter in `cgp-concurrency`. In the prototype, `Calls` implements
+   `AttachStream`. Each time the next stage requests work, `Calls` reads
+   one item through `CooperativeReads` and builds one future from the bound
+   context. Maps use the executor's `StartBranch` with the original handler
+   tag. Forwarding uses the CGP handler `Enqueue` and retains both checks
+   for closure and shutdown.
+
+   A map drives those futures with `buffer_unordered(limit)`. A forwarder
+   uses `then(identity)` to await one send at a time even if the queue
+   has many slots. While all map slots are occupied or a send is pending,
+   the corresponding driver stops polling `Calls`. A rejected send returns
+   the item before another read.
+2. **Delivery.** Reuse the existing `Fold` loop for consumers that must
+   accept one result before taking another. An ordered batch can store
+   each ready result at its input position through a private handler.
+   The owned connection already uses `Fold<Publish>` to wait for the
+   reader's receipt while borrowing the publisher exclusively. Give each
+   delivery path one polling budget. Live maps still yield directly to
+   the caller in ready order.
+3. **Capacity release.** Check the [same ownership rules](#bounded-processing)
+   at each transfer. A map slot becomes available when the map yields,
+   skips or discards the item. The channel counts a successful send until
+   the consumer takes the item or shutdown discards it. Keep those decisions
+   with the buffer and channel. A shared permit held until the reader
+   takes the result would block a valid map refill.
+
+Keep the two ways of driving futures separate at compile time. In a
+prototype, `buffer_unordered(1)` added about one allocation per send.
+Selecting `then` at runtime for single-slot maps made a previously
+`Unpin` owned map require pinning. Check
+[both trade-offs](TESTING.md#bounded-processing-comparison) before adoption.
+
 ### Admission, errors and drop {#admission-errors-and-drop .design}
 
 [Map construction](../crates/main/cgp-concurrency/src/stream.rs) reads the
-[positive map limit](#choosing-a-map-limit) once. On first poll, the map attaches
-its predecessor and calls the private [`BindBranches`](../crates/main/cgp-concurrency/src/executor/context.rs)
-once. Each admission passes a copy of the reference or shared handle to
+[positive map limit](#choosing-a-map-limit) once. On first poll,
+`Map::stream` attaches its predecessor and [binds the application](../crates/main/cgp-concurrency/src/executor/context.rs).
+Inline calls borrow it. Local and worker calls share one clone per run.
+`Map::owned` takes the application by value and shares it on attachment
+without requiring `Clone`. Each admission passes a reference or shared handle to
 [`StartBranch`](../crates/main/cgp-concurrency/src/executor/mod.rs) for the
-application's existing `Handler<App, Code, Item>` wiring. Inline
-work shares a borrow. Local and worker tasks share one application clone through
-`Rc` or `Arc`. The source stays with the caller and can borrow even on a worker
-map. Local submissions own their inputs. Require `SendHandler` and transferable
+application's existing `Handler<App, Code, Item>` wiring.
+The source stays with the coordinator. It can borrow when only the calls
+move to workers. Local submissions own their inputs. Require `SendHandler` and transferable
 data at worker submission. The downstream log pipe ran inline and on Tokio
 and Smol local and worker executors. It kept the source and fold in the
 calling task, including when parsing happened on workers.
@@ -1667,8 +1756,9 @@ calling task, including when parsing happened on workers.
 Select `WorkerExecution` for `AsyncExecutorComponent`. The test bound
 `RuntimeTypeProviderComponent` to `UseType<R>`, exposed the executor through
 `HasRuntime`, bound `TaskSpawnerComponent` to `UseRuntime` and raised
-`TaskFailure` into the application error. The worker application must be `Clone` and
-`Send + Sync + 'static`. Submitted items, outputs and errors must be
+`TaskFailure` into the application error. The worker application must be
+`Send + Sync + 'static`. Binding a borrowed application also requires
+`Clone`. Submitted items, outputs and errors must be
 `Send + 'static`. For a concrete `WorkerApp`, check the submitted pipe once.
 
 ```rust
@@ -1693,11 +1783,11 @@ the marker in an `async fn` made an otherwise transferable streaming fold
 fail with an `Rc` tag. A step that itself retains a non-transferable value
 can still prevent transfer.
 
-The existing [batch loop](../crates/main/cgp-concurrency/src/batch/mod.rs) refills
-on completion and stores results in input order. For streams, start with
-`futures_util`'s `buffer_unordered` over one dispatch future per item. It polls
-up to the positive stage limit and yields ready results in observed completion
-order. Filters use the same dispatcher to deliver matches and errors. Ties have no specified order.
+The [batch loop](../crates/main/cgp-concurrency/src/batch/mod.rs), live maps
+and filters share [`dispatch_bounded`](../crates/main/cgp-concurrency/src/stream.rs).
+It uses `buffer_unordered` with one future per admitted item. The batch
+collector restores input order. Live maps yield results in observed
+completion order. Filters pass on matches and errors. Ties have no specified order.
 
 | Event | Stream map contract |
 | --- | --- |
@@ -1822,9 +1912,10 @@ boundary or another finite cutoff.
 for Markdown and plain text. The caller keeps the receivers and gives the
 router the only sending endpoints. Releasing them lets both readers reach
 the end without closing any unrelated writer's queue. A receiver can
-still refuse new sends. The router selects once and awaits that send before
-reading again. A full Markdown queue leaves one revision waiting while the
-plain-text consumer can drain its queue.
+still refuse new sends. A [fold step](#connection-admission-and-delivery)
+can select once and await that send before reading again. Readers retain
+accepted revisions when routing stops. A full Markdown queue leaves one
+revision waiting while the plain-text consumer can drain its queue.
 For keyed routing, keep the same destination for each key. One send
 at a time preserves arrival order within each output, even across keys.
 
@@ -1867,15 +1958,14 @@ skip when it observes it. A match or error waiting for delivery still
 occupies one slot. Attach positions before filtering when the caller needs
 source indices or wants to restore input order after completion-order delivery.
 
-An inline connection counts successful enqueues until receipt. A serial
-producer may hold one unsent item. It takes no further input until the
-send completes.
+Use [`Map::owned(app, tag)`](../crates/main/cgp-concurrency/examples/connect_map.rs)
+to move the application into a stage. `attach` shares that application
+across calls and uses the same bounded dispatcher as `Map::stream`.
+The coordinator keeps the source. A caller driving it inline can borrow
+the source even when each call runs on a worker.
 
-**Planned map composition.** When placing a [live map on either side
-of the queue](ROADMAP.md#connected-map), set a separate positive limit
-for each map and for the queue. A result taken from an upstream map leaves
-the map's budget. Until its send completes, the producer takes no further
-result.
+Set a positive limit for each map and for the queue. Apply the
+[capacity rules](#bounded-processing) at each handoff.
 
 ```text
 producer             queue (capacity 1)       stream map (limit 2)
@@ -1883,12 +1973,10 @@ D waiting to send -> C queued            ->   A running
                                               B finished, waiting for delivery
 ```
 
-A live map reserves a slot at admission,
-even before the call starts. Delivery, a skip or disposal frees the slot.
-A retained result, including an item error, still occupies it. Delivering
-B lets the next poll admit C, which frees queue space for D. An item
-error travels as data and leaves the connection open. An input-ordered
-map would also count results held for earlier items against its limit.
+When the map yields B, one map slot opens. An owned consumer can now
+hold B as unread output. Until the reader takes B, C stays queued and D
+stays with the producer. The next map poll admits C and frees queue space
+for D. The same sequence applies if B is an item error.
 
 The example holds at most four items. Include prefetch and intermediate
 buffers in the count. With several producers, bound pending sends or
@@ -1898,7 +1986,9 @@ individual payloads.
 ### Shutdown of a bounded connection {#shutdown-of-a-bounded-connection .design}
 
 [`stream::connect(capacity, source).start(&app, consumer)`](../crates/main/cgp-concurrency/src/stream/connection/execution.rs) uses `App::Executor`. The application selects `InlineExecution`, `LocalExecution`
-or `WorkerExecution` once through `AsyncExecutorComponent`.
+or `WorkerExecution` once through `AsyncExecutorComponent`. A [nested map](../crates/main/cgp-concurrency/examples/connect_map.rs)
+uses its own context for each handler call. The two contexts can share a
+policy or run inline handlers inside a local consumer task.
 
 [Connected stage requirements and checks](TRACEABILITY.md#connected-stages)
 
@@ -1913,6 +2003,38 @@ can borrow configuration because it runs once on the caller.
 
 While the executor runs, receiving an item wakes a blocked producer even
 if the reader is idle. The consumer can yield one output ahead of the reader.
+
+#### Admission and delivery {#connection-admission-and-delivery .design}
+
+The forwarder and the owned consumer each use [`Fold`](../crates/main/cgp-handler-extra/src/accumulate.rs)
+with a private CGP handler to await one handoff before reading again.
+Each fold runs in its stage and uses the unit tag for that handoff.
+The [map handler](#admission-errors-and-drop) keeps its application tag,
+executor and [capacity limit](#bounded-processing).
+
+| Step | When the next read can start | What stops the fold |
+| --- | --- | --- |
+| [`Enqueue`](../crates/main/cgp-concurrency/src/stream/connection.rs) in `StageSender::forward` | The input queue accepts the item. | A rejected send returns the original item. An idle source stops on closure. |
+| [`Publish`](../crates/main/cgp-concurrency/src/stream/connection/owned.rs) in the owned consumer | The reader takes the result. | A terminal error records the cause. Shutdown interrupts a blocked handler or receipt. |
+
+`Enqueue` uses
+`SendError<T>` so a caller can recover an item without implementing
+`Debug` on it. `Publish` passes the exclusive publisher borrow from one
+step to the next. The owner retains the original error across interrupted
+waits, so this fold only needs to know when to stop.
+
+Inline and owned stages use a queue and a separate channel for the first cause.
+An error sent through a full data queue could wait forever. The owned
+consumer checks for shutdown before delivery.
+
+Inline, the caller controls the next poll. An owned consumer runs
+independently, so [delivery](../crates/main/cgp-concurrency/src/stream/connection/owned/delivery.rs)
+uses an output channel and a receipt channel. Enqueue completes before
+the reader takes the item. Omitting the receipt would let the consumer
+compute another result. Only a read that returns the item sends a receipt.
+
+A consumer can combine several inputs or produce several outputs per
+input. Count any prefetch by a custom producer separately.
 
 #### Reading and waiting {#reading-and-waiting .design}
 
@@ -1977,6 +2099,9 @@ cleanup later as the executor runs.
 
 ### Worker pool ownership {#worker-pool-ownership .design}
 
+A worker pool needs one admission decision shared by all submitters.
+Separate folds per submitter cannot enforce a shared limit.
+
 All submitters [share each worker’s queue limit](TRACEABILITY.md#worker-pool). Taking a job frees
 one slot, so another job can
 queue while that worker runs. Track running work separately. For unkeyed
@@ -2021,6 +2146,10 @@ omits an item, or one discard when shutdown
 releases an item still owned by the stage. After cleanup these three counts
 sum to admissions. A plain map has zero skips. A blocked upstream send has
 yet to enter this stage.
+
+For connected maps, count the source reads, map yields, successful sends,
+queue takes and reader deliveries separately. A receipt can confirm a
+delivery. Counting both as deliveries would count an item twice.
 
 Keep counts and trace filters local to the application. Observe
 existing admission and delivery decisions without advancing the source

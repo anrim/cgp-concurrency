@@ -7,6 +7,7 @@
 //! directly to a tagged handler. Bind [`Map`], [`Filter`] or [`FilterMap`] as an
 //! async computer to return input-ordered results after the source closes.
 //! Use [`connect`] for a bounded queue between stages on the application's executor.
+//! Use [`Map::owned`] to move a tagged map into either stage.
 
 #![expect(
     clippy::needless_lifetimes,
@@ -24,7 +25,7 @@ pub use cgp_handler_extra::stream::{
 use cgp_handler_extra::stream::{CooperativeReads, Native};
 use futures_util::StreamExt;
 
-use crate::executor::{BindBranches, StartBranch};
+use crate::executor::{BindBranches, BranchContext, StartBranch};
 use crate::{HasAsyncExecutor, Keep};
 
 mod connection;
@@ -42,6 +43,58 @@ pub type Map<Branch, Limit = cgp::field::impls::UseField<Symbol!("map_limit")>> 
 
 /// Collect an input-ordered report using the same limit key as the live [`Map`].
 pub use Map as CollectMap;
+
+/// A live map that owns its application. Build it with [`Map::owned`]
+/// and use [`AttachStream::attach`] on either side of a connection.
+pub struct OwnedMap<App, Code, Job> {
+    app: App,
+    limit: NonZeroUsize,
+    handler: PhantomData<fn() -> (Code, Job)>,
+}
+
+impl<Job, Limit, Mode> crate::Map<Job, Limit, Mode> {
+    /// Move the application into a live map so the stream can outlive the
+    /// caller. The limit is read once. All admitted calls share this
+    /// application and keep the original handler tag.
+    ///
+    /// The source stays with the map coordinator. It can borrow data unless
+    /// the coordinator itself is submitted to an executor. Use
+    /// [`StreamPipeline::stream`](crate::StreamPipeline::stream) to borrow
+    /// the application as well.
+    #[cfg_attr(
+        feature = "smol",
+        doc = concat!("\n\n```rust\n", include_str!("../examples/connect_map.rs"), "\n```")
+    )]
+    pub fn owned<App, Code>(app: App, _: PhantomData<Code>) -> OwnedMap<App, Code, Job>
+    where
+        Limit: FieldGetter<App, Self, Value = NonZeroUsize>,
+    {
+        OwnedMap {
+            limit: *Limit::get_field(&app, PhantomData),
+            app,
+            handler: PhantomData,
+        }
+    }
+}
+
+impl<App, Code, Job, S> AttachStream<S> for OwnedMap<App, Code, Job>
+where
+    S: Stream,
+    App: HasAsyncExecutor + HasErrorType,
+    Job: Handler<App, Code, S::Item>,
+    App::Executor: StartBranch<App, Code, Job, S::Item>,
+{
+    type Item = Result<Job::Output, App::Error>;
+
+    fn attach(self, source: S) -> impl Stream<Item = Self::Item> {
+        dispatch_bounded(
+            App::Executor::own(self.app),
+            source,
+            self.limit,
+            App::Executor::start,
+        )
+    }
+}
 
 /// Bounded [`crate::Filter`] over a raw stream. Attach with [`crate::StreamPipeline`]
 /// for ready-order results or bind [`cgp_handler::AsyncComputer`] for input-order collection.

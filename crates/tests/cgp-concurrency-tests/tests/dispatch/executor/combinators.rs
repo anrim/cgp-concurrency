@@ -2,8 +2,9 @@
 use core::num::NonZeroUsize;
 
 use cgp::field::traits::HasField;
-use cgp_concurrency::stream::{self, iter};
+use cgp_concurrency::stream::{self, AttachStream, iter};
 use cgp_handler::{HandlerRef, HandlerRefComponent, Promote, PromoteRef};
+use futures_lite::StreamExt;
 
 use super::*;
 
@@ -178,11 +179,13 @@ type EchoResult = Result<u8, String>;
 type EchoPair = Join<Product![ReturnInput, ReturnInput]>;
 type EchoSerial = stream::Map<ReturnInput, cgp::field::impls::UseField<Serial>>;
 
-async fn check_context_binding<R>(app: &App<R>, clones_per_call: usize)
+async fn check_context_binding<R: Clone>(app: &App<R>, clones_per_call: usize)
 where
     EchoPair:
         AsyncComputer<App<R>, (), Product![u8, u8], Output = Product![EchoResult, EchoResult]>,
     EchoSerial: AsyncComputer<App<R>, (), PairStream<u8>, Output = Vec<EchoResult>>,
+    stream::OwnedMap<App<R>, LocalTag, ReturnInput>:
+        AttachStream<PairStream<u8>, Item = EchoResult>,
 {
     let clones = || app.clones.0.load(Ordering::Relaxed);
     let join = EchoPair::join(app, product![1, 2]);
@@ -195,6 +198,14 @@ where
     assert_eq!(clones(), clones_per_call);
     assert_eq!(batch.await, [Ok(3), Ok(4)]);
     assert_eq!(clones(), 2 * clones_per_call);
+
+    // Share the runtime, but count copies of the moved application separately.
+    let owned = App::new(app.runtime.clone());
+    let copies = Arc::clone(&owned.clones.0);
+    let map = EchoSerial::owned(owned, PhantomData::<LocalTag>);
+    let results = map.attach(iter([5, 6]));
+    assert_eq!(results.collect::<Vec<_>>().await, [Ok(5), Ok(6)]);
+    assert_eq!(copies.load(Ordering::Relaxed), 0);
 }
 
 #[test]

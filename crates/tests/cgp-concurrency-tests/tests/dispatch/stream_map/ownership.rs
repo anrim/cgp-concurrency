@@ -1,3 +1,4 @@
+mod connected;
 pub(crate) mod mapped_graphs;
 
 use core::cell::Cell;

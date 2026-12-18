@@ -2,18 +2,46 @@ use core::future::poll_fn;
 use core::pin::{Pin, pin};
 use core::task::{Context, Poll, ready};
 
-use async_channel::{Receiver, Sender, bounded};
+use cgp::prelude::*;
+use cgp_handler::{Handler, HandlerComponent};
+use delivery::{Delivery, Publisher};
 use futures_util::future::select;
-use futures_util::{Stream, TryStream};
+use futures_util::{Stream, TryStream, TryStreamExt};
 use pin_project_lite::pin_project;
 
-use super::{Connection, ConnectionOutcome, ConnectionStages, Shutdown, StartConnection, record};
-use crate::runtime::{CanSpawnLocalTask, CanSpawnTask, TaskHandle, discard};
+use super::{Connection, ConnectionOutcome, ConnectionStages, Report, Shutdown, StartConnection};
+use crate::runtime::{CanSpawnLocalTask, CanSpawnTask, TaskHandle};
+use crate::stream::Fold;
 use crate::{LocalExecution, WorkerExecution};
 
+mod delivery;
+
+// The original cause stays with the owner. The fold only needs to know
+// whether to stop polling the stream.
+impl<E> HasErrorType for Report<E> {
+    type Error = ();
+}
+
+#[cgp_impl(new Publish)]
+impl<'a, T, E> Handler<(), (&'a mut Publisher<T>, Result<T, E>)> for Report<E> {
+    type Output = &'a mut Publisher<T>;
+
+    async fn handle(
+        &self,
+        _: PhantomData<()>,
+        (publisher, result): (&'a mut Publisher<T>, Result<T, E>),
+    ) -> Result<Self::Output, ()> {
+        // Record an outer error before dropping the stream can close the queue.
+        let item = result.map_err(|error| {
+            self.record(ConnectionOutcome::ConsumerFailed(error));
+        })?;
+        publisher.publish(item).await?;
+        Ok(publisher)
+    }
+}
+
 struct Reader<T, E> {
-    output: Receiver<T>,
-    delivered: Sender<()>,
+    delivery: Delivery<T>,
     shutdown: Shutdown<E>,
 }
 
@@ -68,54 +96,35 @@ impl<P: Future<Output = ()>, C: TryStream, T> ConnectionStages<P, C, T> {
             producer.work.await;
             producer.queue.close()
         };
-        let (results, output) = bounded(1);
-        let (delivered, receipt) = bounded(1);
+        let (mut publisher, delivery) = delivery::channel();
         let report = shutdown.report.clone();
-        let unread = output.clone();
         let consume = async move {
-            let mut work = pin!(consumer.work);
+            let mut work = pin!(consumer.work.into_stream());
             let deliver = async {
-                while let Some(result) = poll_fn(|cx| work.as_mut().try_poll_next(cx)).await {
-                    let item = match result {
-                        Ok(item) => item,
-                        Err(error) => {
-                            record(&report, ConnectionOutcome::ConsumerFailed(error));
-                            return;
-                        }
-                    };
-                    if results.try_send(item).is_err() || receipt.recv().await.is_err() {
-                        return;
-                    }
-                }
-                if !consumer.queue.drained() {
-                    record(&report, ConnectionOutcome::ConsumerEndedEarly);
+                let result = Fold::<Publish>::fold_stream(
+                    &report,
+                    PhantomData::<()>,
+                    &mut publisher,
+                    work.as_mut(),
+                )
+                .await;
+                if result.is_ok() && !consumer.queue.drained() {
+                    report.record(ConnectionOutcome::ConsumerEndedEarly);
                 }
             };
             // Stop even when the consumer is awaiting a handler or a receipt.
             // The reader need not poll to release the pending output.
             let _ = select(pin!(report.closed()), pin!(deliver)).await;
-            if let Ok(item) = unread.try_recv() {
-                discard(item);
-            }
             consumer.queue.drained()
         };
-        (
-            produce,
-            consume,
-            Reader {
-                output,
-                delivered,
-                shutdown,
-            },
-        )
+        (produce, consume, Reader { delivery, shutdown })
     }
 }
 
 impl<T, E> Reader<T, E> {
     fn start<H>(self, producer: H, consumer: H) -> OwnedConnection<T, H, E> {
         OwnedConnection {
-            output: self.output,
-            delivered: self.delivered,
+            delivery: self.delivery,
             tasks: [Some(producer), Some(consumer)],
             shutdown: self.shutdown,
             drained: true,
@@ -130,8 +139,7 @@ pin_project! {
     #[must_use = "dropping the connection aborts both stages"]
     pub struct OwnedConnection<T, H, E = core::convert::Infallible> {
         #[pin]
-        output: Receiver<T>,
-        delivered: Sender<()>,
+        delivery: Delivery<T>,
         tasks: [Option<H>; 2],
         shutdown: Shutdown<E>,
         drained: bool,
@@ -165,25 +173,24 @@ impl<T, E, H: TaskHandle<bool>> OwnedConnection<T, H, E> {
             match exit.into_result() {
                 Ok(drained) => *this.drained &= drained,
                 Err(error) => {
-                    record(&this.shutdown.report, ConnectionOutcome::TaskFailed(error));
+                    this.shutdown
+                        .report
+                        .record(ConnectionOutcome::TaskFailed(error));
                     if let Some(peer) = &this.tasks[1 - index] {
                         peer.abort();
                     }
-                    this.output.close();
-                    if let Ok(item) = this.output.try_recv() {
-                        discard(item);
-                    }
+                    this.delivery.close();
                 }
             }
         }
         if this.tasks.iter().all(Option::is_none) {
-            if !this.shutdown.report.is_closed() {
+            if !this.shutdown.report.recorded() {
                 let cause = if *this.drained {
                     ConnectionOutcome::Drained
                 } else {
                     ConnectionOutcome::ConsumerEndedEarly
                 };
-                record(&this.shutdown.report, cause);
+                this.shutdown.report.record(cause);
             }
             Poll::Ready(())
         } else {
@@ -198,21 +205,15 @@ impl<T, E, H: TaskHandle<bool>> Stream for OwnedConnection<T, H, E> {
     fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<T>> {
         let exits = self.as_mut().poll_exits(cx);
         let this = self.project();
-        if let Some(item) = ready!(this.output.poll_next(cx)) {
-            if this.shutdown.report.is_full() || this.shutdown.report.is_closed() {
-                discard(item);
-            } else {
-                let _ = this.delivered.try_send(());
-                return Poll::Ready(Some(item));
-            }
+        match ready!(this.delivery.poll_take(cx, &this.shutdown.report)) {
+            Some(item) => Poll::Ready(Some(item)),
+            None => exits.map(|()| None),
         }
-        exits.map(|()| None)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use alloc::rc::Rc;
     use core::cell::Cell;
     use core::convert::Infallible;
     use core::num::NonZeroUsize;
@@ -234,25 +235,25 @@ mod tests {
 
     #[test]
     fn another_consumer_poll_requires_a_receipt() {
-        let taken = Rc::new(Cell::new(0));
-        let count = taken.clone();
+        let taken = Cell::new(0);
         let (produce, consume, reader) =
             connect(NonZeroUsize::new(2).unwrap(), crate::stream::iter([1, 2]))
                 .attach(|input| {
                     input
-                        .inspect(move |_| count.set(count.get() + 1))
+                        .inspect(|_| taken.set(taken.get() + 1))
                         .map(Ok::<_, Infallible>)
                 })
                 .prepare();
         assert!(block_on(produce));
         let mut consume = pin!(consume);
+        let mut delivery = pin!(reader.delivery);
         for expected in 1..=2 {
-            assert!(block_on(poll_once(consume.as_mut())).is_none());
-            assert_eq!(taken.get(), expected);
-            assert_eq!(reader.output.try_recv(), Ok(expected));
-            assert!(block_on(poll_once(consume.as_mut())).is_none());
-            assert_eq!(taken.get(), expected);
-            reader.delivered.try_send(()).unwrap();
+            for _ in 0..2 {
+                assert!(block_on(poll_once(consume.as_mut())).is_none());
+                assert_eq!(taken.get(), expected);
+            }
+            let take = poll_fn(|cx| delivery.as_mut().poll_take(cx, &reader.shutdown.report));
+            assert_eq!(block_on(take), Some(expected));
         }
         assert!(block_on(consume));
     }

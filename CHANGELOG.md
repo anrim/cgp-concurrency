@@ -37,6 +37,21 @@ owner to request abort. A borrowed wait observes both exits and returns
 the outcome once.
 [Caller need](docs/REQUIREMENTS.md#need-connected-stages "Addresses") · [Independent progress](docs/REQUIREMENTS.md#req-advance-owned-stages-while-reading-pauses "Delivers") · [Queue capacity](docs/REQUIREMENTS.md#req-bound-the-queue-between-stages "Delivers") · [Independent feeds](docs/REQUIREMENTS.md#req-drain-feeds-independently "Delivers") · [Resume a read](docs/REQUIREMENTS.md#req-resume-a-connection-read "Delivers") · [Resume a wait](docs/REQUIREMENTS.md#req-resume-a-connection-shutdown-wait "Delivers") · [Owner drop](docs/REQUIREMENTS.md#req-release-a-dropped-connection "Delivers")
 
+### Bound a live map on either side of the queue
+
+Use [`Map::<Job>::owned(app, tag)`](crates/main/cgp-concurrency/examples/connect_map.rs)
+with `stream::AttachStream` to move a tagged map into either stage.
+The application's `AsyncExecutorComponent` controls the calls. Set the map
+limit independently of queue capacity. A later record can finish first,
+and an item error leaves the connection open. A full queue holds back
+the upstream map after one pending send.
+
+Maps, folds, searches and connection forwarding now share
+[`CooperativeReads`](crates/main/cgp-handler-extra/src/stream.rs).
+Custom stream stages can use `CooperativeReads.attach(source)` to yield
+during long runs of ready items. Existing applications need no new bindings.
+[Caller need](docs/REQUIREMENTS.md#need-connected-stages "Addresses") · [Normal drain](docs/REQUIREMENTS.md#req-finish-a-bounded-connection "Delivers") · [Independent limits](docs/REQUIREMENTS.md#req-bound-adjacent-stages-independently "Delivers") · [Upstream pause](docs/REQUIREMENTS.md#req-pause-a-producer-with-a-result-waiting "Delivers") · [Item errors](docs/REQUIREMENTS.md#req-continue-past-a-connected-item-error "Delivers")
+
 ### Choose connection execution through the application
 
 Use the same `AsyncExecutorComponent` binding as `Map` and `Join`.

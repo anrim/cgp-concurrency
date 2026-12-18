@@ -104,7 +104,7 @@ pub struct ConnectionBuilder<P, T, E = Infallible> {
 impl<P, T, E> ConnectionBuilder<P, T, E> {
     fn new(capacity: NonZeroUsize, producer: impl FnOnce(StageSender<T>) -> P) -> Self {
         let (sender, queue) = bounded(capacity.get());
-        let (report, cause) = bounded(1);
+        let shutdown = Shutdown::new();
         Self {
             producer: Stage {
                 work: producer(StageSender {
@@ -113,7 +113,7 @@ impl<P, T, E> ConnectionBuilder<P, T, E> {
                 queue: sender,
             },
             queue,
-            shutdown: Shutdown { report, cause },
+            shutdown,
         }
     }
 
@@ -175,15 +175,65 @@ pub enum ConnectionOutcome<E = Infallible> {
 // Keep the first cause separate from output. A failure can arrive while
 // the single output slot is full. Only the final wait removes the cause.
 struct Shutdown<E> {
-    report: Sender<ConnectionOutcome<E>>,
+    report: Report<E>,
     cause: Receiver<ConnectionOutcome<E>>,
 }
 
-fn record<E>(report: &Sender<ConnectionOutcome<E>>, cause: ConnectionOutcome<E>) {
-    if let Err(later) = report.try_send(cause) {
-        discard(later.into_inner());
-    } else {
-        report.close();
+impl<E> Shutdown<E> {
+    fn new() -> Self {
+        let (report, cause) = bounded(1);
+        Self {
+            report: Report(report),
+            cause,
+        }
+    }
+}
+
+struct Report<E>(Sender<ConnectionOutcome<E>>);
+
+impl<E> Clone for Report<E> {
+    fn clone(&self) -> Self {
+        Self(self.0.clone())
+    }
+}
+
+impl<E> Report<E> {
+    fn recorded(&self) -> bool {
+        // The first cause occupies the slot before its sender closes.
+        // After the wait collects it, the sender stays closed.
+        self.0.is_full() || self.0.is_closed()
+    }
+
+    fn closed(&self) -> impl Future<Output = ()> {
+        self.0.closed()
+    }
+
+    // Only the winner can start shutdown.
+    fn record(&self, cause: ConnectionOutcome<E>) -> bool {
+        if let Err(later) = self.0.try_send(cause) {
+            discard(later.into_inner());
+            false
+        } else {
+            self.0.close();
+            true
+        }
+    }
+
+    // Shutdown can win while a handler is being polled or an item is unread.
+    fn deliver<T>(&self, item: T) -> Option<T> {
+        if self.recorded() {
+            discard(item);
+            None
+        } else {
+            Some(item)
+        }
+    }
+}
+
+fn discard_queued<T>(queue: &Receiver<T>) {
+    queue.close();
+    while let Ok(item) = queue.try_recv() {
+        discard(item);
     }
 }
 
@@ -201,10 +251,7 @@ impl<T> QueueGuard<T> {
 
 impl<T> Drop for QueueGuard<T> {
     fn drop(&mut self) {
-        self.receiver.close();
-        while let Ok(item) = self.receiver.try_recv() {
-            discard(item);
-        }
+        discard_queued(&self.receiver);
     }
 }
 
@@ -254,7 +301,7 @@ impl<P: Future<Output = ()>, C: TryStream, T> InlineConnection<P, C, T> {
             *this.producer_closed = producer.queue.close();
             this.producer.set(None);
         }
-        if this.shutdown.report.is_closed() {
+        if this.shutdown.report.recorded() {
             this.consumer.set(None);
         } else if let Some(consumer) = this.consumer.as_mut().as_pin_mut() {
             let consumer = consumer.project();
@@ -270,7 +317,7 @@ impl<P: Future<Output = ()>, C: TryStream, T> InlineConnection<P, C, T> {
                 }
                 None => ConnectionOutcome::ConsumerEndedEarly,
             };
-            record(&this.shutdown.report, cause);
+            this.shutdown.report.record(cause);
             this.consumer.set(None);
         }
         // Closing the queue wakes the pending send. Let the producer observe

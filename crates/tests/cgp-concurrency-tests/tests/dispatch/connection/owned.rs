@@ -217,7 +217,8 @@ async fn closed_stages<Owner: Connection<Item = u8, Error = Infallible>>(
     let mut owner = pin!(owner);
     assert_exit(owner.as_mut(), ConnectionOutcome::Drained).await;
 
-    // The producer has exited. Delivery must resume without another input wake.
+    // The producer has exited. Only the publisher's own wake can resume
+    // delivery when its fold yields between receipts.
     let owner = connect(
         stream::once(0).boxed(),
         Box::new(|input| input.chain(stream::iter(1..=u8::MAX)).boxed()),

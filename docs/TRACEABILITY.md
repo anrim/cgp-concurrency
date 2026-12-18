@@ -76,7 +76,7 @@ Only passing evidence for the relevant commit and modes meets the
 | [Release a dropped join](REQUIREMENTS.md#req-release-a-dropped-join) | [Branch execution] | [Join] | [Join ordering] | Documented |
 | [Report the first listed branch error](REQUIREMENTS.md#req-report-the-first-listed-branch-error) | [Pipe handoff] | [Parallel group] | [Branch errors], [Parallel cases] | Documented |
 | [Limit copies when starting branches](REQUIREMENTS.md#req-limit-copies-when-starting-branches) | [Pipe handoff] | [Parallel group] | [Parallel cases] | Documented |
-| [Bound application copies](REQUIREMENTS.md#req-bound-application-copies) | [Map admission] | [Context binding] | [Application clones], [Worker source] | Documented |
+| [Bound application copies](REQUIREMENTS.md#req-bound-application-copies) | [Map admission] | [Context binding], [Owned map][Live dispatcher] | [Borrowed and moved applications][Application clones], [Worker source], [Non-cloneable application][Map checks] | Documented |
 | [Bound the size of an inline join](REQUIREMENTS.md#req-bound-the-size-of-an-inline-join) | [Branch execution] | [Join] | [Join checks] | Documented |
 
 ## Live results {#live-results .traceability}
@@ -88,9 +88,9 @@ Only passing evidence for the relevant commit and modes meets the
 | [Handle each accepted item once](REQUIREMENTS.md#req-handle-each-accepted-item-once) | [Map admission] | [Live dispatcher] | [Live map cases] | Documented |
 | [Deliver ready map results](REQUIREMENTS.md#req-deliver-ready-map-results) | [Map admission] | [Live dispatcher] | [Live map cases], [Worker source] | Documented |
 | [Continue after an item error](REQUIREMENTS.md#req-continue-after-an-item-error) | [Map admission] | [Live dispatcher] | [Live map cases], [Worker source] | Documented |
-| [Wait for demand](REQUIREMENTS.md#req-wait-for-demand) | [Stream inputs] | [Live dispatcher] | [Live map cases] | Documented |
-| [Fix the stream limit at setup](REQUIREMENTS.md#req-fix-the-stream-limit-at-setup) | [Stream inputs] | [Live dispatcher] | [Live map cases] | Documented |
-| [Bound outstanding map items](REQUIREMENTS.md#req-stream-limit) | [Map admission] | [Live dispatcher] | [Live map cases], [Admission checks] | Documented |
+| [Wait for demand](REQUIREMENTS.md#req-wait-for-demand) | [Stream inputs], [Capacity rules] | [Live dispatcher] | [Live map cases], [Stage demand][Map checks] | Documented |
+| [Fix the stream limit at setup](REQUIREMENTS.md#req-fix-the-stream-limit-at-setup) | [Stream inputs] | [Live dispatcher] | [Live map cases], [Owned map setup][Compose streams] | Documented |
+| [Bound outstanding map items](REQUIREMENTS.md#req-stream-limit) | [Capacity rules], [Map admission], [Bounded composition] | [Live dispatcher] | [Live map cases], [Admission checks] | Documented |
 | [Deliver ready matches and errors](REQUIREMENTS.md#req-deliver-ready-matches-and-errors) | [Map admission] | [Live dispatcher] | [Selection cases] | Documented |
 | [Select or transform matches](REQUIREMENTS.md#req-select-or-transform-matches) | [Publishing] | [Live dispatcher] | [Selection cases] | Documented |
 | [Free capacity on a skip](REQUIREMENTS.md#req-free-capacity-on-a-skip) | [Map admission] | [Live dispatcher] | [Selection cases] | Documented |
@@ -107,7 +107,7 @@ Only passing evidence for the relevant commit and modes meets the
 | Requirement | Design | Task or implementation | Verification | Status |
 | --- | --- | --- | --- | --- |
 | [Collect results in input order](REQUIREMENTS.md#req-collect-results-in-input-order) | [Batch execution] | [Batch collector] | [Collection cases], [Spawned batches] | Documented |
-| [Refill an ordered batch on completion](REQUIREMENTS.md#req-refill-an-ordered-batch-on-completion) | [Batch execution] | [Batch collector] | [Admission checks], [Collection cases], [Spawned batches] | Documented |
+| [Refill an ordered batch on completion](REQUIREMENTS.md#req-refill-an-ordered-batch-on-completion) | [Batch execution], [Bounded composition] | [Batch collector], [Live dispatcher] | [Admission checks], [Collection cases], [Spawned batches] | Documented |
 | [Preserve ordered selections](REQUIREMENTS.md#req-preserve-ordered-selections) | [Batch execution] | [Batch selection] | [Spawned batches], [Filter cases] | Documented |
 | [Stop reading at end of input](REQUIREMENTS.md#req-stop-reading-at-end-of-input) | [Batch execution] | [Batch collector] | [Batch unit tests] | Documented |
 | [Complete an empty report](REQUIREMENTS.md#req-complete-an-empty-report) | [Batch execution] | [Batch collector] | [Batch unit tests] | Documented |
@@ -172,13 +172,18 @@ Only passing evidence for the relevant commit and modes meets the
 
 The [owned feed workflow](TESTING.md#owned-stage-progress "Validates")
 covers independent progress on Tokio and Smol local and worker executors.
-All five modes cover normal drain. Map composition, application failures,
-send recovery and explicit cancellation remain open.
+All five modes cover normal drain and independent map limits. Application
+failures, send recovery and explicit cancellation remain open.
+
+The [proposed reuse](DESIGN.md#shared-bounded-processing) affects the
+[live map](#live-results), [ordered report](#ordered-report) and connection
+checks. The [comparison plan](TESTING.md#bounded-processing-comparison)
+applies to the refactor. The rows below describe the current implementation.
 
 | Requirement | Design | Task or implementation | Verification | Status |
 | --- | --- | --- | --- | --- |
-| [Finish a bounded connection](REQUIREMENTS.md#req-finish-a-bounded-connection) | [Drain] | [Inline], [Owned stages], [Live map] | [Two feeds], [Both stages released at EOF][Inline checks], [Owned checks], [Delivery order][Map checks] | Partial |
-| [Stop waiting for unread output](REQUIREMENTS.md#req-stop-waiting-for-unread-output) | [Wait ownership][Drain] | [Inline], [Owned stages], [Cancel] | [Repeated waits][Inline checks], [Output receipt][Owned handoff], [Cancel without reading][Waits] | Partial |
+| [Finish a bounded connection](REQUIREMENTS.md#req-finish-a-bounded-connection) | [Drain] | [Inline], [Owned stages], [Live dispatcher] | [Two feeds], [Both stages released at EOF][Inline checks], [Delivery after input closure][Owned checks], [Delivery order][Map checks] | Documented |
+| [Stop waiting for unread output](REQUIREMENTS.md#req-stop-waiting-for-unread-output) | [Wait ownership][Drain], [Connection delivery] | [Inline], [Owned stages], [Output delivery], [Fold][Accumulator], [Cancel] | [Repeated waits][Inline checks], [Output receipt][Owned handoff], [Unread map result][Map checks], [Cancel without reading][Waits] | Partial |
 | [Drain feeds independently](REQUIREMENTS.md#req-drain-feeds-independently) | [Feed order][Drain] | [Inline], [Owned stages] | [Two feeds], [Owned feeds][Owned checks] | Documented |
 | [Select connection execution](REQUIREMENTS.md#req-select-connection-execution) | [Execution policy], [Connection progress] | [Connection binding], [Owned stages] | [Context and transfer checks](TESTING.md#connection-execution "Verifies") | Documented |
 | [Advance owned stages while reading pauses](REQUIREMENTS.md#req-advance-owned-stages-while-reading-pauses) | [Connection progress] | [Owned stages] | [Idle reader], [Owned checks] | Documented |
@@ -186,17 +191,17 @@ send recovery and explicit cancellation remain open.
 | [Release pending work after producer failure](REQUIREMENTS.md#req-release-pending-work-after-producer-failure) | [Peer shutdown] | [Producer failure] | [Retained and delivered records][Producer checks] | Planned |
 | [Report early consumer exit](REQUIREMENTS.md#req-report-early-consumer-exit) | [Drain], [Peer shutdown] | [Inline], [Owned stages], [Consumer exit] | [Inline checks], [Open source][Owned checks], [Closed queue][Owned handoff], [Blocked send][Consumer checks] | Partial |
 | [Recover from an abandoned connection](REQUIREMENTS.md#req-recover-from-an-abandoned-connection) | [Peer shutdown] | [Consumer exit] | [Recover or drop the send][Consumer checks] | Planned |
-| [Bound the queue between stages](REQUIREMENTS.md#req-bound-the-queue-between-stages) | [Admission] | [Inline], [Owned stages] | [Queue occupancy], [Inline checks], [Owned checks] | Documented |
-| [Yield during continuous forwarding](REQUIREMENTS.md#req-yield-during-continuous-forwarding) | [Cooperative polling][Map admission] | [Forwarding][Inline], [Fold][Accumulator], [Polling budget][Stream adapters] | [Wake and borrowed tail][Inline checks] | Documented |
-| [Bound adjacent stages independently](REQUIREMENTS.md#req-bound-adjacent-stages-independently) | [Admission] | [Live map] | [One refill][Map checks] | Planned |
-| [Pause a producer with a result waiting](REQUIREMENTS.md#req-pause-a-producer-with-a-result-waiting) | [Admission] | [Live map] | [Upstream map][Map checks] | Planned |
+| [Bound the queue between stages](REQUIREMENTS.md#req-bound-the-queue-between-stages) | [Admission], [Capacity rules], [Bounded composition] | [Inline], [Owned stages], [Fold][Accumulator] | [Queue occupancy], [Inline checks], [Owned checks] | Documented |
+| [Yield during continuous forwarding](REQUIREMENTS.md#req-yield-during-continuous-forwarding) | [Cooperative polling][Bounded composition] | [Forwarding][Inline], [Fold][Accumulator], [Polling budget][Stream adapters] | [Wake and borrowed tail][Inline checks] | Documented |
+| [Bound adjacent stages independently](REQUIREMENTS.md#req-bound-adjacent-stages-independently) | [Capacity rules], [Bounded composition], [Admission] | [Live dispatcher], [Output delivery] | [One refill and two connected maps][Map checks], [Receipt before refill][Owned handoff], [Different map limits][Compose streams], [Skipped items][Selection cases] | Documented |
+| [Pause a producer with a result waiting](REQUIREMENTS.md#req-pause-a-producer-with-a-result-waiting) | [Admission], [Delivery][Connection delivery] | [Live dispatcher], [Forwarding][Inline], [Fold][Accumulator] | [Upstream map][Map checks] | Documented |
 | [Resume a connection read](REQUIREMENTS.md#req-resume-a-connection-read) | [Read ownership][Drain] | [Inline], [Owned stages] | [Inline checks], [Owned checks] | Documented |
 | [Resume a connection shutdown wait](REQUIREMENTS.md#req-resume-a-connection-shutdown-wait) | [Wait ownership][Drain] | [Inline], [Owned stages], [Consumer exit], [Producer failure], [Cancel] | [One success][Inline checks], [Owned checks], [Other outcomes][Waits] | Partial |
 | [Stop a blocked connection](REQUIREMENTS.md#req-stop-a-blocked-connection) | [Cancellation] | [Cancel] | [Full and empty queues][Cleanup], [Waits] | Planned |
 | [Account for items after cancellation](REQUIREMENTS.md#req-account-for-items-after-cancellation) | [Cancellation] | [Cancel] | [Items and slots][Cleanup] | Planned |
-| [Release a dropped connection](REQUIREMENTS.md#req-release-a-dropped-connection) | [Owner drop][Cancellation] | [Inline], [Owned stages] | [Inline checks], [Both tasks released][Owned checks] | Documented |
+| [Release a dropped connection](REQUIREMENTS.md#req-release-a-dropped-connection) | [Owner drop][Cancellation] | [Inline], [Owned stages] | [Inline checks], [Both tasks released][Owned checks], [Nested map cleanup][Map checks] | Documented |
 | [Report the first terminal cause](REQUIREMENTS.md#req-report-the-first-terminal-cause) | [First cause][Peer shutdown] | [Consumer exit], [Producer failure], [Cancel] | [Both event orders][Races], [Waits] | Planned |
-| [Continue past a connected item error](REQUIREMENTS.md#req-continue-past-a-connected-item-error) | [Admission] | [Live map] | [Error then success][Map checks] | Planned |
+| [Continue past a connected item error](REQUIREMENTS.md#req-continue-past-a-connected-item-error) | [Admission], [Capacity rules] | [Live dispatcher], [Output delivery] | [Error then success][Map checks] | Documented |
 
 ## Stream routing {#stream-routing .traceability}
 
@@ -210,7 +215,7 @@ send recovery and explicit cancellation remain open.
 | [Keep a key on one output](REQUIREMENTS.md#req-keep-a-key-on-one-output) | [Publishing] | [Route by key] | [Router shutdown] | Planned |
 | [Keep each output in arrival order](REQUIREMENTS.md#req-keep-each-output-in-arrival-order) | [Publishing] | [Route by key] | [Router shutdown] | Planned |
 | [Drain routed outputs after input closes](REQUIREMENTS.md#req-drain-routed-outputs-after-input-closes) | [Publishing] | [Drain outputs] | [Router shutdown] | Planned |
-| [Pause intake at a full output](REQUIREMENTS.md#req-pause-intake-at-a-full-output) | [Branch selection] | [Wait for space] | [Router shutdown] | Planned |
+| [Pause intake at a full output](REQUIREMENTS.md#req-pause-intake-at-a-full-output) | [Capacity rules], [Branch selection] | [Wait for space] | [Router shutdown] | Planned |
 | [Account for a router item at shutdown](REQUIREMENTS.md#req-account-for-a-router-item-at-shutdown) | [Publishing] | [Recover send] | [Router shutdown] | Planned |
 | [Report destination closure](REQUIREMENTS.md#req-report-destination-closure) | [Publishing] | [Recover send] | [Router shutdown] | Planned |
 | [Resolve a send during shutdown](REQUIREMENTS.md#req-resolve-a-send-during-shutdown) | [Publishing] | [Recover send] | [Router shutdown] | Planned |
@@ -292,7 +297,7 @@ send recovery and explicit cancellation remain open.
 | Requirement | Design | Task or implementation | Verification | Status |
 | --- | --- | --- | --- | --- |
 | [Share admission capacity](REQUIREMENTS.md#req-share-admission-capacity) | [Pool ownership] | [Share capacity] | [Pool shutdown] | Planned |
-| [Free a queue slot when a worker takes a job](REQUIREMENTS.md#req-free-a-queue-slot-when-a-worker-takes-a-job) | [Pool ownership] | [Share capacity] | [Pool shutdown] | Planned |
+| [Free a queue slot when a worker takes a job](REQUIREMENTS.md#req-free-a-queue-slot-when-a-worker-takes-a-job) | [Capacity rules], [Pool ownership] | [Share capacity] | [Pool shutdown] | Planned |
 | [Withdraw a waiting job](REQUIREMENTS.md#req-withdraw-a-waiting-job) | [Pool ownership] | [Share capacity] | [Pool shutdown] | Planned |
 | [Refuse waiting jobs on closure](REQUIREMENTS.md#req-refuse-waiting-jobs-on-closure) | [Pool ownership] | [Close the pool] | [Pool shutdown] | Planned |
 | [Account for every accepted pool job](REQUIREMENTS.md#req-account-for-every-accepted-pool-job) | [Pool ownership] | [Close the pool] | [Pool shutdown] | Planned |
@@ -550,6 +555,9 @@ send recovery and explicit cancellation remain open.
 [Build profiles]: DESIGN.md#build-profiles "Realizes"
 [Cancellation]: DESIGN.md#cancellation-and-owner-drop "Realizes"
 [Checkpoint policy]: DESIGN.md#checkpoint-replay "Realizes"
+[Bounded composition]: DESIGN.md#bounded-composition "Realizes"
+[Capacity rules]: DESIGN.md#bounded-processing "Realizes"
+[Connection delivery]: DESIGN.md#connection-admission-and-delivery "Realizes"
 [Connection progress]: DESIGN.md#owned-stage-progress "Realizes"
 [Conversion rule]: DESIGN.md#conversion-and-error-lifting "Realizes"
 [Cost comparisons]: DESIGN.md#measuring-the-effect-of-a-limit "Realizes"
@@ -602,7 +610,6 @@ send recovery and explicit cancellation remain open.
 [In-memory release]: ROADMAP.md#publish-in-memory "Addresses"
 [Isolate releases]: ROADMAP.md#isolate-build-runs "Addresses"
 [Isolate settings]: ROADMAP.md#independent-settings "Addresses"
-[Live map]: ROADMAP.md#connected-map "Addresses"
 [Local release]: ROADMAP.md#keep-signed-release "Addresses"
 [Original image]: ROADMAP.md#approve-original-image "Addresses"
 [Other keys]: ROADMAP.md#other-keys "Addresses"
@@ -669,6 +676,7 @@ send recovery and explicit cancellation remain open.
 [Offload]: ../crates/rtes/cgp-concurrency-runtime/src/offload.rs "Implements"
 [Owned predicate]: ../crates/main/cgp-handler-extra/src/keep.rs "Implements"
 [Connection binding]: ../crates/main/cgp-concurrency/src/stream/connection/execution.rs "Implements"
+[Output delivery]: ../crates/main/cgp-concurrency/src/stream/connection/owned/delivery.rs "Implements"
 [Owned stages]: ../crates/main/cgp-concurrency/src/stream/connection/owned.rs "Implements"
 [Parallel group]: ../crates/main/cgp-concurrency/src/parallel.rs "Implements"
 [Parallel policy]: ../crates/main/cgp-concurrency/src/parallel.rs "Implements"

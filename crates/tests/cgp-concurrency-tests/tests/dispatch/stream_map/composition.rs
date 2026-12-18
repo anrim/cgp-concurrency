@@ -3,7 +3,9 @@ use core::num::NonZeroUsize;
 use core::pin::pin;
 
 use async_channel::{Receiver, RecvError, Sender, bounded};
+use cgp::component::UseContext;
 use cgp::field::impls::UseField;
+use cgp::field::traits::HasField;
 use cgp::prelude::*;
 use cgp_concurrency::prelude::*;
 use cgp_concurrency::stream::AttachStream;
@@ -16,9 +18,11 @@ type Row = (u8, Receiver<bool>);
 type Decision = Result<Option<Row>, RecvError>;
 type Select = Map<Keep<Approved>>;
 type Record = Map<RecordDecision, UseField<Symbol!("record_limit")>>;
+type CountedRecord = Map<RecordDecision, UseContext>;
 
 #[derive(Default)]
 struct Counts {
+    lookups: Cell<usize>,
     reads: Cell<usize>,
     handoffs: Cell<usize>,
     deliveries: Cell<usize>,
@@ -53,6 +57,16 @@ impl<'a> App<'a> {
                 counts,
             },
         )
+    }
+}
+
+impl HasField<CountedRecord> for App<'_> {
+    type Value = NonZeroUsize;
+
+    fn get_field(&self, _: PhantomData<CountedRecord>) -> &NonZeroUsize {
+        let lookups = &self.counts.lookups;
+        lookups.set(lookups.get() + 1);
+        &self.record_limit
     }
 }
 
@@ -167,6 +181,51 @@ fn named_pipe_charges_each_map_until_its_own_delivery() {
     ));
     assert!(matches!(try_finish(pin!(output.next())), Ok(None)));
     assert_eq!(counts.outstanding(), (0, 0));
+}
+
+#[test]
+fn connected_maps_keep_their_own_limits_and_release_outstanding_rows() {
+    let counts = Counts::default();
+    let (_, review) = App::new(&counts);
+    let (record, storage) = App::new(&counts);
+    let tag = PhantomData::<Review>;
+    let (rows, input) = bounded(5);
+    let votes = [1, 2, 3, 4, 5].map(|id| {
+        let (vote, decision) = bounded(1);
+        if id != 1 {
+            vote.try_send(true).unwrap();
+        }
+        rows.try_send((id, decision)).unwrap();
+        vote
+    });
+
+    let decisions = Select::owned(review, tag).attach(input);
+    let recorder = CountedRecord::owned(storage, tag);
+    assert_eq!(counts.lookups.get(), 1);
+    let mut owner = Box::pin(
+        cgp_concurrency::stream::connect(NonZeroUsize::MIN, decisions)
+            .start(&ErrorOnly::<()>::default(), |input| recorder.attach(input)),
+    );
+    // Review holds 1, recording holds 2, 3 is queued and 4 waits to send.
+    // Using the two-slot default for recording would also read 5.
+    try_finish(pin!(owner.next())).expect_err("recording is gated");
+    assert_eq!(rows.len(), 1);
+    record.try_send(()).unwrap();
+    assert!(matches!(
+        try_finish(pin!(owner.next())),
+        Ok(Some(Ok(Some(2))))
+    ));
+    assert_eq!(rows.len(), 1);
+    try_finish(pin!(owner.next())).expect_err("only row 3 can enter recording");
+    assert!(rows.is_empty());
+    assert_eq!(
+        votes.each_ref().map(Sender::is_closed),
+        [false, true, false, false, false]
+    );
+    drop(owner);
+    assert_eq!(counts.lookups.get(), 1);
+    assert!(votes.iter().all(Sender::is_closed));
+    assert!(rows.is_closed() && record.is_closed());
 }
 
 #[test]
