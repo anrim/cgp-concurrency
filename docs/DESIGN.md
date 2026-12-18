@@ -925,9 +925,9 @@ assert_eq!(next.await.unwrap_err().0, right);
 A caller needing backpressure during graph execution would need incremental
 delivery or smaller runs. If a node itself waits on a send, it holds a graph
 slot. Cooperative cancellation must wake that send so the graph can drain.
-See [inline shutdown](#shutdown-of-a-bounded-connection) and the
-[planned cancellation rules](#cancellation-and-owner-drop). The current graph
-API returns its requested outputs together.
+See [connection shutdown](#shutdown-of-a-bounded-connection) and
+[cancellation and owner drop](#cancellation-and-owner-drop). The graph API
+returns its requested outputs together.
 
 ### Fork owned tasks {#fork-owned-tasks .design}
 
@@ -2099,21 +2099,29 @@ external destination stay with the recipient.
 The producer can finish cleanup after reporting failure. An interrupted
 wait leaves the cause with the owner. Only a wait after both exits takes
 the outcome, including the original `ProducerFailed` or `ConsumerFailed`
-error.
+error. Publishing the cause can wake the owner before the reporting
+thread closes the channel. The owner also closes it before taking the
+outcome so a later cancellation or drain cannot fill the slot again.
 
 #### Cancellation and owner drop {#cancellation-and-owner-drop .design}
 
-**Inline today.** Dropping the owner immediately releases both stages,
-queued items, the pending send and any output held by a wait. Readers
-and external destinations keep records they already received or accepted.
+[`owner.as_mut().request_cancel()`](../crates/main/cgp-concurrency/examples/cancel_connection.rs)
+records `Cancelled` immediately if the terminal slot is free. Only the
+first cause starts shutdown. A later cancellation leaves earlier cleanup
+running. Use `owner.cancel().await` to request cancellation and wait for
+both stages to exit. To interrupt that wait, use `owner.as_mut().cancel()`
+and drop the returned future. Resume with `owner.wait().await` to collect
+the original outcome once.
 
-**Planned cancellation.** Explicit cancellation will stop intake, wake
-blocked sends and receives, and release unread output. In the
-[map example](#admit-individual-stream-items), releasing A through D frees
-both map slots and the queue slot. E stays unread.
+Cancellation and owner drop release the queue, pending send and unread
+output. Readers and external destinations keep accepted records. In the
+[map example](#admit-individual-stream-items), A through D are released
+and E stays unread. Inline, the caller drops both stages immediately.
 
-**Owned stages.** Dropping the owner requests abort through both
+For owned stages, cancellation and owner drop request abort through both
 [task handles](../crates/rtes/cgp-concurrency-runtime/src/spawn.rs).
+Observing an aborted task during the wait leaves the other task's
+original abort request in effect.
 Drive the executor to reclaim their work. The connection uses
 [borrowed task waits](../crates/rtes/cgp-concurrency-runtime/src/control.rs)
 to observe both exits. Calls aborted by a dropped nested map can finish

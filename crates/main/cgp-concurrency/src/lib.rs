@@ -12,6 +12,7 @@
 [connect_map]: crate::Map::owned
 [recover_send]: crate::stream::connect_with
 [producer_failure]: crate::stream::StageSender::fail
+[cancel_connection]: crate::stream::Connection::cancel
 [drain_feeds]: crate::stream::Connection::wait
 [zip]: crate::Map#pair-inputs-with-zip
 [flat_map]: crate::Map#flatten-successful-batches

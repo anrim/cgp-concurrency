@@ -28,6 +28,28 @@ pub trait Connection: Stream {
     /// Application error shared by the two stages.
     type Error;
 
+    /// Stop both stages now without waiting for cleanup. The first outcome
+    /// wins. Call [`wait`](Self::wait) later to observe it after both exits.
+    fn request_cancel(self: Pin<&mut Self>);
+
+    /// Request cancellation immediately, then wait for both stages to exit.
+    ///
+    /// If cancellation wins, release unread output and stop both stages.
+    /// Inline work drops on the caller. Spawned work stops at a poll boundary
+    /// as the executor runs. If a stage already started shutdown, its cleanup
+    /// continues and the original outcome wins. Drop the returned future
+    /// to interrupt the wait and resume with [`wait`](Self::wait).
+    ///
+    /// ```rust
+    #[doc = include_str!("../../examples/cancel_connection.rs")]
+    /// ```
+    fn cancel(
+        mut self: Pin<&mut Self>,
+    ) -> impl Future<Output = Option<ConnectionOutcome<Self::Error>>> {
+        self.as_mut().request_cancel();
+        self.wait()
+    }
+
     /// Drive shutdown without consuming output. Returns the outcome once,
     /// then `None` on subsequent waits.
     ///
@@ -254,6 +276,8 @@ impl<T> Stream for StageInput<T> {
 pub enum ConnectionOutcome<E = Infallible> {
     /// Both stages finished and the reader received all output.
     Drained,
+    /// The caller stopped both stages before another outcome was recorded.
+    Cancelled,
     /// The consumer ended with input outstanding.
     ConsumerEndedEarly,
     /// The producer stopped the connection with [`StageSender::fail`].
@@ -300,15 +324,20 @@ impl<E> Report<E> {
         self.0.closed()
     }
 
-    // Keep the first cause for wait(). A peek may free the channel slot
-    // before the recording thread closes it.
+    // try_send can wake the owner before the reporting thread calls close.
+    // The owner also closes the channel so removing the cause cannot
+    // leave a free slot for another outcome.
+    fn close(&self) {
+        self.0.close();
+    }
+
     fn poll_closed(
         &self,
         cause: Pin<&mut Peekable<Receiver<ConnectionOutcome<E>>>>,
         cx: &mut Context<'_>,
     ) -> Poll<()> {
         ready!(cause.poll_peek(cx));
-        self.0.close();
+        self.close();
         Poll::Ready(())
     }
 
@@ -318,7 +347,7 @@ impl<E> Report<E> {
             discard(later.into_inner());
             false
         } else {
-            self.0.close();
+            self.close();
             true
         }
     }
@@ -382,6 +411,15 @@ pin_project! {
 impl<P: Future<Output = ()>, C: TryStream, T> Connection for InlineConnection<P, C, T> {
     type Error = C::Error;
 
+    fn request_cancel(self: Pin<&mut Self>) {
+        let mut this = self.project();
+        if this.report.record(ConnectionOutcome::Cancelled) {
+            this.consumer.set(None);
+            this.producer.set(None);
+            discard(this.unread.take());
+        }
+    }
+
     async fn wait(mut self: Pin<&mut Self>) -> Option<ConnectionOutcome<C::Error>> {
         loop {
             if self.unread.is_some() {
@@ -391,6 +429,7 @@ impl<P: Future<Output = ()>, C: TryStream, T> Connection for InlineConnection<P,
                 discard(self.as_mut().project().unread.take());
             }
             let Some(item) = poll_fn(|cx| self.as_mut().poll_stages(cx)).await else {
+                self.report.close();
                 return self.as_mut().project().cause.next().await;
             };
             *self.as_mut().project().unread = Some(item);
@@ -465,6 +504,23 @@ mod tests {
     use futures_lite::future::block_on;
 
     use super::*;
+
+    #[test]
+    fn cancellation_cannot_replace_a_failure_collected_before_close() {
+        let producer = connect_with(NonZeroUsize::MIN, |_| core::future::ready(()));
+        let mut owner = pin!(producer.start(
+            &cgp::error::ErrorOnly::<()>::default(),
+            |input: StageInput<()>| input.map(Ok)
+        ));
+        // A retained endpoint can wake the reader inside try_send, before close.
+        let failure = ConnectionOutcome::ProducerFailed("source");
+        owner.report.0.try_send(failure).unwrap();
+        assert_eq!(
+            block_on(owner.as_mut().wait()),
+            Some(ConnectionOutcome::ProducerFailed("source"))
+        );
+        assert_eq!(block_on(owner.as_mut().cancel()), None);
+    }
 
     #[test]
     fn pending_item_enters_the_queue_before_the_next_source_read() {

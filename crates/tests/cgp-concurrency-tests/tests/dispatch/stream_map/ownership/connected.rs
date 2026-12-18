@@ -309,39 +309,47 @@ macro_rules! cases {
         #[test]
         fn two_maps_account_for_each_handoff() {
             run(2, async |$app| {
-                let (feed, source) = feed();
-                let (send, yielded) = unbounded();
-                let (take, admitted) = unbounded();
-                let upstream = Map::<ReturnInput>::owned($app.clone(), PhantomData::<Log>)
-                    .attach(source)
-                    .map(Result::unwrap)
-                    .inspect(move |_| send.try_send(()).unwrap());
-                let downstream = Map::<Read, OneAtATime>::owned($app.clone(), PhantomData::<Log>);
-                let owner = stream::connect(NonZeroUsize::MIN, upstream).start(&*$app, |input| {
-                    downstream.attach(input.inspect(move |_| take.try_send(()).unwrap()))
-                });
-                let mut owner = pin!(owner);
-                try_finish(pin!(owner.next())).expect_err("downstream is gated");
-                // The third yield requires one take and leaves the next send
-                // blocked. One upstream call still owns the fourth input.
-                for _ in 0..3 {
-                    yielded.recv().await.unwrap();
+                for cancel in [false, true] {
+                    let (feed, source) = feed();
+                    let (send, yielded) = unbounded();
+                    let (take, admitted) = unbounded();
+                    let upstream = Map::<ReturnInput>::owned($app.clone(), PhantomData::<Log>)
+                        .attach(source)
+                        .map(Result::unwrap)
+                        .inspect(move |_| send.try_send(()).unwrap());
+                    let downstream = Map::<Read, OneAtATime>::owned($app.clone(), PhantomData::<Log>);
+                    let owner = stream::connect(NonZeroUsize::MIN, upstream).start(&*$app, |input| {
+                        downstream.attach(input.inspect(move |_| take.try_send(()).unwrap()))
+                    });
+                    let mut owner = pin!(owner);
+                    try_finish(pin!(owner.next())).expect_err("downstream is gated");
+                    // The third yield requires one take and leaves the next send
+                    // blocked. One upstream call still owns the fourth input.
+                    for _ in 0..3 {
+                        yielded.recv().await.unwrap();
+                    }
+                    // A worker can refill the queue between the take and its probe.
+                    admitted.recv().await.unwrap();
+                    feed.expect_reads(4, 1).await;
+                    assert!(yielded.is_empty() && admitted.is_empty());
+                    if cancel {
+                        assert_eq!(owner.as_mut().cancel().await, Some(ConnectionOutcome::Cancelled));
+                        feed.assert_released($spawned).await;
+                        assert!(yielded.is_empty() && admitted.is_empty(), "refilled during cancellation");
+                    } else {
+                        feed.input.close();
+                        for probe in &feed.jobs {
+                            probe.gate.try_send(()).unwrap();
+                        }
+                        let mut ids = owner.as_mut().map(Result::unwrap).collect::<Vec<_>>().await;
+                        ids.sort_unstable();
+                        assert_eq!(ids, b"ABCDE");
+                        assert_eq!(4 + feed.reads.len(), ids.len());
+                        assert_eq!(3 + yielded.len(), ids.len());
+                        assert_eq!(1 + admitted.len(), ids.len());
+                        assert_eq!(owner.as_mut().wait().await, Some(ConnectionOutcome::Drained));
+                    }
                 }
-                // A worker can refill the queue between the take and its probe.
-                admitted.recv().await.unwrap();
-                feed.expect_reads(4, 1).await;
-                assert!(yielded.is_empty() && admitted.is_empty());
-                feed.input.close();
-                for probe in &feed.jobs {
-                    probe.gate.try_send(()).unwrap();
-                }
-                let mut ids = owner.as_mut().map(Result::unwrap).collect::<Vec<_>>().await;
-                ids.sort_unstable();
-                assert_eq!(ids, b"ABCDE");
-                assert_eq!(4 + feed.reads.len(), ids.len());
-                assert_eq!(3 + yielded.len(), ids.len());
-                assert_eq!(1 + admitted.len(), ids.len());
-                assert_eq!(owner.as_mut().wait().await, Some(ConnectionOutcome::Drained));
             });
         }
 
@@ -383,8 +391,8 @@ macro_rules! cases {
         }
 
         #[test]
-        fn owner_drop_releases_an_unread_result_and_all_admitted_work() {
-            run(2, async |$app| {
+        fn cancellation_and_owner_drop_release_all_admitted_work() {
+            run(2, async |$app| for cancel in [false, true] {
                 let (feed, source) = feed();
                 let (publish, yielded) = bounded(1);
                 let map = Map::<WaitForRelease>::owned($app.clone(), PhantomData::<()>);
@@ -405,6 +413,14 @@ macro_rules! cases {
                 assert!(poll_once(owner.as_mut().wait()).await.is_none());
                 assert!(!a.gate.is_closed() && !b.value.is_closed());
                 assert_eq!(feed.input.len(), 1);
+                if cancel {
+                    // Dropping the borrowed cancellation wait must not undo the request.
+                    owner.as_mut().request_cancel();
+                    assert_eq!(owner.as_mut().wait().await, Some(ConnectionOutcome::Cancelled));
+                    assert!(feed.input.is_closed());
+                    assert!(owner.next().await.is_none());
+                    assert_eq!(owner.as_mut().wait().await, None);
+                }
                 drop(owner);
                 feed.assert_released($spawned).await;
             });

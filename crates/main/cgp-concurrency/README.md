@@ -58,6 +58,14 @@ To [merge two feeds][drain_feeds], pass pinned borrows to
 `futures_util::stream::select`. Release the merged reader before waiting
 on each owner.
 
+To [stop without draining][cancel_connection], call `owner.cancel().await`.
+To signal now and wait later, call `owner.as_mut().request_cancel()`.
+Both calls signal immediately. If you interrupt `owner.as_mut().cancel()`,
+resume with `owner.wait().await` to collect the outcome once.
+If cancellation wins, both stages stop and unread work is released.
+Records already delivered or accepted elsewhere stay with the recipient.
+An earlier failure or early consumer exit keeps its original outcome.
+
 Use [`stream::connect_with(capacity, producer)`][recover_send] when
 the producer needs the unsent item. Pass the consumer to
 `.start(&app, consumer)`. The producer gets a `StageSender`. Await
@@ -1337,6 +1345,7 @@ A provider that submits its own tasks can wrap their join future with `HandlerTa
 [connect_map]: examples/connect_map.rs
 [recover_send]: examples/recover_send.rs
 [producer_failure]: examples/producer_failure.rs
+[cancel_connection]: examples/cancel_connection.rs
 [drain_feeds]: examples/drain_feeds.rs
 [zip]: examples/zip/main.rs
 [flat_map]: examples/flat_map/main.rs

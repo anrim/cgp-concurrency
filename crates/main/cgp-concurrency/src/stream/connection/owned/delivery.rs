@@ -95,11 +95,7 @@ mod tests {
 
             if receive_first {
                 let shutdown = Shutdown::<()>::new();
-                assert!(
-                    shutdown
-                        .report
-                        .record(ConnectionOutcome::ConsumerEndedEarly)
-                );
+                assert!(shutdown.report.record(ConnectionOutcome::Cancelled));
                 let take = poll_fn(|cx| delivery.as_mut().poll_take(cx, &shutdown.report));
                 assert!(block_on(take).is_none());
                 assert!(held.is_closed());

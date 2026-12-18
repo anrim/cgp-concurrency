@@ -31,8 +31,8 @@ delivered records and can resume an interrupted wait for the original error.
 
 The connection owns the queue and both stages, whether the reader or an
 executor drives them. Live maps on either side have independent limits.
-Keep the application's `Handler<App, Code, Item>` wiring when adding
-cancellation. Deliver one feature PR with one commit per outcome, including its
+Both stages keep the application's `Handler<App, Code, Item>` wiring.
+Deliver one feature PR with one commit per outcome, including its
 [checks](TESTING.md#connected-stages).
 [Requirements and design](TRACEABILITY.md#connected-stages)
 
@@ -88,11 +88,13 @@ cancellation. Deliver one feature PR with one commit per outcome, including its
   [Example](../crates/main/cgp-concurrency/examples/producer_failure.rs) ·
   [Producer checks](TESTING.md#producer-failure)
 
-- [ ] [**Cancel without draining unread output.**]{#cancel-connection .task}
-  Medium after both failure directions. Wake either blocked side, release
-  remaining items and slots, and await both exits without another read.
-  Trigger each pair of competing shutdown causes in both orders. Resume
-  the wait and collect only the first recorded cause.
+- [x] [**Cancel without draining unread output.**]{#cancel-connection .task}
+  Cancel with either stage blocked. Keep delivered records and release
+  unread work. Cancel with both maps blocked and check for zero further
+  admissions or transfers. Resume an interrupted wait to collect the
+  first recorded cause once both stages exit.
+  [Example](../crates/main/cgp-concurrency/examples/cancel_connection.rs) ·
+  [Cancellation checks](TESTING.md#connected-stages)
 
 [**Shared bounded processing follow-up (unscheduled).**]{#bounded-processing-plan .plan}
 First share how maps and forwarding start calls on demand. Then use

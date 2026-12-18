@@ -149,20 +149,36 @@ pin_project! {
 impl<T, E, H: TaskHandle<bool>> Connection for OwnedConnection<T, H, E> {
     type Error = E;
 
+    fn request_cancel(self: Pin<&mut Self>) {
+        self.abort_remaining(ConnectionOutcome::Cancelled);
+    }
+
     /// Borrow the owner until both tasks exit. During normal shutdown an
     /// unread result holds the consumer open. Drop the wait to read it,
     /// then wait again. A producer or task failure releases any unread result.
     /// The outcome is returned once, even after reading to EOF.
     async fn wait(mut self: Pin<&mut Self>) -> Option<ConnectionOutcome<E>> {
         poll_fn(|cx| self.as_mut().poll_exits(cx)).await;
+        self.shutdown.report.close();
         self.shutdown.cause.try_recv().ok()
     }
 }
 
 impl<T, E, H: TaskHandle<bool>> OwnedConnection<T, H, E> {
-    fn poll_exits(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
-        let this = self.project();
-        for index in 0..2 {
+    fn abort_remaining(&self, cause: ConnectionOutcome<E>) {
+        // An aborted task also reports a failed join. Only the first cause
+        // can stop the remaining work or close delivery.
+        if self.shutdown.report.record(cause) {
+            for task in self.tasks.iter().flatten() {
+                task.abort();
+            }
+            self.delivery.close();
+        }
+    }
+
+    fn poll_exits(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
+        for index in 0..self.tasks.len() {
+            let this = self.as_mut().project();
             let Some(task) = &mut this.tasks[index] else {
                 continue;
             };
@@ -172,30 +188,21 @@ impl<T, E, H: TaskHandle<bool>> OwnedConnection<T, H, E> {
             this.tasks[index] = None;
             match exit.into_result() {
                 Ok(drained) => *this.drained &= drained,
-                Err(error) => {
-                    this.shutdown
-                        .report
-                        .record(ConnectionOutcome::TaskFailed(error));
-                    if let Some(peer) = &this.tasks[1 - index] {
-                        peer.abort();
-                    }
-                    this.delivery.close();
-                }
+                Err(error) => self.abort_remaining(ConnectionOutcome::TaskFailed(error)),
             }
         }
-        if this.tasks.iter().all(Option::is_none) {
-            if !this.shutdown.report.recorded() {
-                let cause = if *this.drained {
-                    ConnectionOutcome::Drained
-                } else {
-                    ConnectionOutcome::ConsumerEndedEarly
-                };
-                this.shutdown.report.record(cause);
-            }
-            Poll::Ready(())
-        } else {
-            Poll::Pending
+        if self.tasks.iter().any(Option::is_some) {
+            return Poll::Pending;
         }
+        if !self.shutdown.report.recorded() {
+            let cause = if self.drained {
+                ConnectionOutcome::Drained
+            } else {
+                ConnectionOutcome::ConsumerEndedEarly
+            };
+            self.shutdown.report.record(cause);
+        }
+        Poll::Ready(())
     }
 }
 
@@ -214,6 +221,7 @@ impl<T, E, H: TaskHandle<bool>> Stream for OwnedConnection<T, H, E> {
 
 #[cfg(test)]
 mod tests {
+    use alloc::boxed::Box;
     use core::cell::Cell;
     use core::convert::Infallible;
     use core::num::NonZeroUsize;
@@ -224,6 +232,86 @@ mod tests {
 
     use super::super::{connect, connect_with};
     use super::*;
+    use crate::runtime::{CanAbortTask, CanRequestTaskCancellation, TaskOutcome};
+
+    // Control completion separately from abort without blocking an executor thread.
+    struct GatedExit<'a> {
+        aborts: &'a Cell<usize>,
+        release: Pin<Box<async_channel::Receiver<()>>>,
+    }
+
+    impl CanAbortTask for GatedExit<'_> {
+        fn abort_task(&self) {
+            self.aborts.set(self.aborts.get() + 1);
+        }
+    }
+
+    impl CanRequestTaskCancellation for GatedExit<'_> {
+        fn request_task_cancellation(&self) {
+            panic!("stage futures need not cooperate with cancellation");
+        }
+    }
+
+    impl Future for GatedExit<'_> {
+        type Output = TaskOutcome<bool>;
+
+        fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+            ready!(self.release.as_mut().poll_next(cx)).unwrap();
+            Poll::Ready(TaskOutcome::Cancelled)
+        }
+    }
+
+    #[test]
+    fn drain_cannot_replace_a_failure_collected_before_close() {
+        // Both task handles have been drained. Pause a retained endpoint
+        // between publishing the error and closing the channel.
+        let mut owner = pin!(OwnedConnection {
+            delivery: delivery::channel::<()>().1,
+            tasks: [None::<GatedExit>, None],
+            shutdown: Shutdown::new(),
+            drained: true,
+        });
+        let failure = ConnectionOutcome::ProducerFailed("source");
+        owner.shutdown.report.0.try_send(failure).unwrap();
+        assert_eq!(
+            block_on(owner.as_mut().wait()),
+            Some(ConnectionOutcome::ProducerFailed("source"))
+        );
+        assert_eq!(block_on(owner.as_mut().wait()), None);
+    }
+
+    #[test]
+    fn interrupted_cancellation_waits_for_the_last_exit() {
+        let (_, _, reader) = connect(NonZeroUsize::MIN, crate::stream::once(1))
+            .producer
+            .attach(|input| input.map(Ok::<_, Infallible>))
+            .prepare();
+        let aborts = [Cell::new(0), Cell::new(0)];
+        let [(first, producer), (last, consumer)] = aborts.each_ref().map(|aborts| {
+            let (release, gate) = bounded(1);
+            (
+                release,
+                GatedExit {
+                    aborts,
+                    release: Box::pin(gate),
+                },
+            )
+        });
+        let mut owner = pin!(reader.start(producer, consumer));
+        let cancel = owner.as_mut().cancel();
+        assert_eq!(aborts.each_ref().map(Cell::get), [1, 1]);
+        first.try_send(()).unwrap();
+        assert!(block_on(poll_once(cancel)).is_none());
+        assert!(first.is_closed() && !last.is_closed());
+        assert!(block_on(poll_once(owner.as_mut().wait())).is_none());
+        last.try_send(()).unwrap();
+        assert_eq!(
+            block_on(owner.as_mut().wait()),
+            Some(ConnectionOutcome::Cancelled)
+        );
+        assert_eq!(block_on(owner.as_mut().wait()), None);
+        assert_eq!(aborts.map(Cell::into_inner), [1, 1]);
+    }
 
     #[test]
     fn a_closed_queue_with_unread_input_is_not_drained() {
