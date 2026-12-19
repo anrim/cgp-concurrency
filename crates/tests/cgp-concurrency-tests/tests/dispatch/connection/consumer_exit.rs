@@ -264,6 +264,46 @@ macro_rules! run_cases {
             Some(ConnectionOutcome::ConsumerEndedEarly)
         );
 
+        // A final result can keep the consumer alive after its only input
+        // is gone. Check both orders of producer close and input drop.
+        for (producer_first, consume) in [(false, false), (true, false), (true, true)] {
+            let (held, item) = prefilled_inbox(b'A');
+            let (sent, queued) = bounded(1);
+            let mut owner = pin!(
+                stream::connect_with(NonZeroUsize::MIN, |mut output| async move {
+                    output.send(item).await.unwrap();
+                    sent.try_send(output.closed()).unwrap();
+                    if !producer_first {
+                        output.closed().await;
+                    }
+                })
+                .start($app, |input| {
+                    async move {
+                        let closed = queued.recv().await.unwrap();
+                        if producer_first {
+                            closed.await;
+                        }
+                        if consume {
+                            let mut input = pin!(input);
+                            assert_eq!(input.next().await.unwrap().try_recv(), Ok(b'A'));
+                        } else {
+                            drop(input);
+                        }
+                        Ok::<_, ()>(b'Z')
+                    }
+                    .into_stream()
+                })
+            );
+            assert_eq!(owner.next().await, Some(b'Z'));
+            assert!(held.is_closed());
+            let expected = if consume {
+                ConnectionOutcome::Drained
+            } else {
+                ConnectionOutcome::ConsumerEndedEarly
+            };
+            assert_eq!(owner.wait().await, Some(expected));
+        }
+
         // Keep a listener alive past owner drop. It must wake without
         // retaining the queued item, even if we never poll it again.
         let (item, queued) = prefilled_inbox(b'A');

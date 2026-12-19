@@ -66,6 +66,8 @@ to recover an unsent record or drop the blocked send to release it.
 Run inline or use the same local or worker task bindings as an owned
 connection. The wait returns `ConsumerFailed(error)` or `ConsumerEndedEarly`
 once both stages exit. `stream::connect` treats every output as data.
+Dropping the consumer’s input immediately releases queued records, even
+when the consumer still has a final result to deliver.
 Dropping a blocked `StageSender::forward` releases the pending item.
 Reuse the sender to continue from the borrowed source while the consumer stays open.
 [Caller need](docs/REQUIREMENTS.md#need-connected-stages "Addresses") · [Producer wake](docs/REQUIREMENTS.md#req-wake-the-peer-after-a-stage-fails "Delivers") · [Early exit](docs/REQUIREMENTS.md#req-report-early-consumer-exit "Delivers") · [Send recovery](docs/REQUIREMENTS.md#req-recover-from-an-abandoned-connection "Delivers") · [Resume a wait](docs/REQUIREMENTS.md#req-resume-a-connection-shutdown-wait "Delivers") · [Original cause](docs/REQUIREMENTS.md#req-report-the-first-terminal-cause "Delivers") · [Resume forwarding](docs/REQUIREMENTS.md#req-resume-interrupted-forwarding "Delivers")

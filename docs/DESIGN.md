@@ -2041,11 +2041,12 @@ producer cleanup. A read reaches EOF once both stages exit, even if the
 caller never polls `wait()`. Normal drain requires the producer to close
 the queue first and the consumer to take every queued item. Otherwise
 successful consumer exit reports `ConsumerEndedEarly`, even if the consumer
-drops its input during a send and the queue is empty. A closed, empty queue
-alone cannot establish who closed it. At consumer EOF, use the identity
-of the stage that closed the queue to record an early exit before a later
-cleanup error can replace it. A wait takes the outcome once. Later waits
-return `None`.
+drops its input during a send and the queue is empty. Dropping the input
+closes intake and immediately discards unread queue entries. Remember
+whether the consumer closed the queue or discarded any entries after
+the producer closed it. Decide early exit at consumer EOF so a final
+consumer error can still reach the caller. A wait takes the outcome once.
+Later waits return `None`.
 
 An owned connection keeps both task handles across interrupted reads and
 waits. Only a read acknowledges delivery. On normal shutdown a wait stays

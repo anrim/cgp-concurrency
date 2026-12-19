@@ -360,8 +360,13 @@ inner item errors separate from the terminal error.
 
 In all five modes, let the consumer drop its input and wait for the producer
 to observe `closed()`. The reader still receives the consumer’s final result
-before `ConsumerEndedEarly`. Separately, drop the owner with A queued and a
-listener pending. Check that the listener wakes and A is released before
+before `ConsumerEndedEarly`. Repeat with A queued, closing the producer
+before and after input drop. Check A is released before reading past the
+final result. Both orders give `ConsumerEndedEarly`. Taking A first from
+the closed queue gives `Drained`.
+
+Separately, drop the owner with A queued and a listener pending in all
+five modes. Check that the listener wakes and A is released before
 polling the listener again. Repeat with an unstarted builder. This last
 check runs once because `start` selects the executor.
 

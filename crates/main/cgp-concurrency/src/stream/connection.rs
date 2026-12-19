@@ -254,6 +254,8 @@ impl<P: Future<Output = ()>, T, E> ProducerBuilder<P, T, E> {
 
 pin_project! {
     /// The receiving side of a connection. Each read frees one queue slot.
+    /// Dropping the input releases queued items immediately. The consumer
+    /// can still produce a final result or report an error.
     pub struct StageInput<T> {
         #[pin]
         receiver: Receiver<T>,
@@ -262,10 +264,11 @@ pin_project! {
 
     impl<T> PinnedDrop for StageInput<T> {
         fn drop(this: Pin<&mut Self>) {
-            // Dropping input can precede the consumer's final result or error.
-            // Remember who closed the queue, but decide the outcome at EOF.
-            if this.receiver.close() {
+            // Even if the producer closed first, discarding buffered items
+            // is an early exit. Remember it before emptying the queue.
+            if this.receiver.close() || !this.receiver.is_empty() {
                 this.input_stopped.store(true, Ordering::Release);
+                discard_buffered(&this.receiver);
             }
         }
     }
@@ -410,6 +413,10 @@ impl<E> Report<E> {
 
 fn discard_queued<T>(queue: &Receiver<T>) {
     queue.close();
+    discard_buffered(queue);
+}
+
+fn discard_buffered<T>(queue: &Receiver<T>) {
     while let Ok(item) = queue.try_recv() {
         discard(item);
     }
