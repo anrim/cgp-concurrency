@@ -1,10 +1,11 @@
-# Roadmap {#roadmap}
+# Roadmap
 
 The next release, **v0.12**, lets callers [connect stream stages](#connect-handler-stages),
-merge their outputs and wait for both stages to finish. See the
+[declare a queue at the type level](#type-level-stream-queue) and
+merge results from live feeds. See the
 [changelog](../CHANGELOG.md#changelog) for released features.
 
-## Release roadmap {#release-roadmap}
+## Release roadmap
 
 Each checkbox represents one commit that delivers an observable improvement for
 a caller and includes its checks. Before closing a feature or releasing it, apply the
@@ -15,25 +16,25 @@ the feature they cover. Unscheduled work stays in the [package backlog](#indepen
 | Target | Feature and acceptance tasks | Requirements and checks |
 | --- | --- | --- |
 | v0.12 | [Connect handler stages](#connect-handler-stages) | [Finish or stop connected stages together](TRACEABILITY.md#connected-stages) |
+| v0.12 | [Declare a queue at the type level](#type-level-stream-queue) | [Define a bounded stream pipeline once](TRACEABILITY.md#stream-queue) |
 | v0.13 | [Route an open feed to bounded outputs](#route-an-open-feed-to-bounded-outputs) | [Route an open feed to bounded outputs](TRACEABILITY.md#stream-routing) |
 | v0.14 | [Submit jobs to a bounded pool and drain accepted work](#submit-jobs-to-a-bounded-pool-and-drain-accepted-work) | [Share a bounded worker pool](TRACEABILITY.md#worker-pool) |
 | v0.14 | [Run jobs for the same key in order](#run-jobs-for-the-same-key-in-order) | [Share a bounded worker pool](TRACEABILITY.md#worker-pool) |
 | v0.15 | [Explain stream backpressure with metrics](#explain-stream-backpressure-with-metrics) | [Find out why a stream is stalled or failed](TRACEABILITY.md#diagnostics) |
 | v0.15 | [Trace failures and cancellation across tasks](#trace-failures-and-cancellation-across-tasks) | [Find out why a stream is stalled or failed](TRACEABILITY.md#diagnostics) |
 
-## v0.12.0 — Connect stream stages and merge their outputs {#v0.12.0-connect-stream-stages-and-merge-their-outputs}
+## v0.12.0 — Connect stream stages and merge their outputs
 
 A log reader can pause two bounded feeds, drain one after it closes and
 receive new records from the other. If either stage fails, the reader keeps
 delivered records and can resume an interrupted wait for the original error.
 
-### Connect handler stages {#connect-handler-stages}
+### Connect handler stages
 
 The connection owns the queue and both stages, whether the reader or an
 executor drives them. Live maps on either side have independent limits.
 Both stages keep the application's `Handler<App, Code, Item>` wiring.
-Deliver one feature PR with one commit per outcome, including its
-[workflow and checks](TESTING.md#case-connected-stages).
+[Workflow and checks](TESTING.md#case-connected-stages) ·
 [Requirements and design](TRACEABILITY.md#connected-stages)
 
 - [x] [**Read from two connected stages inline.**]{#inline-connection .task}
@@ -102,13 +103,44 @@ Deliver one feature PR with one commit per outcome, including its
   [Example](../crates/main/cgp-concurrency/examples/cancel_connection.rs) ·
   [Cancellation checks](TESTING.md#connected-stages)
 
-**Forward compatibility.** A router can use the same one-at-a-time send
-to the selected destination. Its reader keeps accepted records. A pool
-needs the queue to arbitrate competing submissions for the last slot.
-Keep graceful drain distinct from cancellation so a pool can close
-admission and account for each accepted job.
+### Declare a queue at the type level {#type-level-stream-queue}
 
-## v0.13.0 — Route stream items by predicate, variant, or key {#v0.13.0-route-stream-items-by-predicate-variant-or-key}
+The [log reader](../crates/main/cgp-concurrency/examples/queue.rs) names
+`stream::Queue<Map<Decode>, Map<Report>>` once. The application supplies
+the capacity and executor. The [existing connection](#connect-handler-stages)
+owns the work. [Requirements and checks](TRACEABILITY.md#stream-queue)
+
+- [x] [**Declare queued stages at the type level.**]{#declare-queued-stages .task}
+  Use `Logs::stream` under the same tag in all five execution modes.
+  Read an item error and then a valid record before the feed closes.
+  [Direct pipe or queue](DESIGN.md#stream-queue) · [Stream checks](TESTING.md#queue-executors)
+
+- [x] [**Configure queue capacity through the application.**]{#configure-stream-queue .task}
+  Set both map limits to one and block the first report. Selecting a
+  two-slot field instead of the one-slot default permits one more source
+  read. A getter keyed by the queue type runs once at setup.
+  [Capacity lookup](DESIGN.md#configure-queue-capacity) · [Capacity checks](TESTING.md#queue-capacity-lookup)
+
+- [x] [**Start and manage a queued pipeline.**]{#start-stream-queue .task}
+  Use `Logs::start` to keep the owner. Interrupt a wait, finish reading
+  and collect `Drained` once. Cancel with a full queue and verify that
+  both stages exit without reading the next record.
+  [Owner lifetime](DESIGN.md#keep-the-connection-owner) · [Owner checks](TESTING.md#queue-owner)
+
+- [x] [**Compose a queue with other stream stages.**]{#compose-stream-queue .task}
+  Place `Queue` between two stages in `PipeHandlers`. Leave the source
+  unread until the first poll, then pass the first stage’s selected
+  record through the queue to the final map. Dropping a two-queue pipe
+  stops the original source. With nested queues, collect an inner task
+  failure from the outer owner after all stages exit.
+  [Composition](DESIGN.md#compose-a-queue-in-a-pipe) · [Pipe checks](TESTING.md#queue-composition)
+
+**Forward compatibility.** A [router](#route-an-open-feed-to-bounded-outputs)
+must let each destination drain accepted records when routing stops.
+A [pool](#submit-jobs-to-a-bounded-pool-and-drain-accepted-work) must share
+the last free slot across submitters. Both remain future work.
+
+## v0.13.0 — Route stream items by predicate, variant, or key
 
 The [publishing tests](../crates/tests/cgp-concurrency-tests/tests/dispatch/input_combinators/publishing.rs)
 already select an inbox for one document and recover a failed send. The
@@ -119,7 +151,7 @@ gives the destination ownership of that revision, even if the caller cancels
 immediately afterward. Predicate, variant and key routing share the same
 [shutdown rules](DESIGN.md#publish-into-a-stream-or-router).
 
-### Route an open feed to bounded outputs {#route-an-open-feed-to-bounded-outputs}
+### Route an open feed to bounded outputs
 
 An application can already route one item and recover a failed send.
 Reuse [sequential forwarding](DESIGN.md#connection-admission-and-delivery)
@@ -163,7 +195,7 @@ for the selected output. Its reader keeps accepted items when routing stops.
   Drain both outputs to the end
   and check that each receives its items exactly once in arrival order.
 
-#### Keep related items on one output {#keep-related-items-on-one-output}
+#### Keep related items on one output
 
 - [ ] [**Partition by a stable key.**]{#route-by-key .task} Interleave revisions from several articles.
   Keep each article ID on the same output for the router’s lifetime. Verify
@@ -171,7 +203,7 @@ for the selected output. Its reader keeps accepted items when routing stops.
   Repeat the [router shutdown checks](TESTING.md#router-shutdown) with a full
   partition.
 
-## v0.14.0 — Balance jobs by worker capacity or route by key {#v0.14.0-balance-jobs-by-worker-capacity-or-route-by-key}
+## v0.14.0 — Balance jobs by worker capacity or route by key
 
 [Worker execution](DESIGN.md#choosing-execution-policy) already runs transferable
 tasks on runtime worker threads. A [map limit](DESIGN.md#scope-of-concurrency-limits)
@@ -182,7 +214,7 @@ Finish B1 on a different worker. Let A1's submitter leave, close admission
 and fail A1. A2 must still run after A1 exits. Collect one outcome per
 accepted job. [Pool ownership](DESIGN.md#worker-pool-ownership) · [Pool acceptance scenario](TESTING.md#worker-pool-shutdown)
 
-### Submit jobs to a bounded pool and drain accepted work {#submit-jobs-to-a-bounded-pool-and-drain-accepted-work}
+### Submit jobs to a bounded pool and drain accepted work
 
 An owned group already accounts for jobs submitted together. Apply the
 [capacity rules](DESIGN.md#bounded-processing) across all submitters.
@@ -213,7 +245,7 @@ Count queued and running jobs separately.
   space opens. Wait if all queues are full. Ship this default with the pool so
   callers can submit jobs without selecting a worker.
 
-### Run jobs for the same key in order {#run-jobs-for-the-same-key-in-order}
+### Run jobs for the same key in order
 
 The stream router preserves arrival order at a destination. The pool must
 also wait for the previous job to finish before starting the next for that key.
@@ -229,7 +261,7 @@ also wait for the previous job to finish before starting the next for that key.
   verify the waiting revision runs on its assigned worker. Skew submissions
   toward one key and check that its queue stays within capacity.
 
-## v0.15.0 — Stream observability for backpressure and failures {#v0.15.0-stream-observability-for-backpressure-and-failures}
+## v0.15.0 — Stream observability for backpressure and failures
 
 Today the [HTTP report](../crates/tests/cgp-concurrency-tests/examples/http_logs/main.rs) returns a summary or a typed
 error. Run two reports with the same handler tag. Pause one and use its
@@ -238,7 +270,7 @@ use its trace to name the run, stage, and item that failed. The other report
 must keep its own counts and finish normally. Use an in-memory recorder so
 the example can check the diagnosis against the inputs.
 
-### Explain stream backpressure with metrics {#explain-stream-backpressure-with-metrics}
+### Explain stream backpressure with metrics
 
 Observe the [existing stage boundaries](DESIGN.md#bounded-composition).
 Count each admission and release once. Verify that observation preserves
@@ -304,7 +336,7 @@ intake, delivery and cleanup.
   Include recording in the timed operation and format or export the measurements
   afterward.
 
-### Trace failures and cancellation across tasks {#trace-failures-and-cancellation-across-tasks}
+### Trace failures and cancellation across tasks
 
 The caller already receives a typed outcome when a task ends.
 
@@ -342,7 +374,7 @@ The live counts above describe stream stages. Showing which prerequisite a parti
 Durable run history, retries, and checkpoints are tracked under
 [workflow orchestration](#workflow-orchestration).
 
-## Independent work by package {#independent-work-by-package}
+## Independent work by package
 
 These proposals can proceed independently of the release schedule. Keep a
 proposal here until a caller needs it. Links in this backlog identify the existing behavior a proposal would extend. Promote it to a task when the existing
@@ -369,7 +401,7 @@ contract.
 **Task API.** Revisit single-task `spawn_cancellable` if callers still repeat token
 setup after the fork refactor. Preserve explicit token sharing. [Own a task](TRACEABILITY.md#owned-task)
 
-### Work across service instances {#work-across-service-instances}
+### Work across service instances
 
 These needs are unscheduled. Before selecting a release, try each proposed workflow
 across separate processes with a downstream caller and its existing transport.
@@ -389,7 +421,7 @@ the next job for the same key waits until the earlier outcome is settled.
 | [Load balancing](TRACEABILITY.md#remote-workers){#remote-workers .task} | Who reports membership and free slots? When can capacity be reassigned after a disconnect, and who resolves the accepted job’s outcome? |
 | [Partitioning by key](TRACEABILITY.md#partition-handoff){#partition-handoff .task} | Who authorizes a change of owner and settles an update left unfinished by its old owner? |
 
-#### Durable queues {#durable-queues}
+#### Durable queues
 
 Keep this proposal unscheduled until a downstream caller can run the
 [recovery scenario](TESTING.md#durable-queue-recovery) across processes.
@@ -413,7 +445,7 @@ repeated IDs. [Ownership and recovery](DESIGN.md#durable-queue-recovery)
   Check backlog counts and age against the
   accepted IDs before and after restart.
 
-### Graph performance follow-ups {#graph-performance-follow-ups}
+### Graph performance follow-ups
 
 Use the [mapped graph baseline](../crates/tests/cgp-concurrency-tests/benches/README.md#mapped-request-graphs) to decide
 whether either change warrants a feature. Compare **fixed-layout preparation**
@@ -422,14 +454,14 @@ Evaluate **shared scheduling** separately for overlapping-run throughput and
 cancellation isolation. Preserve input-dependent registration and per-request state
 in both comparisons. [Measure concurrency costs](TRACEABILITY.md#performance)
 
-### General handler adapters {#general-handler-adapters}
+### General handler adapters
 
 These proposals operate on one value in a pipeline. Schedule them with the
 application or handler change that needs them. Keep them usable without
 concurrency and check [upstream alternatives](DESIGN.md#general-handler-adapters).
 Propose reusable extensions to upstream `cgp-handler` once callers establish the need.
 
-#### Compose a named report {#compose-a-named-report}
+#### Compose a named report
 
 Revisit `WithStreamInput` when a second application repeats the forwarding
 handler in the [ordinary log command](DESIGN.md#one-pipeline-for-a-live-feed-and-a-report).
@@ -439,7 +471,7 @@ pass the same borrowed inputs, select the same tag, and run under the same
 executor. Keep the existing `Fold` signature and stage construction inside
 the application. [Summarize a stream](TRACEABILITY.md#summary)
 
-#### Bind values to a context {#bind-values-to-a-context}
+#### Bind values to a context
 
 Revisit [general binding](DESIGN.md#bind-a-value-to-its-context) when a caller
 has to repeat context and tag selection across ad hoc calls. Compare its
@@ -448,7 +480,7 @@ The candidate must produce the same borrowed output, propagate the same
 failure, and preserve transfer of a compatible binding. Check upstream CGP
 and fixed composition with that caller before scheduling a new adapter. [Execution choices](TRACEABILITY.md#execution-placement)
 
-#### Convert and dispatch {#convert-and-dispatch}
+#### Convert and dispatch
 
 - [ ] [**Pass a converted value to the next handler.**]{#convert-value .task} Use Rust conversions in
   `ConvertTo<T>` and `TryConvertTo<T>`. On success the next stage receives
@@ -463,14 +495,14 @@ sharing a payload type select by field. Preserve the tag, run only the
 selected handler, and propagate its error. Revisit an adapter only if that
 caller still has a gap. [Choose a handler](TRACEABILITY.md#routing)
 
-#### Initialize a fold {#initialize-a-fold}
+#### Initialize a fold
 
 The [summary](../crates/tests/cgp-concurrency-tests/examples/publish_summary.rs)
 starts with empty counters. The [site report](DESIGN.md#publishing-a-site)
 needs a section name from outside the results. Keep both initializers
 local. Revisit a shared adapter if another caller repeats the setup.
 
-### Build application {#build-application}
+### Build application
 
 These optional extensions follow the [proposed build workflow](../crates/main/cgp-concurrency/examples/build/README.md#proposed-application-extensions).
 Keep them in the application. Preserve the runnable local release path at each step.
@@ -519,7 +551,7 @@ Keep them in the application. Preserve the runnable local release path at each s
   Count admitted requests against the batch limit separately from the checks
   running within each release.
 
-### Workflow orchestration {#workflow-orchestration}
+### Workflow orchestration
 
 Introduce `crates/main/cgp-workflow` when applications share a concrete need
 across attempts or runs. Schedule its first release with a caller and tests.

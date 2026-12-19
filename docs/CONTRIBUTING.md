@@ -1,6 +1,6 @@
-# Contributing {#contributing}
+# Contributing
 
-## Features and fixes {#features-and-fixes}
+## Features and fixes
 
 1. In the [roadmap](ROADMAP.md#roadmap), name the workflow a release enables, the capability
    each feature adds and the smallest observable outcome each task delivers. Give a
@@ -32,20 +32,28 @@
    include the relevant tests and docs. Describe user-visible changes and required provider bindings
    under `Unreleased`, linking the affected requirement under its user need. Create the heading with the first entry. Reserve version bumps and
    dated notes for the release PR. [Changelog](../CHANGELOG.md#changelog)
-4. Push with `git push -u origin HEAD` and open a PR against `main`. Keep the description
+4. Finish [verification and validation](#verification-and-validation). Then run the
+   [final independent review](#final-independent-review) on the complete branch
+   before pushing or opening a PR.
+5. Push with `git push -u origin HEAD` and open a PR against `main`. Keep the description
    short. Explain what changed and why it matters in plain language. Include a small example
    when it helps readers see the change in use. Link the task, report check results, and
    identify risks. If you rebase, compare the series with `git range-diff` and push with
    `--force-with-lease`.
-5. Resolve review comments and wait for CI on the reviewed commit to pass. Use a merge
+6. Resolve review comments and wait for CI on the reviewed commit to pass. Use a merge
    commit to preserve the task history, then delete the branch.
 
-## Linking requirements {#linking-requirements}
+## Linking requirements
 
-Give each target a stable Pandoc ID and a class describing its role. Keep
-the ID when rewording or moving the target. In [REQUIREMENTS.md](REQUIREMENTS.md#user-needs),
-put the need ID on the heading and the requirement ID on its table label.
-The `satisfies` attribute names the need by its original ID.
+Use the heading ID Pandoc generates when it matches the intended link.
+Write `# User needs and requirements` for `#user-needs-and-requirements`.
+Keep semantic classes, as in `## Pipeline {.traceability}`. Add an explicit
+ID when the target needs a different name or a heading edit would break
+an existing link. Check duplicate headings for generated suffixes.
+
+In [REQUIREMENTS.md](REQUIREMENTS.md#user-needs), put the need ID on the
+heading and the requirement ID on its table label. The `satisfies`
+attribute names the need by its original ID.
 
 - Heading — `### Read results as they become ready {#need-live-results .need}`
 - Row label — `[Resume an interrupted stream read]{#req-stream-resume .requirement satisfies="need-live-results"}`
@@ -86,11 +94,11 @@ Find its ID in the matrix under every requirement it addresses. If the
 caller can observe a new outcome that no row covers, add the requirement
 and its planned check. Keep unscheduled work marked `Planned`.
 
-Use Pandoc attributes for anchors and include a heading fragment even
-when linking to the top of another guide. With `--file-scope`, Pandoc
-prefixes IDs and rewrites links between included files. Raw HTML anchors
-keep their original names. GitHub displays Pandoc attributes as text and
-may not resolve custom fragments.
+Use Pandoc attributes for targets inside tables and lists. Include a
+fragment even when linking to the top of another guide. With
+`--file-scope`, Pandoc prefixes IDs and rewrites links between included
+files. GitHub displays Pandoc attributes as text and may not resolve
+custom fragments.
 
 From `docs/`, check both renders. Each local fragment should resolve to
 exactly one target and each relationship link should retain its title
@@ -99,7 +107,7 @@ and have the corresponding class.
 - Individual guide — `pandoc --lua-filter=../scripts/traceability.lua TRACEABILITY.md -t html5`
 - Combined guides — `pandoc --lua-filter=../scripts/traceability.lua --file-scope REQUIREMENTS.md TRACEABILITY.md DESIGN.md ROADMAP.md TESTING.md CONTRIBUTING.md -t html5`
 
-## Forward compatibility review {#forward-compatibility-review}
+## Forward compatibility review
 
 Before settling a public API, read the **next two roadmap features**. Revisit the
 review before opening the PR. For each feature, sketch one caller using the
@@ -132,7 +140,7 @@ and checks how [handler extensions compose with concurrency](DESIGN.md#planned-p
 It also exercises a [borrowed predicate](DESIGN.md#borrowing-errors-and-worker-boundaries)
 and distinguishes [queue capacity from retained results](DESIGN.md#extending-beyond-finite-batches).
 
-## Verification and validation {#verification-and-validation}
+## Verification and validation
 
 Validate the user need by running its acceptance scenario and observing the caller’s outcome.
 Verify each functional or non-functional requirement with a focused test, measurement or review.
@@ -148,7 +156,29 @@ Before review, run the CI checks locally for formatting, linting, compiler and r
 compatibility, tests, benchmark builds, and documentation.
 [Local checks](TESTING.md#local-checks-and-ci) · [CI commands and tool versions](../.github/workflows/tests.yml)
 
-## Release {#release}
+## Final independent review
+
+Review the full diff against the target branch in a separate pass after
+implementation. Start with the caller’s workflow and the [six caller
+questions](#forward-compatibility-review). Predict the observable outcomes
+before reading the tests. Try to break those predictions through the public
+API, including combinations the task checklist omits.
+
+| Check | What to try |
+| --- | --- |
+| Adversarial lifecycle testing | Gate admission, execution, delivery and release. Interrupt a read or wait, cancel or drop the owner at each boundary, including during a poll. Check which item stays unread, which work stops and when capacity returns. |
+| Public API parity | Run the same workflow through each public entry point and the underlying primitive. Compare results, progress, cleanup and access to the final outcome. Check that callers can see any intentional differences in the API docs. |
+| Independent configuration | Give adjacent stages different limits. Swap them, then change just the queue capacity. Count reads, starts, retained results and refills to catch a setting applied to the wrong stage. |
+| Composition | Repeat and nest compatible combinators. Try them before and after the changed stage across executor bindings. Check types, tags, ownership, lazy attachment, drain and drop. |
+| Failure propagation | Compare clean completion, an item error, a stage failure, a task panic and cancellation after a delivered item. Trigger competing causes in both orders. Check what each caller receives and whether a partial result can look complete. |
+
+Use deterministic gates and counters. Record the reviewed commit, the cases
+tried, any exclusions and the observed results for the PR. For each defect,
+add a regression that fails before the fix, fold it into the affected task
+and repeat the relevant checks on the final diff. Record remaining gaps in
+the [matrix](TRACEABILITY.md#requirements-traceability).
+
+## Release
 
 1. When `main` meets the [release criteria](TESTING.md#definition-of-done), fetch `origin` and create
    `release/vX.Y.Z` from `origin/main`. Keep next-version work on its feature branches until

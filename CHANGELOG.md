@@ -4,6 +4,23 @@ Each entry records the change in that version. Its requirement links describe th
 
 ## Unreleased
 
+### Put a queue between two stream stages
+
+[Define a bounded pipeline once](docs/REQUIREMENTS.md#need-stream-queue "Addresses")
+with [`stream::Queue<Map<Decode>, Map<Report>>`](docs/REQUIREMENTS.md#req-declare-queued-stages "Delivers").
+The application selects the executor through `AsyncExecutorComponent`
+and supplies a `queue_capacity: NonZeroUsize` field by default.
+The [log reader](crates/main/cgp-concurrency/examples/queue.rs) can read
+a valid status after a bad line while the feed stays open.
+Set [queue capacity](docs/REQUIREMENTS.md#req-configure-a-stream-queue "Delivers")
+independently of each map’s limit. A custom getter can select another field.
+Use [`Logs::start`](docs/REQUIREMENTS.md#req-start-a-stream-queue "Delivers")
+to keep the connection owner for reading, waiting and cancellation.
+Place [`Logs` in a pipe](docs/REQUIREMENTS.md#req-compose-a-stream-queue "Delivers")
+to take input from one stage and send the queue’s results to the next,
+including another queue. Nest queues and call `start` on the outer one
+to cancel all stages together or check for a failure in either queue.
+
 ### Read from two connected stages inline
 
 [`stream::connect(capacity, source).start(&app, consumer)`](crates/main/cgp-concurrency/examples/connect_inline.rs)

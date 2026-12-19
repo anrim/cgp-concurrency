@@ -88,9 +88,7 @@ pub fn connect<T>(
     producer: impl Stream<Item = T>,
 ) -> ConnectionBuilder<impl Future<Output = ()>, T> {
     ConnectionBuilder {
-        producer: super::connect_with(capacity, |mut output| async move {
-            let _ = output.forward(producer).await;
-        }),
+        producer: super::connect_with(capacity, |output| output.forward_all(producer)),
     }
 }
 

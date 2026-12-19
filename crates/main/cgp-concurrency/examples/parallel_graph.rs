@@ -1,15 +1,23 @@
 extern crate cgp_core as cgp;
 
+// Rustdoc also compiles this example from the WorkerExecution documentation.
+mod overlap {
+    include!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/examples/parallel_graph/overlap.rs"
+    ));
+}
+
 use core::pin::pin;
-use std::sync::{Arc, mpsc};
+use std::sync::Arc;
 use std::thread::{self, ThreadId};
-use std::time::Duration;
 
 use cgp::prelude::*;
 use cgp_concurrency::prelude::*;
 use cgp_concurrency::stream;
 use futures_lite::StreamExt;
 use futures_lite::future::block_on;
+use overlap::Peer;
 
 #[derive(Clone)]
 struct App<R> {
@@ -41,22 +49,12 @@ impl<R> CanRaiseError<TaskFailure> for App<R> {
     }
 }
 
-// A demonstration only. Each sibling must enter its poll before the other
-// can return. In application code, keep blocking waits off executor threads.
-type Peer = (mpsc::Sender<ThreadId>, mpsc::Receiver<ThreadId>);
-
 #[cgp_impl(new Meet)]
 impl<R> Handler<(), Peer> for App<R> {
     type Output = ThreadId;
 
-    async fn handle(&self, _: PhantomData<()>, (send, receive): Peer) -> Result<ThreadId, String> {
-        let here = thread::current().id();
-        send.send(here).map_err(|e| e.to_string())?;
-        let other = receive
-            .recv_timeout(Duration::from_secs(10))
-            .map_err(|e| e.to_string())?;
-        assert_ne!(here, other);
-        Ok(here)
+    async fn handle(&self, _: PhantomData<()>, peer: Peer) -> Result<ThreadId, String> {
+        Ok(peer.meet().await)
     }
 }
 
@@ -64,16 +62,16 @@ impl_send_handler!([R: Sync] (App<R>, (), Peer) for Meet);
 
 fn run<R: CanSpawnTask + Send + Sync + 'static>(name: &str, executor: Arc<R>) {
     let app = App { executor };
-    let (a, from_a) = mpsc::channel();
-    let (b, from_b) = mpsc::channel();
-    let requests = stream::once(((a, from_b), (b, from_a)));
-    let runs = requests.then(|(first, second)| async {
-        let mut graph = HandlerGraph::<App<Arc<R>>>::new();
-        let left = graph.root::<Meet, _>(first);
-        let right = graph.root::<Meet, _>(second);
-        graph.run(&app, 2, product![left, right]).await
+    let product![left, right] = overlap::check(|peer| {
+        let requests = stream::once((peer.clone(), peer));
+        let runs = requests.then(|(first, second)| async {
+            let mut graph = HandlerGraph::<App<Arc<R>>>::new();
+            let left = graph.root::<Meet, _>(first);
+            let right = graph.root::<Meet, _>(second);
+            graph.run(&app, 2, product![left, right]).await
+        });
+        block_on(pin!(runs).next()).expect("one graph").unwrap()
     });
-    let product![left, right] = block_on(pin!(runs).next()).expect("one graph").unwrap();
     println!("{name} siblings ran on {left:?} and {right:?}");
 }
 
@@ -95,5 +93,29 @@ fn main() {
         }
         run("Smol", smol.clone());
         drop(stop);
+    });
+}
+
+#[test]
+fn graph_siblings_overlap_on_tokio_and_smol() {
+    main();
+}
+
+#[test]
+fn one_thread_can_start_both_siblings() {
+    use futures_lite::future::poll_once;
+
+    let app = App { executor: () };
+    overlap::check(|peer| {
+        let mut first = pin!(Meet::handle(&app, PhantomData, peer.clone()));
+        let mut second = pin!(Meet::handle(&app, PhantomData, peer));
+        // Neither first poll may block the thread that must register the other.
+        assert!(block_on(poll_once(first.as_mut())).is_none());
+        assert!(block_on(poll_once(second.as_mut())).is_none());
+        thread::scope(|scope| {
+            let a = scope.spawn(|| block_on(first).unwrap());
+            let b = scope.spawn(|| block_on(second).unwrap());
+            assert_ne!(a.join().unwrap(), b.join().unwrap());
+        });
     });
 }

@@ -7,7 +7,8 @@
 //! directly to a tagged handler. Bind [`Map`], [`Filter`] or [`FilterMap`] as an
 //! async computer to return input-ordered results after the source closes.
 //! Use [`CooperativeReads`] with [`AttachStream`] to yield periodically in a custom stage.
-//! Use [`connect`] for a bounded queue between stages on the application's executor.
+//! Use [`Queue`] to wire two stages and their capacity through the application.
+//! Use [`connect`] to supply a source, capacity and consumer directly.
 //! Use [`Map::owned`] to move a tagged map into either stage.
 //! Use [`connect_with`] to recover an unsent item or report an error from either stage.
 
@@ -17,6 +18,8 @@
 )]
 
 use core::num::NonZeroUsize;
+use core::pin::Pin;
+use core::task::{Context, Poll, ready};
 
 use cgp::field::traits::FieldGetter;
 use cgp::prelude::*;
@@ -26,11 +29,14 @@ pub use cgp_handler_extra::stream::{
     All, Any, AttachStream, CooperativeReads, Find, Fold, IntoStream, Reduce, Stream, iter, once,
 };
 use futures_util::StreamExt;
+use futures_util::stream::BufferUnordered;
+use pin_project_lite::pin_project;
 
 use crate::executor::{BindBranches, BranchContext, StartBranch};
 use crate::{HasAsyncExecutor, Keep};
 
 mod connection;
+mod queue;
 
 pub use connection::{
     Connection, ConnectionBuilder, ConnectionItems, ConnectionOutcome, ProducerBuilder, StageInput,
@@ -38,6 +44,9 @@ pub use connection::{
 };
 #[doc(hidden)]
 pub use connection::{ConnectionStages, InlineConnection, OwnedConnection};
+pub use queue::{PreparedQueue, Queue};
+#[doc(hidden)]
+pub use queue::{QueueRun, StartQueue};
 
 /// Bounded [`crate::Map`] over a raw stream. Attach with [`crate::StreamPipeline`]
 /// for ready-order results or bind [`cgp_handler::AsyncComputer`] for input-order collection.
@@ -55,6 +64,16 @@ pub struct OwnedMap<App, Code, Job> {
     handler: PhantomData<fn() -> (Code, Job)>,
 }
 
+impl<App, Code, Job> OwnedMap<App, Code, Job> {
+    fn new(app: App, limit: NonZeroUsize) -> Self {
+        Self {
+            app,
+            limit,
+            handler: PhantomData,
+        }
+    }
+}
+
 impl<Job, Limit, Mode> crate::Map<Job, Limit, Mode> {
     /// Move the application into a live map so the stream can outlive the
     /// caller. The limit is read once. All admitted calls share this
@@ -64,6 +83,11 @@ impl<Job, Limit, Mode> crate::Map<Job, Limit, Mode> {
     /// the coordinator itself is submitted to an executor. Use
     /// [`StreamPipeline::stream`](crate::StreamPipeline::stream) to borrow
     /// the application as well.
+    ///
+    /// A directly attached map returns control between reading an item
+    /// and starting its handler so a connection can stop intake. Delivering
+    /// a ready result also gives control back. A [`Queue`] checks its own
+    /// stop flag directly.
     #[cfg_attr(
         feature = "smol",
         doc = concat!("\n\n```rust\n", include_str!("../examples/connect_map.rs"), "\n```")
@@ -72,11 +96,8 @@ impl<Job, Limit, Mode> crate::Map<Job, Limit, Mode> {
     where
         Limit: FieldGetter<App, Self, Value = NonZeroUsize>,
     {
-        OwnedMap {
-            limit: *Limit::get_field(&app, PhantomData),
-            app,
-            handler: PhantomData,
-        }
+        let limit = *Limit::get_field(&app, PhantomData);
+        OwnedMap::new(app, limit)
     }
 }
 
@@ -90,6 +111,77 @@ where
     type Item = Result<Job::Output, App::Error>;
 
     fn attach(self, source: S) -> impl Stream<Item = Self::Item> {
+        let calls = Calls(App::Executor::own(self.app), |app, item: S::Item| {
+            move || App::Executor::start(app, item)
+        });
+        let admission = BeforeAdmission {
+            calls: calls.attach(source),
+            pending: None,
+        };
+        CooperativeReads.attach(OwnedCalls {
+            buffer: admission.buffer_unordered(self.limit.get()),
+        })
+    }
+}
+
+// A prebuilt map has no access to a later connection's stop flag. Return
+// control to that driver before submitting the item we just read. Only
+// OwnedCalls polls this adapter and arranges a wake if the buffer stalls.
+pin_project! {
+    struct BeforeAdmission<S: Stream> {
+        #[pin]
+        calls: S,
+        pending: Option<S::Item>,
+    }
+}
+
+impl<S: Stream<Item = F>, F: FnOnce() -> Work, Work: Future> Stream for BeforeAdmission<S> {
+    type Item = Work;
+
+    fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Work>> {
+        let this = self.project();
+        if let Some(submit) = this.pending.take() {
+            return Poll::Ready(Some(submit()));
+        }
+        let Some(call) = ready!(this.calls.poll_next(cx)) else {
+            return Poll::Ready(None);
+        };
+        *this.pending = Some(call);
+        Poll::Pending
+    }
+}
+
+pin_project! {
+    struct OwnedCalls<S: Stream> {
+        #[pin]
+        buffer: BufferUnordered<S>,
+    }
+}
+
+impl<S: Stream<Item = F>, F: FnOnce() -> Work, Work: Future> Stream
+    for OwnedCalls<BeforeAdmission<S>>
+{
+    type Item = Work::Output;
+
+    fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        let mut buffer = self.project().buffer;
+        let result = buffer.as_mut().poll_next(cx);
+        if result.is_pending() && buffer.get_ref().pending.is_some() {
+            cx.waker().wake_by_ref();
+        }
+        result
+    }
+}
+
+impl<App, Code, Job> OwnedMap<App, Code, Job>
+where
+    App: HasAsyncExecutor + HasErrorType,
+{
+    fn dispatch<S: Stream>(self, source: S) -> impl Stream<Item = Result<Job::Output, App::Error>>
+    where
+        Job: Handler<App, Code, S::Item>,
+        App::Executor: StartBranch<App, Code, Job, S::Item>,
+    {
         CooperativeReads.attach(dispatch_bounded(
             App::Executor::own(self.app),
             source,
@@ -126,6 +218,14 @@ impl<'a, App, Code, Job, Previous> PreparedMap<'a, App, Code, Job, Previous> {
             limit,
             handler: PhantomData,
         }
+    }
+
+    // Keep the limit read during setup when a stage moves into a task.
+    fn into_owned(self) -> (Previous, OwnedMap<App, Code, Job>)
+    where
+        App: Clone,
+    {
+        (self.previous, OwnedMap::new(self.app.clone(), self.limit))
     }
 }
 
@@ -166,6 +266,12 @@ where
 /// polling continues until a value or an error can be delivered.
 pub struct PreparedSelection<Stage>(Stage);
 
+fn selected<T, E>(
+    results: impl Stream<Item = Result<Option<T>, E>>,
+) -> impl Stream<Item = Result<T, E>> {
+    results.filter_map(|outcome| core::future::ready(outcome.transpose()))
+}
+
 impl<S, Stage, T, E> AttachStream<S> for PreparedSelection<Stage>
 where
     S: Stream,
@@ -174,9 +280,7 @@ where
     type Item = Result<T, E>;
 
     fn attach(self, source: S) -> impl Stream<Item = Self::Item> {
-        self.0
-            .attach(source)
-            .filter_map(|outcome| core::future::ready(outcome.transpose()))
+        selected(self.0.attach(source))
     }
 }
 
@@ -221,7 +325,6 @@ where
     S: Stream,
     Bound: Clone,
     Start: Fn(Bound, S::Item) -> Work,
-    Work: Future,
 {
     type Item = Work;
 

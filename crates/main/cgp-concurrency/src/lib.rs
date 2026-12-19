@@ -7,6 +7,7 @@
 [filter_map]: crate::FilterMap
 [map]: crate::Map
 [map_limits]: crate::Map#select-limits-per-stage
+[queue]: crate::stream::Queue
 [connect_inline]: crate::stream::connect
 [connect_owned]: crate::stream::ConnectionBuilder::start
 [connect_map]: crate::Map::owned
@@ -90,6 +91,7 @@ pub use group::ExecutesHandlers;
 pub use join::Join;
 pub use parallel::ParallelHandlers;
 pub use send_handler::SendHandler;
+pub use stream::Queue;
 
 // Generated code uses these paths even when consumers rename the facade.
 #[doc(hidden)]

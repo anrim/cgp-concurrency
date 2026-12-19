@@ -259,7 +259,7 @@ fn main() {
             || block_on(drain(inputs(n).map(Ok))),
             check,
         );
-        for limit in [8, 64] {
+        for limit in [1, 8, 64] {
             let app = App {
                 map_limit: NonZeroUsize::new(limit).unwrap(),
             };
@@ -286,6 +286,19 @@ fn main() {
                         PhantomData::<()>,
                         inputs(n),
                     )))
+                },
+                check,
+            );
+            cost::measure(
+                "owned_map",
+                limit,
+                n,
+                || {
+                    let owned = App {
+                        map_limit: app.map_limit,
+                    };
+                    let map = Map::<ReturnInput>::owned(owned, PhantomData::<()>);
+                    block_on(drain(map.attach(inputs(n))))
                 },
                 check,
             );

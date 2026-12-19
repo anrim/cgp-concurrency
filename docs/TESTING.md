@@ -1,6 +1,6 @@
-# Testing {#testing}
+# Testing
 
-## Definition of done {#definition-of-done}
+## Definition of done
 
 A task is done when its caller can observe the promised change under the stated
 conditions and the check for that outcome passes in the same commit.
@@ -26,7 +26,7 @@ A release is ready when every included feature meets these criteria, the
 features work together in the release’s caller workflow and the
 [required checks](#local-checks-and-ci) pass on the candidate commit.
 
-## Verification {#verification .verification}
+## Verification {.verification}
 
 Check each requirement against its expected behavior. Use the
 [traceability matrix](TRACEABILITY.md#requirements-traceability) to link the caller's scenario to
@@ -52,7 +52,7 @@ release the gate, and require a wake before polling again.
 | Doctest | Use rustdoc to compile and run public examples. Pair a `compile_fail` example with a supported use to check a type restriction. |
 | Benchmark | Use Criterion for elapsed time and throughput, `cpu-time` for process CPU, and `mod-alloc` for allocations. Compare revisions on the same workload and executor, measuring time and heap use separately. [Benchmark guide](../crates/tests/cgp-concurrency-tests/benches/README.md) |
 
-## Validation {#validation .validation}
+## Validation {.validation}
 
 Validate a user need by checking that a caller can complete a representative workflow and use its result.
 Choose a workflow that fits the library’s [intended use](REQUIREMENTS.md#intended-use).
@@ -71,7 +71,7 @@ against the caller’s workload. [Admission regression](../crates/tests/cgp-conc
 For a supported CLI, exercise the command as a user, then check its exit status and output
 with `assert_cmd`. [CLI testing](https://docs.rs/assert_cmd/latest/assert_cmd/)
 
-## Caller coverage {#caller-coverage .verification .validation}
+## Caller coverage {.verification .validation}
 
 Select a caller need in the first column to open its matrix section.
 The section links to the original need and back to the workflow. Find a
@@ -92,10 +92,11 @@ for future work.
 | [Summarize a stream](TRACEABILITY.md#summary){#case-summary .verification .validation} | [Sequential steps and errors](../crates/main/cgp-handler-extra/tests/accumulate.rs) run on the caller. [Facade cases](../crates/tests/cgp-concurrency-tests/tests/facade/accumulate.rs) cover local values and whole worker jobs. The HTTP caller folds dispatched results in all five. | The [HTTP report](../crates/tests/cgp-concurrency-tests/tests/acceptance/http_logs.rs) checks the same counts and latency totals over the same six records. |
 | [Recover an item when its receiver closes](TRACEABILITY.md#send-recovery){#case-send-recovery .verification .validation} | The [publishing tests](../crates/tests/cgp-concurrency-tests/tests/dispatch/input_combinators/publishing.rs) close a full inbox or drop a pending send and check where each document ends up. | The receiver keeps the queued item. The sender recovers the waiting item and resumes at the unread tail. |
 | [Finish or stop connected stages together](TRACEABILITY.md#connected-stages){#case-connected-stages .verification .validation} | [Executor selection](#connection-execution) and [map limits](#map-limits-and-delivery) cover all five modes. Check [inline reads](#inline-connection), [shutdown waits](#inline-shutdown) and [owned stages](#queue-capacity-and-reads) for backpressure and recovery. | Drain left and read a fresh right record [inline](#two-live-feeds) and [on both runtimes](#owned-stage-progress). Keep it after [consumer exit](#consumer-exit) or [producer failure](#failure-on-a-live-feed). [Cancellation](#connected-stages) preserves delivered records. |
+| [Define a bounded stream pipeline once](TRACEABILITY.md#stream-queue){#case-stream-queue .verification .validation} | [One queue type](#queue-executors) runs in all five modes. The [pipe test](#queue-composition) checks attachment and delivery through adjacent stages. | The [log reader](#stream-queue) reports a bad line, reads a valid status on the open feed and then drains. |
 | [Build with the runtimes the application uses](TRACEABILITY.md#runtime-choice){#case-runtime-choice .verification .validation} | The [consumer build checks](../scripts/check-facade-features.sh) inspect the dependency tree, build the runtime combinations and compile a consumer using a Cargo alias. [CI](../.github/workflows/tests.yml) checks the minimum Rust version. | The handler extensions build alone. Each service can select one runtime without depending on the other. |
 | [Choose where work runs](TRACEABILITY.md#execution-placement){#case-execution-placement .verification .validation} | Borrowing and transfer rules have [type checks](../crates/main/cgp-concurrency/src/executor/mod.rs). Both [local executors](../crates/tests/cgp-concurrency-tests/tests/dispatch/executor/local.rs) retain owned local values. Both [worker pools](../crates/tests/cgp-concurrency-tests/tests/dispatch/executor/parallel.rs) run two branches simultaneously on distinct threads. | The [same report](../crates/tests/cgp-concurrency-tests/examples/http_logs/tests/executors.rs) keeps its borrowed input on the caller and reports one 40 ms request in all five modes. |
 | [Change how an application runs the same pipeline](TRACEABILITY.md#execution-policy){#case-execution-policy .verification .validation} | [Admission](../crates/tests/cgp-concurrency-tests/tests/fork_handlers/admission.rs) covers refusals on all four spawned configurations. A [custom owner](../crates/tests/cgp-concurrency-tests/tests/task_ownership/native_control.rs) checks cooperative and forced shutdown. [Tagged calls](#tagged-calls-and-group-shutdown) check the input and result types at compile time. | The [same report](../crates/main/cgp-concurrency/examples/parallel.rs) returns two words with either execution choice. The counting version records one group. |
-| [Run blocking work without tying up the executor](TRACEABILITY.md#blocking-work){#case-blocking-work .verification .validation} | [Configuration](../crates/tests/cgp-concurrency-tests/tests/blocking/configuration.rs) covers both runtimes’ local and worker adapters. [Pool lifecycle](../crates/tests/cgp-concurrency-tests/tests/blocking/lifecycle.rs) covers slot release and task failure on both runtimes. | [File service](../crates/tests/cgp-concurrency-tests/examples/file_service.rs) completes a health request during a blocked read, then returns the fixture byte count and preserves `NotFound` on a missing file. Both runtimes pass with local and worker executors. |
+| [Run blocking work without tying up the executor](TRACEABILITY.md#blocking-work){#case-blocking-work .verification .validation} | [Configuration](../crates/tests/cgp-concurrency-tests/tests/blocking/configuration.rs) covers both runtimes’ local and worker adapters. [Admission tests](../crates/rtes/cgp-concurrency-runtime/src/offload.rs) cancel before admission and after taking a slot. [Pool lifecycle](../crates/tests/cgp-concurrency-tests/tests/blocking/lifecycle.rs) checks cancellation, slot release and task failure on both runtimes. | [File service](../crates/tests/cgp-concurrency-tests/examples/file_service.rs) completes a health request during a blocked read, then returns the fixture byte count and preserves `NotFound` on a missing file. Both runtimes pass with local and worker executors. |
 | [Own a task and await its outcome](TRACEABILITY.md#owned-task){#case-owned-task .verification .validation} | [Owner scenarios](../crates/tests/cgp-concurrency-tests/tests/task_ownership/scenarios.rs) cover cancellation and interrupted drain on all four spawned configurations, with separate [executor-loss cases](../crates/tests/cgp-concurrency-tests/tests/task_ownership/executor_loss.rs). [Inline graph panic cleanup](#graph-panic-cleanup) checks release on drop. | The [custom Tokio owner](../crates/tests/cgp-concurrency-tests/tests/task_ownership/native_control.rs) interrupts its wait after signalling cancellation, resumes it and receives the result. The [Smol worker](../crates/main/cgp-concurrency/examples/spawn.rs) acknowledges shutdown. |
 | [Account for every job in a group at shutdown](TRACEABILITY.md#job-group){#case-job-group .verification .validation} | [Fork](../crates/tests/cgp-concurrency-tests/tests/fork_handlers.rs), [partial admission](../crates/tests/cgp-concurrency-tests/tests/fork_handlers/admission.rs) and [shared cancellation](../crates/tests/cgp-concurrency-tests/tests/fork_handlers/cancellation.rs) exercise all four spawned configurations. [Pre-cancelled submissions](#tagged-calls-and-group-shutdown) start one job or refuse it, depending on the operation. | One signal [stops two groups](../crates/tests/cgp-concurrency-tests/tests/fork_handlers/cancellation.rs). One finishes while the other waits. The [pipeline example](../crates/main/cgp-concurrency/examples/fork_pipeline.rs) runs on all four spawned configurations. |
 | [Catch invalid dependencies before work starts](TRACEABILITY.md#graph-validation){#case-graph-validation .verification .validation} | The [graph builder doctests](../crates/main/cgp-concurrency/src/graph/mod.rs) reject mismatched inputs and repeated moves. [Direct runs](../crates/tests/cgp-concurrency-tests/tests/dispatch/graph_runs.rs) check validation errors and zero starts in all five, including pre-cancelled runs. [Generated graphs](../crates/tests/cgp-concurrency-tests/tests/graphs/graph/properties.rs) exercise additional shapes inline. | A [cycle in a separate part of the graph](../crates/tests/cgp-concurrency-tests/tests/graphs/graph.rs) prevents even a valid root from starting. |
@@ -114,7 +115,7 @@ To repeat the focused verification run, use
 cargo nextest run --locked -p cgp-concurrency-tests -p cgp-handler-extra --all-features
 ```
 
-### Connection execution {#connection-execution .verification .validation}
+### Connection execution {.verification .validation}
 
 Check the [connected stage requirements](TRACEABILITY.md#connected-stages)
 with the [same maps](../crates/tests/cgp-concurrency-tests/tests/dispatch/stream_map/ownership/connected.rs)
@@ -133,7 +134,177 @@ through `App::Executor` across all five modes. The [owned
 checks](#queue-capacity-and-reads) keep the worker owner transferable even
 when the factory borrows local data.
 
-### Inline connection {#inline-connection .verification .validation}
+### Type-level stream queue {#stream-queue .verification .validation}
+
+Run the [log reader](../crates/main/cgp-concurrency/examples/queue.rs)
+with `cargo run --locked -p cgp-concurrency --no-default-features --example queue`.
+It starts `stream::Queue<Map<Decode>, Map<Report>>` under the `Log` tag
+with one queue slot. Expect `invalid status` for `GET /cart ?` and
+`HTTP 200` for the next line before closing the feed. Read to the end
+and collect `Drained`. The example borrows a local string, so it runs inline.
+[Queue requirements](TRACEABILITY.md#stream-queue)
+
+#### Read a queued stream {#queue-executors .verification}
+
+The [executor cases](../crates/tests/cgp-concurrency-tests/tests/dispatch/stream_map/ownership/connected.rs)
+run the same queue inline and on Tokio and Smol local and worker executors.
+In `queued_stream_delivers_an_error_then_a_new_record_before_close`,
+prepare a stream with one item ready. Confirm the item stays unread until
+the first poll. Fail that item, send a new one, receive B and close the feed.
+
+#### Queue source failure {.verification}
+
+In `queued_stream_ends_on_spawned_source_failure`, deliver 7 before making
+the next source read panic. With panic unwinding enabled, the inline
+reader observes the panic. Both local and both worker executors end the
+stream without turning the task failure into an item error.
+Repeat with `start`. Interrupt a wait, read to EOF and request cancellation.
+The spawned owner’s resumed wait reports `TaskFailed(Panicked(...))`
+with the original message. The next returns `None`.
+
+#### Queue handler failure {.verification}
+
+In `queued_handler_panic_is_an_item_error_on_spawned_executors`, close
+the first handler’s inbox. Inline, the panic unwinds. On both runtimes,
+local and worker maps convert the panic to an application error. The
+second map returns `Ok(Err(...))`, then a fresh inbox delivers 7.
+Close the feed and check for `Drained` once. The same `Rc` tag selects
+the handler in all five modes.
+
+#### Select records on either side of a queue {.verification}
+
+Run `queue_selects_records_on_either_side_of_the_handoff` in the
+[executor cases](../crates/tests/cgp-concurrency-tests/tests/dispatch/stream_map/ownership/connected.rs)
+in all five modes. Put an error-only `Filter` before the queue, then
+after it. Both pipelines must return just `Ok(Err("invalid"))`.
+Check that an upstream `FilterMap` skips an empty item and forwards the
+error. A downstream `FilterMap` must skip `None`, forward the original
+error and still deliver the next value, `Ok(7)`.
+
+#### Independent queue map limits {.verification}
+
+In `typed_queue_keeps_independent_map_limits`, run the first map with
+one slot, the queue with one and the second map with two in all five
+modes. Hold A and B. C queues, D waits and E stays unread. Deliver B’s
+error first. Only C can start, and E is read once. Release the remaining
+records individually and check that all four arrive.
+
+Reverse the limits in `typed_queue_limits_the_downstream_map_to_one_slot`.
+With two upstream slots, either A or B can reach the single downstream
+slot first. Gate that handler. One item queues, one waits to send and
+one remains in the first map. Cancel and check that E stayed unread,
+only one handler started and all five items were released.
+
+#### Queue capacity lookup {.verification}
+
+In `queued_stages_release_a_full_custom_queue_on_drop`, keep both map
+limits at one and gate A in the second map. With the default one-slot
+field, B queues, C waits and D stays unread. Select a two-slot field
+with `UseField` on the same application. B and C queue, D waits and E
+stays unread. For each capacity, drop the stream, check the unread count
+and account for all five items in every mode. After spawned cleanup,
+verify that only A started.
+
+The [lookup test](../crates/tests/cgp-concurrency-tests/tests/dispatch/stream_map/composition.rs)
+uses `UseContext` with `HasField` keyed by the exact queue type. Drop the
+stream before polling it. Expect one capacity lookup and zero source reads.
+
+#### Cancel during queue intake {.verification}
+
+In `typed_queue_cancel_leaves_the_next_input_unread`, give the first map
+eight slots. On each spawned executor, cancel from the first source read
+with seven more records ready. Repeat by dropping the owner. Only the
+first read begins. The [intake test](../crates/main/cgp-concurrency/src/stream/connection.rs)
+also checks that an item returned during shutdown never reaches the map.
+Inline, interrupt a pending read, make a second record ready and cancel
+before polling again. Resume the borrowed source at that record.
+After explicit cancellation, the owner reports `Cancelled`.
+
+#### Cancel a directly attached map {.verification}
+
+Repeat the [intake check](#cancel-during-queue-intake) in all five modes
+with `direct_map_cancel_leaves_the_next_input_unread`. Build the producer
+with `Map::owned` and pass `map.attach(source)` to `connect`. The same
+read counts and shutdown outcomes must hold even though the map was
+attached before the connection existed.
+
+In the [owned map wakeup test](../crates/tests/cgp-concurrency-tests/tests/dispatch/stream_map.rs),
+use eight slots and eight ready items. Expect one wake before the first
+handler starts, then no extra wake on any ready result. An idle feed
+must wait for a fresh item. Check that the new item wakes the reader
+and reaches its handler on the following poll.
+
+#### Queue owner {.verification}
+
+In `typed_queue_uses_the_context_capacity_and_executor`, start both
+stages with A gated and each map limited to one. Drive inline progress
+with a borrowed wait. On spawned executors, let the queue fill without
+polling the owner. In all modes, interrupt a wait while A is gated.
+
+| `queue_capacity` | Before releasing A | Outcome |
+| --- | --- | --- |
+| 1 | B queued, C waiting to send, D and E unread | Return an item error for B, deliver C through E, then collect `Drained` once. |
+| 2 | B and C queued, D waiting to send, E unread | Cancel with A blocked, account for each item and collect `Cancelled` once. |
+
+On local and worker executors, start a queued `FilterMap` followed by a
+`Map` and drop the setup application before reading. Expect one application
+copy per stage and no more through drain. The filter skips an empty item
+and preserves the original `Rc` on local executors and `Arc` on workers.
+
+#### Compose a queue in a pipe {#queue-composition .verification}
+
+In `queue_in_a_pipe_keeps_the_stages_on_both_sides`, run a `FilterMap`,
+the queue and a final map in all five modes. Leave both inputs unread
+until the first poll. Skip `Ok(None)` and receive the original `bad input`
+error through both queued stages. Send a fresh record on the open feed.
+Poll the pipe until the final map starts, release its gate and expect
+`Ok(7)` before closing the feed.
+
+The [inline pipe test](../crates/tests/cgp-concurrency-tests/tests/dispatch/stream_map/composition.rs)
+uses borrowed counters. At construction, expect one capacity lookup and
+zero reads. Poll, check that the preceding stage saw one row and release
+the blocked recording step. The final map receives the decision for row 7.
+The lookup and read counts stay at one through the end of the stream.
+
+#### Two queues in one pipe {.verification}
+
+In `two_queues_in_a_pipe_drain_or_release_the_open_source`, run two
+queues in sequence in all five modes. Check that the source stays
+unread until the first poll. Pass an error and a fresh value through
+both queues while the feed stays open. Each queue adds one `Ok` around
+the input result. Check both layers, close the feed and read to the end.
+Repeat with an open feed, drop the pipe and wait for the sender to
+observe the source being released.
+
+#### Shutdown across queued stages {.verification}
+
+Run the [nested queue cases](../crates/tests/cgp-concurrency-tests/tests/dispatch/stream_map/ownership/connected.rs)
+inline and on Tokio and Smol local and worker executors.
+
+- In `nested_queue_cancel_stops_the_original_source`, repeat the
+  [intake check](#cancel-during-queue-intake) through a second queue.
+  In `dropping_two_queues_stops_the_original_source`, drop a two-queue
+  pipe. In both cases the next ready record must stay unread.
+- In `nested_queues_on_both_sides_drain_once`, put a queue on each side
+  of a third. Interrupt the wait, read 7 and 8, then expect `Drained`
+  once and `None` on the next wait.
+- In `nested_queue_reports_the_original_source_failure_once`, repeat
+  the [source panic](#queue-source-failure) inside the first queue.
+  Inline, the panic unwinds. On spawned executors, request cancellation
+  after EOF. Expect the original `TaskFailed` once, then `None`.
+- In `nested_queue_failure_releases_a_blocked_report_without_a_read`,
+  block the final handler and make the original feed panic. Use only
+  `wait` to drive shutdown. A spawned owner must report the original
+  failure and release the handler without being dropped. Inline, drop
+  the owner after catching the panic and check immediate release.
+
+The [owner test](../crates/main/cgp-concurrency/src/stream/connection/owned.rs)
+`interrupted_cancellation_waits_for_the_last_exit` gates four task exits.
+Interrupt cancellation and release both outer tasks and one inner task.
+The resumed wait must stay pending until the last inner task exits.
+Check one abort per task and one `Cancelled` outcome.
+
+### Inline connection {.verification .validation}
 
 The [two tagged handlers](../crates/main/cgp-concurrency/examples/connect_inline.rs)
 borrow the same application and return two reports before the caller
@@ -168,7 +339,7 @@ cargo test --locked -p cgp-concurrency --no-default-features --doc connection::
 cargo test --locked -p cgp-concurrency-tests --no-default-features --test acceptance a_closed_log
 ```
 
-#### Inline shutdown {#inline-shutdown .verification}
+#### Inline shutdown {.verification}
 
 The [inline lifecycle tests](../crates/tests/cgp-concurrency-tests/tests/dispatch/connection.rs)
 cover three points in shutdown.
@@ -187,7 +358,7 @@ cover three points in shutdown.
 The tests expect `ConsumerEndedEarly` when the consumer leaves queued input
 or drops the receiver before or during the first source read.
 
-#### Two live feeds {#two-live-feeds .verification .validation}
+#### Two live feeds {.verification .validation}
 
 The [acceptance suite](../crates/tests/cgp-concurrency-tests/tests/acceptance/main.rs)
 and facade doctest run the same [two-feed example](../crates/main/cgp-concurrency/examples/drain_feeds.rs)
@@ -202,7 +373,7 @@ right ends the merge. The reader compares IDs against successful sends per
 feed, leaving cross-feed order free. Releasing the merged reader lets both
 waits return `Drained`.
 
-### Owned connections {#owned-connections .verification .validation}
+### Owned connections {.verification .validation}
 
 The [shared scenarios](../crates/tests/cgp-concurrency-tests/tests/dispatch/connection/owned.rs)
 run on Tokio and Smol local and worker executors. They check the thread
@@ -213,7 +384,7 @@ execution has no independent task to advance while the reader pauses.
 
 Run `cargo test --locked -p cgp-concurrency-tests --all-features --test dispatch connection::owned`.
 
-#### Queue capacity and reads {#queue-capacity-and-reads .verification}
+#### Queue capacity and reads {.verification}
 
 Interrupt a read with A queued and B waiting. Check C stays unread,
 then drain A through C and deliver a fresh D. Interrupt the wait with
@@ -249,7 +420,7 @@ queued and B waiting, release the consumer. It takes A, B enters the
 queue and C waits while D stays unread. Observe both stages through
 signals and counters before reading. Drain A through D once in order.
 
-### Map limits and delivery {#map-limits-and-delivery .verification}
+### Map limits and delivery {.verification}
 
 Run `cargo test --locked -p cgp-concurrency-tests --all-features --test dispatch stream_map::`.
 The [connected maps](../crates/tests/cgp-concurrency-tests/tests/dispatch/stream_map/ownership/connected.rs)
@@ -300,6 +471,9 @@ and [connected stages](TRACEABILITY.md#connected-stages). Compare
 [live and ordered refill](#admission-and-cleanup). Preserve item errors,
 skips and input positions. `single_slot_owned_map_can_be_read_without_pinning`
 calls `next()` directly on the inline identity map over `stream::iter(0..10)`.
+Check [wakeups during direct attachment](#cancel-a-directly-attached-map)
+and compare `owned_map` with `stream_map` in the
+[stream benchmark](../crates/tests/cgp-concurrency-tests/benches/README.md#streams).
 
 In `pending_item_enters_the_queue_before_the_next_source_read`, check
 occupancy with one and three slots. With A–C queued and D waiting, E
@@ -319,7 +493,7 @@ counts, allocated bytes and peak heap in these six cases.
 | Connection, capacity 16 | 70 | 4,039 |
 | Ordered map, limit 8 | 71 | 4,109 |
 
-### Consumer exit {#consumer-exit .verification .validation}
+### Consumer exit {.verification .validation}
 
 Exercise `connect_with` in all five modes. Let both factories borrow
 a local `Rc`, then drop it before the first read. Only the prepared
@@ -375,7 +549,7 @@ five modes. Check that the listener wakes and A is released before
 polling the listener again. Repeat with an unstarted builder. This last
 check runs once because `start` selects the executor.
 
-### Failure on a live feed {#failure-on-a-live-feed .verification .validation}
+### Failure on a live feed {.verification .validation}
 
 Run `cargo test --locked -p cgp-concurrency-tests --all-features --test dispatch producer_failure`.
 The [two-feed workflow](../crates/tests/cgp-concurrency-tests/tests/dispatch/connection/producer_failure.rs)
@@ -383,7 +557,7 @@ fails the right producer after a fresh record reaches the reader and an
 external archive. Keep the record and all three archived IDs. Left still
 reports success in all five modes.
 
-#### Producer failure {#producer-failure .verification}
+#### Producer failure {.verification}
 
 Observe the blocked receive's own wakeup and the consumer exit while
 producer cleanup stays gated. Interrupt the wait, resume it, then release
@@ -426,7 +600,7 @@ cargo test --locked -p cgp-concurrency-tests --all-features --test dispatch -- c
 cargo test --locked -p cgp-concurrency --no-default-features --lib connection::
 ```
 
-#### Interrupted waits {#interrupted-waits .verification}
+#### Interrupted waits {.verification}
 
 Read A and leave B unread after an external destination accepts both.
 Interrupt the normal wait and call `request_cancel()`. Also exercise
@@ -437,7 +611,7 @@ Inline release is immediate. The [gated task handles](../crates/main/cgp-concurr
 verify one abort request per task before the first poll, hold the last exit
 across two interrupted waits and check that neither request is repeated.
 
-#### Cancellation and owner drop {#cancellation-and-owner-drop .verification}
+#### Cancellation and owner drop {.verification}
 
 Block a send on a full queue and a receive on an empty queue in separate
 runs. Cancel or drop the owner and observe both stages exit. Repeat the
@@ -462,7 +636,7 @@ endpoint alive. Check that the owner holds the error until dropped without
 calling `wait()`. The error must be released immediately, even while the
 retained sender can still attempt a rejected send.
 
-#### Competing shutdown causes {#competing-shutdown-causes .verification}
+#### Competing shutdown causes {.verification}
 
 Trigger producer failure, consumer failure, early consumer exit and
 cancellation in both orders for every pair that can occur together.
@@ -486,12 +660,12 @@ This models the owner waking before the reporting thread calls `close`.
 Collect the error, then cancel inline or wait again on the owned
 connection. Both calls must return `None`.
 
-### Checks for planned features {#checks-for-planned-features .verification .validation}
+### Checks for planned features {.verification .validation}
 
 Use independent observations to detect missed or duplicate work. Run each
 scenario in every supported execution mode and record any exclusions.
 
-#### Router shutdown {#router-shutdown .verification .validation}
+#### Router shutdown {.verification .validation}
 
 Validate [routing an open feed](TRACEABILITY.md#stream-routing)
 by predicate, variant and key. Give the
@@ -534,7 +708,7 @@ read A to free a slot. Pause the router after the destination accepts B
 and cancel before the caller observes success. Only the destination can
 yield B, exactly once.
 
-#### Worker pool shutdown {#worker-pool-shutdown .verification .validation}
+#### Worker pool shutdown {.verification .validation}
 
 Validate [the shared pool](TRACEABILITY.md#worker-pool)
 with two collectors, two workers and one queue slot per worker. Record
@@ -576,7 +750,7 @@ order of acceptance. Rotate unkeyed work across three
 workers. Fill one queue, check turns among the other two, then reopen
 the first and verify it participates again.
 
-#### Stream observation {#stream-observation .verification .validation}
+#### Stream observation {.verification .validation}
 
 Validate [diagnosis of a stalled or failed stream](TRACEABILITY.md#diagnostics).
 Compare each report's counters with independently recorded item IDs and
@@ -655,7 +829,7 @@ its own resources and the last call releases A’s temporary resources.
   Verify the operation and original cause in each case and the digest only
   in the latter.
 
-#### Build requests {#build-requests .validation}
+#### Build requests {.validation}
 
 Submit [Debug, local Release and published Release](TRACEABILITY.md#build-requests)
 as one batch. Verify the local signature after cleanup and the published tag
@@ -714,7 +888,7 @@ external effect but before its checkpoint. Resume and compare B’s attempts
 with the declared replay policy. Count one call to A and exactly one
 external effect at the destination, even if B ran twice.
 
-### Work across service instances {#work-across-service-instances .verification .validation}
+### Work across service instances {.verification .validation}
 
 Before scheduling distributed work, run the relevant scenario in separate
 processes with a downstream caller and its transport.
@@ -751,7 +925,7 @@ processes with a downstream caller and its transport.
   replies before and after the new result and verify only the new owner
   can commit it.
 
-#### Durable queue recovery {#durable-queue-recovery .verification .validation}
+#### Durable queue recovery {.verification .validation}
 
 Run this proposed acceptance scenario with separate producer, queue and
 consumer processes. Keep storage intact. Record accepted IDs, delivery
@@ -788,7 +962,7 @@ against the provider's declared limits.
 | Consumer shutdown | Stop while one claim is active and another item is ready. Confirm the active item or relinquish it. Only the replacement can claim further work. |
 | Backlog | Hold one item in each state. Compare counts and oldest outstanding age with the acceptance log before and after restart. Reading the counts must cause zero claims. |
 
-## Stream verification {#stream-verification .verification}
+## Stream verification {.verification}
 
 Run the three-source caller and HTTP acceptance cases without runtime features.
 The [sequential](../crates/tests/cgp-concurrency-tests/tests/facade/sequential.rs) and [selection](../crates/tests/cgp-concurrency-tests/tests/dispatch/stream_map/selection.rs) regressions exercise the direct combinators.
@@ -828,7 +1002,7 @@ revisions, toolchain, inputs and limits alongside singleton and sustained
 CPU costs, first delivery, full drain, allocations and retained results under
 paused consumption. [Benchmark commands](../crates/tests/cgp-concurrency-tests/benches/README.md)
 
-### Stream migration coverage {#stream-migration-coverage .verification}
+### Stream migration coverage {.verification}
 
 Exercise each public workflow through its native stream entry. Use a singleton
 for one request, adapt a finite iterator once at entry, and pass an open feed
@@ -841,7 +1015,7 @@ snippets and benchmark callers consistent with the examples they demonstrate.
 
 The [v0.10 migration inventory](https://github.com/anrim/cgp-concurrency/blob/v0.10.0/TESTING.md#migration-progress-on-the-integration-candidate) records the examples and suites exercised at `6ce5360` and reconciles the acceptance-test counts.
 
-### Composition and borrowing {#composition-and-borrowing .verification}
+### Composition and borrowing {.verification}
 
 - Start with two local test stages over a stack-pinned, borrowed source.
   Count one build per stage at construction. On first poll, check one attachment
@@ -884,7 +1058,7 @@ The [v0.10 migration inventory](https://github.com/anrim/cgp-concurrency/blob/v0
   constructing a transferable future. Separately allow a genuinely local
   step to retain an `Rc` across an await and reject its transfer.
 
-### Choose the records before comparing reports {#choose-the-records-before-comparing-reports .verification}
+### Choose the records before comparing reports {.verification}
 
 Use the same finite source window for the batch, single map and named
 multi-map pipe. Limit the source before the first map and drain each run.
@@ -898,7 +1072,7 @@ Release it and verify the fatal error prevents saving. Also exercise
 `take(1000)` over a longer successful feed and count 1,000 fold steps.
 Track admissions separately from deliveries.
 
-### Admission and cleanup {#admission-and-cleanup .verification}
+### Admission and cleanup {.verification}
 
 Use gates, wake observations, drop guards and counters. Count successful
 upstream reads separately from polls returning `Pending`. Keep the source
@@ -955,7 +1129,7 @@ waits for an outer slot, even when one inner call finishes.
 | [Ordered map](../crates/tests/cgp-concurrency-tests/tests/map_collections.rs) | At limits 1 and 16,384, interrupt the report after a wake and before exhaustion. The next borrowed item follows the last admission. |
 | [Search](../crates/tests/cgp-concurrency-tests/tests/facade/sequential.rs) | With no match, interrupt the search after at least one read and before the final read. Resume the source at the first unread item. |
 
-### Check stream storage {#check-stream-storage .verification}
+### Check stream storage {.verification}
 
 Measure the size of the owned values separately from heap allocations.
 Use 4,096 elements of four bytes each.
@@ -969,7 +1143,7 @@ Use 4,096 elements of four bytes each.
   and step. The direct fold must occupy less than the stream fold’s size
   plus 8,192 bytes.
 
-### Compare stream costs {#compare-stream-costs .verification}
+### Compare stream costs {.verification}
 
 Use the [benchmark guide](../crates/tests/cgp-concurrency-tests/benches/README.md).
 Compare an inline stream map with ordinary Rust `map` and `buffer_unordered`
@@ -986,7 +1160,7 @@ growing report state separately. Distinguish scheduler allocations from
 boxing a stream or future. Record observations and explain regressions
 before setting any numerical performance target.
 
-## Local checks and CI {#local-checks-and-ci .verification}
+## Local checks and CI {.verification}
 
 For composition changes, run the [composition regressions](../crates/tests/cgp-concurrency-tests/tests/facade/composition.rs)
 to check how a batch, graph and local fork each report a failed item.
@@ -1027,23 +1201,30 @@ cargo test --locked -p cgp-concurrency --no-default-features --doc
 ```
 
 The [parallel graph example](../crates/main/cgp-concurrency/examples/parallel_graph.rs)
-exchanges thread IDs inside two simultaneous polls on both runtimes. The timeout
-bounds a broken rendezvous. The [node tests](../crates/tests/cgp-concurrency-tests/tests/dispatch/executor/parallel.rs)
-exercise `HandlerGraph::run` directly under both worker spawners, check dependency
-limits and pause the coordinator after admission to verify an
-unrequested result drops before the join is polled again.
+and executor tests share an [overlap check](../crates/main/cgp-concurrency/examples/parallel_graph/overlap.rs).
+Both handlers register asynchronously. A regression test polls both on one
+thread before moving them to separate threads. An observer wakes the first,
+waits for it to hold a worker inside its poll, then wakes the second. It checks
+that both polls run on distinct threads away from the caller before releasing
+either handler. Nextest also runs the example on Tokio and Smol.
+
+The [node tests](../crates/tests/cgp-concurrency-tests/tests/dispatch/executor/parallel.rs)
+check dependency limits and pause the coordinator after admission. The worker
+must drop an unrequested output exactly once and report its thread ID from
+`Drop` before the caller polls the join again. Both checks use the same
+watchdog to report stalls. The events establish the order.
 
 ```sh
 cargo test --locked -p cgp-concurrency-tests --all-features --test dispatch executor::parallel
+cargo test --locked -p cgp-concurrency --features tokio,smol --example parallel_graph
 cargo run --locked -p cgp-concurrency --features tokio,smol --example parallel_graph
 ```
 
 The [executor wiring tests](../crates/tests/cgp-concurrency-tests/tests/dispatch/executor/combinators.rs)
 run a pipe with parallel branches, a promoted join and a promoted map with the
-same handler types on inline and worker applications. Both worker pools must
-run two branches on distinct threads before either can return. They also check
-task failures and dropping a bounded map with queued input. The context
-tests count application clones for a two-branch join and a map with one
+same handler types on inline and worker applications. The tests also check task
+failures and dropping a bounded map with queued input. The context tests
+count application clones for a two-branch join and a map with one
 slot. For a borrowed application, inline calls borrow and local and worker
 calls clone once per run, even across refills. The same tests check
 [maps that take ownership](#map-limits-and-delivery).
@@ -1187,7 +1368,7 @@ For dependency updates, check compatibility with the CGP target and minimum Rust
 `cargo upgrade --dry-run --incompatible allow` shows possible requirement changes.
 Verify any cross-target support claim by checking the dependency chain on that target.
 
-### Log, file and graph workflows {#log-file-and-graph-workflows .verification .validation}
+### Log, file and graph workflows {.verification .validation}
 
 The [dispatch tests](../crates/tests/cgp-concurrency-tests/tests/dispatch/workflows.rs)
 run the [examples](../crates/tests/cgp-concurrency-tests/README.md#run-the-caller-workflows)
@@ -1204,7 +1385,19 @@ cargo nextest run --locked -p cgp-concurrency-tests --all-features \
   --test dispatch --test blocking -E 'test(workflows::) | test(serves_health_during_a_file_read)'
 ```
 
-### Tagged calls and group shutdown {#tagged-calls-and-group-shutdown .verification}
+### Cancelling a queued blocking call {.verification}
+
+Hold the only native worker busy on Tokio and Smol. Cancel a second call,
+release the worker and check that the closure never ran, the outcome is
+`Cancelled` and the slot is free. An occupied slot alone cannot tell the
+caller whether admission has finished.
+
+The [runtime test](../crates/rtes/cgp-concurrency-runtime/src/offload.rs)
+controls both orders. Cancel before `admit()` and check that it returns no
+job. Then hold the closure returned by `admit()` and cancel. The drain stays
+pending and the slot stays occupied until the worker checks cancellation.
+
+### Tagged calls and group shutdown {.verification}
 
 The [log command doctests](../crates/tests/cgp-concurrency-tests/README.md#dispatch-a-raw-log-command)
 compile the valid `Ingest` call. With the same tag, a numeric input in place
@@ -1220,7 +1413,7 @@ cargo test --locked -p cgp-concurrency-tests --all-features --doc
 cargo nextest run --locked -p cgp-concurrency-tests --all-features --test fork_handlers -E 'test(admission::)'
 ```
 
-### Graph panic cleanup {#graph-panic-cleanup .verification}
+### Graph panic cleanup {.verification}
 
 With unwinding enabled, the [lifecycle tests](../crates/tests/cgp-concurrency-tests/tests/dispatch/graph_runs/lifecycle.rs)
 hold one sibling open and panic another step. The queued step never starts.
@@ -1229,7 +1422,7 @@ The guards confirm one release per input, active step and retained result.
 On both runtimes' local and worker executors, the run stays pending until
 the sibling exits and then returns the converted panic as a handler error.
 
-### Mapped graph requests {#mapped-graph-requests .verification .validation}
+### Mapped graph requests {.verification .validation}
 
 The [dispatch cases](../crates/tests/cgp-concurrency-tests/tests/dispatch/mapped_graphs/configurations.rs)
 run nine caller behaviors inline and on both runtimes’ local and worker
@@ -1264,7 +1457,7 @@ cargo nextest run --locked -p cgp-concurrency-tests --all-features -E 'test(mapp
 For direct graph validation and lifecycle checks, run the shared executor cases
 using `cargo nextest run --locked -p cgp-concurrency-tests --all-features --test dispatch -E 'test(graph_runs::)'`.
 
-### Handler extension checks {#handler-extension-checks .verification}
+### Handler extension checks {.verification}
 
 The [Keep doctest](../crates/main/cgp-handler-extra/README.md#keep-one-item)
 selects one owned item using only CGP. The [worker tests](../crates/tests/cgp-concurrency-tests/tests/dispatch/executor/combinators.rs)
@@ -1343,7 +1536,7 @@ CI builds the publishable archives together so
 Cargo verifies the facade against the packaged extensions. It also runs
 workspace doctests and warning-free documentation checks.
 
-## Tracing results to requirements {#tracing-results-to-requirements}
+## Tracing results to requirements
 
 Start with [caller coverage](#caller-coverage) for a workflow. For an individual
 check, search the [matrix](TRACEABILITY.md#requirements-traceability) for

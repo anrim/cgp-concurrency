@@ -1,20 +1,24 @@
-# User needs and requirements {#user-needs-and-requirements}
+# User needs and requirements
 
-## Purpose {#purpose}
+## Purpose
 
 This document describes what callers need from CGP Concurrency and the behavior they can expect for each need.
 
-## Scope {#scope}
+## Scope
 
 The requirements cover streams, batches, dependency graphs, coordination within and across services, and visibility into progress and resource use. The [matrix](TRACEABILITY.md#requirements-traceability) distinguishes current checks from planned work, including proposals for the build application and workflow recovery.
 
-## Intended use {#intended-use}
+## Intended use
 
 CGP Concurrency is a stream-native asynchronous framework for building distributed streaming applications in Rust. Callers combine handlers into pipelines, limit concurrent work and read results while input is still arriving. The same pipeline can process a live feed, a batch or a single request.
 
+Callers can [define a bounded stream pipeline once](#need-stream-queue)
+and let each application choose where it runs and how many results can
+wait between stages.
+
 Callers can express dependencies between steps as a directed acyclic graph (DAG). Independent steps can run concurrently. Several requests can follow the same graph at once, with separate limits on active requests and on steps within each request.
 
-## User needs {#user-needs}
+## User needs
 
 Each need has an acceptance scenario and a table of requirements. Functional requirements (FR) describe what callers can do and observe. Non-functional requirements (NFR) specify constraints on resource use, responsiveness and compatibility.
 
@@ -188,7 +192,25 @@ Each need has an acceptance scenario and a table of requirements. Functional req
 | [Account for items after cancellation]{#req-account-for-items-after-cancellation .requirement satisfies="need-connected-stages"} | FR | Records already delivered to a reader or accepted by a caller-owned destination stay with the recipient. When cancellation starts shutdown, it releases the connection’s queued items, pending sends, outstanding results and occupied slots. The next input stays unread. |
 | [Release a dropped connection]{#req-release-a-dropped-connection .requirement satisfies="need-connected-stages"} | FR | Dropping the owner releases inline work immediately and requests abort of spawned work. Spawned cleanup completes as the executor runs. |
 | [Report the first terminal cause]{#req-report-the-first-terminal-cause .requirement satisfies="need-connected-stages"} | FR | The first cause the connection records determines the outcome, whether it is a stage error, early consumer exit or cancellation. After both stages exit, the caller receives that outcome unchanged, including the original error if a stage failed first. |
-| [Continue past a connected item error]{#req-continue-past-a-connected-item-error .requirement satisfies="need-connected-stages"} | FR | An item error occupies a map slot until the map yields or discards it. After handoff the next stage can hold the error while the final reader pauses. Later items can still arrive. |
+| [Continue past a connected item error]{#req-continue-past-a-connected-item-error .requirement satisfies="need-connected-stages"} | FR | An item error occupies a map slot until the map yields or discards it. The next stage receives the complete result, including the error. The caller can still receive later items on the same connection. |
+
+### Define a bounded stream pipeline once {#need-stream-queue .need}
+
+**Acceptance.** A log reader declares
+`type Logs = stream::Queue<Map<Decode>, Map<Report>>;`.
+With one queue slot, a malformed line produces an item error.
+The next valid line produces `HTTP 200` before the feed closes. After
+closure the reader drains the feed and gets one successful outcome.
+
+The [connection rules](#need-connected-stages) govern execution, ordering,
+backpressure and shutdown for this pipeline.
+
+| Requirement | Type | Expected behavior |
+| --- | --- | --- |
+| [Declare queued stages at the type level]{#req-declare-queued-stages .requirement satisfies="need-stream-queue"} | FR | A caller names two stream stages and their bounded handoff in one CGP provider type. Either stage can be a `Map`, `Filter` or `FilterMap` that accepts its input type. Both stages receive the caller’s code tag. The same type works across application executor bindings. |
+| [Configure a stream queue]{#req-configure-a-stream-queue .requirement satisfies="need-stream-queue"} | FR | Setup reads one positive capacity from the application for the run. The caller can use the default field or supply a getter keyed by the queue type. Changing capacity leaves both map limits unchanged. |
+| [Start a queue with a connection owner]{#req-start-a-stream-queue .requirement satisfies="need-stream-queue"} | FR | `Logs::start(&app, tag, lines)` returns one owner. The caller can read results, wait for both stages to finish or cancel without draining unread output. Inline stages can borrow the application. After starting local or worker stages the caller can drop the setup application while the executor keeps running. |
+| [Compose a queue in a stream pipeline]{#req-compose-a-stream-queue .requirement satisfies="need-stream-queue"} | FR | Inside `PipeHandlers`, `Logs` receives the previous stage’s output and passes its results to the next stage, which can be another queue. The first poll starts reading. Dropping the pipe stops source reads and releases both queues. With nested queues, the outer owner can cancel all stages. Its wait reports the first cause, including an inner task failure, once all stages exit. |
 
 ### Route an open feed to bounded outputs {#need-stream-routing .need}
 

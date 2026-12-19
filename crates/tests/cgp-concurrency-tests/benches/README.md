@@ -68,7 +68,12 @@ cargo bench --locked -p cgp-concurrency-tests --features tokio,smol --bench stre
 
 Add `--features heap-profile` to either command for allocation counts, peak
 heap and retained bytes. The [stream cases](streams.rs) compare singleton
-and large folds and bounded maps. With `heap-profile`, they also compare
+and large folds and bounded maps. Compare `owned_map` and `stream_map`
+at the same limit (1, 8 or 64) and input count. Both drain the same
+inline identity handler and check its sum. Use the median of the five
+samples. The owned case includes sharing the application and checking
+for cancellation between intake and dispatch.
+With `heap-profile`, the cases also compare
 [inline forwarding and ordered collection](../../../../docs/TESTING.md#bounded-processing-comparison)
 at 64 and 4,096 inputs. The [report cases](stream_reports.rs)
 compare one map and two named stages on the same HTTP records, including

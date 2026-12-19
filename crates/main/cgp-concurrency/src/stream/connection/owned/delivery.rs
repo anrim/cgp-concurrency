@@ -45,7 +45,7 @@ impl<T> Drop for Publisher<T> {
 }
 
 pin_project! {
-    pub(super) struct Delivery<T> {
+    pub(in crate::stream) struct Delivery<T> {
         #[pin]
         output: Receiver<T>,
         delivered: Sender<()>,

@@ -1,16 +1,16 @@
+#[path = "../../../../../main/cgp-concurrency/examples/parallel_graph/overlap.rs"]
+mod overlap;
+
 use std::sync::mpsc;
-use std::time::Duration;
 
 use cgp_concurrency::hypershell::{Apply, Inputs, Shared, graph, hypershell};
 use cgp_concurrency::stream;
 use futures_lite::StreamExt;
 use futures_lite::future::poll_once;
+pub(crate) use overlap::Peer;
+use overlap::WATCHDOG;
 
 use super::*;
-
-// These commands stay inside a single poll until the observer releases them.
-// A timeout only bounds a broken implementation. No timing measurement proves overlap.
-pub(super) type Arrival = (ThreadId, mpsc::Sender<()>);
 
 pub(super) struct Seed;
 pub(super) struct Branch<const N: u8>;
@@ -18,12 +18,9 @@ pub(super) struct Branch<const N: u8>;
 pub(super) struct Meet;
 
 impl<R> App<R> {
-    pub(super) fn meet(&self) {
-        if let Some(arrivals) = &self.arrivals {
-            let (release, wait) = mpsc::channel();
-            arrivals.send((thread::current().id(), release)).unwrap();
-            wait.recv_timeout(Duration::from_secs(10))
-                .expect("siblings must overlap");
+    pub(super) async fn meet(&self) {
+        if let Some(peer) = &self.peer {
+            peer.meet().await;
         }
     }
 }
@@ -58,7 +55,7 @@ impl<R, const N: u8> Handler<Branch<N>, Arc<u8>> for App<R> {
         seed: Arc<u8>,
     ) -> Result<Self::Output, String> {
         assert!(N != 0, "branch failed");
-        self.meet();
+        self.meet().await;
         Ok(std::cell::Cell::new(*seed + N))
     }
 }
@@ -112,20 +109,9 @@ fn overlapping_requests<R: CanSpawnTask + Send + Sync + 'static>(runtime: Arc<R>
 }
 
 pub(super) fn overlap<R>(runtime: Arc<R>, run: impl FnOnce(&Worker<R>)) {
-    let (arrivals, observed) = mpsc::channel();
-    let mut app = Worker::new(runtime);
-    app.arrivals = Some(arrivals);
-    let caller = thread::current().id();
-    thread::scope(|scope| {
-        scope.spawn(move || {
-            let (a, release_a) = observed.recv_timeout(Duration::from_secs(10)).unwrap();
-            let (b, release_b) = observed.recv_timeout(Duration::from_secs(10)).unwrap();
-            assert_ne!(a, caller);
-            assert_ne!(b, caller);
-            assert_ne!(a, b);
-            release_a.send(()).unwrap();
-            release_b.send(()).unwrap();
-        });
+    overlap::check(|peer| {
+        let mut app = Worker::new(runtime);
+        app.peer = Some(peer);
         run(&app);
     });
 }
@@ -183,11 +169,19 @@ fn rejects_foreign_shared_output_before_dispatch() {
 // A completed task with no registered readers must release its result even
 // while the caller is elsewhere and cannot poll the coordinator.
 struct Unread;
-type Payload = (Receiver<()>, mpsc::Sender<()>);
+type Payload = (Receiver<()>, mpsc::Sender<ThreadId>);
+
+pub(crate) struct UnreadValue(mpsc::Sender<ThreadId>);
+
+impl Drop for UnreadValue {
+    fn drop(&mut self) {
+        let _ = self.0.send(thread::current().id());
+    }
+}
 
 #[cgp_impl(new Wait)]
 impl<R> Handler<(), Payload> for Worker<R> {
-    type Output = mpsc::Sender<()>;
+    type Output = UnreadValue;
 
     async fn handle(
         &self,
@@ -195,7 +189,7 @@ impl<R> Handler<(), Payload> for Worker<R> {
         (gate, value): Payload,
     ) -> Result<Self::Output, String> {
         gate.recv().await.unwrap();
-        Ok(value)
+        Ok(UnreadValue(value))
     }
 }
 
@@ -227,12 +221,14 @@ fn unread<R: CanSpawnTask + Send + Sync + 'static>(runtime: Arc<R>) {
         (gate, value),
     ));
     assert!(block_on(poll_once(run.as_mut())).is_none());
+    assert_eq!(dropped.try_recv(), Err(mpsc::TryRecvError::Empty));
     release.try_send(()).unwrap();
-    assert_eq!(
-        dropped.recv_timeout(Duration::from_secs(5)),
-        Err(mpsc::RecvTimeoutError::Disconnected)
-    );
+    let worker = dropped
+        .recv_timeout(WATCHDOG)
+        .expect("unread output survived its worker");
+    assert_ne!(worker, thread::current().id());
     block_on(run).unwrap();
+    assert_eq!(dropped.try_recv(), Err(mpsc::TryRecvError::Disconnected));
 }
 
 #[cfg(feature = "tokio")]

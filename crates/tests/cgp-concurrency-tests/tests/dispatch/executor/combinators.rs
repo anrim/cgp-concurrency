@@ -248,8 +248,8 @@ fn smol_runs_wired_combinators() {
 }
 
 impl<R> App<R> {
-    fn accept(&self, value: u8) -> Result<bool, String> {
-        self.meet();
+    async fn accept(&self, value: u8) -> Result<bool, String> {
+        self.meet().await;
         match value {
             0 => panic!("selection failed"),
             1 => Ok(false),
@@ -275,7 +275,7 @@ impl<R, T: core::ops::Deref<Target = u8>> Handler<LocalTag, T> for App<R> {
     ) -> impl Future<Output = Result<Option<T>, String>> {
         async move {
             futures_lite::future::yield_now().await;
-            Ok(self.accept(*item)?.then_some(item))
+            Ok(self.accept(*item).await?.then_some(item))
         }
     }
 }
@@ -301,7 +301,7 @@ impl<R, T: core::ops::Deref<Target = u8>> HandlerRef<LocalTag, T> for App<R> {
     ) -> impl Future<Output = Result<bool, String>> {
         async move {
             futures_lite::future::yield_now().await;
-            self.accept(**item)
+            self.accept(**item).await
         }
     }
 }

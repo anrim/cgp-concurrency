@@ -28,6 +28,54 @@ Import `StreamPipeline` and call `Map::<Job>::stream(&app, tag, source)`
 for bounded, ready-order results. `Map::<Job>::map(&app, requests)` collects
 finite results in input order. Both use the same executor and admission limit.
 
+### Direct pipe or bounded queue?
+
+With `PipeHandlers<Product![Map<Decode>, Map<Report>]>`, the second map
+pulls a result directly from the first when it has room. Use a
+[`stream::Queue`][queue] to let the first map send results ahead.
+
+```rust
+# use cgp_concurrency::prelude::*;
+# struct Decode;
+# struct Report;
+type Logs = stream::Queue<Map<Decode>, Map<Report>>;
+```
+
+Call `Logs::stream(&app, PhantomData::<Log>, lines)` to run both maps
+under the `Log` tag. `Report` receives the whole result of `Decode`,
+including item errors. Give `app` a `queue_capacity: NonZeroUsize` field
+and derive `HasField`. With one slot and the second map busy, A can wait
+in the queue and B can wait at the sender. Each map keeps its own limit.
+To choose a different field, pass `UseField<Symbol!("log_capacity")>` as
+the third type argument. For a lookup keyed by the full queue type, pass
+`UseContext` and implement `HasField<Logs>`. Setup reads the capacity once.
+
+The first poll attaches both stages. Inline stages can borrow. Local
+and worker stages own their inputs and clone the application once per map.
+If a spawned map handler panics, its map returns an item error and can
+process the next record. If the task reading the feed fails, the stream
+ends just as it does on a clean drain.
+Collecting the items alone can leave a truncated feed undetected.
+
+To [check for a clean drain][queue], use `Logs::start(&app, tag, lines)`.
+Read to the end and check that `owner.wait().await` returns
+`Some(ConnectionOutcome::Drained)`. A spawned stage failure returns
+`TaskFailed` instead. The owner also supports cancellation. On local and
+worker executors it can outlive the original application. Keep the
+executor running until the stages exit.
+
+To feed the queue from another stage and continue processing its output,
+put `Logs` in a `PipeHandlers` list. Each stage receives the complete
+result of the preceding stage, including any item error. Two compatible
+queues can run in sequence as `PipeHandlers<Product![First, Second]>`.
+Each uses its own capacity. Dropping the pipe stops both queues.
+For one outcome across both queues, define
+`type Reports = stream::Queue<Logs, Map<Publish>>;` and call
+`Reports::start(&app, tag, lines)`. The owner waits for every stage
+and reports a task failure even when it happens inside `Logs`.
+
+### Connect custom streams
+
 Use [`stream::connect(capacity, source).start(&app, consumer)`][connect_inline]
 to put a bounded queue between two stages. The consumer factory runs once
 on the caller. Pin the owner and call `next()` to read. Import `Connection`
@@ -702,9 +750,10 @@ as soon as B finishes, even while C is running. Each nested graph occupies one
 outer slot and has its own limit. Nested stages use the same application's
 executor. The runtime chooses the thread for each poll.
 
-The [example][parallel_graph] runs one graph on each runtime. Its two siblings
-exchange thread IDs inside their first poll to demonstrate simultaneous execution.
-The blocking rendezvous is only for this demonstration.
+The [example][parallel_graph] runs one graph on each runtime. One worker can
+start both siblings. Once both have registered, an observer holds their final
+polls open to verify that they run simultaneously on distinct worker threads.
+Keep blocking waits off executor threads in application code.
 
 ```sh
 cargo run --locked -p cgp-concurrency --features tokio,smol --example parallel_graph
@@ -1346,6 +1395,7 @@ A provider that submits its own tasks can wrap their join future with `HandlerTa
 [filter_map]: examples/filter_map.rs
 [map]: examples/map.rs
 [map_limits]: examples/map_limits.rs
+[queue]: examples/queue.rs
 [connect_inline]: examples/connect_inline.rs
 [connect_owned]: examples/connect_owned.rs
 [connect_map]: examples/connect_map.rs

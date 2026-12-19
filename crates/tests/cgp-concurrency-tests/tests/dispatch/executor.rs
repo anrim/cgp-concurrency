@@ -25,11 +25,12 @@ use parallel::{Branch, Meet, Seed};
 pub(super) struct App<R = ()> {
     runtime: R,
     pub(super) map_limit: NonZeroUsize,
+    pub(super) queue_capacity: NonZeroUsize,
     graph_scope: GraphScope,
     pub(super) runs: Arc<AtomicUsize>,
     pub(super) return_early: bool,
     clones: CloneCount,
-    arrivals: Option<std::sync::mpsc::Sender<parallel::Arrival>>,
+    peer: Option<parallel::Peer>,
 }
 
 // Count application clones independently of the executor's Rc or Arc handles.
@@ -46,15 +47,20 @@ impl Clone for CloneCount {
 type Worker<R> = App<Arc<R>>;
 
 impl<R> App<R> {
+    pub(super) fn clone_count(&self) -> usize {
+        self.clones.0.load(Ordering::Relaxed)
+    }
+
     pub(super) fn new(runtime: R) -> Self {
         Self {
             runtime,
             map_limit: NonZeroUsize::new(2).unwrap(),
+            queue_capacity: NonZeroUsize::MIN,
             graph_scope: GraphScope::default(),
             runs: Arc::default(),
             return_early: false,
             clones: CloneCount::default(),
-            arrivals: None,
+            peer: None,
         }
     }
 }
