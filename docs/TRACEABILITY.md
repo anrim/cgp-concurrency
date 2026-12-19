@@ -257,7 +257,7 @@ capacity, delivery, item errors and shutdown.
 | --- | --- | --- | --- | --- |
 | [Poll borrowed work inline](REQUIREMENTS.md#req-poll-borrowed-work-inline) | [Execution policy] | [Executors] | [Executor type checks], [Join ordering] | Documented |
 | [Run owned work on a local executor](REQUIREMENTS.md#req-run-owned-work-on-a-local-executor) | [Execution policy] | [Executors] | [Executor type checks], [Local tasks] | Documented |
-| [Run independent work on worker threads](REQUIREMENTS.md#req-run-independent-work-on-worker-threads) | [Task ownership] | [Executors] | [Executor type checks], [Worker overlap] | Documented |
+| [Run independent work on worker threads](REQUIREMENTS.md#req-run-independent-work-on-worker-threads) | [Task ownership] | [Executors] | [Executor type checks], [Worker overlap], [Parallel graph] | Documented |
 | [Require transferable worker inputs](REQUIREMENTS.md#req-require-transferable-worker-inputs) | [Map admission] | [Worker handlers] | [Executor type checks] | Documented |
 | [Allow exclusive access on workers](REQUIREMENTS.md#req-allow-exclusive-access-on-workers) | [Worker transfers] | [Owned predicate] | [Worker branches] | Documented |
 
@@ -365,7 +365,7 @@ capacity, delivery, item errors and shutdown.
 | [Move or share graph outputs](REQUIREMENTS.md#req-move-or-share-graph-outputs) | [Graph edges] | [Graph builder] | [Direct runs] | Documented |
 | [Release a shared result after its last read](REQUIREMENTS.md#req-release-a-shared-result-after-its-last-read) | [Graph edges] | [Shared storage] | [Direct runs] | Documented |
 | [Return requested outputs in caller order](REQUIREMENTS.md#req-return-requested-outputs-in-caller-order) | [Scheduling] | [Graph outputs] | [Graph schedules], [Executor cases] | Documented |
-| [Run unrequested steps](REQUIREMENTS.md#req-run-unrequested-steps) | [Scheduling] | [Graph runner] | [Direct runs] | Documented |
+| [Run unrequested steps](REQUIREMENTS.md#req-run-unrequested-steps) | [Scheduling] | [Graph runner], [Worker graphs] | [Direct runs], [Unread worker output] | Documented |
 
 ## Graph reuse {.traceability}
 
@@ -793,6 +793,7 @@ capacity, delivery, item errors and shutdown.
 [Owner scenarios]: ../crates/tests/cgp-concurrency-tests/tests/task_ownership/scenarios.rs "Verifies"
 [Parallel cases]: ../crates/tests/cgp-concurrency-tests/tests/parallel.rs "Verifies"
 [Parallel failure]: ../crates/tests/cgp-concurrency-tests/tests/dispatch/graph_runs/parallel.rs "Verifies"
+[Parallel graph]: ../crates/main/cgp-concurrency/examples/parallel_graph.rs "Verifies"
 [Policy selection]: ../crates/tests/cgp-concurrency-tests/tests/parallel.rs "Verifies"
 [Policy type checks]: ../crates/main/cgp-concurrency/src/parallel.rs "Verifies"
 [Pool lifecycle]: ../crates/tests/cgp-concurrency-tests/tests/blocking/lifecycle.rs "Verifies"
@@ -836,6 +837,7 @@ capacity, delivery, item errors and shutdown.
 [Storage checks]: TESTING.md#check-stream-storage "Verifies"
 [Stream comparison]: ../crates/tests/cgp-concurrency-tests/benches/README.md#bounded-map-comparison "Verifies"
 [Two feeds]: ../crates/main/cgp-concurrency/examples/drain_feeds.rs "Verifies"
+[Unread worker output]: ../crates/tests/cgp-concurrency-tests/tests/dispatch/executor/parallel.rs "Verifies"
 [Validation tests]: ../crates/main/cgp-handler-extra/tests/validate.rs "Verifies"
 [Waits]: TESTING.md#interrupted-waits "Verifies"
 [Worker branches]: ../crates/tests/cgp-concurrency-tests/tests/dispatch/executor/combinators.rs "Verifies"

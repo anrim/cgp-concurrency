@@ -39,6 +39,7 @@ required-features = ["smol"]
 
 [[example]]
 name = "parallel_graph"
+test = true
 required-features = ["tokio", "smol"]
 
 [[example]]

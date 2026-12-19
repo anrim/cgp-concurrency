@@ -1201,23 +1201,30 @@ cargo test --locked -p cgp-concurrency --no-default-features --doc
 ```
 
 The [parallel graph example](../crates/main/cgp-concurrency/examples/parallel_graph.rs)
-exchanges thread IDs inside two simultaneous polls on both runtimes. The timeout
-bounds a broken rendezvous. The [node tests](../crates/tests/cgp-concurrency-tests/tests/dispatch/executor/parallel.rs)
-exercise `HandlerGraph::run` directly under both worker spawners, check dependency
-limits and pause the coordinator after admission to verify an
-unrequested result drops before the join is polled again.
+and executor tests share an [overlap check](../crates/main/cgp-concurrency/examples/parallel_graph/overlap.rs).
+Both handlers register asynchronously. A regression test polls both on one
+thread before moving them to separate threads. An observer wakes the first,
+waits for it to hold a worker inside its poll, then wakes the second. It checks
+that both polls run on distinct threads away from the caller before releasing
+either handler. Nextest also runs the example on Tokio and Smol.
+
+The [node tests](../crates/tests/cgp-concurrency-tests/tests/dispatch/executor/parallel.rs)
+check dependency limits and pause the coordinator after admission. The worker
+must drop an unrequested output exactly once and report its thread ID from
+`Drop` before the caller polls the join again. Both checks use the same
+watchdog to report stalls. The events establish the order.
 
 ```sh
 cargo test --locked -p cgp-concurrency-tests --all-features --test dispatch executor::parallel
+cargo test --locked -p cgp-concurrency --features tokio,smol --example parallel_graph
 cargo run --locked -p cgp-concurrency --features tokio,smol --example parallel_graph
 ```
 
 The [executor wiring tests](../crates/tests/cgp-concurrency-tests/tests/dispatch/executor/combinators.rs)
 run a pipe with parallel branches, a promoted join and a promoted map with the
-same handler types on inline and worker applications. Both worker pools must
-run two branches on distinct threads before either can return. They also check
-task failures and dropping a bounded map with queued input. The context
-tests count application clones for a two-branch join and a map with one
+same handler types on inline and worker applications. The tests also check task
+failures and dropping a bounded map with queued input. The context tests
+count application clones for a two-branch join and a map with one
 slot. For a borrowed application, inline calls borrow and local and worker
 calls clone once per run, even across refills. The same tests check
 [maps that take ownership](#map-limits-and-delivery).

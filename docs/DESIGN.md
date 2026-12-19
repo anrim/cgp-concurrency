@@ -782,8 +782,9 @@ each registered handler against the [application binding](#design-goals).
 Wire `AsyncExecutorComponent: WorkerExecution` to run independent nodes of
 one invocation simultaneously. A multithreaded Tokio runtime or multiple
 threads driving the same Smol executor can poll separate node tasks in parallel.
-The [example](../crates/main/cgp-concurrency/examples/parallel_graph.rs) exchanges
-thread IDs between two siblings while both are executing.
+In the [example](../crates/main/cgp-concurrency/examples/parallel_graph.rs),
+both siblings register asynchronously. An observer checks their thread IDs
+while both final polls are active.
 
 ```text
                      graph coordinator (limit 2)

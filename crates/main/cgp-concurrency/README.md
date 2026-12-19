@@ -750,9 +750,10 @@ as soon as B finishes, even while C is running. Each nested graph occupies one
 outer slot and has its own limit. Nested stages use the same application's
 executor. The runtime chooses the thread for each poll.
 
-The [example][parallel_graph] runs one graph on each runtime. Its two siblings
-exchange thread IDs inside their first poll to demonstrate simultaneous execution.
-The blocking rendezvous is only for this demonstration.
+The [example][parallel_graph] runs one graph on each runtime. One worker can
+start both siblings. Once both have registered, an observer holds their final
+polls open to verify that they run simultaneously on distinct worker threads.
+Keep blocking waits off executor threads in application code.
 
 ```sh
 cargo run --locked -p cgp-concurrency --features tokio,smol --example parallel_graph

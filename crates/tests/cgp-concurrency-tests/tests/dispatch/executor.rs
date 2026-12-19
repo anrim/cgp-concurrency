@@ -30,7 +30,7 @@ pub(super) struct App<R = ()> {
     pub(super) runs: Arc<AtomicUsize>,
     pub(super) return_early: bool,
     clones: CloneCount,
-    arrivals: Option<std::sync::mpsc::Sender<parallel::Arrival>>,
+    peer: Option<parallel::Peer>,
 }
 
 // Count application clones independently of the executor's Rc or Arc handles.
@@ -60,7 +60,7 @@ impl<R> App<R> {
             runs: Arc::default(),
             return_early: false,
             clones: CloneCount::default(),
-            arrivals: None,
+            peer: None,
         }
     }
 }

@@ -124,7 +124,7 @@ fn check_worker<R: CanSpawnTask + Send + Sync + 'static>(runtime: Arc<R>) {
     assert_eq!(app.clone_count(), 2);
 }
 
-// Each Branch stays inside its poll until the observer sees both worker threads.
+// Each branch holds its final poll until the observer sees both worker threads.
 fn check_worker_overlap<R: CanSpawnTask + Send + Sync + 'static>(runtime: Arc<R>) {
     parallel::overlap(runtime, |app| {
         let inputs = stream::iter([Arc::new(40), Arc::new(41)]);
