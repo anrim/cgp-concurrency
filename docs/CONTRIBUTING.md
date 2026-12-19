@@ -29,9 +29,11 @@
    from `origin/main`. If a task depends on an open PR, branch from its tip and rebase
    onto `origin/main` after it merges. Use `docs/` or `chore/` for other changes.
 3. Work through the checklist in order, one commit per task. Use an imperative subject and
-   include the relevant tests and docs. Describe user-visible changes and required provider bindings
-   under `Unreleased`, linking the affected requirement under its user need. Create the heading with the first entry. Reserve version bumps and
-   dated notes for the release PR. [Changelog](../CHANGELOG.md#changelog)
+   include the relevant tests and docs. In the [changelog](../CHANGELOG.md#changelog),
+   create `Unreleased` with the first entry. Summarize what changed for callers and
+   any migration steps or required provider bindings. Keep requirement IDs and links
+   in the [matrix](TRACEABILITY.md#requirements-traceability). Reserve version bumps
+   and dated notes for the release PR.
 4. Finish [verification and validation](#verification-and-validation). Then run the
    [final independent review](#final-independent-review) on the complete branch
    before pushing or opening a PR.
@@ -74,8 +76,14 @@ same order as the requirements table.
 
 Mark acceptance scenarios in the testing guide with `.validation`. Use both
 `.verification` and `.validation` when the target covers both. Link back to
-the matrix section from the feature or workflow. In the changelog, link
-the need with `Addresses` and each delivered requirement with `Delivers`.
+the matrix section from the feature or workflow.
+
+At release time, link the version in the matrix to the feature heading in
+the [changelog](../CHANGELOG.md#changelog). Use `Addresses` beside the need
+and `Delivers` beside the implementation in each affected row. Keep earlier
+versions when a later release changes the same behavior. For example, the
+[queue rows](TRACEABILITY.md#stream-queue) link to the pipeline example.
+Use descriptive headings so that future entries keep the links stable.
 
 Write the relationship once, in the link title. For example, use `[Drain]`
 in the table and define `[Drain]: DESIGN.md#reading-and-waiting "Realizes"`.
@@ -97,15 +105,16 @@ and its planned check. Keep unscheduled work marked `Planned`.
 Use Pandoc attributes for targets inside tables and lists. Include a
 fragment even when linking to the top of another guide. With
 `--file-scope`, Pandoc prefixes IDs and rewrites links between included
-files. GitHub displays Pandoc attributes as text and may not resolve
-custom fragments.
+files. Use `rebase_relative_paths` to resolve example links from the
+changelog at the repository root. GitHub displays Pandoc attributes as text
+and may not resolve custom fragments.
 
 From `docs/`, check both renders. Each local fragment should resolve to
 exactly one target and each relationship link should retain its title
 and have the corresponding class.
 
 - Individual guide — `pandoc --lua-filter=../scripts/traceability.lua TRACEABILITY.md -t html5`
-- Combined guides — `pandoc --lua-filter=../scripts/traceability.lua --file-scope REQUIREMENTS.md TRACEABILITY.md DESIGN.md ROADMAP.md TESTING.md CONTRIBUTING.md -t html5`
+- Combined guides — `pandoc -f markdown+rebase_relative_paths --lua-filter=../scripts/traceability.lua --file-scope REQUIREMENTS.md TRACEABILITY.md DESIGN.md ROADMAP.md TESTING.md CONTRIBUTING.md ../CHANGELOG.md -t html5`
 
 ## Forward compatibility review
 
@@ -187,7 +196,8 @@ the [matrix](TRACEABILITY.md#requirements-traceability).
 2. In one `Release vX.Y.Z` commit, bump the workspace and internal dependency versions,
    update `Cargo.lock`, and move the `Unreleased` entries under `vX.Y.Z — YYYY-MM-DD`.
    Remove the empty heading. Keep outstanding work on the roadmap and use the dated
-   changelog for the shipped caller outcomes.
+   changelog for the shipped caller outcomes. Add the [matrix release links](#linking-requirements)
+   and check that each version opens the correct entry in both renders.
 3. Push the release branch and open a draft PR against `main`. Build each publishable crate
    from its archive and check the generated docs. Include the
    [handler package](TESTING.md#handler-extension-checks). Mark the PR ready for review and merge

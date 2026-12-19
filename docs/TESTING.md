@@ -32,7 +32,7 @@ Check each requirement against its expected behavior. Use the
 [traceability matrix](TRACEABILITY.md#requirements-traceability) to link the caller's scenario to
 its need and each check to its requirement. Keep open work with its
 feature in the [roadmap](ROADMAP.md#roadmap).
-Use the [changelog](../CHANGELOG.md#changelog) to find which outcomes changed.
+Follow the version links in the matrix to the [release notes](../CHANGELOG.md#changelog).
 
 Check each requirement at the smallest boundary that can expose a regression. For behavior,
 name the event and expected outcome. For a resource budget, specify the workload, executor,
@@ -1548,7 +1548,7 @@ connected stages. Follow each row to the design rule and the requirement.
 ```sh
 rg -nF '#map-limits-and-delivery' docs/TRACEABILITY.md
 rg -nF '[Map checks]' docs/TRACEABILITY.md
-rg -nF 'req-bound-adjacent-stages-independently' docs/REQUIREMENTS.md docs/TRACEABILITY.md CHANGELOG.md
+rg -nF 'req-bound-adjacent-stages-independently' docs/REQUIREMENTS.md docs/TRACEABILITY.md
 cargo nextest list --locked --workspace --all-features
 cargo test --locked --workspace --all-features --doc -- --list
 ```
