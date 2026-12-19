@@ -1,20 +1,20 @@
-# User needs and requirements {#user-needs-and-requirements}
+# User needs and requirements
 
-## Purpose {#purpose}
+## Purpose
 
 This document describes what callers need from CGP Concurrency and the behavior they can expect for each need.
 
-## Scope {#scope}
+## Scope
 
 The requirements cover streams, batches, dependency graphs, coordination within and across services, and visibility into progress and resource use. The [matrix](TRACEABILITY.md#requirements-traceability) distinguishes current checks from planned work, including proposals for the build application and workflow recovery.
 
-## Intended use {#intended-use}
+## Intended use
 
 CGP Concurrency is a stream-native asynchronous framework for building distributed streaming applications in Rust. Callers combine handlers into pipelines, limit concurrent work and read results while input is still arriving. The same pipeline can process a live feed, a batch or a single request.
 
 Callers can express dependencies between steps as a directed acyclic graph (DAG). Independent steps can run concurrently. Several requests can follow the same graph at once, with separate limits on active requests and on steps within each request.
 
-## User needs {#user-needs}
+## User needs
 
 Each need has an acceptance scenario and a table of requirements. Functional requirements (FR) describe what callers can do and observe. Non-functional requirements (NFR) specify constraints on resource use, responsiveness and compatibility.
 

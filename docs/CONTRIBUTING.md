@@ -1,6 +1,6 @@
-# Contributing {#contributing}
+# Contributing
 
-## Features and fixes {#features-and-fixes}
+## Features and fixes
 
 1. In the [roadmap](ROADMAP.md#roadmap), name the workflow a release enables, the capability
    each feature adds and the smallest observable outcome each task delivers. Give a
@@ -40,12 +40,17 @@
 5. Resolve review comments and wait for CI on the reviewed commit to pass. Use a merge
    commit to preserve the task history, then delete the branch.
 
-## Linking requirements {#linking-requirements}
+## Linking requirements
 
-Give each target a stable Pandoc ID and a class describing its role. Keep
-the ID when rewording or moving the target. In [REQUIREMENTS.md](REQUIREMENTS.md#user-needs),
-put the need ID on the heading and the requirement ID on its table label.
-The `satisfies` attribute names the need by its original ID.
+Use the heading ID Pandoc generates when it matches the intended link.
+Write `# User needs and requirements` for `#user-needs-and-requirements`.
+Keep semantic classes, as in `## Pipeline {.traceability}`. Add an explicit
+ID when the target needs a different name or a heading edit would break
+an existing link. Check duplicate headings for generated suffixes.
+
+In [REQUIREMENTS.md](REQUIREMENTS.md#user-needs), put the need ID on the
+heading and the requirement ID on its table label. The `satisfies`
+attribute names the need by its original ID.
 
 - Heading — `### Read results as they become ready {#need-live-results .need}`
 - Row label — `[Resume an interrupted stream read]{#req-stream-resume .requirement satisfies="need-live-results"}`
@@ -86,11 +91,11 @@ Find its ID in the matrix under every requirement it addresses. If the
 caller can observe a new outcome that no row covers, add the requirement
 and its planned check. Keep unscheduled work marked `Planned`.
 
-Use Pandoc attributes for anchors and include a heading fragment even
-when linking to the top of another guide. With `--file-scope`, Pandoc
-prefixes IDs and rewrites links between included files. Raw HTML anchors
-keep their original names. GitHub displays Pandoc attributes as text and
-may not resolve custom fragments.
+Use Pandoc attributes for targets inside tables and lists. Include a
+fragment even when linking to the top of another guide. With
+`--file-scope`, Pandoc prefixes IDs and rewrites links between included
+files. GitHub displays Pandoc attributes as text and may not resolve
+custom fragments.
 
 From `docs/`, check both renders. Each local fragment should resolve to
 exactly one target and each relationship link should retain its title
@@ -99,7 +104,7 @@ and have the corresponding class.
 - Individual guide — `pandoc --lua-filter=../scripts/traceability.lua TRACEABILITY.md -t html5`
 - Combined guides — `pandoc --lua-filter=../scripts/traceability.lua --file-scope REQUIREMENTS.md TRACEABILITY.md DESIGN.md ROADMAP.md TESTING.md CONTRIBUTING.md -t html5`
 
-## Forward compatibility review {#forward-compatibility-review}
+## Forward compatibility review
 
 Before settling a public API, read the **next two roadmap features**. Revisit the
 review before opening the PR. For each feature, sketch one caller using the
@@ -132,7 +137,7 @@ and checks how [handler extensions compose with concurrency](DESIGN.md#planned-p
 It also exercises a [borrowed predicate](DESIGN.md#borrowing-errors-and-worker-boundaries)
 and distinguishes [queue capacity from retained results](DESIGN.md#extending-beyond-finite-batches).
 
-## Verification and validation {#verification-and-validation}
+## Verification and validation
 
 Validate the user need by running its acceptance scenario and observing the caller’s outcome.
 Verify each functional or non-functional requirement with a focused test, measurement or review.
@@ -148,7 +153,7 @@ Before review, run the CI checks locally for formatting, linting, compiler and r
 compatibility, tests, benchmark builds, and documentation.
 [Local checks](TESTING.md#local-checks-and-ci) · [CI commands and tool versions](../.github/workflows/tests.yml)
 
-## Release {#release}
+## Release
 
 1. When `main` meets the [release criteria](TESTING.md#definition-of-done), fetch `origin` and create
    `release/vX.Y.Z` from `origin/main`. Keep next-version work on its feature branches until
