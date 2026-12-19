@@ -25,6 +25,7 @@ use parallel::{Branch, Meet, Seed};
 pub(super) struct App<R = ()> {
     runtime: R,
     pub(super) map_limit: NonZeroUsize,
+    pub(super) queue_capacity: NonZeroUsize,
     graph_scope: GraphScope,
     pub(super) runs: Arc<AtomicUsize>,
     pub(super) return_early: bool,
@@ -50,6 +51,7 @@ impl<R> App<R> {
         Self {
             runtime,
             map_limit: NonZeroUsize::new(2).unwrap(),
+            queue_capacity: NonZeroUsize::MIN,
             graph_scope: GraphScope::default(),
             runs: Arc::default(),
             return_early: false,

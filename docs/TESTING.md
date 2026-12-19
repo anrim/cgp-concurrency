@@ -92,6 +92,7 @@ for future work.
 | [Summarize a stream](TRACEABILITY.md#summary){#case-summary .verification .validation} | [Sequential steps and errors](../crates/main/cgp-handler-extra/tests/accumulate.rs) run on the caller. [Facade cases](../crates/tests/cgp-concurrency-tests/tests/facade/accumulate.rs) cover local values and whole worker jobs. The HTTP caller folds dispatched results in all five. | The [HTTP report](../crates/tests/cgp-concurrency-tests/tests/acceptance/http_logs.rs) checks the same counts and latency totals over the same six records. |
 | [Recover an item when its receiver closes](TRACEABILITY.md#send-recovery){#case-send-recovery .verification .validation} | The [publishing tests](../crates/tests/cgp-concurrency-tests/tests/dispatch/input_combinators/publishing.rs) close a full inbox or drop a pending send and check where each document ends up. | The receiver keeps the queued item. The sender recovers the waiting item and resumes at the unread tail. |
 | [Finish or stop connected stages together](TRACEABILITY.md#connected-stages){#case-connected-stages .verification .validation} | [Executor selection](#connection-execution) and [map limits](#map-limits-and-delivery) cover all five modes. Check [inline reads](#inline-connection), [shutdown waits](#inline-shutdown) and [owned stages](#queue-capacity-and-reads) for backpressure and recovery. | Drain left and read a fresh right record [inline](#two-live-feeds) and [on both runtimes](#owned-stage-progress). Keep it after [consumer exit](#consumer-exit) or [producer failure](#failure-on-a-live-feed). [Cancellation](#connected-stages) preserves delivered records. |
+| [Define a bounded stream pipeline once](TRACEABILITY.md#stream-queue){#case-stream-queue .verification .validation} | [One queue type](#queue-executors) runs in all five modes. | The [log reader](#stream-queue) reports a bad line, reads a valid status on the open feed and then drains. |
 | [Build with the runtimes the application uses](TRACEABILITY.md#runtime-choice){#case-runtime-choice .verification .validation} | The [consumer build checks](../scripts/check-facade-features.sh) inspect the dependency tree, build the runtime combinations and compile a consumer using a Cargo alias. [CI](../.github/workflows/tests.yml) checks the minimum Rust version. | The handler extensions build alone. Each service can select one runtime without depending on the other. |
 | [Choose where work runs](TRACEABILITY.md#execution-placement){#case-execution-placement .verification .validation} | Borrowing and transfer rules have [type checks](../crates/main/cgp-concurrency/src/executor/mod.rs). Both [local executors](../crates/tests/cgp-concurrency-tests/tests/dispatch/executor/local.rs) retain owned local values. Both [worker pools](../crates/tests/cgp-concurrency-tests/tests/dispatch/executor/parallel.rs) run two branches simultaneously on distinct threads. | The [same report](../crates/tests/cgp-concurrency-tests/examples/http_logs/tests/executors.rs) keeps its borrowed input on the caller and reports one 40 ms request in all five modes. |
 | [Change how an application runs the same pipeline](TRACEABILITY.md#execution-policy){#case-execution-policy .verification .validation} | [Admission](../crates/tests/cgp-concurrency-tests/tests/fork_handlers/admission.rs) covers refusals on all four spawned configurations. A [custom owner](../crates/tests/cgp-concurrency-tests/tests/task_ownership/native_control.rs) checks cooperative and forced shutdown. [Tagged calls](#tagged-calls-and-group-shutdown) check the input and result types at compile time. | The [same report](../crates/main/cgp-concurrency/examples/parallel.rs) returns two words with either execution choice. The counting version records one group. |
@@ -132,6 +133,50 @@ starts a borrowed inline feed, local `Rc` values and worker `Cell` values
 through `App::Executor` across all five modes. The [owned
 checks](#queue-capacity-and-reads) keep the worker owner transferable even
 when the factory borrows local data.
+
+### Type-level stream queue {#stream-queue .verification .validation}
+
+Run the [log reader](../crates/main/cgp-concurrency/examples/queue.rs)
+with `cargo run --locked -p cgp-concurrency --no-default-features --example queue`.
+It starts `stream::Queue<Map<Decode>, Map<Report>>` under the `Log` tag
+with one queue slot. Expect `invalid status` for `GET /cart ?` and
+`HTTP 200` for the next line before closing the feed. Read to the end.
+The example borrows a local string, so it runs inline.
+[Queue requirements](TRACEABILITY.md#stream-queue)
+
+#### Read a queued stream {#queue-executors .verification}
+
+The [executor cases](../crates/tests/cgp-concurrency-tests/tests/dispatch/stream_map/ownership/connected.rs)
+run the same queue inline and on Tokio and Smol local and worker executors.
+In `queued_stream_delivers_an_error_then_a_new_record_before_close`,
+prepare a stream with one item ready. Confirm the item stays unread until
+the first poll. Fail that item, send a new one, receive B and close the feed.
+
+#### Queue source failure {.verification}
+
+In `queued_stream_ends_on_spawned_source_failure`, deliver 7 before making
+the next source read panic. With panic unwinding enabled, the inline
+reader observes the panic. Both local and both worker executors end the
+stream without turning the task failure into an item error.
+
+#### Queue handler failure {.verification}
+
+In `queued_handler_panic_is_an_item_error_on_spawned_executors`, close
+the first handler’s inbox. Inline, the panic unwinds. On both runtimes,
+local and worker maps convert the panic to an application error. The
+second map returns `Ok(Err(...))`, then a fresh inbox delivers 7.
+Close the feed and read to the end. The same `Rc` tag selects
+the handler in all five modes.
+
+#### Select records on either side of a queue {.verification}
+
+Run `queue_selects_records_on_either_side_of_the_handoff` in the
+[executor cases](../crates/tests/cgp-concurrency-tests/tests/dispatch/stream_map/ownership/connected.rs)
+in all five modes. Put an error-only `Filter` before the queue, then
+after it. Both pipelines must return just `Ok(Err("invalid"))`.
+Check that an upstream `FilterMap` skips an empty item and forwards the
+error. A downstream `FilterMap` must skip `None`, forward the original
+error and still deliver the next value, `Ok(7)`.
 
 ### Inline connection {.verification .validation}
 

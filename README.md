@@ -17,6 +17,19 @@ parallel. Tokio and Smol support both spawning modes.
 Each join, map or graph owns the work it starts. It waits for its branches
 and requests abort for unfinished tasks if you drop it.
 
+For a live feed, a direct pipe passes results along when the next stage
+is ready. A [type-level queue](crates/main/cgp-concurrency/examples/queue.rs)
+lets the first stage send results ahead until the queue fills.
+
+```rust
+type Logs = stream::Queue<Map<Decode>, Map<Report>>;
+let logs = Logs::stream(&app, PhantomData::<Log>, lines);
+```
+
+The application sets `queue_capacity` independently of `map_limit`.
+Pin `logs` to read results as they arrive.
+[Choosing a direct pipe or a bounded queue](docs/DESIGN.md#stream-queue)
+
 [See the collection combinators](#collection-combinators-at-a-glance) ·
 [Choose how branches run](#choose-how-branches-run) ·
 [Run the examples](#run-the-examples)
@@ -39,7 +52,7 @@ and requests abort for unfinished tasks if you drop it.
 | --- | --- |
 | Chain handlers or adapt a computation | Upstream `cgp-handler` provides `ComposeHandlers`, `PipeHandlers` and `Promote`. |
 | Select, route or validate one item, accumulate or search in order | [`cgp-handler-extra`](crates/main/cgp-handler-extra/README.md) extends those handlers with `Keep`, `BranchHandlers`, `Validate`, `Fold`, `Reduce`, `Find`, `Any` and `All`. These are candidates for upstream CGP. |
-| Run several calls concurrently and control their execution | [`cgp-concurrency`](crates/main/cgp-concurrency/README.md) provides `Map`, `FilterMap`, `Filter`, `ParallelHandlers`, task groups and graphs. |
+| Run several calls concurrently and control their execution | [`cgp-concurrency`](crates/main/cgp-concurrency/README.md) provides `Map`, `FilterMap`, `Filter`, `stream::Queue`, `ParallelHandlers`, task groups and graphs. |
 
 For example, `Keep<P>` owns one item, lends it to a predicate and returns
 the original on a match. `Filter<P>` runs that same handler over a stream,
@@ -67,7 +80,7 @@ cargo add --path ../cgp-concurrency/crates/main/cgp-handler-extra
 ## Choose how branches run
 
 Bind `AsyncExecutorComponent` on your application. Joins, maps, filters,
-default parallel groups and graph nodes use that binding. Choose it based on
+queued stages, default parallel groups and graph nodes use that binding. Choose it based on
 what each branch needs to carry.
 
 | Provider | When to use it | Spawner binding with Tokio or Smol |
@@ -242,6 +255,7 @@ Run these from the workspace root.
 | [Fork](crates/main/cgp-concurrency/examples/fork.rs) | Join build workers, stop two groups with one token and reject late work. | `cargo run --locked -p cgp-concurrency --features smol --example fork` |
 | [Filter](crates/main/cgp-concurrency/examples/filter.rs) | Borrow documents for a predicate and move matching documents into the result. | `cargo run --locked -p cgp-concurrency --no-default-features --example filter` |
 | [FilterMap](crates/main/cgp-concurrency/examples/filter_map.rs) | Parse ports, skip comments and deliver values and errors as they become ready. | `cargo run --locked -p cgp-concurrency --no-default-features --example filter_map` |
+| [Queue between maps](crates/main/cgp-concurrency/examples/queue.rs) | Use `stream::Queue<Map<Decode>, Map<Report>>` to read HTTP reports with capacity and execution set by the application. | `cargo run --locked -p cgp-concurrency --no-default-features --example queue` |
 | [Inline connection](crates/main/cgp-concurrency/examples/connect_inline.rs) | Read HTTP statuses through two borrowed handler stages with a one-slot queue while the feed stays open. | `cargo run --locked -p cgp-concurrency --no-default-features --example connect_inline` |
 | [Two live feeds](crates/main/cgp-concurrency/examples/drain_feeds.rs) | Drain one log while the other keeps delivering records, then collect both outcomes. | `cargo run --locked -p cgp-concurrency --no-default-features --example drain_feeds` |
 | [Owned stages](crates/main/cgp-concurrency/examples/connect_owned.rs) | Let both stages advance before the first read on a local executor. | `cargo run --locked -p cgp-concurrency --features smol --example connect_owned` |

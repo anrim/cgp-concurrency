@@ -32,12 +32,15 @@
    include the relevant tests and docs. Describe user-visible changes and required provider bindings
    under `Unreleased`, linking the affected requirement under its user need. Create the heading with the first entry. Reserve version bumps and
    dated notes for the release PR. [Changelog](../CHANGELOG.md#changelog)
-4. Push with `git push -u origin HEAD` and open a PR against `main`. Keep the description
+4. Finish [verification and validation](#verification-and-validation). Then run the
+   [final independent review](#final-independent-review) on the complete branch
+   before pushing or opening a PR.
+5. Push with `git push -u origin HEAD` and open a PR against `main`. Keep the description
    short. Explain what changed and why it matters in plain language. Include a small example
    when it helps readers see the change in use. Link the task, report check results, and
    identify risks. If you rebase, compare the series with `git range-diff` and push with
    `--force-with-lease`.
-5. Resolve review comments and wait for CI on the reviewed commit to pass. Use a merge
+6. Resolve review comments and wait for CI on the reviewed commit to pass. Use a merge
    commit to preserve the task history, then delete the branch.
 
 ## Linking requirements
@@ -152,6 +155,28 @@ Apply the [definition of done](TESTING.md#definition-of-done) before retiring th
 Before review, run the CI checks locally for formatting, linting, compiler and runtime
 compatibility, tests, benchmark builds, and documentation.
 [Local checks](TESTING.md#local-checks-and-ci) · [CI commands and tool versions](../.github/workflows/tests.yml)
+
+## Final independent review
+
+Review the full diff against the target branch in a separate pass after
+implementation. Start with the caller’s workflow and the [six caller
+questions](#forward-compatibility-review). Predict the observable outcomes
+before reading the tests. Try to break those predictions through the public
+API, including combinations the task checklist omits.
+
+| Check | What to try |
+| --- | --- |
+| Adversarial lifecycle testing | Gate admission, execution, delivery and release. Interrupt a read or wait, cancel or drop the owner at each boundary, including during a poll. Check which item stays unread, which work stops and when capacity returns. |
+| Public API parity | Run the same workflow through each public entry point and the underlying primitive. Compare results, progress, cleanup and access to the final outcome. Check that callers can see any intentional differences in the API docs. |
+| Independent configuration | Give adjacent stages different limits. Swap them, then change just the queue capacity. Count reads, starts, retained results and refills to catch a setting applied to the wrong stage. |
+| Composition | Repeat and nest compatible combinators. Try them before and after the changed stage across executor bindings. Check types, tags, ownership, lazy attachment, drain and drop. |
+| Failure propagation | Compare clean completion, an item error, a stage failure, a task panic and cancellation after a delivered item. Trigger competing causes in both orders. Check what each caller receives and whether a partial result can look complete. |
+
+Use deterministic gates and counters. Record the reviewed commit, the cases
+tried, any exclusions and the observed results for the PR. For each defect,
+add a regression that fails before the fix, fold it into the affected task
+and repeat the relevant checks on the final diff. Record remaining gaps in
+the [matrix](TRACEABILITY.md#requirements-traceability).
 
 ## Release
 

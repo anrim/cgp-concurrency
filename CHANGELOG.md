@@ -4,6 +4,15 @@ Each entry records the change in that version. Its requirement links describe th
 
 ## Unreleased
 
+### Put a queue between two stream stages
+
+[Define a bounded pipeline once](docs/REQUIREMENTS.md#need-stream-queue "Addresses")
+with [`stream::Queue<Map<Decode>, Map<Report>>`](docs/REQUIREMENTS.md#req-declare-queued-stages "Delivers").
+The application selects the executor through `AsyncExecutorComponent`
+and supplies a `queue_capacity: NonZeroUsize` field by default.
+The [log reader](crates/main/cgp-concurrency/examples/queue.rs) can read
+a valid status after a bad line while the feed stays open.
+
 ### Read from two connected stages inline
 
 [`stream::connect(capacity, source).start(&app, consumer)`](crates/main/cgp-concurrency/examples/connect_inline.rs)

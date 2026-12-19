@@ -12,6 +12,7 @@ use futures_lite::future::block_on;
 pub(super) struct InlineApp {
     graph_scope: GraphScope,
     map_limit: NonZeroUsize,
+    pub(super) queue_capacity: NonZeroUsize,
     pub(super) runs: Arc<AtomicUsize>,
     pub(super) return_early: bool,
 }
@@ -53,6 +54,7 @@ pub(super) fn inline(limit: usize, case: impl AsyncFnOnce(&mut InlineApp)) {
     block_on(case(&mut InlineApp {
         graph_scope: GraphScope::default(),
         map_limit: NonZeroUsize::new(limit).unwrap(),
+        queue_capacity: NonZeroUsize::MIN,
         runs: Arc::default(),
         return_early: false,
     }));

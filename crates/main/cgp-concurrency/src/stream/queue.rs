@@ -1,0 +1,224 @@
+use core::convert::Infallible;
+use core::num::NonZeroUsize;
+
+use cgp::field::traits::HasField;
+use cgp::prelude::*;
+use cgp_handler::{Computer, ComputerComponent, Handler};
+use futures_util::Stream;
+
+use super::{
+    AttachStream, Connection, OwnedConnection, PreparedMap, PreparedSelection, StageInput, connect,
+    selected,
+};
+use crate::runtime::{CanSpawnLocalTask, CanSpawnTask, TaskFailure, TaskHandle};
+use crate::{HasAsyncExecutor, InlineExecution, LocalExecution, SendHandler, WorkerExecution};
+
+/// Put a bounded FIFO queue between two tagged stream stages.
+///
+/// For `Queue<Map<Decode>, Map<Report>>`, `Report` receives each complete
+/// `Result` from `Decode`. Both stages use the caller's tag. Item errors
+/// are data, just as with [`connect`]. Each map retains its own limit.
+/// If a spawned handler panics, its map raises the task failure as an
+/// application error for that item. Later items can still be processed.
+/// An inline handler panic unwinds on the caller.
+///
+/// **End of stream does not confirm success.** A panic while reading the
+/// source unwinds inline. If a spawned stage fails, the result stream ends
+/// without an item for that failure.
+///
+/// Derive `HasField` for an application with `queue_capacity: NonZeroUsize`.
+/// Setup reads it once. The application's [`crate::AsyncExecutorComponent`]
+/// selects borrowed inline stages or owned local or worker stages.
+///
+/// Use [`crate::StreamPipeline::stream`] to read results. Stages attach on
+/// the first poll.
+///
+/// Inline stages can borrow and use any [`AttachStream`] implementation.
+/// Local and worker stages own their inputs and clone the application once
+/// per map, filter or filter-map. Worker handlers require [`SendHandler`].
+/// For a custom owned stream or separate contexts, use [`connect`].
+///
+/// ```rust
+#[doc = include_str!("../../examples/queue.rs")]
+/// ```
+pub struct Queue<Upstream, Downstream>(PhantomData<(Upstream, Downstream)>);
+
+/// A queue and its two configured stages, before the source is attached.
+pub struct PreparedQueue<'a, App, Upstream, Downstream, Executor> {
+    app: &'a App,
+    upstream: Upstream,
+    downstream: Downstream,
+    capacity: NonZeroUsize,
+    executor: PhantomData<Executor>,
+}
+
+#[cgp_impl(Queue<Upstream, Downstream>)]
+impl<'a, App, Code, Upstream, Downstream> Computer<Code, ()> for &'a App
+where
+    App: HasAsyncExecutor + HasField<Symbol!("queue_capacity"), Value = NonZeroUsize>,
+    Upstream: Computer<&'a App, Code, ()>,
+    Downstream: Computer<&'a App, Code, ()>,
+{
+    type Output = PreparedQueue<'a, App, Upstream::Output, Downstream::Output, App::Executor>;
+
+    fn compute(&self, tag: PhantomData<Code>, _: ()) -> Self::Output {
+        PreparedQueue {
+            app: self,
+            upstream: Upstream::compute(self, tag, ()),
+            downstream: Downstream::compute(self, tag, ()),
+            capacity: *self.get_field(PhantomData::<Symbol!("queue_capacity")>),
+            executor: PhantomData,
+        }
+    }
+}
+
+/// Bind a prepared queue to its source on the selected executor.
+pub trait StartQueue<S: Stream> {
+    /// Inline work can borrow. Spawned work retains only the task handles.
+    type Run: QueueRun;
+
+    /// Take ownership of the input and both stages.
+    fn start_queue(self, source: S) -> Self::Run;
+}
+
+/// Produce the connection owner without retaining a borrow of the spawner.
+pub trait QueueRun {
+    /// Outputs of the downstream stage, including item errors.
+    type Item;
+
+    /// Return the owner for reading, cancellation and shutdown.
+    fn into_owner(self) -> impl Connection<Item = Self::Item, Error = Infallible>;
+}
+
+impl<S: Stream, App, P, C, Exec> AttachStream<S> for PreparedQueue<'_, App, P, C, Exec>
+where
+    Self: StartQueue<S>,
+{
+    type Item = <<Self as StartQueue<S>>::Run as QueueRun>::Item;
+
+    fn attach(self, source: S) -> impl Stream<Item = Self::Item> {
+        self.start_queue(source).into_owner()
+    }
+}
+
+impl<S, App, P, C> StartQueue<S> for PreparedQueue<'_, App, P, C, InlineExecution>
+where
+    S: Stream,
+    (Self, S): QueueRun,
+{
+    type Run = (Self, S);
+
+    fn start_queue(self, source: S) -> Self::Run {
+        (self, source)
+    }
+}
+
+impl<S, App, P, C> QueueRun for (PreparedQueue<'_, App, P, C, InlineExecution>, S)
+where
+    App: HasAsyncExecutor<Executor = InlineExecution>,
+    S: Stream,
+    P: AttachStream<S>,
+    C: AttachStream<StageInput<P::Item>>,
+{
+    type Item = C::Item;
+
+    fn into_owner(self) -> impl Connection<Item = Self::Item, Error = Infallible> {
+        let (plan, source) = self;
+        connect(plan.capacity, plan.upstream.attach(source))
+            .start(plan.app, |input| plan.downstream.attach(input))
+    }
+}
+
+impl<T, H: TaskHandle<bool>> QueueRun for OwnedConnection<T, H> {
+    type Item = T;
+
+    fn into_owner(self) -> impl Connection<Item = T, Error = Infallible> {
+        self
+    }
+}
+
+// AttachStream deliberately permits borrowed and thread-local streams.
+// Recover 'static for owned stages and Send only at the worker boundary.
+macro_rules! owned_queue {
+    ($attach:ident, $exec:ident, $spawn:ident, $handle:ident, $handler:ident $(, $bound:ident)?) => {
+        trait $attach<S: Stream> {
+            type Item;
+            fn attach_owned(self, source: S) -> impl Stream<Item = Self::Item> + 'static $(+ $bound)?;
+        }
+
+        impl<S: Stream + 'static $(+ $bound)?> $attach<S> for () {
+            type Item = S::Item;
+
+            fn attach_owned(self, source: S) -> impl Stream<Item = Self::Item> + 'static $(+ $bound)? {
+                source
+            }
+        }
+
+        impl<App, Code, Job, Previous, S> $attach<S> for PreparedMap<'_, App, Code, Job, Previous>
+        where
+            S: Stream,
+            Previous: $attach<S>,
+            Previous::Item: 'static $(+ $bound)?,
+            App: HasAsyncExecutor<Executor = $exec> + HasErrorType + Clone + $spawn
+                + CanRaiseError<TaskFailure> + 'static $(+ $bound + Sync)?,
+            App::Error: 'static $(+ $bound)?,
+            Job: $handler<App, Code, Previous::Item> + 'static,
+            Job::Output: 'static $(+ $bound)?,
+            Code: 'static,
+        {
+            type Item = Result<Job::Output, App::Error>;
+
+            fn attach_owned(self, source: S) -> impl Stream<Item = Self::Item> + 'static $(+ $bound)? {
+                let (previous, map) = self.into_owned();
+                map.attach(previous.attach_owned(source))
+            }
+        }
+
+        impl<S, Stage, T, E> $attach<S> for PreparedSelection<Stage>
+        where
+            S: Stream,
+            Stage: $attach<S, Item = Result<Option<T>, E>>,
+            T: 'static $(+ $bound)?,
+            E: 'static $(+ $bound)?,
+        {
+            type Item = Result<T, E>;
+
+            fn attach_owned(self, source: S) -> impl Stream<Item = Self::Item> + 'static $(+ $bound)? {
+                selected(self.0.attach_owned(source))
+            }
+        }
+
+        impl<S, App, P, C, T, U> StartQueue<S> for PreparedQueue<'_, App, P, C, $exec>
+        where
+            S: Stream,
+            App: HasAsyncExecutor<Executor = $exec> + $spawn,
+            P: $attach<S, Item = T>,
+            T: 'static $(+ $bound)?,
+            C: $attach<StageInput<T>, Item = U>,
+            U: 'static $(+ $bound)?,
+        {
+            type Run = OwnedConnection<U, App::$handle<bool>>;
+
+            fn start_queue(self, source: S) -> Self::Run {
+                connect(self.capacity, self.upstream.attach_owned(source))
+                    .start(self.app, |input| self.downstream.attach_owned(input))
+            }
+        }
+    };
+}
+
+owned_queue!(
+    AttachLocal,
+    LocalExecution,
+    CanSpawnLocalTask,
+    LocalJoinHandle,
+    Handler
+);
+owned_queue!(
+    AttachWorker,
+    WorkerExecution,
+    CanSpawnTask,
+    JoinHandle,
+    SendHandler,
+    Send
+);

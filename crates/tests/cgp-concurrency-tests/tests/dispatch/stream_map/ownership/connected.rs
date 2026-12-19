@@ -9,6 +9,7 @@ use cgp::prelude::*;
 use cgp_concurrency::prelude::*;
 use cgp_concurrency::stream::{AttachStream, ConnectionOutcome, StageSender, Stream};
 use cgp_concurrency_tests::{join_notification, try_finish};
+use cgp_handler::{HandlerRef, HandlerRefComponent, PipeHandlers, TryPromote};
 use futures_lite::future::poll_once;
 use futures_util::{FutureExt, StreamExt};
 
@@ -45,6 +46,71 @@ where
 }
 
 type Record = Result<u8, String>;
+
+#[cgp_impl(new IsError)]
+impl HandlerRef<Log, Record>
+where
+    Self: HasErrorType<Error = String>,
+{
+    type Output = bool;
+
+    async fn handle_ref(&self, _: PhantomData<Log>, record: &Record) -> Result<bool, String> {
+        Ok(record.is_err())
+    }
+}
+
+#[cfg(any(feature = "tokio", feature = "smol"))]
+impl_send_handler!([R: Send + Sync] (crate::executor::App<std::sync::Arc<R>>, Log, Record) for Keep<IsError>);
+
+type ForwardResult = TryPromote<ReturnInput>;
+type ReadQueued = PipeHandlers<Product![ForwardResult, Read]>;
+type QueuedLogs = stream::Queue<Map<ReturnInput>, Map<ReadQueued>>;
+
+#[cfg(any(feature = "tokio", feature = "smol"))]
+impl_send_handler!([R: Send + Sync, T: Send] (crate::executor::App<std::sync::Arc<R>>, Log, Result<T, String>) for ForwardResult);
+
+#[cfg(any(feature = "tokio", feature = "smol"))]
+impl_send_handler!([R: Send + Sync] (crate::executor::App<std::sync::Arc<R>>, Log, Result<GatedItem, String>) for ReadQueued);
+
+#[cfg(panic = "unwind")]
+fn failing_feed() -> (Sender<u8>, impl Stream<Item = u8>) {
+    let (feed, source) = bounded(1);
+    let source = source.inspect(|&id| {
+        if id == 0 {
+            panic!("feed failed");
+        }
+    });
+    (feed, source)
+}
+
+#[cfg(panic = "unwind")]
+async fn run_panicking<T: core::fmt::Debug>(
+    work: impl Future<Output = T>,
+    spawned: bool,
+    message: &str,
+) -> Option<T> {
+    let result = futures_lite::FutureExt::catch_unwind(std::panic::AssertUnwindSafe(work)).await;
+    if spawned {
+        Some(result.unwrap())
+    } else {
+        assert_eq!(result.unwrap_err().downcast_ref::<&str>(), Some(&message));
+        None
+    }
+}
+
+#[cfg(panic = "unwind")]
+async fn read_until_failure(
+    feed: Sender<u8>,
+    mut reader: Pin<&mut impl Stream<Item = Record>>,
+    spawned: bool,
+) {
+    feed.try_send(7).unwrap();
+    assert_eq!(reader.next().await, Some(Ok(7)));
+    feed.try_send(0).unwrap();
+    if let Some(next) = run_panicking(reader.next(), spawned, "feed failed").await {
+        assert_eq!(next, None);
+    }
+}
 
 struct Feed {
     jobs: [Probe; 5],
@@ -249,6 +315,86 @@ macro_rules! cases {
         }
     };
     (@maps $app:ident, $spawned:literal) => {
+        #[test]
+        fn queued_stream_delivers_an_error_then_a_new_record_before_close() {
+            run(1, async |app| {
+                let (feed, source) = bounded(1);
+                let (bad, first) = job(b'A');
+                feed.try_send(bad).unwrap();
+                let mut stream = pin!(QueuedLogs::stream(&*app, PhantomData::<Log>, source));
+                assert_eq!(feed.len(), 1, "setup must leave the source unread");
+                first.gate.close();
+                assert_eq!(stream.next().await, Some(Err("invalid record".into())));
+
+                let (good, second) = job(b'B');
+                feed.try_send(good).unwrap();
+                second.gate.try_send(()).unwrap();
+                assert_eq!(stream.next().await, Some(Ok(b'B')));
+                assert!(feed.close());
+                assert_eq!(stream.next().await, None);
+            });
+        }
+
+        #[cfg(panic = "unwind")]
+        #[test]
+        fn queued_stream_ends_on_spawned_source_failure() {
+            type Lines = Queue<Map<ReturnInput>, Map<ForwardResult>>;
+            run(1, async |app| {
+                let (feed, source) = failing_feed();
+                let stream = pin!(Lines::stream(&*app, PhantomData::<Log>, source));
+                read_until_failure(feed, stream, $spawned).await;
+            });
+        }
+
+        #[cfg(panic = "unwind")]
+        #[test]
+        fn queued_handler_panic_is_an_item_error_on_spawned_executors() {
+            use crate::stream_map::{PlacementMap, PlacementTag};
+
+            type Pipeline = Queue<PlacementMap, Map<ReturnInput>>;
+            run(1, async |app| {
+                let (feed, source) = bounded(1);
+                let (closed, bad) = bounded::<u8>(1);
+                drop(closed);
+                feed.try_send(bad).unwrap();
+                // The tag is an Rc. Only the job inputs and outputs cross threads.
+                let mut owner = pin!(Pipeline::stream(&*app, PhantomData::<PlacementTag>, source));
+                let Some(first) = run_panicking(owner.next(), $spawned, "job inbox closed").await else {
+                    return;
+                };
+                let failure = TaskFailure::Panicked(Some("job inbox closed".into()));
+                assert_eq!(first, Some(Ok(Err(failure.to_string()))));
+                feed.try_send(cgp_concurrency_tests::prefilled_inbox(7).1).unwrap();
+                assert!(matches!(owner.next().await, Some(Ok(Ok((_, 7))))));
+                feed.close();
+                assert_eq!(owner.next().await, None);
+            });
+        }
+
+        #[test]
+        fn queue_selects_records_on_either_side_of_the_handoff() {
+            type Errors = Filter<IsError>;
+            type Before = Queue<Errors, Map<ForwardResult>>;
+            type After = Queue<FilterMap<ForwardResult>, Errors>;
+            type Present = Queue<Map<ForwardResult>, FilterMap<ForwardResult>>;
+
+            run(1, async |app| {
+                let tag = PhantomData::<Log>;
+                // A matched error stays inside the successful filter result.
+                let records = stream::iter([Ok(1), Err(String::from("invalid"))]);
+                let before = Before::stream(&*app, tag, records).collect::<Vec<_>>().await;
+                assert_eq!(before, [Ok(Err(String::from("invalid")))]);
+
+                let records = stream::iter([Ok(None), Ok(Some(1)), Err(String::from("invalid"))]);
+                let after = After::stream(&*app, tag, records).collect::<Vec<_>>().await;
+                assert_eq!(after, before);
+
+                let records = stream::iter([Ok(None), Err(String::from("invalid")), Ok(Some(7u8))]);
+                let present = Present::stream(&*app, tag, records).collect::<Vec<_>>().await;
+                assert_eq!(present, [Err(String::from("invalid")), Ok(7)]);
+            });
+        }
+
         #[test]
         fn producer_failure_releases_the_queue_and_both_map_slots() {
             run(2, async |$app| {

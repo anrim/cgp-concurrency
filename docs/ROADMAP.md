@@ -1,7 +1,8 @@
 # Roadmap
 
 The next release, **v0.12**, lets callers [connect stream stages](#connect-handler-stages),
-merge their outputs and wait for both stages to finish. See the
+[declare a queue at the type level](#type-level-stream-queue) and
+merge results from live feeds. See the
 [changelog](../CHANGELOG.md#changelog) for released features.
 
 ## Release roadmap
@@ -15,6 +16,7 @@ the feature they cover. Unscheduled work stays in the [package backlog](#indepen
 | Target | Feature and acceptance tasks | Requirements and checks |
 | --- | --- | --- |
 | v0.12 | [Connect handler stages](#connect-handler-stages) | [Finish or stop connected stages together](TRACEABILITY.md#connected-stages) |
+| v0.12 | [Declare a queue at the type level](#type-level-stream-queue) | [Define a bounded stream pipeline once](TRACEABILITY.md#stream-queue) |
 | v0.13 | [Route an open feed to bounded outputs](#route-an-open-feed-to-bounded-outputs) | [Route an open feed to bounded outputs](TRACEABILITY.md#stream-routing) |
 | v0.14 | [Submit jobs to a bounded pool and drain accepted work](#submit-jobs-to-a-bounded-pool-and-drain-accepted-work) | [Share a bounded worker pool](TRACEABILITY.md#worker-pool) |
 | v0.14 | [Run jobs for the same key in order](#run-jobs-for-the-same-key-in-order) | [Share a bounded worker pool](TRACEABILITY.md#worker-pool) |
@@ -32,8 +34,7 @@ delivered records and can resume an interrupted wait for the original error.
 The connection owns the queue and both stages, whether the reader or an
 executor drives them. Live maps on either side have independent limits.
 Both stages keep the application's `Handler<App, Code, Item>` wiring.
-Deliver one feature PR with one commit per outcome, including its
-[workflow and checks](TESTING.md#case-connected-stages).
+[Workflow and checks](TESTING.md#case-connected-stages) ·
 [Requirements and design](TRACEABILITY.md#connected-stages)
 
 - [x] [**Read from two connected stages inline.**]{#inline-connection .task}
@@ -102,11 +103,22 @@ Deliver one feature PR with one commit per outcome, including its
   [Example](../crates/main/cgp-concurrency/examples/cancel_connection.rs) ·
   [Cancellation checks](TESTING.md#connected-stages)
 
-**Forward compatibility.** A router can use the same one-at-a-time send
-to the selected destination. Its reader keeps accepted records. A pool
-needs the queue to arbitrate competing submissions for the last slot.
-Keep graceful drain distinct from cancellation so a pool can close
-admission and account for each accepted job.
+### Declare a queue at the type level {#type-level-stream-queue}
+
+The [log reader](../crates/main/cgp-concurrency/examples/queue.rs) names
+`stream::Queue<Map<Decode>, Map<Report>>` once. The application supplies
+the capacity and executor. The [existing connection](#connect-handler-stages)
+owns the work. [Requirements and checks](TRACEABILITY.md#stream-queue)
+
+- [x] [**Declare queued stages at the type level.**]{#declare-queued-stages .task}
+  Use `Logs::stream` under the same tag in all five execution modes.
+  Read an item error and then a valid record before the feed closes.
+  [Direct pipe or queue](DESIGN.md#stream-queue) · [Stream checks](TESTING.md#queue-executors)
+
+**Forward compatibility.** A [router](#route-an-open-feed-to-bounded-outputs)
+must let each destination drain accepted records when routing stops.
+A [pool](#submit-jobs-to-a-bounded-pool-and-drain-accepted-work) must share
+the last free slot across submitters. Both remain future work.
 
 ## v0.13.0 — Route stream items by predicate, variant, or key
 

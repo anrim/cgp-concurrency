@@ -7,7 +7,8 @@
 //! directly to a tagged handler. Bind [`Map`], [`Filter`] or [`FilterMap`] as an
 //! async computer to return input-ordered results after the source closes.
 //! Use [`CooperativeReads`] with [`AttachStream`] to yield periodically in a custom stage.
-//! Use [`connect`] for a bounded queue between stages on the application's executor.
+//! Use [`Queue`] to wire two stages and their capacity through the application.
+//! Use [`connect`] to supply a source, capacity and consumer directly.
 //! Use [`Map::owned`] to move a tagged map into either stage.
 //! Use [`connect_with`] to recover an unsent item or report an error from either stage.
 
@@ -31,6 +32,7 @@ use crate::executor::{BindBranches, BranchContext, StartBranch};
 use crate::{HasAsyncExecutor, Keep};
 
 mod connection;
+mod queue;
 
 pub use connection::{
     Connection, ConnectionBuilder, ConnectionItems, ConnectionOutcome, ProducerBuilder, StageInput,
@@ -38,6 +40,9 @@ pub use connection::{
 };
 #[doc(hidden)]
 pub use connection::{ConnectionStages, InlineConnection, OwnedConnection};
+pub use queue::{PreparedQueue, Queue};
+#[doc(hidden)]
+pub use queue::{QueueRun, StartQueue};
 
 /// Bounded [`crate::Map`] over a raw stream. Attach with [`crate::StreamPipeline`]
 /// for ready-order results or bind [`cgp_handler::AsyncComputer`] for input-order collection.
@@ -53,6 +58,16 @@ pub struct OwnedMap<App, Code, Job> {
     app: App,
     limit: NonZeroUsize,
     handler: PhantomData<fn() -> (Code, Job)>,
+}
+
+impl<App, Code, Job> OwnedMap<App, Code, Job> {
+    fn new(app: App, limit: NonZeroUsize) -> Self {
+        Self {
+            app,
+            limit,
+            handler: PhantomData,
+        }
+    }
 }
 
 impl<Job, Limit, Mode> crate::Map<Job, Limit, Mode> {
@@ -72,11 +87,8 @@ impl<Job, Limit, Mode> crate::Map<Job, Limit, Mode> {
     where
         Limit: FieldGetter<App, Self, Value = NonZeroUsize>,
     {
-        OwnedMap {
-            limit: *Limit::get_field(&app, PhantomData),
-            app,
-            handler: PhantomData,
-        }
+        let limit = *Limit::get_field(&app, PhantomData);
+        OwnedMap::new(app, limit)
     }
 }
 
@@ -127,6 +139,14 @@ impl<'a, App, Code, Job, Previous> PreparedMap<'a, App, Code, Job, Previous> {
             handler: PhantomData,
         }
     }
+
+    // Keep the limit read during setup when a stage moves into a task.
+    fn into_owned(self) -> (Previous, OwnedMap<App, Code, Job>)
+    where
+        App: Clone,
+    {
+        (self.previous, OwnedMap::new(self.app.clone(), self.limit))
+    }
 }
 
 #[cgp_impl(crate::Map<Job, Limit, Mode>)]
@@ -166,6 +186,12 @@ where
 /// polling continues until a value or an error can be delivered.
 pub struct PreparedSelection<Stage>(Stage);
 
+fn selected<T, E>(
+    results: impl Stream<Item = Result<Option<T>, E>>,
+) -> impl Stream<Item = Result<T, E>> {
+    results.filter_map(|outcome| core::future::ready(outcome.transpose()))
+}
+
 impl<S, Stage, T, E> AttachStream<S> for PreparedSelection<Stage>
 where
     S: Stream,
@@ -174,9 +200,7 @@ where
     type Item = Result<T, E>;
 
     fn attach(self, source: S) -> impl Stream<Item = Self::Item> {
-        self.0
-            .attach(source)
-            .filter_map(|outcome| core::future::ready(outcome.transpose()))
+        selected(self.0.attach(source))
     }
 }
 

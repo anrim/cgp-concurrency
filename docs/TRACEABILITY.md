@@ -17,7 +17,7 @@ A workflow can still need validation when its individual checks exist.
 Only passing evidence for the relevant commit and modes meets the
 [definition of done](TESTING.md#definition-of-done).
 
-- **Handlers and streams** — [Pipeline](#pipeline) · [Routing](#routing) · [Open stream](#open-stream) · [Parallel checks](#parallel-checks) · [Live results](#live-results) · [Ordered report](#ordered-report) · [Search](#search) · [Grouping](#grouping) · [Summary](#summary) · [Send recovery](#send-recovery) · [Connected stages](#connected-stages) · [Stream routing](#stream-routing)
+- **Handlers and streams** — [Pipeline](#pipeline) · [Routing](#routing) · [Open stream](#open-stream) · [Parallel checks](#parallel-checks) · [Live results](#live-results) · [Ordered report](#ordered-report) · [Search](#search) · [Grouping](#grouping) · [Summary](#summary) · [Send recovery](#send-recovery) · [Connected stages](#connected-stages) · [Type-level queue](#stream-queue) · [Stream routing](#stream-routing)
 - **Execution** — [Runtime choice](#runtime-choice) · [Placement](#execution-placement) · [Policy](#execution-policy) · [Blocking work](#blocking-work) · [Task ownership](#owned-task) · [Worker pool](#worker-pool) · [Job group](#job-group)
 - **Graphs** — [Validation](#graph-validation) · [Execution](#graph-execution) · [Reuse](#graph-reuse) · [Concurrent requests](#concurrent-graphs) · [Shutdown](#graph-shutdown)
 - **Service instances** — [Durable queue](#durable-queue) · [Remote retry](#remote-retry) · [Remote workers](#remote-workers) · [Partition handoff](#partition-handoff)
@@ -89,12 +89,12 @@ Only passing evidence for the relevant commit and modes meets the
 | --- | --- | --- | --- | --- |
 | [Handle each accepted item once](REQUIREMENTS.md#req-handle-each-accepted-item-once) | [Map admission] | [Live dispatcher] | [Live map cases] | Documented |
 | [Deliver ready map results](REQUIREMENTS.md#req-deliver-ready-map-results) | [Map admission] | [Live dispatcher] | [Live map cases], [Worker source] | Documented |
-| [Continue after an item error](REQUIREMENTS.md#req-continue-after-an-item-error) | [Map admission] | [Live dispatcher] | [Live map cases], [Worker source] | Documented |
+| [Continue after an item error](REQUIREMENTS.md#req-continue-after-an-item-error) | [Map admission] | [Live dispatcher] | [Live map cases], [Worker source], [Queue handler failure] | Documented |
 | [Wait for demand](REQUIREMENTS.md#req-wait-for-demand) | [Stream inputs], [Capacity rules] | [Live dispatcher] | [Live map cases], [Stage demand][Map checks] | Documented |
 | [Fix the stream limit at setup](REQUIREMENTS.md#req-fix-the-stream-limit-at-setup) | [Stream inputs] | [Live dispatcher] | [Live map cases], [Owned map setup][Compose streams] | Documented |
 | [Bound outstanding map items](REQUIREMENTS.md#req-stream-limit) | [Capacity rules], [Map admission], [Shared processing] | [Live dispatcher] | [Live map cases], [Admission checks], [Capacity checks] | Documented |
 | [Deliver ready matches and errors](REQUIREMENTS.md#req-deliver-ready-matches-and-errors) | [Map admission] | [Live dispatcher] | [Selection cases] | Documented |
-| [Select or transform matches](REQUIREMENTS.md#req-select-or-transform-matches) | [Publishing] | [Live dispatcher] | [Selection cases] | Documented |
+| [Select or transform matches](REQUIREMENTS.md#req-select-or-transform-matches) | [Publishing], [Typed queue] | [Live dispatcher] | [Selection cases], [Queue selection] | Documented |
 | [Free capacity on a skip](REQUIREMENTS.md#req-free-capacity-on-a-skip) | [Map admission] | [Live dispatcher] | [Selection cases] | Documented |
 | [Resume an interrupted stream read](REQUIREMENTS.md#req-stream-resume) | [Map admission] | [Live dispatcher] | [Map ownership] | Documented |
 | [Drain a mapped stream](REQUIREMENTS.md#req-stream-drain) | [Map admission] | [Live dispatcher] | [Live map cases] | Documented |
@@ -187,7 +187,7 @@ and forwarding. [Capacity checks] cover refill, caller types and allocation cost
 | [Finish a bounded connection](REQUIREMENTS.md#req-finish-a-bounded-connection) | [Drain] | [Inline], [Owned stages], [Live dispatcher] | [Two feeds], [Both stages released at EOF][Inline checks], [Delivery after input closure][Owned checks], [Delivery order][Map checks] | Documented |
 | [Stop waiting for unread output](REQUIREMENTS.md#req-stop-waiting-for-unread-output) | [Wait ownership][Drain], [Connection delivery], [Cancellation] | [Inline], [Owned stages], [Output delivery], [Fold][Accumulator] | [Repeated waits][Inline checks], [Producer progress while unread][Producer checks], [Output receipt][Owned handoff], [Unread map result][Map checks], [Cancel without reading][Waits] | Documented |
 | [Drain feeds independently](REQUIREMENTS.md#req-drain-feeds-independently) | [Feed order][Drain] | [Inline], [Owned stages] | [Two feeds], [Owned feeds][Owned checks] | Documented |
-| [Select connection execution](REQUIREMENTS.md#req-select-connection-execution) | [Execution policy], [Generic callers](DESIGN.md#shutdown-of-a-bounded-connection "Realizes"), [Connection progress] | [Connection binding], [Owned stages] | [Context and transfer checks](TESTING.md#connection-execution "Verifies"), [Borrowed factories][Consumer checks] | Documented |
+| [Select connection execution](REQUIREMENTS.md#req-select-connection-execution) | [Execution policy], [Generic callers](DESIGN.md#shutdown-of-a-bounded-connection "Realizes"), [Connection progress] | [Connection binding], [Owned stages], [Queue provider] | [Queue executors], [Context and transfer checks](TESTING.md#connection-execution "Verifies"), [Borrowed factories][Consumer checks] | Documented |
 | [Advance owned stages while reading pauses](REQUIREMENTS.md#req-advance-owned-stages-while-reading-pauses) | [Connection progress] | [Owned stages] | [Idle reader], [Owned checks] | Documented |
 | [Wake the peer after a stage fails](REQUIREMENTS.md#req-wake-the-peer-after-a-stage-fails) | [Peer shutdown] | [Inline], [Owned stages] | [Blocked send and idle source][Consumer checks], [Blocked receive and handler][Producer checks] | Documented |
 | [Release pending work after producer failure](REQUIREMENTS.md#req-release-pending-work-after-producer-failure) | [Peer shutdown], [Connection delivery] | [Inline], [Owned stages], [Output delivery] | [Skipped input, handler results and archived records][Producer checks], [Unread output][Owned handoff], [Discard without acknowledgement](../crates/main/cgp-concurrency/src/stream/connection/owned/delivery.rs "Verifies") | Documented |
@@ -204,7 +204,18 @@ and forwarding. [Capacity checks] cover refill, caller types and allocation cost
 | [Account for items after cancellation](REQUIREMENTS.md#req-account-for-items-after-cancellation) | [Cancellation], [Shared intake stop][Peer shutdown], [Capacity rules] | [Inline], [Owned stages], [Output delivery] | [Items, slots and filter reads][Cleanup], [Delivered and archived records][Waits] | Documented |
 | [Release a dropped connection](REQUIREMENTS.md#req-release-a-dropped-connection) | [Owner drop][Cancellation], [Queue ownership][Peer shutdown] | [Inline], [Owned stages] | [Inline checks], [Both tasks released][Owned checks], [Nested map cleanup][Map checks], [Builder and closure listener][Consumer checks], [Uncollected error][Cleanup] | Documented |
 | [Report the first terminal cause](REQUIREMENTS.md#req-report-the-first-terminal-cause) | [First cause][Peer shutdown], [Cancellation] | [Inline], [Owned stages] | [Consumer exit before cleanup failure][Consumer checks], [Producer error][Producer checks], [Competing causes and collection before close][Races], [Waits] | Documented |
-| [Continue past a connected item error](REQUIREMENTS.md#req-continue-past-a-connected-item-error) | [Admission], [Capacity rules] | [Live dispatcher], [Output delivery] | [Error then success][Map checks] | Documented |
+| [Continue past a connected item error](REQUIREMENTS.md#req-continue-past-a-connected-item-error) | [Admission], [Capacity rules] | [Live dispatcher], [Output delivery] | [Error then success][Map checks], [Log reader][Queue example], [Queue handler failure] | Documented |
+
+## Type-level stream queue {#stream-queue .traceability}
+
+[Define a bounded stream pipeline once](REQUIREMENTS.md#need-stream-queue) · [Caller workflow](TESTING.md#case-stream-queue "Validates") · [Log reader](TESTING.md#stream-queue "Validates") · [Release tasks](ROADMAP.md#type-level-stream-queue)
+
+The provider uses the [connected stages](#connected-stages) rules for
+capacity, delivery, item errors and shutdown.
+
+| Requirement | Design | Task or implementation | Verification | Status |
+| --- | --- | --- | --- | --- |
+| [Declare queued stages at the type level](REQUIREMENTS.md#req-declare-queued-stages) | [Typed queue], [Execution policy] | [Declare stages](ROADMAP.md#declare-queued-stages "Addresses"), [Queue provider], [Live dispatcher] | [Queue example], [Queue executors], [Queue selection], [Queue source failure], [Queue handler failure] | Documented |
 
 ## Stream routing {.traceability}
 
@@ -291,7 +302,7 @@ and forwarding. [Capacity checks] cover refill, caller types and allocation cost
 | [Distinguish task outcomes](REQUIREMENTS.md#req-distinguish-task-outcomes) | [Task outcomes] | [Task outcome] | [Owner scenarios], [Executor loss] | Documented |
 | [Preserve the original panic](REQUIREMENTS.md#req-preserve-the-original-panic) | [Task outcomes] | [Task completion] | [Owner scenarios] | Documented |
 | [Report a spawned handler failure](REQUIREMENTS.md#req-report-a-spawned-handler-failure) | [Task ownership] | [Task dispatch] | [Branch errors] | Documented |
-| [Propagate an inline panic](REQUIREMENTS.md#req-propagate-an-inline-panic) | [Task outcomes] | [Inline dispatch] | [Inline panic], [Graph lifecycle] | Documented |
+| [Propagate an inline panic](REQUIREMENTS.md#req-propagate-an-inline-panic) | [Task outcomes] | [Inline dispatch] | [Inline panic], [Graph lifecycle], [Queue handler failure] | Documented |
 
 ## Worker pool {.traceability}
 
@@ -594,6 +605,7 @@ and forwarding. [Capacity checks] cover refill, caller types and allocation cost
 [Stage setup]: DESIGN.md#build-once-and-handle-each-item "Realizes"
 [Stream composition]: DESIGN.md#where-to-compose "Realizes"
 [Stream inputs]: DESIGN.md#stream-inputs "Realizes"
+[Typed queue]: DESIGN.md#stream-queue "Realizes"
 [Tag dispatch]: DESIGN.md#bind-a-value-to-its-context "Realizes"
 [Task outcomes]: DESIGN.md#cancellation-and-outcomes "Realizes"
 [Task ownership]: DESIGN.md#tasks-and-ownership "Realizes"
@@ -674,6 +686,7 @@ and forwarding. [Capacity checks] cover refill, caller types and allocation cost
 [Join]: ../crates/main/cgp-concurrency/src/join.rs "Implements"
 [Keep]: ../crates/main/cgp-handler-extra/src/keep.rs "Implements"
 [Live dispatcher]: ../crates/main/cgp-concurrency/src/stream.rs "Implements"
+[Queue provider]: ../crates/main/cgp-concurrency/src/stream/queue.rs "Implements"
 [Log command]: ../crates/tests/cgp-concurrency-tests/examples/http_logs/command.rs "Implements"
 [Macro exports]: ../crates/main/cgp-concurrency/src/lib.rs "Implements"
 [Mapped graphs]: ../crates/main/cgp-concurrency/examples/graph_checks.rs "Implements"
@@ -785,6 +798,11 @@ and forwarding. [Capacity checks] cover refill, caller types and allocation cost
 [Producer checks]: TESTING.md#producer-failure "Verifies"
 [Profile checks]: TESTING.md#build-profiles "Verifies"
 [Queue occupancy]: ../crates/main/cgp-concurrency/src/stream/connection.rs "Verifies"
+[Queue example]: ../crates/main/cgp-concurrency/examples/queue.rs "Verifies"
+[Queue executors]: TESTING.md#queue-executors "Verifies"
+[Queue selection]: TESTING.md#select-records-on-either-side-of-a-queue "Verifies"
+[Queue source failure]: TESTING.md#queue-source-failure "Verifies"
+[Queue handler failure]: TESTING.md#queue-handler-failure "Verifies"
 [Races]: TESTING.md#competing-shutdown-causes "Verifies"
 [Rejected input]: ../crates/tests/cgp-concurrency-tests/tests/facade/composition/validation.rs "Verifies"
 [Replay checks]: TESTING.md#workflow-checkpoints "Verifies"

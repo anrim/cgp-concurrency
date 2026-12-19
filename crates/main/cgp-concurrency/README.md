@@ -28,6 +28,34 @@ Import `StreamPipeline` and call `Map::<Job>::stream(&app, tag, source)`
 for bounded, ready-order results. `Map::<Job>::map(&app, requests)` collects
 finite results in input order. Both use the same executor and admission limit.
 
+### Direct pipe or bounded queue?
+
+With `PipeHandlers<Product![Map<Decode>, Map<Report>]>`, the second map
+pulls a result directly from the first when it has room. Use a
+[`stream::Queue`][queue] to let the first map send results ahead.
+
+```rust
+# use cgp_concurrency::prelude::*;
+# struct Decode;
+# struct Report;
+type Logs = stream::Queue<Map<Decode>, Map<Report>>;
+```
+
+Call `Logs::stream(&app, PhantomData::<Log>, lines)` to run both maps
+under the `Log` tag. `Report` receives the whole result of `Decode`,
+including item errors. Give `app` a `queue_capacity: NonZeroUsize` field
+and derive `HasField`. With one slot and the second map busy, A can wait
+in the queue and B can wait at the sender. Each map keeps its own limit.
+
+The first poll attaches both stages. Inline stages can borrow. Local
+and worker stages own their inputs and clone the application once per map.
+If a spawned map handler panics, its map returns an item error and can
+process the next record. If the task reading the feed fails, the stream
+ends just as it does on a clean drain.
+Collecting the items alone can leave a truncated feed undetected.
+
+### Connect custom streams
+
 Use [`stream::connect(capacity, source).start(&app, consumer)`][connect_inline]
 to put a bounded queue between two stages. The consumer factory runs once
 on the caller. Pin the owner and call `next()` to read. Import `Connection`
@@ -1346,6 +1374,7 @@ A provider that submits its own tasks can wrap their join future with `HandlerTa
 [filter_map]: examples/filter_map.rs
 [map]: examples/map.rs
 [map_limits]: examples/map_limits.rs
+[queue]: examples/queue.rs
 [connect_inline]: examples/connect_inline.rs
 [connect_owned]: examples/connect_owned.rs
 [connect_map]: examples/connect_map.rs

@@ -419,6 +419,7 @@ of the policy key.
 | `ParallelHandlers<Jobs, Select>` | A `TypeProvider` keyed by the full stage selects an `AsyncComputer`. Defaults to `Join<Jobs>`. | The provider can vary admission and polling order. |
 | `Join<Jobs>` | `AsyncExecutorComponent` starts each branch. | One input per job. |
 | `Map<H, Limit>` | `AsyncExecutorComponent` starts each item. A `FieldGetter` keyed by the stage defaults to the `map_limit` field. | The positive item limit. |
+| [`stream::Queue`](#stream-queue) | `AsyncExecutorComponent` runs both stages on the same application. | Queue capacity and the limits of the two stages. |
 | `stream::connect` and `stream::connect_with` | `AsyncExecutorComponent` on the context passed to `start` runs both stages. | Queue capacity and the context of any nested map. |
 | `GraphHandlers<Definition>` | Bind `AsyncExecutorComponent` and `HandlerGraphRunnerComponent` independently. | The definition registers nodes, edges, requested outputs and a node limit. |
 | `Fork<Jobs>` | `HasForkConfig<Jobs>` selects a spawner per job list. | The child context and the runtime's admission decision. |
@@ -1556,8 +1557,8 @@ let samples = Map::<ToSample>::stream(&app, tag, requests.take(1000));
 Here `ToSample` receives each `Result<Request, Issue>` and decides how to
 handle a decode failure. Without the cutoff the one-map and two-map versions
 produced the same report on the fixture. Admission, order, task count and
-side effects can differ. Name the two stages with `PipeHandlers` when the
-intermediate stream stays inside CGP.
+side effects can differ. Use `PipeHandlers` for direct handoff or a
+[type-level queue](#stream-queue) when results should wait between maps.
 
 For finite iterables, `Samples::compute_async` still collects an ordered
 vector. Pass `stream::iter(items)` to `stream` for incremental output.
@@ -1679,9 +1680,55 @@ step, including the interval between map delivery and queue admission.
 #### How the bounded stages compose {#bounded-composition .design}
 
 The application wires `AsyncExecutorComponent` and selects a
-`Handler<App, Code, Item>`. A connection and its nested maps can use
-different applications. Each map reads its positive limit once through
-its `FieldGetter`. The caller supplies queue capacity separately.
+`Handler<App, Code, Item>`. Each map reads its positive limit once through
+its `FieldGetter`. Queue capacity is a separate setting.
+
+#### Direct pipe or bounded queue? {#stream-queue .design}
+
+The [log reader](../crates/main/cgp-concurrency/examples/queue.rs) uses
+`Decode` and `Report` as per-item handlers. Each `Map` turns its handler
+into a stream stage. The two forms differ in how results change hands.
+
+```rust
+type Direct = PipeHandlers<Product![Map<Decode>, Map<Report>]>;
+type Logs = stream::Queue<Map<Decode>, Map<Report>>;
+```
+
+In `Direct`, the second map pulls a result when it has a free slot.
+In `Logs`, the first map can send A while the second map is busy.
+With a one-slot queue the sender can then hold B, but it takes no further
+result until the second map takes A. The queue delivers in send order.
+Concurrent calls in either map can still finish out of order.
+
+The [`Queue` provider](../crates/main/cgp-concurrency/src/stream/queue.rs)
+implements `Computer`. It prepares both stages under the same code tag.
+In the example, `Report` receives `Result<u16, &'static str>`.
+`TryPromote<ReturnInput>` passes an error through and calls the formatter
+only for a valid status. The next line can still produce a report.
+
+Either side can use `Map`, `Filter` or `FilterMap`. The receiving stage
+sees the complete result from the sender. For example, a downstream
+`Filter` can keep only errors. A match produces `Ok(Err(e))` because
+the predicate succeeded and kept the original error as data.
+
+`Logs::stream(&app, tag, lines)` prepares the stages and reads the
+application’s `queue_capacity: NonZeroUsize` once. The first poll attaches
+the source and starts the [bounded connection](#shutdown-of-a-bounded-connection).
+The caller reads the downstream results as a stream.
+
+`AsyncExecutorComponent` selects execution for both stages. Inline stages
+can borrow the source and application. Local and worker stages own their
+input and clone the application once per map, filter or filter-map.
+Worker stages require transferable streams and items and a `SendHandler`
+for each call. For separate applications or custom owned streams, use
+`stream::connect`. To recover a rejected send or report a stage failure,
+use [`stream::connect_with`](#stage-failure-and-early-exit).
+
+The v0.12 queue has one sender and one consumer. A future [router](#publish-into-a-stream-or-router)
+can reuse the send to a selected destination, but the destination keeps its
+accepted records when routing stops. A [pool](#worker-pool-ownership)
+also needs to decide which waiting submitter gets the next free slot.
+[Requirements and evidence](TRACEABILITY.md#stream-queue)
 
 #### Shared bounded processing {.design}
 
@@ -1962,9 +2009,10 @@ individual payloads.
 
 ### Shutdown of a bounded connection {.design}
 
-[`stream::connect(capacity, source).start(&app, consumer)`](../crates/main/cgp-concurrency/src/stream/connection/execution.rs)
-and `stream::connect_with(capacity, producer).start(&app, consumer)` both use
-`App::Executor`. The application selects `InlineExecution`, `LocalExecution`
+The [type-level queue](#stream-queue),
+[`stream::connect`](../crates/main/cgp-concurrency/src/stream/connection/execution.rs)
+and `stream::connect_with` all use `App::Executor`.
+The application selects `InlineExecution`, `LocalExecution`
 or `WorkerExecution` once through `AsyncExecutorComponent`. A [nested map](../crates/main/cgp-concurrency/examples/connect_map.rs)
 uses its own context for each handler call. The two contexts can share a
 policy or run inline handlers inside a local consumer task.
@@ -2069,8 +2117,8 @@ hands it to the consumer, so a closure listener cannot keep abandoned
 items alive.
 
 The consumer's outer `Err` ends the stage. An inner item error in
-`Ok(Err(item_error))` stays visible to the reader. `stream::connect`
-wraps every item in `Ok`. Consumer failure or early success
+`Ok(Err(item_error))` stays visible to the reader. `stream::Queue`
+uses `stream::connect`, which wraps every item in `Ok`. Consumer failure or early success
 closes intake, wakes blocked sends and discards queued items. A rejected
 cleanup send cannot change the outcome.
 
