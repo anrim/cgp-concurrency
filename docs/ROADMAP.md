@@ -1,8 +1,7 @@
 # Roadmap
 
-The next release, **v0.12**, lets callers [connect stream stages](#connect-handler-stages),
-[declare a queue at the type level](#type-level-stream-queue) and
-merge results from live feeds. See the
+The next release, **v0.13**, lets callers [route an open feed to bounded outputs](#route-an-open-feed-to-bounded-outputs)
+by predicate, variant or key. See the
 [changelog](../CHANGELOG.md#changelog) for released features.
 
 ## Release roadmap
@@ -15,130 +14,11 @@ the feature they cover. Unscheduled work stays in the [package backlog](#indepen
 
 | Target | Feature and acceptance tasks | Requirements and checks |
 | --- | --- | --- |
-| v0.12 | [Connect handler stages](#connect-handler-stages) | [Finish or stop connected stages together](TRACEABILITY.md#connected-stages) |
-| v0.12 | [Declare a queue at the type level](#type-level-stream-queue) | [Define a bounded stream pipeline once](TRACEABILITY.md#stream-queue) |
 | v0.13 | [Route an open feed to bounded outputs](#route-an-open-feed-to-bounded-outputs) | [Route an open feed to bounded outputs](TRACEABILITY.md#stream-routing) |
 | v0.14 | [Submit jobs to a bounded pool and drain accepted work](#submit-jobs-to-a-bounded-pool-and-drain-accepted-work) | [Share a bounded worker pool](TRACEABILITY.md#worker-pool) |
 | v0.14 | [Run jobs for the same key in order](#run-jobs-for-the-same-key-in-order) | [Share a bounded worker pool](TRACEABILITY.md#worker-pool) |
 | v0.15 | [Explain stream backpressure with metrics](#explain-stream-backpressure-with-metrics) | [Find out why a stream is stalled or failed](TRACEABILITY.md#diagnostics) |
 | v0.15 | [Trace failures and cancellation across tasks](#trace-failures-and-cancellation-across-tasks) | [Find out why a stream is stalled or failed](TRACEABILITY.md#diagnostics) |
-
-## v0.12.0 — Connect stream stages and merge their outputs
-
-A log reader can pause two bounded feeds, drain one after it closes and
-receive new records from the other. If either stage fails, the reader keeps
-delivered records and can resume an interrupted wait for the original error.
-
-### Connect handler stages
-
-The connection owns the queue and both stages, whether the reader or an
-executor drives them. Live maps on either side have independent limits.
-Both stages keep the application's `Handler<App, Code, Item>` wiring.
-[Workflow and checks](TESTING.md#case-connected-stages) ·
-[Requirements and design](TRACEABILITY.md#connected-stages)
-
-- [x] [**Read from two connected stages inline.**]{#inline-connection .task}
-  Bind `InlineExecution` on the application. Polling the reader drives
-  both borrowed stages. Interrupt a read with the queue full and resume
-  without losing work. Even with room for every item, a long ready feed
-  yields before exhaustion. Drop the owner to release both stages and
-  resume a borrowed source at the first unread item.
-  [Inline checks](TESTING.md#inline-connection)
-
-- [x] [**Drain a closed feed while another stays live.**]{#drain-feeds .task}
-  The [two-feed reader](../crates/main/cgp-concurrency/examples/drain_feeds.rs)
-  drains left and receives a fresh right record. Drop a borrowed wait to
-  read the last result, then resume for one success after both stages exit.
-  Drain buffered output across polling yields without another input wake.
-  [Drain checks](TESTING.md#two-live-feeds)
-
-- [x] [**Run connected stages using the application’s executor.**]{#owned-stages .task}
-  [Change `AsyncExecutorComponent` to run the same stages inline, locally
-  or on workers.]{#connection-execution} Inline stages can borrow. Local
-  and worker tasks own their stages. Only work crossing threads needs
-  to be transferable. A nested map can use its own application.
-  Local and worker stages advance up to their limits while reads and waits
-  pause. Dropping the owner requests abort and the executor completes cleanup.
-  [Local example](../crates/main/cgp-concurrency/examples/connect_owned.rs) ·
-  [Wiring checks](TESTING.md#connection-execution) ·
-  [Owned checks](TESTING.md#owned-stage-progress)
-
-- [x] [**Bound a live map on either side of the queue.**]{#connected-map .task}
-  Connect two maps with independent limits. A ready result or item
-  error can pass an earlier call. Yielding it frees one map slot.
-  Count the queued item, pending send and unread output separately.
-  The forwarder waits for acceptance and the owned consumer waits for
-  the reader before taking more work. [Capacity rules](DESIGN.md#bounded-processing) ·
-  [Admission and delivery](DESIGN.md#connection-admission-and-delivery) ·
-  [Log example](../crates/main/cgp-concurrency/examples/connect_map.rs) ·
-  [Map checks](TESTING.md#map-limits-and-delivery)
-
-  [**Shared bounded processing.**]{#bounded-processing-plan .plan}
-  Maps and forwarding [start calls on demand](DESIGN.md#shared-bounded-processing).
-  Ordered batches and owned consumers use the same fold for delivery.
-  [Check refill and allocation costs](TESTING.md#bounded-processing-comparison)
-  with independent map and queue limits.
-
-- [x] [**Recover a blocked send when the consumer exits.**]{#consumer-exit .task}
-  With A queued, await the failed send to recover B and leave C unread.
-  Resume the wait for the original consumer error or early closure after
-  both exits. Separately, drop a blocked forward while the consumer stays
-  open. Release B and reuse the sender to deliver A and C in order.
-  [Recovery example](../crates/main/cgp-concurrency/examples/recover_send.rs) ·
-  [Consumer checks](TESTING.md#consumer-exit)
-
-- [x] [**Keep delivered records when the producer fails.**]{#producer-failure .task}
-  Fail the right producer and wake its blocked peer. Release queued and
-  unfinished work while keeping records already read or accepted externally.
-  Fail during a handler poll and withhold its result in every mode.
-  Resume the wait for the original error after both exits.
-  [Example](../crates/main/cgp-concurrency/examples/producer_failure.rs) ·
-  [Producer checks](TESTING.md#producer-failure)
-
-- [x] [**Cancel without draining unread output.**]{#cancel-connection .task}
-  Cancel with either stage blocked. Keep delivered records and release
-  unread work. Cancel with both maps blocked and check for zero further
-  admissions or transfers. Resume an interrupted wait to collect the
-  first recorded cause once both stages exit.
-  [Example](../crates/main/cgp-concurrency/examples/cancel_connection.rs) ·
-  [Cancellation checks](TESTING.md#connected-stages)
-
-### Declare a queue at the type level {#type-level-stream-queue}
-
-The [log reader](../crates/main/cgp-concurrency/examples/queue.rs) names
-`stream::Queue<Map<Decode>, Map<Report>>` once. The application supplies
-the capacity and executor. The [existing connection](#connect-handler-stages)
-owns the work. [Requirements and checks](TRACEABILITY.md#stream-queue)
-
-- [x] [**Declare queued stages at the type level.**]{#declare-queued-stages .task}
-  Use `Logs::stream` under the same tag in all five execution modes.
-  Read an item error and then a valid record before the feed closes.
-  [Direct pipe or queue](DESIGN.md#stream-queue) · [Stream checks](TESTING.md#queue-executors)
-
-- [x] [**Configure queue capacity through the application.**]{#configure-stream-queue .task}
-  Set both map limits to one and block the first report. Selecting a
-  two-slot field instead of the one-slot default permits one more source
-  read. A getter keyed by the queue type runs once at setup.
-  [Capacity lookup](DESIGN.md#configure-queue-capacity) · [Capacity checks](TESTING.md#queue-capacity-lookup)
-
-- [x] [**Start and manage a queued pipeline.**]{#start-stream-queue .task}
-  Use `Logs::start` to keep the owner. Interrupt a wait, finish reading
-  and collect `Drained` once. Cancel with a full queue and verify that
-  both stages exit without reading the next record.
-  [Owner lifetime](DESIGN.md#keep-the-connection-owner) · [Owner checks](TESTING.md#queue-owner)
-
-- [x] [**Compose a queue with other stream stages.**]{#compose-stream-queue .task}
-  Place `Queue` between two stages in `PipeHandlers`. Leave the source
-  unread until the first poll, then pass the first stage’s selected
-  record through the queue to the final map. Dropping a two-queue pipe
-  stops the original source. With nested queues, collect an inner task
-  failure from the outer owner after all stages exit.
-  [Composition](DESIGN.md#compose-a-queue-in-a-pipe) · [Pipe checks](TESTING.md#queue-composition)
-
-**Forward compatibility.** A [router](#route-an-open-feed-to-bounded-outputs)
-must let each destination drain accepted records when routing stops.
-A [pool](#submit-jobs-to-a-bounded-pool-and-drain-accepted-work) must share
-the last free slot across submitters. Both remain future work.
 
 ## v0.13.0 — Route stream items by predicate, variant, or key
 
@@ -320,7 +200,7 @@ intake, delivery and cleanup.
   poll, admitting the queued item frees the queue slot and wakes the sender.
   A receipt confirms the reader's delivery without counting it again.
   Use bounded labels such as stage, executor, and outcome.
-  [Queue and map limits](#connect-handler-stages)
+  [Queue and map limits](DESIGN.md#bounded-processing)
 
   To show what enabling these metrics costs, run the same construction, fold,
   map, and HTTP workloads on one revision with matching inputs, executor, limits, and
@@ -571,3 +451,32 @@ Keep domain decisions and storage bindings in the application.
   A’s invocation count stays at one. Separately interrupt B after its external
   effect but before its checkpoint. Record whether B is replayed under the
   documented policy and demonstrate how the caller avoids a duplicate effect.
+
+## Released in v0.12.0 {#v0.12.0-connect-stream-stages-and-merge-their-outputs}
+
+### Connect handler stages
+
+[Release notes](../CHANGELOG.md#connect-two-stages-with-a-bounded-queue) ·
+[Requirements and checks](TRACEABILITY.md#connected-stages) ·
+[Original checklist](https://github.com/anrim/cgp-concurrency/blob/fc795935978b339f68575bc436b0d8de9a1484b4/docs/ROADMAP.md#L24-L109)
+
+[Inline connection](../crates/main/cgp-concurrency/examples/connect_inline.rs){#inline-connection} ·
+[Two feeds](../crates/main/cgp-concurrency/examples/drain_feeds.rs){#drain-feeds} ·
+[Executor binding](TESTING.md#connection-execution){#connection-execution} ·
+[Owned stages](../crates/main/cgp-concurrency/examples/connect_owned.rs){#owned-stages} ·
+[Live maps](../crates/main/cgp-concurrency/examples/connect_map.rs){#connected-map} ·
+[Shared bounded processing](TESTING.md#bounded-processing-comparison){#bounded-processing-plan} ·
+[Consumer exit](../crates/main/cgp-concurrency/examples/recover_send.rs){#consumer-exit} ·
+[Producer failure](../crates/main/cgp-concurrency/examples/producer_failure.rs){#producer-failure} ·
+[Cancellation](../crates/main/cgp-concurrency/examples/cancel_connection.rs){#cancel-connection}
+
+### Declare a queue at the type level {#type-level-stream-queue}
+
+[Release notes](../CHANGELOG.md#declare-a-reusable-pipeline) ·
+[Requirements and checks](TRACEABILITY.md#stream-queue) ·
+[Original checklist](https://github.com/anrim/cgp-concurrency/blob/7b1f8628b694f1c5574b13467800750937ec09c2/docs/ROADMAP.md#L106-L141)
+
+[Declare stages](../crates/main/cgp-concurrency/examples/queue.rs){#declare-queued-stages} ·
+[Capacity](TESTING.md#queue-capacity-lookup){#configure-stream-queue} ·
+[Ownership](TESTING.md#queue-owner){#start-stream-queue} ·
+[Composition](TESTING.md#queue-composition){#compose-stream-queue}
