@@ -64,6 +64,16 @@ Read to the end and check that `owner.wait().await` returns
 worker executors it can outlive the original application. Keep the
 executor running until the stages exit.
 
+To feed the queue from another stage and continue processing its output,
+put `Logs` in a `PipeHandlers` list. Each stage receives the complete
+result of the preceding stage, including any item error. Two compatible
+queues can run in sequence as `PipeHandlers<Product![First, Second]>`.
+Each uses its own capacity. Dropping the pipe stops both queues.
+For one outcome across both queues, define
+`type Reports = stream::Queue<Logs, Map<Publish>>;` and call
+`Reports::start(&app, tag, lines)`. The owner waits for every stage
+and reports a task failure even when it happens inside `Logs`.
+
 ### Connect custom streams
 
 Use [`stream::connect(capacity, source).start(&app, consumer)`][connect_inline]

@@ -92,7 +92,7 @@ for future work.
 | [Summarize a stream](TRACEABILITY.md#summary){#case-summary .verification .validation} | [Sequential steps and errors](../crates/main/cgp-handler-extra/tests/accumulate.rs) run on the caller. [Facade cases](../crates/tests/cgp-concurrency-tests/tests/facade/accumulate.rs) cover local values and whole worker jobs. The HTTP caller folds dispatched results in all five. | The [HTTP report](../crates/tests/cgp-concurrency-tests/tests/acceptance/http_logs.rs) checks the same counts and latency totals over the same six records. |
 | [Recover an item when its receiver closes](TRACEABILITY.md#send-recovery){#case-send-recovery .verification .validation} | The [publishing tests](../crates/tests/cgp-concurrency-tests/tests/dispatch/input_combinators/publishing.rs) close a full inbox or drop a pending send and check where each document ends up. | The receiver keeps the queued item. The sender recovers the waiting item and resumes at the unread tail. |
 | [Finish or stop connected stages together](TRACEABILITY.md#connected-stages){#case-connected-stages .verification .validation} | [Executor selection](#connection-execution) and [map limits](#map-limits-and-delivery) cover all five modes. Check [inline reads](#inline-connection), [shutdown waits](#inline-shutdown) and [owned stages](#queue-capacity-and-reads) for backpressure and recovery. | Drain left and read a fresh right record [inline](#two-live-feeds) and [on both runtimes](#owned-stage-progress). Keep it after [consumer exit](#consumer-exit) or [producer failure](#failure-on-a-live-feed). [Cancellation](#connected-stages) preserves delivered records. |
-| [Define a bounded stream pipeline once](TRACEABILITY.md#stream-queue){#case-stream-queue .verification .validation} | [One queue type](#queue-executors) runs in all five modes. | The [log reader](#stream-queue) reports a bad line, reads a valid status on the open feed and then drains. |
+| [Define a bounded stream pipeline once](TRACEABILITY.md#stream-queue){#case-stream-queue .verification .validation} | [One queue type](#queue-executors) runs in all five modes. The [pipe test](#queue-composition) checks attachment and delivery through adjacent stages. | The [log reader](#stream-queue) reports a bad line, reads a valid status on the open feed and then drains. |
 | [Build with the runtimes the application uses](TRACEABILITY.md#runtime-choice){#case-runtime-choice .verification .validation} | The [consumer build checks](../scripts/check-facade-features.sh) inspect the dependency tree, build the runtime combinations and compile a consumer using a Cargo alias. [CI](../.github/workflows/tests.yml) checks the minimum Rust version. | The handler extensions build alone. Each service can select one runtime without depending on the other. |
 | [Choose where work runs](TRACEABILITY.md#execution-placement){#case-execution-placement .verification .validation} | Borrowing and transfer rules have [type checks](../crates/main/cgp-concurrency/src/executor/mod.rs). Both [local executors](../crates/tests/cgp-concurrency-tests/tests/dispatch/executor/local.rs) retain owned local values. Both [worker pools](../crates/tests/cgp-concurrency-tests/tests/dispatch/executor/parallel.rs) run two branches simultaneously on distinct threads. | The [same report](../crates/tests/cgp-concurrency-tests/examples/http_logs/tests/executors.rs) keeps its borrowed input on the caller and reports one 40 ms request in all five modes. |
 | [Change how an application runs the same pipeline](TRACEABILITY.md#execution-policy){#case-execution-policy .verification .validation} | [Admission](../crates/tests/cgp-concurrency-tests/tests/fork_handlers/admission.rs) covers refusals on all four spawned configurations. A [custom owner](../crates/tests/cgp-concurrency-tests/tests/task_ownership/native_control.rs) checks cooperative and forced shutdown. [Tagged calls](#tagged-calls-and-group-shutdown) check the input and result types at compile time. | The [same report](../crates/main/cgp-concurrency/examples/parallel.rs) returns two words with either execution choice. The counting version records one group. |
@@ -250,6 +250,59 @@ On local and worker executors, start a queued `FilterMap` followed by a
 `Map` and drop the setup application before reading. Expect one application
 copy per stage and no more through drain. The filter skips an empty item
 and preserves the original `Rc` on local executors and `Arc` on workers.
+
+#### Compose a queue in a pipe {#queue-composition .verification}
+
+In `queue_in_a_pipe_keeps_the_stages_on_both_sides`, run a `FilterMap`,
+the queue and a final map in all five modes. Leave both inputs unread
+until the first poll. Skip `Ok(None)` and receive the original `bad input`
+error through both queued stages. Send a fresh record on the open feed.
+Poll the pipe until the final map starts, release its gate and expect
+`Ok(7)` before closing the feed.
+
+The [inline pipe test](../crates/tests/cgp-concurrency-tests/tests/dispatch/stream_map/composition.rs)
+uses borrowed counters. At construction, expect one capacity lookup and
+zero reads. Poll, check that the preceding stage saw one row and release
+the blocked recording step. The final map receives the decision for row 7.
+The lookup and read counts stay at one through the end of the stream.
+
+#### Two queues in one pipe {.verification}
+
+In `two_queues_in_a_pipe_drain_or_release_the_open_source`, run two
+queues in sequence in all five modes. Check that the source stays
+unread until the first poll. Pass an error and a fresh value through
+both queues while the feed stays open. Each queue adds one `Ok` around
+the input result. Check both layers, close the feed and read to the end.
+Repeat with an open feed, drop the pipe and wait for the sender to
+observe the source being released.
+
+#### Shutdown across queued stages {.verification}
+
+Run the [nested queue cases](../crates/tests/cgp-concurrency-tests/tests/dispatch/stream_map/ownership/connected.rs)
+inline and on Tokio and Smol local and worker executors.
+
+- In `nested_queue_cancel_stops_the_original_source`, repeat the
+  [intake check](#cancel-during-queue-intake) through a second queue.
+  In `dropping_two_queues_stops_the_original_source`, drop a two-queue
+  pipe. In both cases the next ready record must stay unread.
+- In `nested_queues_on_both_sides_drain_once`, put a queue on each side
+  of a third. Interrupt the wait, read 7 and 8, then expect `Drained`
+  once and `None` on the next wait.
+- In `nested_queue_reports_the_original_source_failure_once`, repeat
+  the [source panic](#queue-source-failure) inside the first queue.
+  Inline, the panic unwinds. On spawned executors, request cancellation
+  after EOF. Expect the original `TaskFailed` once, then `None`.
+- In `nested_queue_failure_releases_a_blocked_report_without_a_read`,
+  block the final handler and make the original feed panic. Use only
+  `wait` to drive shutdown. A spawned owner must report the original
+  failure and release the handler without being dropped. Inline, drop
+  the owner after catching the panic and check immediate release.
+
+The [owner test](../crates/main/cgp-concurrency/src/stream/connection/owned.rs)
+`interrupted_cancellation_waits_for_the_last_exit` gates four task exits.
+Interrupt cancellation and release both outer tasks and one inner task.
+The resumed wait must stay pending until the last inner task exits.
+Check one abort per task and one `Cancelled` outcome.
 
 ### Inline connection {.verification .validation}
 

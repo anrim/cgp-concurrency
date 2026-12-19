@@ -195,6 +195,28 @@ fn named_pipe_charges_each_map_until_its_own_delivery() {
 }
 
 #[test]
+fn queue_in_a_pipe_reads_its_capacity_once_and_attaches_on_first_poll() {
+    type Pipeline = PipeHandlers<Product![CountHandoffs, Decisions, Map<ReturnInput>]>;
+    let counts = Counts::default();
+    let (release, app) = App::new(&counts);
+    let (_, vote) = prefilled_inbox(true);
+    let mut source =
+        stream::iter([(7, vote)]).inspect(|_| counts.reads.set(counts.reads.get() + 1));
+    let mut output = pin!(Pipeline::stream(&app, PhantomData::<Review>, &mut source));
+    assert_eq!((counts.lookups.get(), counts.reads.get()), (1, 0));
+    assert_eq!(counts.handoffs.get(), 0);
+    try_finish(pin!(output.next())).expect_err("recording is gated");
+    assert_eq!(counts.handoffs.get(), 1);
+    release.try_send(()).unwrap();
+    assert!(matches!(
+        try_finish(pin!(output.next())),
+        Ok(Some(Ok(Ok(Some(7)))))
+    ));
+    assert!(matches!(try_finish(pin!(output.next())), Ok(None)));
+    assert_eq!((counts.lookups.get(), counts.reads.get()), (1, 1));
+}
+
+#[test]
 fn queue_reads_its_capacity_once_even_if_dropped_before_attachment() {
     let counts = Counts::default();
     let (_, app) = App::new(&counts);

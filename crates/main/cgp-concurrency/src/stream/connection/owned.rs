@@ -1,15 +1,22 @@
+use alloc::vec::Vec;
+use core::convert::Infallible;
 use core::future::poll_fn;
+use core::num::NonZeroUsize;
 use core::pin::{Pin, pin};
 use core::task::{Context, Poll, ready};
 
+use async_channel::Sender;
 use cgp::prelude::*;
 use cgp_handler::{Handler, HandlerComponent};
 use delivery::{Delivery, Publisher};
 use futures_util::future::select;
-use futures_util::{Stream, TryStream, TryStreamExt};
+use futures_util::{Stream, StreamExt, TryStream, TryStreamExt};
 use pin_project_lite::pin_project;
 
-use super::{Connection, ConnectionOutcome, ConnectionStages, Report, Shutdown, StartConnection};
+use super::{
+    Connection, ConnectionOutcome, ConnectionStages, IntakeStop, QueueGuard, Report, Shutdown,
+    Stage, StageInput, StartConnection,
+};
 use crate::runtime::{CanSpawnLocalTask, CanSpawnTask, TaskHandle};
 use crate::stream::Fold;
 use crate::{LocalExecution, WorkerExecution};
@@ -58,7 +65,10 @@ where
 
     fn start(app: &App, stages: ConnectionStages<P, C, T>) -> Self::Owner {
         let (produce, consume, reader) = stages.prepare();
-        reader.start(app.spawn_local_task(produce), app.spawn_local_task(consume))
+        reader.start(
+            [app.spawn_local_task(produce), app.spawn_local_task(consume)],
+            Vec::new(),
+        )
     }
 }
 
@@ -75,7 +85,10 @@ where
 
     fn start(app: &App, stages: ConnectionStages<P, C, T>) -> Self::Owner {
         let (produce, consume, reader) = stages.prepare();
-        reader.start(app.spawn_task(produce), app.spawn_task(consume))
+        reader.start(
+            [app.spawn_task(produce), app.spawn_task(consume)],
+            Vec::new(),
+        )
     }
 }
 
@@ -92,55 +105,148 @@ impl<P: Future<Output = ()>, C: TryStream, T> ConnectionStages<P, C, T> {
             consumer,
             shutdown,
         } = self;
-        let produce = async move {
-            producer.work.await;
-            producer.queue.close()
-        };
-        let (mut publisher, delivery) = delivery::channel();
-        let report = shutdown.report.clone();
-        let consume = async move {
-            let mut work = pin!(consumer.work.into_stream());
-            let deliver = async {
-                let result = Fold::<Publish>::fold_stream(
-                    &report,
-                    PhantomData::<()>,
-                    &mut publisher,
-                    work.as_mut(),
-                )
-                .await;
-                if result.is_ok() && !consumer.queue.drained() {
-                    report.record(ConnectionOutcome::ConsumerEndedEarly);
-                }
-            };
-            // Stop even when the consumer is awaiting a handler or a receipt.
-            // The reader need not poll to release the pending output.
-            let _ = select(pin!(report.closed()), pin!(deliver)).await;
-            consumer.queue.drained()
-        };
+        let (produce, consume, delivery) = stage_work(producer, consumer, shutdown.report.clone());
         (produce, consume, Reader { delivery, shutdown })
     }
 }
 
+fn stage_work<P: Future<Output = ()>, C: TryStream, T>(
+    producer: Stage<P, Sender<T>>,
+    consumer: Stage<C, QueueGuard<T>>,
+    report: Report<C::Error>,
+) -> (
+    impl Future<Output = bool>,
+    impl Future<Output = bool>,
+    Delivery<C::Ok>,
+) {
+    let produce = async move {
+        producer.work.await;
+        producer.queue.close()
+    };
+    let (mut publisher, delivery) = delivery::channel();
+    let consume = async move {
+        let mut work = pin!(consumer.work.into_stream());
+        let deliver = async {
+            let result = Fold::<Publish>::fold_stream(
+                &report,
+                PhantomData::<()>,
+                &mut publisher,
+                work.as_mut(),
+            )
+            .await;
+            if result.is_ok() && !consumer.queue.drained() {
+                report.record(ConnectionOutcome::ConsumerEndedEarly);
+            }
+        };
+        // Stop even when the consumer is awaiting a handler or a receipt.
+        // The reader need not poll to release the pending output.
+        let _ = select(pin!(report.closed()), pin!(deliver)).await;
+        consumer.queue.drained()
+    };
+    (produce, consume, delivery)
+}
+
 impl<T, E> Reader<T, E> {
-    fn start<H>(self, producer: H, consumer: H) -> OwnedConnection<T, H, E> {
+    fn start<H>(self, tasks: [H; 2], nested: Vec<Option<H>>) -> OwnedConnection<T, H, E> {
         OwnedConnection {
             delivery: self.delivery,
-            tasks: [Some(producer), Some(consumer)],
+            tasks: tasks.map(Some),
+            nested,
             shutdown: self.shutdown,
             drained: true,
         }
     }
 }
 
+// Build the whole pipe on the caller. Only the reader crosses the next
+// handoff. One owner keeps the first cause and every stage handle.
+pub(in crate::stream) struct QueueScope<H> {
+    shutdown: Shutdown<Infallible>,
+    nested: Vec<Option<H>>,
+}
+
+// Only the delivery endpoint moves to the next stage. The owner joins both handles.
+pub(in crate::stream) type QueuePair<T, H> = (Delivery<T>, [H; 2]);
+
+impl<H> QueueScope<H> {
+    pub(in crate::stream) fn new() -> Self {
+        Self {
+            shutdown: Shutdown::new(),
+            nested: Vec::new(),
+        }
+    }
+
+    pub(in crate::stream) fn intake(&self) -> IntakeStop {
+        self.shutdown.report.intake.clone()
+    }
+
+    pub(in crate::stream) fn prepare<'a, T: 'static, U: 'static, C: Stream<Item = U> + 'static>(
+        &'a mut self,
+        capacity: NonZeroUsize,
+        source: impl Stream<Item = T> + 'static,
+        downstream: impl FnOnce(StageInput<T>, &'a mut Self) -> C,
+    ) -> (
+        impl Future<Output = bool> + 'static,
+        impl Future<Output = bool> + 'static,
+        Delivery<U>,
+    ) {
+        let report = self.shutdown.report.clone();
+        let (producer, queue) = report.producer(capacity, |output| output.forward_all(source));
+        let consumer = queue.attach(|input| downstream(input, self).map(Ok));
+        stage_work(producer, consumer, report)
+    }
+
+    pub(in crate::stream) fn link<T>(
+        &mut self,
+        (delivery, tasks): QueuePair<T, H>,
+    ) -> impl Stream<Item = T> + use<T, H> {
+        self.nested.extend(tasks.map(Some));
+        Intermediate {
+            delivery,
+            report: self.shutdown.report.clone(),
+        }
+    }
+
+    pub(in crate::stream) fn finish<T>(
+        self,
+        (delivery, tasks): QueuePair<T, H>,
+    ) -> OwnedConnection<T, H> {
+        Reader {
+            delivery,
+            shutdown: self.shutdown,
+        }
+        .start(tasks, self.nested)
+    }
+}
+
 pin_project! {
-    /// The reader and both task handles. Dropping the owner requests abort of both tasks.
+    struct Intermediate<T> {
+        #[pin]
+        delivery: Delivery<T>,
+        report: Report<Infallible>,
+    }
+}
+
+impl<T> Stream for Intermediate<T> {
+    type Item = T;
+
+    fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<T>> {
+        let this = self.project();
+        this.delivery.poll_take(cx, this.report)
+    }
+}
+
+pin_project! {
+    /// The final reader and all stage handles. Dropping the owner requests abort of every stage.
     /// Drive the executor to complete cleanup. Dropping a borrowed read or
     /// [wait](Self::wait) leaves the tasks with this owner.
-    #[must_use = "dropping the connection aborts both stages"]
+    #[must_use = "dropping the connection aborts all stages"]
     pub struct OwnedConnection<T, H, E = core::convert::Infallible> {
         #[pin]
         delivery: Delivery<T>,
+        // A single queue keeps both handles inline without a heap allocation.
         tasks: [Option<H>; 2],
+        nested: Vec<Option<H>>,
         shutdown: Shutdown<E>,
         drained: bool,
     }
@@ -157,10 +263,12 @@ impl<T, E, H: TaskHandle<bool>> Connection for OwnedConnection<T, H, E> {
     type Error = E;
 
     fn request_cancel(self: Pin<&mut Self>) {
-        self.abort_remaining(ConnectionOutcome::Cancelled);
+        if self.shutdown.report.record(ConnectionOutcome::Cancelled) {
+            self.abort_remaining();
+        }
     }
 
-    /// Borrow the owner until both tasks exit. During normal shutdown an
+    /// Borrow the owner until all stage tasks exit. During normal shutdown an
     /// unread result holds the consumer open. Drop the wait to read it,
     /// then wait again. A producer or task failure releases any unread result.
     /// The outcome is returned once, even after reading to EOF.
@@ -172,33 +280,42 @@ impl<T, E, H: TaskHandle<bool>> Connection for OwnedConnection<T, H, E> {
 }
 
 impl<T, E, H: TaskHandle<bool>> OwnedConnection<T, H, E> {
-    fn abort_remaining(&self, cause: ConnectionOutcome<E>) {
-        // An aborted task also reports a failed join. Only the first cause
-        // can stop the remaining work or close delivery.
-        if self.shutdown.report.record(cause) {
-            for task in self.tasks.iter().flatten() {
-                task.abort();
-            }
-            self.delivery.close();
+    fn abort_remaining(&self) {
+        for task in self.tasks.iter().chain(&self.nested).flatten() {
+            task.abort();
         }
+        self.delivery.close();
     }
 
     fn poll_exits(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
-        for index in 0..self.tasks.len() {
-            let this = self.as_mut().project();
-            let Some(task) = &mut this.tasks[index] else {
+        let this = self.as_mut().project();
+        let mut pending = false;
+        let mut abort = false;
+        for slot in this.tasks.iter_mut().chain(this.nested) {
+            let Some(task) = slot else {
                 continue;
             };
             let Poll::Ready(exit) = Pin::new(task.drain()).poll(cx) else {
+                pending = true;
                 continue;
             };
-            this.tasks[index] = None;
+            *slot = None;
             match exit.into_result() {
                 Ok(drained) => *this.drained &= drained,
-                Err(error) => self.abort_remaining(ConnectionOutcome::TaskFailed(error)),
+                // Aborted peers can also report a failed join. Only the
+                // first failure may trigger abort or close delivery.
+                Err(error) => {
+                    abort |= this
+                        .shutdown
+                        .report
+                        .record(ConnectionOutcome::TaskFailed(error))
+                }
             }
         }
-        if self.tasks.iter().any(Option::is_some) {
+        if abort {
+            self.abort_remaining();
+        }
+        if pending {
             return Poll::Pending;
         }
         if !self.shutdown.report.recorded() {
@@ -275,6 +392,7 @@ mod tests {
         let mut owner = pin!(OwnedConnection {
             delivery: delivery::channel::<()>().1,
             tasks: [None::<GatedExit>, None],
+            nested: Vec::new(),
             shutdown: Shutdown::new(),
             drained: true,
         });
@@ -293,8 +411,13 @@ mod tests {
             .producer
             .attach(|input| input.map(Ok::<_, Infallible>))
             .prepare();
-        let aborts = [Cell::new(0), Cell::new(0)];
-        let [(first, producer), (last, consumer)] = aborts.each_ref().map(|aborts| {
+        let aborts = [const { Cell::new(0) }; 4];
+        let [
+            (first, producer),
+            (second, consumer),
+            (third, inner_producer),
+            (last, inner_consumer),
+        ] = aborts.each_ref().map(|aborts| {
             let (release, gate) = bounded(1);
             (
                 release,
@@ -304,20 +427,27 @@ mod tests {
                 },
             )
         });
-        let mut owner = pin!(reader.start(producer, consumer));
+        let owner = reader.start(
+            [producer, consumer],
+            alloc::vec![Some(inner_producer), Some(inner_consumer)],
+        );
+        let mut owner = pin!(owner);
         let cancel = owner.as_mut().cancel();
-        assert_eq!(aborts.each_ref().map(Cell::get), [1, 1]);
+        assert_eq!(aborts.each_ref().map(Cell::get), [1; 4]);
         first.try_send(()).unwrap();
         assert!(block_on(poll_once(cancel)).is_none());
         assert!(first.is_closed() && !last.is_closed());
+        second.try_send(()).unwrap();
+        third.try_send(()).unwrap();
         assert!(block_on(poll_once(owner.as_mut().wait())).is_none());
+        assert!(second.is_closed() && third.is_closed() && !last.is_closed());
         last.try_send(()).unwrap();
         assert_eq!(
             block_on(owner.as_mut().wait()),
             Some(ConnectionOutcome::Cancelled)
         );
         assert_eq!(block_on(owner.as_mut().wait()), None);
-        assert_eq!(aborts.each_ref().map(Cell::get), [1, 1]);
+        assert_eq!(aborts.each_ref().map(Cell::get), [1; 4]);
     }
 
     #[test]

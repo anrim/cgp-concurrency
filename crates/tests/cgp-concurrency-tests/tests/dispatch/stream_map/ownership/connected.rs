@@ -67,6 +67,8 @@ type ForwardResult = TryPromote<ReturnInput>;
 type ReadQueued = PipeHandlers<Product![ForwardResult, Read]>;
 type QueuedLogs = stream::Queue<Map<ReturnInput>, Map<ReadQueued>>;
 type Lines = Queue<Map<ReturnInput>, Map<ForwardResult>>;
+type Nested = Queue<Lines, Map<ForwardResult>>;
+type TwoQueues = PipeHandlers<Product![Lines, Queue<Map<ForwardResult>, Map<ForwardResult>>]>;
 
 #[cfg(any(feature = "tokio", feature = "smol"))]
 impl_send_handler!([R: Send + Sync, T: Send] (crate::executor::App<std::sync::Arc<R>>, Log, Result<T, String>) for ForwardResult);
@@ -339,8 +341,11 @@ fn pause_map<S: Stream>(
     })
 }
 
-// Exercise the same source through a typed queue and an already attached map.
+// Exercise the same source through a single queue, nested queues and a prebuilt map.
 macro_rules! start_logs {
+    (nested, $app:ident, $source:expr) => {
+        Nested::start(&*$app, PhantomData::<Log>, $source)
+    };
     (typed, $app:ident, $source:expr) => {
         Lines::start(&*$app, PhantomData::<Log>, $source)
     };
@@ -359,6 +364,20 @@ macro_rules! cases {
         cases!(@maps app, false);
         cases!(@inline typed_queue_cancel_leaves_the_next_input_unread, typed);
         cases!(@inline direct_map_cancel_leaves_the_next_input_unread, direct);
+        cases!(@inline nested_queue_cancel_stops_the_original_source, nested);
+
+        #[test]
+        fn dropping_two_queues_stops_the_original_source() {
+            run(8, async |app| {
+                let (feed, source) = bounded(1);
+                let mut source = pin!(source);
+                let mut output = Box::pin(TwoQueues::stream(&*app, PhantomData::<Log>, source.as_mut()));
+                assert!(poll_once(output.next()).await.is_none());
+                feed.try_send(7u8).unwrap();
+                drop(output);
+                assert_eq!(source.try_recv(), Ok(7));
+            });
+        }
     };
     (@inline $test:ident, $kind:ident) => {
         #[test]
@@ -386,12 +405,7 @@ macro_rules! cases {
             run(8, async |app| for cancel in [true, false] {
                 // Cancel inside the first source poll. All seven remaining items
                 // are ready, so an unchecked map would admit them in this poll.
-                let (start, first) = bounded::<Box<dyn FnOnce() $(+ $send)?>>(1);
-                let (read, reads) = unbounded();
-                let source = first.take(1).map(|stop| {
-                    stop();
-                    0u8
-                }).chain(stream::iter(1..8)).inspect(move |&id| read.try_send(id).unwrap());
+                let (start, source, reads) = interrupt_source();
                 let mut owner = Box::pin(start_logs!($kind, app, source));
                 let (give_back, returned) = bounded(1);
                 start.try_send(Box::new(move || {
@@ -415,9 +429,38 @@ macro_rules! cases {
 
     };
     (@spawned $shared:path $(, $send:ident)?) => {
+        type Stop = Box<dyn FnOnce() $(+ $send)?>;
+
+        fn interrupt_source() -> (Sender<Stop>, impl Stream<Item = u8> $(+ $send)?, Receiver<u8>) {
+            let (start, first) = bounded::<Stop>(1);
+            let (read, reads) = unbounded();
+            let source = first.take(1).map(|stop: Stop| {
+                stop();
+                0u8
+            }).chain(stream::iter(1..8)).inspect(move |&id| read.try_send(id).unwrap());
+            (start, source, reads)
+        }
+
         cases!(@maps app, true);
         cases!(@stop typed_queue_cancel_leaves_the_next_input_unread, typed $(, $send)?);
         cases!(@stop direct_map_cancel_leaves_the_next_input_unread, direct $(, $send)?);
+        cases!(@stop nested_queue_cancel_stops_the_original_source, nested $(, $send)?);
+
+        #[test]
+        fn dropping_two_queues_stops_the_original_source() {
+            run(8, async |app| {
+                let (start, source, reads) = interrupt_source();
+                let setup = app.clone();
+                let mut read_pipe = Box::pin(async move {
+                    let mut pipe = pin!(TwoQueues::stream(&setup, PhantomData::<Log>, source));
+                    pipe.next().await
+                });
+                assert!(poll_once(read_pipe.as_mut()).await.is_none());
+                start.try_send(Box::new(move || drop(read_pipe))).unwrap();
+                assert_eq!(reads.recv().await, Ok(0));
+                assert!(reads.recv().await.is_err(), "the first queue must stop taking input");
+            });
+        }
 
         #[test]
         fn queued_selection_keeps_local_values_local_and_skips_empty_items() {
@@ -513,6 +556,57 @@ macro_rules! cases {
         }
 
         #[test]
+        fn nested_queues_on_both_sides_drain_once() {
+            type Reports = Queue<Map<ForwardResult>, Map<ForwardResult>>;
+            type Pipeline = Queue<Lines, Reports>;
+            run(1, async |app| {
+                let mut owner = pin!(Pipeline::start(&*app, PhantomData::<Log>, stream::iter([7u8, 8])));
+                assert!(poll_once(owner.as_mut().wait()).await.is_none());
+                assert_eq!(owner.next().await, Some(Ok(7)));
+                assert_eq!(owner.next().await, Some(Ok(8)));
+                assert_eq!(owner.next().await, None);
+                assert_eq!(owner.as_mut().wait().await, Some(ConnectionOutcome::Drained));
+                assert_eq!(owner.as_mut().wait().await, None);
+            });
+        }
+
+        #[cfg(panic = "unwind")]
+        #[test]
+        fn nested_queue_reports_the_original_source_failure_once() {
+            run(1, async |app| {
+                let (feed, source) = failing_feed();
+                let owner = pin!(Nested::start(&*app, PhantomData::<Log>, source));
+                check_source_failure(feed, owner, $spawned).await;
+            });
+        }
+
+        #[cfg(panic = "unwind")]
+        #[test]
+        fn nested_queue_failure_releases_a_blocked_report_without_a_read() {
+            type Reports = Queue<Lines, Map<ReadQueued>>;
+            run(1, async |app| {
+                let (feed, source) = bounded(1);
+                let (item, probe) = job(7);
+                feed.try_send(Some(item)).unwrap();
+                let source = source.map(|item| item.unwrap_or_else(|| panic!("feed failed")));
+                let mut owner = Box::pin(Reports::start(&*app, PhantomData::<Log>, source));
+                try_finish(pin!(owner.as_mut().wait())).expect_err("the last handler is gated");
+                probe.started.recv().await.unwrap();
+                feed.try_send(None).unwrap();
+                if let Some(outcome) = run_panicking(owner.as_mut().wait(), $spawned, "feed failed").await {
+                    let failure = TaskFailure::Panicked(Some("feed failed".into()));
+                    assert_eq!(outcome, Some(ConnectionOutcome::TaskFailed(failure)));
+                    assert_eq!(owner.next().await, None);
+                    assert_eq!(owner.as_mut().wait().await, None);
+                    probe.assert_released(true).await;
+                } else {
+                    drop(owner);
+                    probe.assert_released(false).await;
+                }
+            });
+        }
+
+        #[test]
         fn queue_selects_records_on_either_side_of_the_handoff() {
             type Errors = Filter<IsError>;
             type Before = Queue<Errors, Map<ForwardResult>>;
@@ -560,6 +654,54 @@ macro_rules! cases {
                 assert_eq!(owner.as_mut().cancel().await, Some(ConnectionOutcome::Cancelled));
                 feed.assert_released($spawned, 1).await;
                 assert_eq!(owner.wait().await, None);
+            });
+        }
+
+        #[test]
+        fn two_queues_in_a_pipe_drain_or_release_the_open_source() {
+            // Each handoff wraps the incoming result once. Both must be visible.
+            type Pass = Queue<Map<ForwardResult>, Map<ReturnInput>>;
+            type Pipeline = PipeHandlers<Product![Pass, Pass]>;
+            run(1, async |app| for drain in [true, false] {
+                let (feed, source) = bounded(1);
+                feed.try_send(Err(String::from("invalid"))).unwrap();
+                let mut output = Box::pin(Pipeline::stream(&*app, PhantomData::<Log>, source));
+                assert_eq!(feed.len(), 1);
+                assert_eq!(output.next().await, Some(Ok(Ok(Err("invalid".into())))));
+                feed.try_send(Ok(7u8)).unwrap();
+                assert_eq!(output.next().await, Some(Ok(Ok(Ok(7)))));
+                if drain {
+                    assert!(feed.close());
+                    assert_eq!(output.next().await, None);
+                } else {
+                    drop(output);
+                    feed.closed().await;
+                }
+            });
+        }
+
+        #[test]
+        fn queue_in_a_pipe_keeps_the_stages_on_both_sides() {
+            type Stages = Queue<Map<ForwardResult>, Map<ForwardResult>>;
+            type Pipeline = PipeHandlers<Product![FilterMap<ForwardResult>, Stages, Map<ReadQueued>]>;
+            run(1, async |app| {
+                let (feed, source) = bounded(2);
+                feed.try_send(Ok(None)).unwrap();
+                feed.try_send(Err(String::from("bad input"))).unwrap();
+                let mut output = pin!(Pipeline::stream(&*app, PhantomData::<Log>, source));
+                assert_eq!(feed.len(), 2);
+                assert_eq!(output.next().await, Some(Err("bad input".into())));
+
+                let (item, probe) = job(7);
+                feed.try_send(Ok(Some(item))).unwrap();
+                // The caller must keep polling to move the queued result into the final map.
+                let (result, ()) = futures_lite::future::zip(output.next(), async {
+                    probe.started.recv().await.unwrap();
+                    probe.gate.try_send(()).unwrap();
+                }).await;
+                assert_eq!(result, Some(Ok(7)));
+                assert!(feed.close());
+                assert_eq!(output.next().await, None);
             });
         }
 

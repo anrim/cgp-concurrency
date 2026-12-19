@@ -16,6 +16,10 @@ Set [queue capacity](docs/REQUIREMENTS.md#req-configure-a-stream-queue "Delivers
 independently of each map’s limit. A custom getter can select another field.
 Use [`Logs::start`](docs/REQUIREMENTS.md#req-start-a-stream-queue "Delivers")
 to keep the connection owner for reading, waiting and cancellation.
+Place [`Logs` in a pipe](docs/REQUIREMENTS.md#req-compose-a-stream-queue "Delivers")
+to take input from one stage and send the queue’s results to the next,
+including another queue. Nest queues and call `start` on the outer one
+to cancel all stages together or check for a failure in either queue.
 
 ### Read from two connected stages inline
 

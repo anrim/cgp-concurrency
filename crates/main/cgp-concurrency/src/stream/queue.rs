@@ -7,7 +7,7 @@ use cgp::prelude::*;
 use cgp_handler::{Computer, ComputerComponent, Handler};
 use futures_util::Stream;
 
-use super::connection::{IntakeStop, connect_from};
+use super::connection::{QueuePair, QueueScope};
 use super::{
     AttachStream, Connection, OwnedConnection, PreparedMap, PreparedSelection, StageInput, connect,
     selected,
@@ -38,11 +38,19 @@ use crate::{HasAsyncExecutor, InlineExecution, LocalExecution, SendHandler, Work
 ///
 /// Use [`Self::start`] for the connection owner, including cancellation
 /// and a resumable wait. In a [`crate::StreamPipeline`] the queue attaches
-/// on the first poll and exposes just the stream of results.
+/// on the first poll and exposes just the stream of results. Inside
+/// [`cgp_handler::PipeHandlers`], the preceding stage feeds `Upstream`
+/// and the following stage receives `Downstream`'s complete results.
+/// Two queues can follow each other in a pipe. Each has its own capacity
+/// and the pipe exposes only the final stream of items. To keep one owner
+/// for all stages, nest a queue inside another and call [`Self::start`].
+/// A spawned stage failure in either queue reaches the same wait.
 ///
 /// Inline stages can borrow and use any [`AttachStream`] implementation.
-/// Local and worker stages own their inputs and clone the application once
-/// per map, filter or filter-map. Worker handlers require [`SendHandler`].
+/// Local and worker tasks own the source and stages up to the last queue.
+/// Each [`crate::Map`], [`crate::Filter`] or [`crate::FilterMap`] there clones
+/// the application once. Worker handlers require [`SendHandler`].
+/// Poll the pipe to drive stages after the last queue.
 /// For a custom owned stream or separate contexts, use [`connect`].
 ///
 /// ```rust
@@ -86,19 +94,19 @@ pub struct PreparedQueue<'a, App, Upstream, Downstream, Executor> {
 }
 
 #[cgp_impl(Queue<Upstream, Downstream, Capacity>)]
-impl<'a, App, Code, Upstream, Downstream, Capacity> Computer<Code, ()> for &'a App
+impl<'a, App, Code, Previous, Upstream, Downstream, Capacity> Computer<Code, Previous> for &'a App
 where
     App: HasAsyncExecutor,
     Capacity: FieldGetter<App, Queue<Upstream, Downstream, Capacity>, Value = NonZeroUsize>,
-    Upstream: Computer<&'a App, Code, ()>,
+    Upstream: Computer<&'a App, Code, Previous>,
     Downstream: Computer<&'a App, Code, ()>,
 {
     type Output = PreparedQueue<'a, App, Upstream::Output, Downstream::Output, App::Executor>;
 
-    fn compute(&self, tag: PhantomData<Code>, _: ()) -> Self::Output {
+    fn compute(&self, tag: PhantomData<Code>, previous: Previous) -> Self::Output {
         PreparedQueue {
             app: self,
-            upstream: Upstream::compute(self, tag, ()),
+            upstream: Upstream::compute(self, tag, previous),
             downstream: Downstream::compute(self, tag, ()),
             capacity: *Capacity::get_field(self, PhantomData),
             executor: PhantomData,
@@ -171,27 +179,32 @@ impl<T, H: TaskHandle<bool>> QueueRun for OwnedConnection<T, H> {
     }
 }
 
+trait SpawnQueue<S, H> {
+    type Item;
+    fn spawn_queue(self, source: S, scope: &mut QueueScope<H>) -> QueuePair<Self::Item, H>;
+}
+
 // AttachStream deliberately permits borrowed and thread-local streams.
 // Recover 'static for owned stages and Send only at the worker boundary.
 macro_rules! owned_queue {
-    ($attach:ident, $exec:ident, $spawn:ident, $handle:ident, $handler:ident $(, $bound:ident)?) => {
-        trait $attach<S: Stream> {
+    ($attach:ident, $exec:ident, $spawn:ident, $submit:ident, $handle:ident, $handler:ident $(, $bound:ident)?) => {
+        trait $attach<S: Stream, H> {
             type Item;
-            fn attach_owned(self, source: S, intake: IntakeStop) -> impl Stream<Item = Self::Item> + 'static $(+ $bound)?;
+            fn attach_owned(self, source: S, scope: &mut QueueScope<H>) -> impl Stream<Item = Self::Item> + 'static $(+ $bound)?;
         }
 
-        impl<S: Stream + 'static $(+ $bound)?> $attach<S> for () {
+        impl<H, S: Stream + 'static $(+ $bound)?> $attach<S, H> for () {
             type Item = S::Item;
 
-            fn attach_owned(self, source: S, _: IntakeStop) -> impl Stream<Item = Self::Item> + 'static $(+ $bound)? {
+            fn attach_owned(self, source: S, _: &mut QueueScope<H>) -> impl Stream<Item = Self::Item> + 'static $(+ $bound)? {
                 source
             }
         }
 
-        impl<App, Code, Job, Previous, S> $attach<S> for PreparedMap<'_, App, Code, Job, Previous>
+        impl<App, Code, Job, Previous, S, H> $attach<S, H> for PreparedMap<'_, App, Code, Job, Previous>
         where
             S: Stream,
-            Previous: $attach<S>,
+            Previous: $attach<S, H>,
             Previous::Item: 'static $(+ $bound)?,
             App: HasAsyncExecutor<Executor = $exec> + HasErrorType + Clone + $spawn
                 + CanRaiseError<TaskFailure> + 'static $(+ $bound + Sync)?,
@@ -202,44 +215,75 @@ macro_rules! owned_queue {
         {
             type Item = Result<Job::Output, App::Error>;
 
-            fn attach_owned(self, source: S, intake: IntakeStop) -> impl Stream<Item = Self::Item> + 'static $(+ $bound)? {
+            fn attach_owned(self, source: S, scope: &mut QueueScope<H>) -> impl Stream<Item = Self::Item> + 'static $(+ $bound)? {
                 let (previous, map) = self.into_owned();
-                let inputs = previous.attach_owned(source, intake.clone());
+                let intake = scope.intake();
+                let inputs = previous.attach_owned(source, scope);
                 map.dispatch(intake.attach(inputs))
             }
         }
 
-        impl<S, Stage, T, E> $attach<S> for PreparedSelection<Stage>
+        impl<S, Stage, T, E, H> $attach<S, H> for PreparedSelection<Stage>
         where
             S: Stream,
-            Stage: $attach<S, Item = Result<Option<T>, E>>,
+            Stage: $attach<S, H, Item = Result<Option<T>, E>>,
             T: 'static $(+ $bound)?,
             E: 'static $(+ $bound)?,
         {
             type Item = Result<T, E>;
 
-            fn attach_owned(self, source: S, intake: IntakeStop) -> impl Stream<Item = Self::Item> + 'static $(+ $bound)? {
-                selected(self.0.attach_owned(source, intake))
+            fn attach_owned(self, source: S, scope: &mut QueueScope<H>) -> impl Stream<Item = Self::Item> + 'static $(+ $bound)? {
+                selected(self.0.attach_owned(source, scope))
             }
         }
 
-        impl<S, App, P, C, T, U> StartQueue<S> for PreparedQueue<'_, App, P, C, $exec>
+        impl<S, App, P, C, H, T> $attach<S, H> for PreparedQueue<'_, App, P, C, $exec>
+        where
+            S: Stream,
+            H: 'static $(+ $bound)?,
+            T: 'static $(+ $bound)?,
+            Self: SpawnQueue<S, H, Item = T>,
+        {
+            type Item = T;
+
+            fn attach_owned(self, source: S, scope: &mut QueueScope<H>) -> impl Stream<Item = T> + 'static $(+ $bound)? {
+                let pair = self.spawn_queue(source, scope);
+                scope.link(pair)
+            }
+        }
+
+        impl<S, App, P, C, T, U> SpawnQueue<S, App::$handle<bool>> for PreparedQueue<'_, App, P, C, $exec>
         where
             S: Stream,
             App: HasAsyncExecutor<Executor = $exec> + $spawn,
-            P: $attach<S, Item = T>,
+            P: $attach<S, App::$handle<bool>, Item = T>,
             T: 'static $(+ $bound)?,
-            C: $attach<StageInput<T>, Item = U>,
+            C: $attach<StageInput<T>, App::$handle<bool>, Item = U>,
             U: 'static $(+ $bound)?,
+        {
+            type Item = U;
+
+            fn spawn_queue(self, source: S, scope: &mut QueueScope<App::$handle<bool>>) -> QueuePair<U, App::$handle<bool>> {
+                let upstream = self.upstream.attach_owned(source, scope);
+                let (produce, consume, delivery) = scope.prepare(self.capacity, upstream, |input, scope| {
+                    self.downstream.attach_owned(input, scope)
+                });
+                (delivery, [self.app.$submit(produce), self.app.$submit(consume)])
+            }
+        }
+
+        impl<S, App, P, C, U> StartQueue<S> for PreparedQueue<'_, App, P, C, $exec>
+        where
+            S: Stream,
+            App: $spawn,
+            Self: SpawnQueue<S, App::$handle<bool>, Item = U>,
         {
             type Run = OwnedConnection<U, App::$handle<bool>>;
 
             fn start_queue(self, source: S) -> Self::Run {
-                connect_from(self.capacity, |intake| self.upstream.attach_owned(source, intake))
-                    .start(self.app, |input| {
-                        let intake = input.intake.clone();
-                        self.downstream.attach_owned(input, intake)
-                    })
+                let mut scope = QueueScope::new();
+                let pair = self.spawn_queue(source, &mut scope);
+                scope.finish(pair)
             }
         }
     };
@@ -249,6 +293,7 @@ owned_queue!(
     AttachLocal,
     LocalExecution,
     CanSpawnLocalTask,
+    spawn_local_task,
     LocalJoinHandle,
     Handler
 );
@@ -256,6 +301,7 @@ owned_queue!(
     AttachWorker,
     WorkerExecution,
     CanSpawnTask,
+    spawn_task,
     JoinHandle,
     SendHandler,
     Send

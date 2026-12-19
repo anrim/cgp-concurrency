@@ -20,21 +20,22 @@ mod execution;
 mod owned;
 pub use execution::{ConnectionItems, StartConnection, connect};
 pub use owned::OwnedConnection;
+pub(super) use owned::{QueuePair, QueueScope};
 
-/// A result stream that owns the two connected stages. Pin it once,
+/// A result stream that owns the connected stages. Pin it once,
 /// then borrow it for each read or shutdown wait.
 #[must_use = "read the connection or wait for its outcome"]
 pub trait Connection: Stream {
     /// Application error shared by the two stages.
     type Error;
 
-    /// Stop both stages now without waiting for cleanup. The first outcome
-    /// wins. Call [`wait`](Self::wait) later to observe it after both exits.
+    /// Stop all stages now without waiting for cleanup. The first outcome
+    /// wins. Call [`wait`](Self::wait) later to observe it after all exits.
     fn request_cancel(self: Pin<&mut Self>);
 
-    /// Request cancellation immediately, then wait for both stages to exit.
+    /// Request cancellation immediately, then wait for all stages to exit.
     ///
-    /// If cancellation wins, release unread output and stop both stages.
+    /// If cancellation wins, release unread output and stop all stages.
     /// Inline work drops on the caller. Spawned work stops at a poll boundary
     /// as the executor runs. If a stage already started shutdown, its cleanup
     /// continues and the original outcome wins. Drop the returned future
@@ -173,19 +174,6 @@ pub struct ConnectionBuilder<P, T> {
     producer: ProducerBuilder<P, T, Infallible>,
 }
 
-// Configure maps on the caller. Only the resulting stream moves into the task.
-pub(super) fn connect_from<T: 'static, S: Stream<Item = T> + 'static>(
-    capacity: NonZeroUsize,
-    prepare: impl FnOnce(IntakeStop) -> S,
-) -> ConnectionBuilder<impl Future<Output = ()> + 'static, T> {
-    ConnectionBuilder {
-        producer: connect_with(capacity, |output| {
-            let source = prepare(output.report.intake.clone());
-            output.forward_all(source)
-        }),
-    }
-}
-
 /// Configure a custom producer that can recover a rejected send.
 /// Pass the consumer to [`start`](ProducerBuilder::start). Both factories
 /// run on the caller. Only the resulting stages run on the chosen executor.
@@ -229,20 +217,10 @@ pub fn connect_with<T, E, P: Future<Output = ()>>(
     capacity: NonZeroUsize,
     producer: impl FnOnce(StageSender<T, E>) -> P,
 ) -> ProducerBuilder<P, T, E> {
-    let (sender, receiver) = bounded(capacity.get());
     let shutdown = Shutdown::new();
-    let queue = QueueGuard {
-        receiver,
-        intake: shutdown.report.intake.clone(),
-    };
+    let (producer, queue) = shutdown.report.producer(capacity, producer);
     ProducerBuilder {
-        producer: Stage {
-            work: producer(StageSender {
-                sender: sender.clone(),
-                report: shutdown.report.clone(),
-            }),
-            queue: sender,
-        },
+        producer,
         queue,
         shutdown,
     }
@@ -278,13 +256,7 @@ impl<P: Future<Output = ()>, T, E> ProducerBuilder<P, T, E> {
     ) -> ConnectionStages<P, C, T> {
         ConnectionStages {
             producer: self.producer,
-            consumer: Stage {
-                work: consumer(StageInput {
-                    receiver: self.queue.receiver.clone(),
-                    intake: self.queue.intake.clone(),
-                }),
-                queue: self.queue,
-            },
+            consumer: self.queue.attach(consumer),
             shutdown: self.shutdown,
         }
     }
@@ -349,7 +321,7 @@ pin_project! {
     pub struct StageInput<T> {
         #[pin]
         receiver: Receiver<T>,
-        pub(super) intake: IntakeStop,
+        intake: IntakeStop,
     }
 
     impl<T> PinnedDrop for StageInput<T> {
@@ -381,9 +353,9 @@ impl<T> Stream for StageInput<T> {
 #[derive(Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ConnectionOutcome<E = Infallible> {
-    /// Both stages finished and the reader received all output.
+    /// All stages finished and the reader received all output.
     Drained,
-    /// The caller stopped both stages before another outcome was recorded.
+    /// The caller stopped all stages before another outcome was recorded.
     Cancelled,
     /// The consumer ended with input outstanding.
     ConsumerEndedEarly,
@@ -453,6 +425,29 @@ impl<E> Clone for Report<E> {
 }
 
 impl<E> Report<E> {
+    fn producer<T, P>(
+        &self,
+        capacity: NonZeroUsize,
+        build: impl FnOnce(StageSender<T, E>) -> P,
+    ) -> (Stage<P, Sender<T>>, QueueGuard<T>) {
+        let (sender, receiver) = bounded(capacity.get());
+        let queue = QueueGuard {
+            receiver,
+            intake: self.intake.clone(),
+        };
+        let work = build(StageSender {
+            sender: sender.clone(),
+            report: self.clone(),
+        });
+        (
+            Stage {
+                work,
+                queue: sender,
+            },
+            queue,
+        )
+    }
+
     fn recorded(&self) -> bool {
         // The first cause occupies the slot before its sender closes.
         // After the wait collects it, the sender stays closed.
@@ -520,6 +515,14 @@ struct QueueGuard<T> {
 }
 
 impl<T> QueueGuard<T> {
+    fn attach<C>(self, build: impl FnOnce(StageInput<T>) -> C) -> Stage<C, Self> {
+        let work = build(StageInput {
+            receiver: self.receiver.clone(),
+            intake: self.intake.clone(),
+        });
+        Stage { work, queue: self }
+    }
+
     fn drained(&self) -> bool {
         self.receiver.is_closed() && self.receiver.is_empty() && !self.intake.stopped()
     }

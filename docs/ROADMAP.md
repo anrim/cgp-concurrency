@@ -127,6 +127,14 @@ owns the work. [Requirements and checks](TRACEABILITY.md#stream-queue)
   both stages exit without reading the next record.
   [Owner lifetime](DESIGN.md#keep-the-connection-owner) · [Owner checks](TESTING.md#queue-owner)
 
+- [x] [**Compose a queue with other stream stages.**]{#compose-stream-queue .task}
+  Place `Queue` between two stages in `PipeHandlers`. Leave the source
+  unread until the first poll, then pass the first stage’s selected
+  record through the queue to the final map. Dropping a two-queue pipe
+  stops the original source. With nested queues, collect an inner task
+  failure from the outer owner after all stages exit.
+  [Composition](DESIGN.md#compose-a-queue-in-a-pipe) · [Pipe checks](TESTING.md#queue-composition)
+
 **Forward compatibility.** A [router](#route-an-open-feed-to-bounded-outputs)
 must let each destination drain accepted records when routing stops.
 A [pool](#submit-jobs-to-a-bounded-pool-and-drain-accepted-work) must share

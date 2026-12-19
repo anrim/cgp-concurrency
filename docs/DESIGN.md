@@ -1765,6 +1765,48 @@ An inline source or handler panic unwinds on the caller.
 The [shutdown rules](#shutdown-of-a-bounded-connection) apply to both
 entry points, including cleanup when the caller drops the stream or owner.
 
+##### Compose a queue in a pipe {.design}
+
+Suppose a feed produces `Result<Option<Line>, Error>`. Skip empty entries
+before the queue and pass errors through so the caller can keep reading.
+
+```rust
+type SelectLines = FilterMap<TryPromote<ReturnInput>>;
+type DecodeLine = PipeHandlers<Product![TryPromote<ReturnInput>, Decode]>;
+type SelectedLogs = stream::Queue<Map<DecodeLine>, Map<Report>>;
+type Pipeline = PipeHandlers<Product![SelectLines, SelectedLogs, Map<PublishReport>]>;
+```
+
+`Queue` passes the preceding stage to its upstream `Computer`.
+`DecodeLine` receives the result of `SelectLines` and calls `Decode`
+only for a successful selection. The downstream stage reads from the
+queue receiver. `PublishReport` receives each complete result from
+`Report`, including item errors. All stages keep the caller’s tag.
+
+`Pipeline::stream` prepares the whole pipe once and attaches it on the
+first poll. The enclosing stream owns the connection. On local and worker
+executors the producer owns the source and runs both `SelectLines` and
+`DecodeLine`. The consumer runs `Report`. The caller must poll the pipe
+to move each result into the final map. To wait for the queue’s own
+shutdown outcome, pass the selected input to `SelectedLogs::start` and
+keep its owner.
+
+Two compatible queues can also follow each other in
+`PipeHandlers<Product![First, Second]>`. Each reads its own capacity.
+Closing the source lets both queues drain. Dropping the pipe stops
+intake at the original source, even during a map refill. The pipe
+returns items only.
+
+To keep one outcome, nest the queues and call `start` on the outer
+queue. For example, `Queue<Logs, Map<Publish>>` puts a second queue
+between `Logs` and `Publish`. Inline, each read drives the nested stages.
+On local and worker executors the next stage takes only the preceding
+queue’s reader. Each queue keeps its own delivery receipts. The owner
+retains all stage handles and shares one intake stop and one terminal
+cause across the pipeline. A failed inner task therefore reaches the
+outer wait as `TaskFailed`. The wait completes after every stage exits.
+Cleanup of cancelled map calls can continue as the executor runs.
+
 #### Shared bounded processing {.design}
 
 [Maps and forwarding](ROADMAP.md#bounded-processing-plan) share the private
