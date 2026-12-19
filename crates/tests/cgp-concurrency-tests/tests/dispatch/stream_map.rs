@@ -68,6 +68,35 @@ impl Handler<Read, Receiver<u32>> for App {
 }
 
 #[test]
+fn owned_map_only_requests_another_poll_when_delivery_stalls() {
+    let map = Map::<ReturnInput>::owned(App::new(8), PhantomData::<Read>);
+    let (feed, more) = bounded(1);
+    let mut output = pin!(map.attach(stream::iter(0..8).chain(more)));
+    let (waker, wakes) = cgp_concurrency_tests::wake_channel();
+    let mut cx = core::task::Context::from_waker(&waker);
+    // Give the driver one chance to stop before starting the first handler.
+    assert!(output.as_mut().poll_next(&mut cx).is_pending());
+    assert_eq!(wakes.try_recv(), Ok(()));
+    for expected in 0..8 {
+        assert_eq!(
+            output.as_mut().poll_next(&mut cx),
+            Poll::Ready(Some(Ok(expected)))
+        );
+        assert!(wakes.is_empty(), "a ready result needs no extra wake");
+    }
+    assert!(output.as_mut().poll_next(&mut cx).is_pending());
+    assert!(wakes.is_empty(), "idle intake must wait for the source");
+    feed.try_send(8).unwrap();
+    assert_eq!(wakes.try_recv(), Ok(()));
+    assert!(output.as_mut().poll_next(&mut cx).is_pending());
+    assert_eq!(wakes.try_recv(), Ok(()));
+    assert_eq!(output.as_mut().poll_next(&mut cx), Poll::Ready(Some(Ok(8))));
+    assert!(wakes.is_empty());
+    feed.close();
+    assert_eq!(output.poll_next(&mut cx), Poll::Ready(None));
+}
+
+#[test]
 fn single_slot_owned_map_can_be_read_without_pinning() {
     let map = Map::<ReturnInput>::owned(App::new(1), PhantomData::<Read>);
     let mut output = map.attach(cgp_concurrency::stream::iter(0..10));

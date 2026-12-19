@@ -14,6 +14,8 @@ The [log reader](crates/main/cgp-concurrency/examples/queue.rs) can read
 a valid status after a bad line while the feed stays open.
 Set [queue capacity](docs/REQUIREMENTS.md#req-configure-a-stream-queue "Delivers")
 independently of each map’s limit. A custom getter can select another field.
+Use [`Logs::start`](docs/REQUIREMENTS.md#req-start-a-stream-queue "Delivers")
+to keep the connection owner for reading, waiting and cancellation.
 
 ### Read from two connected stages inline
 

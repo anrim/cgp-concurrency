@@ -98,6 +98,10 @@ impl<'a, T, E> Handler<(), T> for Intake<'a, T, E> {
 }
 
 impl<T, E> StageSender<T, E> {
+    async fn forward_all(mut self, source: impl Stream<Item = T>) {
+        let _ = self.forward(source).await;
+    }
+
     /// Wait for a queue slot. Recover the original item if intake has stopped.
     /// Dropping a pending send drops the item instead.
     pub async fn send(&mut self, item: T) -> Result<(), T> {
@@ -169,6 +173,19 @@ pub struct ConnectionBuilder<P, T> {
     producer: ProducerBuilder<P, T, Infallible>,
 }
 
+// Configure maps on the caller. Only the resulting stream moves into the task.
+pub(super) fn connect_from<T: 'static, S: Stream<Item = T> + 'static>(
+    capacity: NonZeroUsize,
+    prepare: impl FnOnce(IntakeStop) -> S,
+) -> ConnectionBuilder<impl Future<Output = ()> + 'static, T> {
+    ConnectionBuilder {
+        producer: connect_with(capacity, |output| {
+            let source = prepare(output.report.intake.clone());
+            output.forward_all(source)
+        }),
+    }
+}
+
 /// Configure a custom producer that can recover a rejected send.
 /// Pass the consumer to [`start`](ProducerBuilder::start). Both factories
 /// run on the caller. Only the resulting stages run on the chosen executor.
@@ -216,7 +233,7 @@ pub fn connect_with<T, E, P: Future<Output = ()>>(
     let shutdown = Shutdown::new();
     let queue = QueueGuard {
         receiver,
-        input_stopped: shutdown.report.input_stopped.clone(),
+        intake: shutdown.report.intake.clone(),
     };
     ProducerBuilder {
         producer: Stage {
@@ -264,12 +281,64 @@ impl<P: Future<Output = ()>, T, E> ProducerBuilder<P, T, E> {
             consumer: Stage {
                 work: consumer(StageInput {
                     receiver: self.queue.receiver.clone(),
-                    input_stopped: self.queue.input_stopped.clone(),
+                    intake: self.queue.intake.clone(),
                 }),
                 queue: self.queue,
             },
             shutdown: self.shutdown,
         }
+    }
+}
+
+// A single stop flag covers the queue receiver and all owned map inputs.
+#[derive(Clone, Default)]
+pub(super) struct IntakeStop(Arc<AtomicBool>);
+
+impl IntakeStop {
+    fn stop(&self) {
+        self.0.store(true, Ordering::Release);
+    }
+
+    fn stopped(&self) -> bool {
+        self.0.load(Ordering::Acquire)
+    }
+}
+
+impl<S: Stream> AttachStream<S> for IntakeStop {
+    type Item = S::Item;
+
+    fn attach(self, source: S) -> impl Stream<Item = Self::Item> {
+        GuardedInput {
+            source,
+            intake: self,
+        }
+    }
+}
+
+pin_project! {
+    struct GuardedInput<S> {
+        #[pin]
+        source: S,
+        intake: IntakeStop,
+    }
+}
+
+impl<S: Stream> Stream for GuardedInput<S> {
+    type Item = S::Item;
+
+    fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
+        let this = self.project();
+        if this.intake.stopped() {
+            return Poll::Ready(None);
+        }
+        // A source can request cancellation inside poll_next. Do not start a
+        // handler for that item or let the map fill more slots in this poll.
+        let item = ready!(this.source.poll_next(cx));
+        if this.intake.stopped() {
+            discard(item);
+            return Poll::Ready(None);
+        }
+        Poll::Ready(item)
     }
 }
 
@@ -280,7 +349,7 @@ pin_project! {
     pub struct StageInput<T> {
         #[pin]
         receiver: Receiver<T>,
-        input_stopped: Arc<AtomicBool>,
+        pub(super) intake: IntakeStop,
     }
 
     impl<T> PinnedDrop for StageInput<T> {
@@ -288,7 +357,7 @@ pin_project! {
             // Even if the producer closed first, discarding buffered items
             // is an early exit. Remember it before emptying the queue.
             if this.receiver.close() || !this.receiver.is_empty() {
-                this.input_stopped.store(true, Ordering::Release);
+                this.intake.stop();
                 discard_buffered(&this.receiver);
             }
         }
@@ -301,7 +370,7 @@ impl<T> Stream for StageInput<T> {
     fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<T>> {
         // A filter can request another item in the same poll that started
         // shutdown, before the executor can abort the consumer.
-        if self.input_stopped.load(Ordering::Acquire) {
+        if self.intake.stopped() {
             return Poll::Ready(None);
         }
         self.project().receiver.poll_next(cx)
@@ -339,7 +408,7 @@ impl<E> Shutdown<E> {
         Self {
             report: Report {
                 sender,
-                input_stopped: Arc::new(AtomicBool::new(false)),
+                intake: IntakeStop::default(),
             },
             cause: Cause { receiver: cause },
         }
@@ -371,14 +440,14 @@ impl<E> Stream for Cause<E> {
 
 struct Report<E> {
     sender: Sender<ConnectionOutcome<E>>,
-    input_stopped: Arc<AtomicBool>,
+    intake: IntakeStop,
 }
 
 impl<E> Clone for Report<E> {
     fn clone(&self) -> Self {
         Self {
             sender: self.sender.clone(),
-            input_stopped: self.input_stopped.clone(),
+            intake: self.intake.clone(),
         }
     }
 }
@@ -400,7 +469,7 @@ impl<E> Report<E> {
     fn close(&self) {
         // Publish the stop before waking peers. Normal producer EOF only
         // closes the data channel so buffered input can still drain.
-        self.input_stopped.store(true, Ordering::Release);
+        self.intake.stop();
         self.sender.close();
     }
 
@@ -447,14 +516,12 @@ fn discard_buffered<T>(queue: &Receiver<T>) {
 // A closed() listener can keep the channel alive beyond either owner.
 struct QueueGuard<T> {
     receiver: Receiver<T>,
-    input_stopped: Arc<AtomicBool>,
+    intake: IntakeStop,
 }
 
 impl<T> QueueGuard<T> {
     fn drained(&self) -> bool {
-        self.receiver.is_closed()
-            && self.receiver.is_empty()
-            && !self.input_stopped.load(Ordering::Acquire)
+        self.receiver.is_closed() && self.receiver.is_empty() && !self.intake.stopped()
     }
 }
 
@@ -577,6 +644,14 @@ mod tests {
     use futures_lite::future::block_on;
 
     use super::*;
+
+    #[test]
+    fn shutdown_during_a_read_discards_the_item_before_map_admission() {
+        let intake = IntakeStop::default();
+        let source = futures_util::stream::iter([1, 2]).inspect(|_| intake.stop());
+        let mut guarded = pin!(intake.clone().attach(source));
+        assert_eq!(block_on(guarded.next()), None);
+    }
 
     #[test]
     fn cancellation_cannot_replace_a_failure_collected_before_close() {

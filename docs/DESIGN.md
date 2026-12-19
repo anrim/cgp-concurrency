@@ -1745,21 +1745,40 @@ For a lookup specific to this stage pair, pass `UseContext` and implement
 changes how many results can wait, leaving the map limits, FIFO storage
 and [backpressure rules](#connection-admission-and-delivery) unchanged.
 
+##### Keep the connection owner {.design}
+
+`Logs::start(&app, tag, lines)` attaches both stages immediately and
+returns the existing `Connection`. Pin it to read results, wait for
+both exits or cancel. A pending wait borrows the owner. Drop that wait
+to read another result and resume waiting for the single outcome.
+
+Reads and waits drive inline work. Local and worker stages can progress
+without an owner poll. After `start` returns, their owner can outlive
+the application used for setup while the executor keeps running.
+Each spawned map call has its own task. If that handler panics, the map
+uses the application’s `CanRaiseError<TaskFailure>` to return an item
+error. The stage can continue and the queue can still drain normally.
+If the stage task itself fails, both entry points reach the end of the stream.
+Only the owner reports `TaskFailed` through `wait()`. Check for `Drained`
+when the caller must distinguish complete output from a partial feed.
+An inline source or handler panic unwinds on the caller.
+The [shutdown rules](#shutdown-of-a-bounded-connection) apply to both
+entry points, including cleanup when the caller drops the stream or owner.
+
 #### Shared bounded processing {.design}
 
 [Maps and forwarding](ROADMAP.md#bounded-processing-plan) share the private
 [`Calls` adapter](../crates/main/cgp-concurrency/src/stream.rs). It implements
-`AttachStream` and binds a source to a prepared context and a function
-that starts work. Each request for a call reads one item through
-[`CooperativeReads`](../crates/main/cgp-handler-extra/src/stream.rs) and builds
-one future. A full buffer or a pending send stops requests at that point.
+`AttachStream` and binds a source to a prepared context. Each request
+reads one item through [`CooperativeReads`](../crates/main/cgp-handler-extra/src/stream.rs)
+and prepares one call. A full buffer or a pending send stops further reads.
 Custom stages can use `stream::CooperativeReads.attach(source)` through
 the [facade](../crates/main/cgp-concurrency/src/stream.rs). A polling yield
 wakes the caller and leaves the next item unread.
 
 | Path | Who requests the next call | When capacity returns |
 | --- | --- | --- |
-| Live map or ordered batch | `dispatch_bounded` uses `buffer_unordered(limit)` to drive the executor's `StartBranch` with the application tag. | A ready result leaves the buffer or the call is discarded. An ordered report can retain that result while another call starts. |
+| Live map or ordered batch | `buffer_unordered(limit)` requests calls from `Calls`. The executor's `StartBranch` starts each handler with the application tag. | A ready result leaves the buffer or the call is discarded. An ordered report can retain that result while another call starts. |
 | `StageSender::forward` | `then(identity)` awaits one `Enqueue` call at a time, even with multiple queue slots. | `async_channel::bounded` releases a slot when the consumer takes the item or shutdown discards it. A blocked send still owns its item outside the queue. |
 
 [Ordered batches](../crates/main/cgp-concurrency/src/batch/mod.rs) and
@@ -1823,8 +1842,8 @@ fail with an `Rc` tag. A step that itself retains a non-transferable value
 can still prevent transfer.
 
 The [batch collector](../crates/main/cgp-concurrency/src/batch/mod.rs), live maps
-and filters share [`dispatch_bounded`](../crates/main/cgp-concurrency/src/stream.rs).
-It uses `buffer_unordered` with one future per admitted item. The batch
+and filters share [call preparation](#shared-bounded-processing) and
+`buffer_unordered` with one future per admitted item. The batch
 collector restores input order. Live maps yield results in observed
 completion order. Filters pass on matches and errors. Ties have no specified order.
 
@@ -2145,10 +2164,24 @@ something other than the input queue. A normal close lets the consumer
 drain buffered items. Producer failure and cancellation both stop intake
 through the first-cause channel. Its sender sets the shared stop flag before
 waking stages waiting for shutdown. Each input read checks that flag,
-including a filter’s next read within the same poll. Both execution paths
-also check for shutdown before delivery. Shutdown releases queued
-input, unfinished calls and undelivered results. Records already read or
-accepted by an external destination stay with the recipient.
+including a filter’s next read within the same poll. A typed queue checks
+it on each owned map input, before polling and again before admitting
+the returned item. This stops a map from filling more slots after a
+source read requests cancellation.
+
+With `connect(capacity, map.attach(source))`, the caller has already
+attached the owned map before the connection creates its stop flag.
+The map holds the new item in one slot and returns control before
+starting its handler. Delivering an earlier result already returns
+control. If no result is ready, the map requests a poll to start the
+held call. An idle feed with no held call waits for the source.
+The connection can stop forwarding without admitting the held item
+or reading another. A typed queue checks the flag
+directly and needs no extra yield. Custom sources control their own
+internal reads. Both execution paths check for shutdown before delivery.
+Shutdown releases queued input, unfinished calls and undelivered results.
+Records already read or accepted by an external destination stay with
+the recipient.
 
 The producer can finish cleanup after reporting failure. An interrupted
 wait leaves the cause with the owner. Only a wait after both exits takes

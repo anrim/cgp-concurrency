@@ -57,6 +57,13 @@ process the next record. If the task reading the feed fails, the stream
 ends just as it does on a clean drain.
 Collecting the items alone can leave a truncated feed undetected.
 
+To [check for a clean drain][queue], use `Logs::start(&app, tag, lines)`.
+Read to the end and check that `owner.wait().await` returns
+`Some(ConnectionOutcome::Drained)`. A spawned stage failure returns
+`TaskFailed` instead. The owner also supports cancellation. On local and
+worker executors it can outlive the original application. Keep the
+executor running until the stages exit.
+
 ### Connect custom streams
 
 Use [`stream::connect(capacity, source).start(&app, consumer)`][connect_inline]

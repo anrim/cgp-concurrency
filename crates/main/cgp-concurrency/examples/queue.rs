@@ -53,7 +53,7 @@ fn main() {
         };
         let line = String::from("GET /cart 200");
         let (feed, lines) = async_channel::bounded(1);
-        let mut logs = pin!(Logs::stream(&app, PhantomData::<Log>, lines));
+        let mut logs = pin!(Logs::start(&app, PhantomData::<Log>, lines));
 
         // A bad line is one item error. The same open feed can still deliver a report.
         feed.try_send("GET /cart ?").unwrap();
@@ -63,5 +63,6 @@ fn main() {
 
         feed.close();
         assert_eq!(logs.next().await, None);
+        assert_eq!(logs.wait().await, Some(ConnectionOutcome::Drained));
     });
 }

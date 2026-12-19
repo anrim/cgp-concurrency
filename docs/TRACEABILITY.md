@@ -78,7 +78,7 @@ Only passing evidence for the relevant commit and modes meets the
 | [Release a dropped join](REQUIREMENTS.md#req-release-a-dropped-join) | [Branch execution] | [Join] | [Join ordering] | Documented |
 | [Report the first listed branch error](REQUIREMENTS.md#req-report-the-first-listed-branch-error) | [Pipe handoff] | [Parallel group] | [Branch errors], [Parallel cases] | Documented |
 | [Limit copies when starting branches](REQUIREMENTS.md#req-limit-copies-when-starting-branches) | [Pipe handoff] | [Parallel group] | [Parallel cases] | Documented |
-| [Bound application copies](REQUIREMENTS.md#req-bound-application-copies) | [Map admission] | [Context binding], [Owned map][Live dispatcher] | [Borrowed and moved applications][Application clones], [Worker source], [Non-cloneable application][Map checks] | Documented |
+| [Bound application copies](REQUIREMENTS.md#req-bound-application-copies) | [Map admission] | [Context binding], [Owned map][Live dispatcher], [Queue provider] | [Borrowed and moved applications][Application clones], [Queue owner checks], [Worker source], [Non-cloneable application][Map checks] | Documented |
 | [Bound the size of an inline join](REQUIREMENTS.md#req-bound-the-size-of-an-inline-join) | [Branch execution] | [Join] | [Join checks] | Documented |
 
 ## Live results {.traceability}
@@ -200,9 +200,9 @@ and forwarding. [Capacity checks] cover refill, caller types and allocation cost
 | [Pause a producer with a result waiting](REQUIREMENTS.md#req-pause-a-producer-with-a-result-waiting) | [Admission], [Delivery][Connection delivery] | [Live dispatcher], [Forwarding][Inline] | [Upstream map][Map checks] | Documented |
 | [Resume a connection read](REQUIREMENTS.md#req-resume-a-connection-read) | [Read ownership][Drain] | [Inline], [Owned stages] | [Inline checks], [Owned checks], [Interrupted reads](TESTING.md#queue-capacity-and-reads "Verifies") | Documented |
 | [Resume a connection shutdown wait](REQUIREMENTS.md#req-resume-a-connection-shutdown-wait) | [Wait ownership][Drain], [Cancellation] | [Inline], [Owned stages] | [One success](TESTING.md#inline-shutdown "Verifies"), [Owned checks], [Consumer exit][Consumer checks], [Producer failure][Producer checks], [Cancellation][Waits] | Documented |
-| [Stop a blocked connection](REQUIREMENTS.md#req-stop-a-blocked-connection) | [Cancellation] | [Inline], [Owned stages] | [Full and empty queues][Cleanup], [Waits] | Documented |
-| [Account for items after cancellation](REQUIREMENTS.md#req-account-for-items-after-cancellation) | [Cancellation], [Shared intake stop][Peer shutdown], [Capacity rules] | [Inline], [Owned stages], [Output delivery] | [Items, slots and filter reads][Cleanup], [Delivered and archived records][Waits] | Documented |
-| [Release a dropped connection](REQUIREMENTS.md#req-release-a-dropped-connection) | [Owner drop][Cancellation], [Queue ownership][Peer shutdown] | [Inline], [Owned stages] | [Queue capacity checks], [Inline checks], [Both tasks released][Owned checks], [Nested map cleanup][Map checks], [Builder and closure listener][Consumer checks], [Uncollected error][Cleanup] | Documented |
+| [Stop a blocked connection](REQUIREMENTS.md#req-stop-a-blocked-connection) | [Cancellation] | [Inline], [Owned stages] | [Full and empty queues][Cleanup], [Waits], [Queue intake cancellation], [Direct map cancellation] | Documented |
+| [Account for items after cancellation](REQUIREMENTS.md#req-account-for-items-after-cancellation) | [Cancellation], [Shared intake stop][Peer shutdown], [Capacity rules] | [Inline], [Owned stages], [Output delivery] | [Items, slots and filter reads][Cleanup], [Delivered and archived records][Waits], [Queue intake cancellation], [Direct map cancellation] | Documented |
+| [Release a dropped connection](REQUIREMENTS.md#req-release-a-dropped-connection) | [Owner drop][Cancellation], [Queue ownership][Peer shutdown] | [Inline], [Owned stages] | [Queue capacity checks], [Queue intake cancellation], [Direct map cancellation], [Inline checks], [Both tasks released][Owned checks], [Nested map cleanup][Map checks], [Builder and closure listener][Consumer checks], [Uncollected error][Cleanup] | Documented |
 | [Report the first terminal cause](REQUIREMENTS.md#req-report-the-first-terminal-cause) | [First cause][Peer shutdown], [Cancellation] | [Inline], [Owned stages] | [Consumer exit before cleanup failure][Consumer checks], [Producer error][Producer checks], [Competing causes and collection before close][Races], [Waits] | Documented |
 | [Continue past a connected item error](REQUIREMENTS.md#req-continue-past-a-connected-item-error) | [Admission], [Capacity rules] | [Live dispatcher], [Output delivery] | [Error then success][Map checks], [Log reader][Queue example], [Queue handler failure] | Documented |
 
@@ -217,6 +217,7 @@ capacity, delivery, item errors and shutdown.
 | --- | --- | --- | --- | --- |
 | [Declare queued stages at the type level](REQUIREMENTS.md#req-declare-queued-stages) | [Typed queue], [Execution policy] | [Declare stages](ROADMAP.md#declare-queued-stages "Addresses"), [Queue provider], [Live dispatcher] | [Queue example], [Queue executors], [Queue selection], [Queue source failure], [Queue handler failure] | Documented |
 | [Configure a stream queue](REQUIREMENTS.md#req-configure-a-stream-queue) | [Capacity lookup](DESIGN.md#configure-queue-capacity "Realizes"), [Capacity rules] | [Configure capacity](ROADMAP.md#configure-stream-queue "Addresses"), [Queue provider] | [Queue capacity checks], [Typed map limits] | Documented |
+| [Start a queue with a connection owner](REQUIREMENTS.md#req-start-a-stream-queue) | [Owner lifetime](DESIGN.md#keep-the-connection-owner "Realizes"), [Drain], [Cancellation] | [Manage the queue](ROADMAP.md#start-stream-queue "Addresses"), [Queue provider], [Connection binding] | [Queue example], [Queue owner checks], [Queue intake cancellation], [Queue source failure], [Queue handler failure] | Documented |
 
 ## Stream routing {.traceability}
 
@@ -802,6 +803,9 @@ capacity, delivery, item errors and shutdown.
 [Queue capacity checks]: TESTING.md#queue-capacity-lookup "Verifies"
 [Typed map limits]: TESTING.md#independent-queue-map-limits "Verifies"
 [Queue example]: ../crates/main/cgp-concurrency/examples/queue.rs "Verifies"
+[Queue owner checks]: TESTING.md#queue-owner "Verifies"
+[Queue intake cancellation]: TESTING.md#cancel-during-queue-intake "Verifies"
+[Direct map cancellation]: TESTING.md#cancel-a-directly-attached-map "Verifies"
 [Queue executors]: TESTING.md#queue-executors "Verifies"
 [Queue selection]: TESTING.md#select-records-on-either-side-of-a-queue "Verifies"
 [Queue source failure]: TESTING.md#queue-source-failure "Verifies"

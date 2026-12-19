@@ -144,6 +144,13 @@ pin_project! {
         shutdown: Shutdown<E>,
         drained: bool,
     }
+
+    impl<T, H, E> PinnedDrop for OwnedConnection<T, H, E> {
+        fn drop(this: Pin<&mut Self>) {
+            // A task can still be filling a map when its handle requests abort.
+            this.shutdown.report.intake.stop();
+        }
+    }
 }
 
 impl<T, E, H: TaskHandle<bool>> Connection for OwnedConnection<T, H, E> {
@@ -310,7 +317,7 @@ mod tests {
             Some(ConnectionOutcome::Cancelled)
         );
         assert_eq!(block_on(owner.as_mut().wait()), None);
-        assert_eq!(aborts.map(Cell::into_inner), [1, 1]);
+        assert_eq!(aborts.each_ref().map(Cell::get), [1, 1]);
     }
 
     #[test]

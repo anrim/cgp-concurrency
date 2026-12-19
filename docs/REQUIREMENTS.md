@@ -199,8 +199,8 @@ Each need has an acceptance scenario and a table of requirements. Functional req
 **Acceptance.** A log reader declares
 `type Logs = stream::Queue<Map<Decode>, Map<Report>>;`.
 With one queue slot, a malformed line produces an item error.
-The next valid line produces `HTTP 200` before the feed closes. The
-reader then drains the feed to the end.
+The next valid line produces `HTTP 200` before the feed closes. After
+closure the reader drains the feed and gets one successful outcome.
 
 The [connection rules](#need-connected-stages) govern execution, ordering,
 backpressure and shutdown for this pipeline.
@@ -209,6 +209,7 @@ backpressure and shutdown for this pipeline.
 | --- | --- | --- |
 | [Declare queued stages at the type level]{#req-declare-queued-stages .requirement satisfies="need-stream-queue"} | FR | A caller names two stream stages and their bounded handoff in one CGP provider type. Either stage can be a `Map`, `Filter` or `FilterMap` that accepts its input type. Both stages receive the caller’s code tag. The same type works across application executor bindings. |
 | [Configure a stream queue]{#req-configure-a-stream-queue .requirement satisfies="need-stream-queue"} | FR | Setup reads one positive capacity from the application for the run. The caller can use the default field or supply a getter keyed by the queue type. Changing capacity leaves both map limits unchanged. |
+| [Start a queue with a connection owner]{#req-start-a-stream-queue .requirement satisfies="need-stream-queue"} | FR | `Logs::start(&app, tag, lines)` returns one owner. The caller can read results, wait for both stages to finish or cancel without draining unread output. Inline stages can borrow the application. After starting local or worker stages the caller can drop the setup application while the executor keeps running. |
 
 ### Route an open feed to bounded outputs {#need-stream-routing .need}
 

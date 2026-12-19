@@ -66,6 +66,7 @@ impl_send_handler!([R: Send + Sync] (crate::executor::App<std::sync::Arc<R>>, Lo
 type ForwardResult = TryPromote<ReturnInput>;
 type ReadQueued = PipeHandlers<Product![ForwardResult, Read]>;
 type QueuedLogs = stream::Queue<Map<ReturnInput>, Map<ReadQueued>>;
+type Lines = Queue<Map<ReturnInput>, Map<ForwardResult>>;
 
 #[cfg(any(feature = "tokio", feature = "smol"))]
 impl_send_handler!([R: Send + Sync, T: Send] (crate::executor::App<std::sync::Arc<R>>, Log, Result<T, String>) for ForwardResult);
@@ -110,6 +111,25 @@ async fn read_until_failure(
     feed.try_send(0).unwrap();
     if let Some(next) = run_panicking(reader.next(), spawned, "feed failed").await {
         assert_eq!(next, None);
+    }
+}
+
+#[cfg(panic = "unwind")]
+async fn check_source_failure(
+    feed: Sender<u8>,
+    mut owner: Pin<&mut impl Connection<Item = Record, Error = core::convert::Infallible>>,
+    spawned: bool,
+) {
+    assert!(poll_once(owner.as_mut().wait()).await.is_none());
+    read_until_failure(feed, owner.as_mut(), spawned).await;
+    if spawned {
+        owner.as_mut().request_cancel();
+        let failure = TaskFailure::Panicked(Some("feed failed".into()));
+        assert_eq!(
+            owner.as_mut().wait().await,
+            Some(ConnectionOutcome::TaskFailed(failure))
+        );
+        assert_eq!(owner.wait().await, None);
     }
 }
 
@@ -319,13 +339,106 @@ fn pause_map<S: Stream>(
     })
 }
 
+// Exercise the same source through a typed queue and an already attached map.
+macro_rules! start_logs {
+    (typed, $app:ident, $source:expr) => {
+        Lines::start(&*$app, PhantomData::<Log>, $source)
+    };
+    (direct, $app:ident, $source:expr) => {{
+        let tag = PhantomData::<Log>;
+        let upstream = Map::<ReturnInput>::owned($app.clone(), tag);
+        let downstream = Map::<ForwardResult>::owned($app.clone(), tag);
+        stream::connect($app.queue_capacity, upstream.attach($source))
+            .start(&*$app, |input| downstream.attach(input))
+    }};
+}
+
 // The same stage definitions run with each application's executor binding.
 macro_rules! cases {
-    (false, false) => { cases!(@maps app, false); };
+    (false, false) => {
+        cases!(@maps app, false);
+        cases!(@inline typed_queue_cancel_leaves_the_next_input_unread, typed);
+        cases!(@inline direct_map_cancel_leaves_the_next_input_unread, direct);
+    };
+    (@inline $test:ident, $kind:ident) => {
+        #[test]
+        fn $test() {
+            run(8, async |app| {
+                let (feed, source) = bounded(1);
+                let mut source = pin!(source);
+                let mut owner = Box::pin(start_logs!($kind, app, source.as_mut()));
+                feed.try_send(1u8).unwrap();
+                assert_eq!(owner.next().await, Some(Ok(1)));
+                assert!(poll_once(owner.next()).await.is_none());
+                feed.try_send(2).unwrap();
+                owner.as_mut().request_cancel();
+                assert_eq!(owner.as_mut().wait().await, Some(ConnectionOutcome::Cancelled));
+                drop(owner);
+                assert_eq!(source.try_recv(), Ok(2));
+            });
+        }
+    };
     (true, false) => { cases!(@spawned std::rc::Rc); };
-    (true, true) => { cases!(@spawned std::sync::Arc); };
-    (@spawned $shared:path) => {
+    (true, true) => { cases!(@spawned std::sync::Arc, Send); };
+    (@stop $test:ident, $kind:ident $(, $send:ident)?) => {
+        #[test]
+        fn $test() {
+            run(8, async |app| for cancel in [true, false] {
+                // Cancel inside the first source poll. All seven remaining items
+                // are ready, so an unchecked map would admit them in this poll.
+                let (start, first) = bounded::<Box<dyn FnOnce() $(+ $send)?>>(1);
+                let (read, reads) = unbounded();
+                let source = first.take(1).map(|stop| {
+                    stop();
+                    0u8
+                }).chain(stream::iter(1..8)).inspect(move |&id| read.try_send(id).unwrap());
+                let mut owner = Box::pin(start_logs!($kind, app, source));
+                let (give_back, returned) = bounded(1);
+                start.try_send(Box::new(move || {
+                    if cancel {
+                        owner.as_mut().request_cancel();
+                        give_back.try_send(owner).unwrap();
+                    } else {
+                        drop(owner);
+                    }
+                })).unwrap();
+                drop(start);
+                if cancel {
+                    let mut owner = returned.recv().await.unwrap();
+                    assert_eq!(owner.as_mut().wait().await, Some(ConnectionOutcome::Cancelled));
+                    assert_eq!(owner.next().await, None);
+                }
+                assert_eq!(reads.recv().await, Ok(0));
+                assert!(reads.recv().await.is_err(), "the second item must stay unread");
+            });
+        }
+
+    };
+    (@spawned $shared:path $(, $send:ident)?) => {
         cases!(@maps app, true);
+        cases!(@stop typed_queue_cancel_leaves_the_next_input_unread, typed $(, $send)?);
+        cases!(@stop direct_map_cancel_leaves_the_next_input_unread, direct $(, $send)?);
+
+        #[test]
+        fn queued_selection_keeps_local_values_local_and_skips_empty_items() {
+            use $shared as Shared;
+            type Selected = Queue<FilterMap<ReturnInput>, Map<ReturnInput>>;
+            run(1, async |app| {
+                let value = Shared::new(42);
+                let source = stream::iter([None, Some(value.clone())]);
+                let setup = app.clone();
+                let before = app.clone_count();
+                let owner = Selected::start(&setup, PhantomData::<Log>, source);
+                drop(setup);
+                assert_eq!(app.clone_count() - before, 2);
+                let mut output = pin!(owner);
+                let received = output.next().await.unwrap().unwrap().unwrap();
+                assert!(Shared::ptr_eq(&value, &received));
+                assert!(output.next().await.is_none());
+                assert_eq!(output.wait().await, Some(ConnectionOutcome::Drained));
+                assert_eq!(app.clone_count() - before, 2);
+            });
+        }
 
         #[test]
         fn slots_count_unpolled_calls_and_retained_results() {
@@ -361,11 +474,14 @@ macro_rules! cases {
         #[cfg(panic = "unwind")]
         #[test]
         fn queued_stream_ends_on_spawned_source_failure() {
-            type Lines = Queue<Map<ReturnInput>, Map<ForwardResult>>;
             run(1, async |app| {
                 let (feed, source) = failing_feed();
                 let stream = pin!(Lines::stream(&*app, PhantomData::<Log>, source));
                 read_until_failure(feed, stream, $spawned).await;
+
+                let (feed, source) = failing_feed();
+                let owner = pin!(Lines::start(&*app, PhantomData::<Log>, source));
+                check_source_failure(feed, owner, $spawned).await;
             });
         }
 
@@ -381,7 +497,7 @@ macro_rules! cases {
                 drop(closed);
                 feed.try_send(bad).unwrap();
                 // The tag is an Rc. Only the job inputs and outputs cross threads.
-                let mut owner = pin!(Pipeline::stream(&*app, PhantomData::<PlacementTag>, source));
+                let mut owner = pin!(Pipeline::start(&*app, PhantomData::<PlacementTag>, source));
                 let Some(first) = run_panicking(owner.next(), $spawned, "job inbox closed").await else {
                     return;
                 };
@@ -391,6 +507,8 @@ macro_rules! cases {
                 assert!(matches!(owner.next().await, Some(Ok(Ok((_, 7))))));
                 feed.close();
                 assert_eq!(owner.next().await, None);
+                assert_eq!(owner.as_mut().wait().await, Some(ConnectionOutcome::Drained));
+                assert_eq!(owner.wait().await, None);
             });
         }
 
@@ -434,13 +552,14 @@ macro_rules! cases {
             type Logs = Queue<Map<ReturnInput>, Map<ReadQueued, OneAtATime>>;
             run(2, async |app| {
                 let (feed, source) = feed();
-                let mut owner = Box::pin(Logs::stream(&*app, PhantomData::<Log>, source));
-                try_finish(pin!(owner.next())).expect_err("the first report is gated");
+                let mut owner = pin!(Logs::start(&*app, PhantomData::<Log>, source));
+                try_finish(pin!(owner.as_mut().wait())).expect_err("the first report is gated");
                 feed.first_report_started().await;
                 // One reporting, one queued, one waiting to send and one in the first map.
                 feed.expect_reads(4, 1).await;
-                drop(owner);
+                assert_eq!(owner.as_mut().cancel().await, Some(ConnectionOutcome::Cancelled));
                 feed.assert_released($spawned, 1).await;
+                assert_eq!(owner.wait().await, None);
             });
         }
 
@@ -472,6 +591,46 @@ macro_rules! cases {
                 assert!(feed.jobs[1].started.is_empty());
                 drop(output);
                 feed.assert_released($spawned, 1).await;
+            });
+        }
+
+        #[test]
+        fn typed_queue_uses_the_context_capacity_and_executor() {
+            run(1, async |$app| {
+                for slots in [1, 2] {
+                    $app.queue_capacity = NonZeroUsize::new(slots).unwrap();
+                    let (feed, source) = feed();
+                    let mut owner = pin!(QueuedLogs::start(&*$app, PhantomData::<Log>, source));
+                    if !$spawned {
+                        assert!(feed.reads.is_empty());
+                        try_finish(pin!(owner.as_mut().wait())).expect_err("A is gated");
+                    }
+                    // A is gated, then each queue slot and one blocked send.
+                    // Spawned stages reach this point without polling the owner.
+                    feed.jobs[0].started.recv().await.unwrap();
+                    feed.expect_reads(slots + 2, 3 - slots).await;
+                    assert!(poll_once(owner.as_mut().wait()).await.is_none());
+                    assert!(feed.jobs[1].started.is_empty());
+                    assert!(poll_once(owner.next()).await.is_none());
+                    if slots == 2 {
+                        assert_eq!(owner.as_mut().cancel().await, Some(ConnectionOutcome::Cancelled));
+                        feed.assert_released($spawned, 1).await;
+                    } else {
+                        feed.input.close();
+                        for (id, probe) in (*b"ABCDE").into_iter().zip(&feed.jobs) {
+                            let expected = if id == b'B' {
+                                finish_b(probe, true)
+                            } else {
+                                probe.gate.try_send(()).unwrap();
+                                Ok(id)
+                            };
+                            assert_eq!(owner.next().await, Some(expected));
+                        }
+                        assert!(owner.next().await.is_none());
+                        assert_eq!(owner.as_mut().wait().await, Some(ConnectionOutcome::Drained));
+                    }
+                    assert_eq!(owner.as_mut().wait().await, None);
+                }
             });
         }
 

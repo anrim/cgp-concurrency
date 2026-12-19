@@ -45,7 +45,7 @@ fn inline_coordinator_transfers_with_a_local_tag_and_refills_without_cloning() {
     let mut values = collect_send(output, false);
     values.sort_unstable();
     assert_eq!(values, items.each_ref());
-    assert_eq!(app.clones.0.load(Ordering::Relaxed), 0);
+    assert_eq!(app.clone_count(), 0);
 }
 
 type BorrowedSource<'a, T> = Pin<&'a mut dyn Stream<Item = Receiver<T>>>;
@@ -77,12 +77,12 @@ where
         PhantomData::<PlacementTag>,
         source
     ));
-    assert_eq!(app.clones.0.load(Ordering::Relaxed), 0);
+    assert_eq!(app.clone_count(), 0);
 
     let mut next = pin!(output.next());
     assert!(poll_once(next.as_mut()).await.is_none());
     assert_eq!(reads.get(), 2);
-    assert_eq!(app.clones.0.load(Ordering::Relaxed), 1);
+    assert_eq!(app.clone_count(), 1);
 
     // Both jobs are gated and the map is full. Only B's task can wake this
     // reader while the coordinator stays unpolled.
@@ -111,7 +111,7 @@ where
         T::from(1)
     );
     assert_eq!(output.next().await, None);
-    assert_eq!(app.clones.0.load(Ordering::Relaxed), 1);
+    assert_eq!(app.clone_count(), 1);
 }
 
 fn check_worker<R: CanSpawnTask + Send + Sync + 'static>(runtime: Arc<R>) {
@@ -121,7 +121,7 @@ fn check_worker<R: CanSpawnTask + Send + Sync + 'static>(runtime: Arc<R>) {
     let source = stream::iter([prefilled_inbox(5_u8).1]);
     let output = PlacementMap::stream(&app, PhantomData::<PlacementTag>, source);
     assert_eq!(collect_send(output, true), [5]);
-    assert_eq!(app.clones.0.load(Ordering::Relaxed), 2);
+    assert_eq!(app.clone_count(), 2);
 }
 
 // Each Branch stays inside its poll until the observer sees both worker threads.

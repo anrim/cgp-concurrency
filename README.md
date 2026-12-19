@@ -23,11 +23,11 @@ lets the first stage send results ahead until the queue fills.
 
 ```rust
 type Logs = stream::Queue<Map<Decode>, Map<Report>>;
-let logs = Logs::stream(&app, PhantomData::<Log>, lines);
+let logs = Logs::start(&app, PhantomData::<Log>, lines);
 ```
 
 The application sets `queue_capacity` independently of `map_limit`.
-Pin `logs` to read results as they arrive.
+Pin `logs` to read results, wait for both stages or cancel.
 [Choosing a direct pipe or a bounded queue](docs/DESIGN.md#stream-queue)
 
 [See the collection combinators](#collection-combinators-at-a-glance) ·

@@ -140,8 +140,8 @@ Run the [log reader](../crates/main/cgp-concurrency/examples/queue.rs)
 with `cargo run --locked -p cgp-concurrency --no-default-features --example queue`.
 It starts `stream::Queue<Map<Decode>, Map<Report>>` under the `Log` tag
 with one queue slot. Expect `invalid status` for `GET /cart ?` and
-`HTTP 200` for the next line before closing the feed. Read to the end.
-The example borrows a local string, so it runs inline.
+`HTTP 200` for the next line before closing the feed. Read to the end
+and collect `Drained`. The example borrows a local string, so it runs inline.
 [Queue requirements](TRACEABILITY.md#stream-queue)
 
 #### Read a queued stream {#queue-executors .verification}
@@ -158,6 +158,9 @@ In `queued_stream_ends_on_spawned_source_failure`, deliver 7 before making
 the next source read panic. With panic unwinding enabled, the inline
 reader observes the panic. Both local and both worker executors end the
 stream without turning the task failure into an item error.
+Repeat with `start`. Interrupt a wait, read to EOF and request cancellation.
+The spawned owner’s resumed wait reports `TaskFailed(Panicked(...))`
+with the original message. The next returns `None`.
 
 #### Queue handler failure {.verification}
 
@@ -165,7 +168,7 @@ In `queued_handler_panic_is_an_item_error_on_spawned_executors`, close
 the first handler’s inbox. Inline, the panic unwinds. On both runtimes,
 local and worker maps convert the panic to an application error. The
 second map returns `Ok(Err(...))`, then a fresh inbox delivers 7.
-Close the feed and read to the end. The same `Rc` tag selects
+Close the feed and check for `Drained` once. The same `Rc` tag selects
 the handler in all five modes.
 
 #### Select records on either side of a queue {.verification}
@@ -189,7 +192,7 @@ records individually and check that all four arrive.
 Reverse the limits in `typed_queue_limits_the_downstream_map_to_one_slot`.
 With two upstream slots, either A or B can reach the single downstream
 slot first. Gate that handler. One item queues, one waits to send and
-one remains in the first map. Drop the stream and check that E stayed unread,
+one remains in the first map. Cancel and check that E stayed unread,
 only one handler started and all five items were released.
 
 #### Queue capacity lookup {.verification}
@@ -205,6 +208,48 @@ verify that only A started.
 The [lookup test](../crates/tests/cgp-concurrency-tests/tests/dispatch/stream_map/composition.rs)
 uses `UseContext` with `HasField` keyed by the exact queue type. Drop the
 stream before polling it. Expect one capacity lookup and zero source reads.
+
+#### Cancel during queue intake {.verification}
+
+In `typed_queue_cancel_leaves_the_next_input_unread`, give the first map
+eight slots. On each spawned executor, cancel from the first source read
+with seven more records ready. Repeat by dropping the owner. Only the
+first read begins. The [intake test](../crates/main/cgp-concurrency/src/stream/connection.rs)
+also checks that an item returned during shutdown never reaches the map.
+Inline, interrupt a pending read, make a second record ready and cancel
+before polling again. Resume the borrowed source at that record.
+After explicit cancellation, the owner reports `Cancelled`.
+
+#### Cancel a directly attached map {.verification}
+
+Repeat the [intake check](#cancel-during-queue-intake) in all five modes
+with `direct_map_cancel_leaves_the_next_input_unread`. Build the producer
+with `Map::owned` and pass `map.attach(source)` to `connect`. The same
+read counts and shutdown outcomes must hold even though the map was
+attached before the connection existed.
+
+In the [owned map wakeup test](../crates/tests/cgp-concurrency-tests/tests/dispatch/stream_map.rs),
+use eight slots and eight ready items. Expect one wake before the first
+handler starts, then no extra wake on any ready result. An idle feed
+must wait for a fresh item. Check that the new item wakes the reader
+and reaches its handler on the following poll.
+
+#### Queue owner {.verification}
+
+In `typed_queue_uses_the_context_capacity_and_executor`, start both
+stages with A gated and each map limited to one. Drive inline progress
+with a borrowed wait. On spawned executors, let the queue fill without
+polling the owner. In all modes, interrupt a wait while A is gated.
+
+| `queue_capacity` | Before releasing A | Outcome |
+| --- | --- | --- |
+| 1 | B queued, C waiting to send, D and E unread | Return an item error for B, deliver C through E, then collect `Drained` once. |
+| 2 | B and C queued, D waiting to send, E unread | Cancel with A blocked, account for each item and collect `Cancelled` once. |
+
+On local and worker executors, start a queued `FilterMap` followed by a
+`Map` and drop the setup application before reading. Expect one application
+copy per stage and no more through drain. The filter skips an empty item
+and preserves the original `Rc` on local executors and `Arc` on workers.
 
 ### Inline connection {.verification .validation}
 
@@ -373,6 +418,9 @@ and [connected stages](TRACEABILITY.md#connected-stages). Compare
 [live and ordered refill](#admission-and-cleanup). Preserve item errors,
 skips and input positions. `single_slot_owned_map_can_be_read_without_pinning`
 calls `next()` directly on the inline identity map over `stream::iter(0..10)`.
+Check [wakeups during direct attachment](#cancel-a-directly-attached-map)
+and compare `owned_map` with `stream_map` in the
+[stream benchmark](../crates/tests/cgp-concurrency-tests/benches/README.md#streams).
 
 In `pending_item_enters_the_queue_before_the_next_source_read`, check
 occupancy with one and three slots. With A–C queued and D waiting, E

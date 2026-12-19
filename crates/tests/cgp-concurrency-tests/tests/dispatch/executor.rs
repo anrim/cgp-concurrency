@@ -47,6 +47,10 @@ impl Clone for CloneCount {
 type Worker<R> = App<Arc<R>>;
 
 impl<R> App<R> {
+    pub(super) fn clone_count(&self) -> usize {
+        self.clones.0.load(Ordering::Relaxed)
+    }
+
     pub(super) fn new(runtime: R) -> Self {
         Self {
             runtime,

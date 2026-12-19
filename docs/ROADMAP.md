@@ -121,6 +121,12 @@ owns the work. [Requirements and checks](TRACEABILITY.md#stream-queue)
   read. A getter keyed by the queue type runs once at setup.
   [Capacity lookup](DESIGN.md#configure-queue-capacity) · [Capacity checks](TESTING.md#queue-capacity-lookup)
 
+- [x] [**Start and manage a queued pipeline.**]{#start-stream-queue .task}
+  Use `Logs::start` to keep the owner. Interrupt a wait, finish reading
+  and collect `Drained` once. Cancel with a full queue and verify that
+  both stages exit without reading the next record.
+  [Owner lifetime](DESIGN.md#keep-the-connection-owner) · [Owner checks](TESTING.md#queue-owner)
+
 **Forward compatibility.** A [router](#route-an-open-feed-to-bounded-outputs)
 must let each destination drain accepted records when routing stops.
 A [pool](#submit-jobs-to-a-bounded-pool-and-drain-accepted-work) must share
