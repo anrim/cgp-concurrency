@@ -74,6 +74,8 @@ the producer needs the unsent item. Pass the consumer to
 `output.send(item)` to recover `Err(item)` on closure. Dropping the send
 releases the item. Use `output.forward(source)` to stop at the first
 failed send or when the consumer leaves an idle source.
+If both stages are infallible, write `|mut output: stream::StageSender<_>|`
+to select the default error type. The consumer can then use `input.map(Ok)`.
 For a custom source, `output.closed().await` signals queue closure.
 The consumer can still produce a final result before it exits.
 

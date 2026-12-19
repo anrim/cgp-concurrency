@@ -187,6 +187,27 @@ pub struct ConnectionBuilder<P, T> {
 /// ```rust
 #[doc = include_str!("../../examples/recover_send.rs")]
 /// ```
+///
+/// If neither stage reports an error, annotate the sender as `StageSender<_>`
+/// to select [`Infallible`]. Here the inline consumer takes one record.
+/// The queue accepts B before the consumer exits, so only C is returned.
+///
+/// ```rust
+/// use core::{num::NonZeroUsize, pin::pin};
+/// use cgp_concurrency::prelude::*;
+/// use futures_lite::{StreamExt, future::block_on};
+///
+/// let mut retry = None;
+/// {
+///     let producer = stream::connect_with(NonZeroUsize::MIN, async |mut out: stream::StageSender<_>| {
+///         retry = out.forward(stream::iter(['A', 'B', 'C'])).await.err();
+///     });
+///     let mut owner = pin!(producer.start(&ErrorOnly::<()>::default(), |input| input.take(1).map(Ok)));
+///     assert_eq!(block_on(owner.next()), Some('A'));
+///     assert_eq!(block_on(owner.wait()), Some(ConnectionOutcome::ConsumerEndedEarly));
+/// }
+/// assert_eq!(retry, Some('C'));
+/// ```
 pub fn connect_with<T, E, P: Future<Output = ()>>(
     capacity: NonZeroUsize,
     producer: impl FnOnce(StageSender<T, E>) -> P,

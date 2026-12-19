@@ -358,6 +358,11 @@ resumes at C. Inline checks also verify that consumer failure wakes idle
 forwarding before new input arrives, leaves that input unread and keeps
 inner item errors separate from the terminal error.
 
+The [`connect_with` doctest](../crates/main/cgp-concurrency/src/stream/connection.rs)
+uses `StageSender<_>` for an infallible producer and consumer. With one queue
+slot, the inline consumer takes A. B enters the queue before the consumer
+exits. Only the rejected C returns to the producer.
+
 In all five modes, let the consumer drop its input and wait for the producer
 to observe `closed()`. The reader still receives the consumer’s final result
 before `ConsumerEndedEarly`. Repeat with A queued, closing the producer
