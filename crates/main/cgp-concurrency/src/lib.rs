@@ -7,6 +7,13 @@
 [filter_map]: crate::FilterMap
 [map]: crate::Map
 [map_limits]: crate::Map#select-limits-per-stage
+[connect_inline]: crate::stream::connect
+[connect_owned]: crate::stream::ConnectionBuilder::start
+[connect_map]: crate::Map::owned
+[recover_send]: crate::stream::connect_with
+[producer_failure]: crate::stream::StageSender::fail
+[cancel_connection]: crate::stream::Connection::cancel
+[drain_feeds]: crate::stream::Connection::wait
 [zip]: crate::Map#pair-inputs-with-zip
 [flat_map]: crate::Map#flatten-successful-batches
 [partition]: crate::Map#partition-by-a-borrowed-predicate

@@ -26,6 +26,7 @@ and requests abort for unfinished tasks if you drop it.
 | Question | Guide |
 | --- | --- |
 | What does the caller need, and what behavior can they rely on? | [Requirements and use cases](docs/REQUIREMENTS.md) |
+| Where can I find the design, implementation and checks for a requirement? | [Traceability matrix](docs/TRACEABILITY.md) |
 | Why does the implementation work this way? | [Design](docs/DESIGN.md) |
 | Which checks exercise a requirement or a caller’s workflow? | [Testing and coverage](docs/TESTING.md#caller-coverage) |
 | What will the next features deliver? | [Roadmap and backlog](docs/ROADMAP.md) |
@@ -241,6 +242,13 @@ Run these from the workspace root.
 | [Fork](crates/main/cgp-concurrency/examples/fork.rs) | Join build workers, stop two groups with one token and reject late work. | `cargo run --locked -p cgp-concurrency --features smol --example fork` |
 | [Filter](crates/main/cgp-concurrency/examples/filter.rs) | Borrow documents for a predicate and move matching documents into the result. | `cargo run --locked -p cgp-concurrency --no-default-features --example filter` |
 | [FilterMap](crates/main/cgp-concurrency/examples/filter_map.rs) | Parse ports, skip comments and deliver values and errors as they become ready. | `cargo run --locked -p cgp-concurrency --no-default-features --example filter_map` |
+| [Inline connection](crates/main/cgp-concurrency/examples/connect_inline.rs) | Read HTTP statuses through two borrowed handler stages with a one-slot queue while the feed stays open. | `cargo run --locked -p cgp-concurrency --no-default-features --example connect_inline` |
+| [Two live feeds](crates/main/cgp-concurrency/examples/drain_feeds.rs) | Drain one log while the other keeps delivering records, then collect both outcomes. | `cargo run --locked -p cgp-concurrency --no-default-features --example drain_feeds` |
+| [Owned stages](crates/main/cgp-concurrency/examples/connect_owned.rs) | Let both stages advance before the first read on a local executor. | `cargo run --locked -p cgp-concurrency --features smol --example connect_owned` |
+| [Connected map](crates/main/cgp-concurrency/examples/connect_map.rs) | Read an item error and a later success while an earlier log record waits. | `cargo run --locked -p cgp-concurrency --features smol --example connect_map` |
+| [Recover a send](crates/main/cgp-concurrency/examples/recover_send.rs) | Keep the unsent log record after a consumer error and resume at the first unread line. | `cargo run --locked -p cgp-concurrency --no-default-features --example recover_send` |
+| [Producer failure](crates/main/cgp-concurrency/examples/producer_failure.rs) | Keep the delivered log record and collect the source error once. | `cargo run --locked -p cgp-concurrency --no-default-features --example producer_failure` |
+| [Cancel a connection](crates/main/cgp-concurrency/examples/cancel_connection.rs) | Stop with unread output and resume the wait for both exits. | `cargo run --locked -p cgp-concurrency --no-default-features --example cancel_connection` |
 | [Map](crates/main/cgp-concurrency/examples/map.rs) | Stream two log reads at a time and compare their ready results with the ordered batch. | `cargo run --locked -p cgp-concurrency --no-default-features --example map` |
 | [Zip](crates/main/cgp-concurrency/examples/zip/main.rs) | Pair hosts and ports and reject unequal lengths when every item needs a partner. | `cargo run --locked -p cgp-concurrency --no-default-features --example zip` |
 | [FlatMap](crates/main/cgp-concurrency/examples/flat_map/main.rs) | Read lines from each ready log before EOF, or collect an input-ordered report. | `cargo run --locked -p cgp-concurrency --no-default-features --example flat_map` |

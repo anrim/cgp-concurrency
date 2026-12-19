@@ -7,6 +7,10 @@ license = { workspace = true }
 publish = false
 
 [[example]]
+name = "file_service"
+required-features = ["tokio", "smol"]
+
+[[example]]
 name = "publish_site"
 test = true
 

@@ -28,6 +28,76 @@ Import `StreamPipeline` and call `Map::<Job>::stream(&app, tag, source)`
 for bounded, ready-order results. `Map::<Job>::map(&app, requests)` collects
 finite results in input order. Both use the same executor and admission limit.
 
+Use [`stream::connect(capacity, source).start(&app, consumer)`][connect_inline]
+to put a bounded queue between two stages. The consumer factory runs once
+on the caller. Pin the owner and call `next()` to read. Import `Connection`
+from the prelude for `wait()`. Both operations can be interrupted and resumed.
+
+The application's `AsyncExecutorComponent` selects where the stages run.
+`InlineExecution` drives borrowed stages during reads and waits. It needs
+no runtime. [`LocalExecution`][connect_owned] uses `CanSpawnLocalTask` and
+accepts owned non-`Send` streams. `WorkerExecution` uses `CanSpawnTask` and
+requires `Send` streams and items. Keep the executor running for either
+owned mode. One unread output pauses the consumer and a full queue can
+hold back one pending send from the producer.
+
+To [run a live map in either stage][connect_map], use
+`AttachStream` from the prelude. Prepare
+`let map = Map::<Job>::owned(app, tag);` and pass `|input| map.attach(input)`
+as the consumer or `map.attach(source)` as the producer. The calls share
+one application. The map uses its own context, so a local connection can
+run inline handlers. Set `map_limit` separately from queue capacity. Results
+arrive as they finish, including item errors. A blocked upstream send can
+hold one result outside the map limit.
+
+After the source closes, read to EOF, then call `owner.wait().await`
+for `Some(ConnectionOutcome::Drained)`.
+An unread result keeps this wait pending. If you may need to read again,
+use `owner.as_mut().wait()` and drop the pending wait before reading.
+Unread output pauses both inline stages. Read it to let the producer run
+again. A spawned producer can still report failure while the reader pauses.
+To [merge two feeds][drain_feeds], pass pinned borrows to
+`futures_util::stream::select`. Release the merged reader before waiting
+on each owner.
+
+To [stop without draining][cancel_connection], call `owner.cancel().await`.
+To signal now and wait later, call `owner.as_mut().request_cancel()`.
+Both calls signal immediately. If you interrupt `owner.as_mut().cancel()`,
+resume with `owner.wait().await` to collect the outcome once.
+If cancellation wins, both stages stop and unread work is released.
+Records already delivered or accepted elsewhere stay with the recipient.
+An earlier failure or early consumer exit keeps its original outcome.
+
+Use [`stream::connect_with(capacity, producer)`][recover_send] when
+the producer needs the unsent item. Pass the consumer to
+`.start(&app, consumer)`. The producer gets a `StageSender`. Await
+`output.send(item)` to recover `Err(item)` on closure. Dropping the send
+releases the item. Use `output.forward(source)` to stop at the first
+failed send or when the consumer leaves an idle source.
+If both stages are infallible, write `|mut output: stream::StageSender<_>|`
+to select the default error type. The consumer can then use `input.map(Ok)`.
+For a custom source, `output.closed().await` signals queue closure.
+The consumer can still produce a final result before it exits.
+
+If the source fails, call [`output.fail(error)`][producer_failure] before
+finishing producer cleanup. This consumes the sender, stops the consumer
+and releases any queued or undelivered work. Readers and external
+destinations keep records already received. The wait reports
+`ProducerFailed(error)` after both stages exit. Both stages use the
+same error type.
+
+The consumer yields `Ok(item)` for delivery and `Err(error)` to stop.
+Use `Ok(Err(item_error))` to deliver a recoverable error. Early success
+with work outstanding reports `ConsumerEndedEarly`. Failure reports
+`ConsumerFailed(error)`. Both close the queue and wake the producer.
+The wait stays pending until the producer finishes cleanup.
+
+Dropping an owned connection requests abort of both tasks. The executor
+finishes cleanup. If a task panics or loses its runtime, polling the reader
+or wait observes the failure, requests abort of the other task and discards
+any unread output. `wait()` reports `ConnectionOutcome::TaskFailed` after
+both exits.
+
 Use `CollectMap<H>::compute_async(&app, tag, source)` when a caller needs
 all results in input order. A later completion frees its slot while an earlier
 job waits. Closing the source lets the collector finish once all jobs drain.
@@ -50,13 +120,14 @@ cargo add --path ../cgp-concurrency/crates/main/cgp-concurrency --features smol
 ```
 
 Enable `smol`, `tokio`, or both for native executors. `Join`, `ParallelHandlers`,
-`Map`, `FilterMap`, `Filter` and dependency graphs work without either feature. The examples use
-`cgp-core` for macros and `futures-lite` to drive futures.
+`Map`, `FilterMap`, `Filter`, `stream::connect` and dependency graphs work
+without either feature. The examples use `cgp-core` for macros, `futures-lite`
+to drive futures and `futures-util` for stream adapters.
 Several examples import traits or providers such as `PromoteRef` from `cgp-handler`.
 Some use `async-channel` to pass inputs, publish results or coordinate tasks.
 
 ```sh
-cargo add cgp-core@0.8 cgp-handler@0.8 futures-lite@2 async-channel@2
+cargo add cgp-core@0.8 cgp-handler@0.8 futures-lite@2 futures-util@0.3 async-channel@2
 ```
 
 ## Usage
@@ -102,9 +173,11 @@ its future must be `Send`, including any inline state it carries across awaits.
 
 #### Spawn local or worker tasks
 
-Both spawning modes require a `Clone + 'static` application that implements
-`CanRaiseError<TaskFailure>`. Each invocation shares one context clone among
-its tasks. Branch inputs, outputs and errors must be `'static`. This means
+Spawned branches share a `'static` application that implements
+`CanRaiseError<TaskFailure>`. When the caller lends the application, each
+invocation clones it once for all branches. [`Map::owned`][connect_map]
+moves the application into the map and needs no `Clone` implementation.
+Branch inputs, outputs and errors must be `'static`. This means
 they can outlive the caller's stack frame. They can still be dropped promptly,
 and a handler can borrow from data its task owns. A map's input iterator stays
 with the caller. Only the admitted items enter the branch tasks.
@@ -1273,6 +1346,13 @@ A provider that submits its own tasks can wrap their join future with `HandlerTa
 [filter_map]: examples/filter_map.rs
 [map]: examples/map.rs
 [map_limits]: examples/map_limits.rs
+[connect_inline]: examples/connect_inline.rs
+[connect_owned]: examples/connect_owned.rs
+[connect_map]: examples/connect_map.rs
+[recover_send]: examples/recover_send.rs
+[producer_failure]: examples/producer_failure.rs
+[cancel_connection]: examples/cancel_connection.rs
+[drain_feeds]: examples/drain_feeds.rs
 [zip]: examples/zip/main.rs
 [flat_map]: examples/flat_map/main.rs
 [partition]: examples/partition/main.rs

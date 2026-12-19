@@ -1,15 +1,16 @@
 //! Bounded maps and filters share admission, ordered collection and task cleanup.
 
 use alloc::vec::Vec;
+use core::convert::Infallible;
 use core::num::NonZeroUsize;
-use core::pin::pin;
 
+use cgp::error::ErrorOnly;
 use cgp::prelude::*;
-use cgp_handler::Handler;
+use cgp_handler::{Handler, HandlerComponent};
 use futures_util::{FutureExt, StreamExt};
 
 use crate::executor::{BindBranches, StartBranch};
-use crate::stream::{Stream, dispatch_bounded};
+use crate::stream::{Fold, Stream, dispatch_bounded};
 
 mod filter;
 mod filter_map;
@@ -33,34 +34,63 @@ where
 {
     let bound = Exec::bind(app);
     let requests = source().enumerate();
-    let mut ready = pin!(dispatch_bounded(
-        bound,
-        requests,
-        limit,
-        |bound, (index, input)| { Exec::start(bound, input).map(move |result| (index, result)) }
-    ));
-    let mut results = Vec::new();
-    let mut skipped = false;
-    while let Some((index, result)) = ready.next().await {
-        if index >= results.len() {
-            results.resize_with(index + 1, || None);
-        }
-        let selected = result.map(&select).transpose();
-        skipped |= selected.is_none();
-        results[index] = selected;
-    }
+    let ready = dispatch_bounded(bound, requests, limit, |bound, (index, input)| {
+        Exec::start(bound, input).map(move |result| (index, result))
+    })
+    .map(move |(index, result)| (index, result.map(&select).transpose()));
 
-    // Only skips leave empty slots. Compact them in order and release excess
-    // capacity so a small selection need not retain the whole batch allocation.
-    if skipped {
-        results.retain(Option::is_some);
-        results.shrink_to_fit();
+    // Item errors occupy their original positions. Storing one cannot fail.
+    let Ok(report) = Fold::<StoreAtIndex>::fold_stream(
+        &ErrorOnly::<Infallible>::default(),
+        PhantomData::<()>,
+        Ordered {
+            slots: Vec::new(),
+            skipped: false,
+        },
+        ready,
+    )
+    .await;
+    report.finish()
+}
+
+struct Ordered<T> {
+    slots: Vec<Option<T>>,
+    skipped: bool,
+}
+
+#[cgp_impl(new StoreAtIndex)]
+impl<T> Handler<(), (Ordered<T>, (usize, Option<T>))> for ErrorOnly<Infallible> {
+    type Output = Ordered<T>;
+
+    async fn handle(
+        &self,
+        _: PhantomData<()>,
+        (mut report, (index, item)): (Ordered<T>, (usize, Option<T>)),
+    ) -> Result<Ordered<T>, Infallible> {
+        if index >= report.slots.len() {
+            report.slots.resize_with(index + 1, || None);
+        }
+        report.skipped |= item.is_none();
+        report.slots[index] = item;
+        Ok(report)
     }
-    // The exact length lets collect reuse the buffer for compatible layouts.
-    results
-        .into_iter()
-        .map(|slot| slot.expect("every remaining slot has a result"))
-        .collect()
+}
+
+impl<T> Ordered<T> {
+    fn finish(self) -> Vec<T> {
+        let Self { mut slots, skipped } = self;
+        // Only skips leave empty slots. Compact them in order and release excess
+        // capacity so a small selection need not retain the whole batch allocation.
+        if skipped {
+            slots.retain(Option::is_some);
+            slots.shrink_to_fit();
+        }
+        // The exact length lets collect reuse the buffer for compatible layouts.
+        slots
+            .into_iter()
+            .map(|slot| slot.expect("every remaining slot has a result"))
+            .collect()
+    }
 }
 
 #[cfg(test)]

@@ -6,6 +6,10 @@
 //! Bind [`Fold`], [`Reduce`], [`Find`], [`Any`] or [`All`] to pass the source
 //! directly to a tagged handler. Bind [`Map`], [`Filter`] or [`FilterMap`] as an
 //! async computer to return input-ordered results after the source closes.
+//! Use [`CooperativeReads`] with [`AttachStream`] to yield periodically in a custom stage.
+//! Use [`connect`] for a bounded queue between stages on the application's executor.
+//! Use [`Map::owned`] to move a tagged map into either stage.
+//! Use [`connect_with`] to recover an unsent item or report an error from either stage.
 
 #![expect(
     clippy::needless_lifetimes,
@@ -19,12 +23,21 @@ use cgp::prelude::*;
 use cgp_handler::{Computer, ComputerComponent, Handler};
 use cgp_handler_extra::stream::Native;
 pub use cgp_handler_extra::stream::{
-    All, Any, AttachStream, Find, Fold, IntoStream, Reduce, Stream, iter, once,
+    All, Any, AttachStream, CooperativeReads, Find, Fold, IntoStream, Reduce, Stream, iter, once,
 };
 use futures_util::StreamExt;
 
-use crate::executor::{BindBranches, StartBranch};
+use crate::executor::{BindBranches, BranchContext, StartBranch};
 use crate::{HasAsyncExecutor, Keep};
+
+mod connection;
+
+pub use connection::{
+    Connection, ConnectionBuilder, ConnectionItems, ConnectionOutcome, ProducerBuilder, StageInput,
+    StageSender, StartConnection, connect, connect_with,
+};
+#[doc(hidden)]
+pub use connection::{ConnectionStages, InlineConnection, OwnedConnection};
 
 /// Bounded [`crate::Map`] over a raw stream. Attach with [`crate::StreamPipeline`]
 /// for ready-order results or bind [`cgp_handler::AsyncComputer`] for input-order collection.
@@ -33,6 +46,58 @@ pub type Map<Branch, Limit = cgp::field::impls::UseField<Symbol!("map_limit")>> 
 
 /// Collect an input-ordered report using the same limit key as the live [`Map`].
 pub use Map as CollectMap;
+
+/// A live map that owns its application. Build it with [`Map::owned`]
+/// and use [`AttachStream::attach`] on either side of a connection.
+pub struct OwnedMap<App, Code, Job> {
+    app: App,
+    limit: NonZeroUsize,
+    handler: PhantomData<fn() -> (Code, Job)>,
+}
+
+impl<Job, Limit, Mode> crate::Map<Job, Limit, Mode> {
+    /// Move the application into a live map so the stream can outlive the
+    /// caller. The limit is read once. All admitted calls share this
+    /// application and keep the original handler tag.
+    ///
+    /// The source stays with the map coordinator. It can borrow data unless
+    /// the coordinator itself is submitted to an executor. Use
+    /// [`StreamPipeline::stream`](crate::StreamPipeline::stream) to borrow
+    /// the application as well.
+    #[cfg_attr(
+        feature = "smol",
+        doc = concat!("\n\n```rust\n", include_str!("../examples/connect_map.rs"), "\n```")
+    )]
+    pub fn owned<App, Code>(app: App, _: PhantomData<Code>) -> OwnedMap<App, Code, Job>
+    where
+        Limit: FieldGetter<App, Self, Value = NonZeroUsize>,
+    {
+        OwnedMap {
+            limit: *Limit::get_field(&app, PhantomData),
+            app,
+            handler: PhantomData,
+        }
+    }
+}
+
+impl<App, Code, Job, S> AttachStream<S> for OwnedMap<App, Code, Job>
+where
+    S: Stream,
+    App: HasAsyncExecutor + HasErrorType,
+    Job: Handler<App, Code, S::Item>,
+    App::Executor: StartBranch<App, Code, Job, S::Item>,
+{
+    type Item = Result<Job::Output, App::Error>;
+
+    fn attach(self, source: S) -> impl Stream<Item = Self::Item> {
+        CooperativeReads.attach(dispatch_bounded(
+            App::Executor::own(self.app),
+            source,
+            self.limit,
+            App::Executor::start,
+        ))
+    }
+}
 
 /// Bounded [`crate::Filter`] over a raw stream. Attach with [`crate::StreamPipeline`]
 /// for ready-order results or bind [`cgp_handler::AsyncComputer`] for input-order collection.
@@ -88,12 +153,12 @@ where
 
     fn attach(self, source: S) -> impl Stream<Item = Self::Item> {
         let inputs = self.previous.attach(source);
-        dispatch_bounded(
+        CooperativeReads.attach(dispatch_bounded(
             App::Executor::bind(self.app),
             inputs,
             self.limit,
             App::Executor::start,
-        )
+        ))
     }
 }
 
@@ -147,55 +212,36 @@ where
     }
 }
 
-// Bind once per invocation. The caller can retain an input index in the job future
-// when collecting ordered results. A live map delivers each job's own result.
+// The driver decides when to ask for a call. Budget intake so a large
+// map limit cannot drain an always-ready source before polling its jobs.
+struct Calls<Bound, Start>(Bound, Start);
+
+impl<S, Bound, Start, Work> AttachStream<S> for Calls<Bound, Start>
+where
+    S: Stream,
+    Bound: Clone,
+    Start: Fn(Bound, S::Item) -> Work,
+    Work: Future,
+{
+    type Item = Work;
+
+    fn attach(self, source: S) -> impl Stream<Item = Work> {
+        let Self(bound, start) = self;
+        CooperativeReads
+            .attach(source)
+            .map(move |item| start(bound.clone(), item))
+    }
+}
+
+// Live maps budget delivery directly. Ordered collectors get that budget
+// from Fold, which records each ready result before polling for another.
 pub(crate) fn dispatch_bounded<Bound: Clone, Input, Work: Future>(
     bound: Bound,
     inputs: impl Stream<Item = Input>,
     limit: NonZeroUsize,
     start: impl Fn(Bound, Input) -> Work,
 ) -> impl Stream<Item = Work::Output> {
-    // Budget intake as well as delivery. A large limit can otherwise drain
-    // a ready source before buffered jobs receive their first poll.
-    let jobs = Cooperative::new(inputs).map(move |input| start(bound.clone(), input));
-    Cooperative::new(jobs.buffer_unordered(limit.get()))
-}
-
-pin_project_lite::pin_project! {
-    struct Cooperative<S> {
-        #[pin]
-        source: S,
-        remaining: usize,
-    }
-}
-
-impl<S> Cooperative<S> {
-    const BUDGET: usize = 64;
-    fn new(source: S) -> Self {
-        Self {
-            source,
-            remaining: Self::BUDGET,
-        }
-    }
-}
-
-impl<S: Stream> Stream for Cooperative<S> {
-    type Item = S::Item;
-    fn poll_next(
-        self: core::pin::Pin<&mut Self>,
-        cx: &mut core::task::Context<'_>,
-    ) -> core::task::Poll<Option<S::Item>> {
-        use core::task::Poll;
-        let this = self.project();
-        if *this.remaining == 0 {
-            *this.remaining = Self::BUDGET;
-            cx.waker().wake_by_ref();
-            return Poll::Pending;
-        }
-        let item = this.source.poll_next(cx);
-        if matches!(item, Poll::Ready(Some(_))) {
-            *this.remaining -= 1;
-        }
-        item
-    }
+    Calls(bound, start)
+        .attach(inputs)
+        .buffer_unordered(limit.get())
 }

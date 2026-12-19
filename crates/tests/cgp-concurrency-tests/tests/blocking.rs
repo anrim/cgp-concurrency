@@ -10,6 +10,10 @@ use requests::first_response;
 #[path = "blocking/configuration.rs"]
 mod configuration;
 
+#[cfg(any(feature = "tokio", feature = "smol"))]
+#[path = "../examples/file_service.rs"]
+mod file_service;
+
 use core::pin::Pin;
 use core::task::{Context, Poll};
 use std::panic::{AssertUnwindSafe, catch_unwind};

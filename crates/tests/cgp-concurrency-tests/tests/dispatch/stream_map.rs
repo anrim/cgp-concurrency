@@ -68,6 +68,17 @@ impl Handler<Read, Receiver<u32>> for App {
 }
 
 #[test]
+fn single_slot_owned_map_can_be_read_without_pinning() {
+    let map = Map::<ReturnInput>::owned(App::new(1), PhantomData::<Read>);
+    let mut output = map.attach(cgp_concurrency::stream::iter(0..10));
+    // next() on the unpinned stream requires Unpin even for an async call.
+    for expected in 0..10 {
+        assert_eq!(block_on(output.next()), Some(Ok(expected)));
+    }
+    assert_eq!(block_on(output.next()), None);
+}
+
+#[test]
 fn tagged_map_reads_its_limit_at_setup_and_admits_one_item_per_demand() {
     let app = App::new(1);
     let tag = PhantomData::<Read>;

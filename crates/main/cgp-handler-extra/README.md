@@ -133,6 +133,11 @@ with `PipeHandlers`. All three queued lines remain unread at construction.
 A native `take(1)` reads through the first warning and leaves one line queued.
 The same stream then delivers a warning sent after the preview.
 
+For a custom stage with an always-ready source, import
+`cgp_handler_extra::stream::{AttachStream, CooperativeReads}` and call
+`CooperativeReads.attach(source)`. It yields periodically before the next
+read. Folds and searches already do this. Each adapter has its own budget.
+
 ## Accumulate in order
 
 Use `Fold::<H>::fold_stream(&app, tag, seed, source)` or

@@ -1,20 +1,20 @@
-# User needs and requirements
+# User needs and requirements {#user-needs-and-requirements}
 
-## Purpose
+## Purpose {#purpose}
 
 This document describes what callers need from CGP Concurrency and the behavior they can expect for each need.
 
-## Scope
+## Scope {#scope}
 
-The requirements cover streams, batches, dependency graphs, coordination within and across services, and visibility into progress and resource use.
+The requirements cover streams, batches, dependency graphs, coordination within and across services, and visibility into progress and resource use. The [matrix](TRACEABILITY.md#requirements-traceability) distinguishes current checks from planned work, including proposals for the build application and workflow recovery.
 
-## Intended use
+## Intended use {#intended-use}
 
 CGP Concurrency is a stream-native asynchronous framework for building distributed streaming applications in Rust. Callers combine handlers into pipelines, limit concurrent work and read results while input is still arriving. The same pipeline can process a live feed, a batch or a single request.
 
 Callers can express dependencies between steps as a directed acyclic graph (DAG). Independent steps can run concurrently. Several requests can follow the same graph at once, with separate limits on active requests and on steps within each request.
 
-## User needs
+## User needs {#user-needs}
 
 Each need has an acceptance scenario and a table of requirements. Functional requirements (FR) describe what callers can do and observe. Non-functional requirements (NFR) specify constraints on resource use, responsiveness and compatibility.
 
@@ -72,7 +72,7 @@ Each need has an acceptance scenario and a table of requirements. Functional req
 | [Release a dropped join]{#req-release-a-dropped-join .requirement satisfies="need-parallel-checks"} | FR | Dropping a join releases retained results and inline work immediately and requests abort of unfinished spawned branches. |
 | [Report the first listed branch error]{#req-report-the-first-listed-branch-error .requirement satisfies="need-parallel-checks"} | FR | By default, checks on one input return the first error in the listed order only after all checks finish. That failure skips the next stage. |
 | [Limit copies when starting branches]{#req-limit-copies-when-starting-branches .requirement satisfies="need-parallel-checks"} | NFR (resource use) | Each additional branch needs one copy of the shared input. The last branch receives the original. Zero or one branch accepts an input that cannot be copied. |
-| [Bound application copies]{#req-bound-application-copies .requirement satisfies="need-parallel-checks"} | NFR (resource use) | An inline join or map borrows the application context. A spawned join or map copies it once per call, including across refills. |
+| [Bound application copies]{#req-bound-application-copies .requirement satisfies="need-parallel-checks"} | NFR (resource use) | With a borrowed application, an inline join or map uses the original and a spawned join or map clones it once per run. A map that takes ownership shares the supplied application without cloning it. Refilling a slot makes no further application copy. |
 | [Bound the size of an inline join]{#req-bound-the-size-of-an-inline-join .requirement satisfies="need-parallel-checks"} | NFR (resource use) | For 1 KiB results, doubling an inline join from 4 to 8 or 8 to 16 branches increases its size by a factor of at most 2.5. |
 
 ### Read results as they become ready {#need-live-results .need}
@@ -84,7 +84,7 @@ Each need has an acceptance scenario and a table of requirements. Functional req
 | [Handle each accepted item once]{#req-handle-each-accepted-item-once .requirement satisfies="need-live-results"} | FR | In a completed map, each accepted item causes one handler call and produces one value or error. |
 | [Deliver ready map results]{#req-deliver-ready-map-results .requirement satisfies="need-live-results"} | FR | A ready value or error wakes the reader even if an earlier item waits and no new input arrives. Simultaneous results may arrive in either order. |
 | [Continue after an item error]{#req-continue-after-an-item-error .requirement satisfies="need-live-results"} | FR | An item error leaves the caller free to receive later results. |
-| [Wait for demand]{#req-wait-for-demand .requirement satisfies="need-live-results"} | FR | A streaming map reads no input and starts no jobs before the caller first requests a result. |
+| [Wait for demand]{#req-wait-for-demand .requirement satisfies="need-live-results"} | FR | A live map reads no input and starts no work until its immediate consumer requests a result. An independently running stage can make that request while the final reader is paused. |
 | [Fix the stream limit at setup]{#req-fix-the-stream-limit-at-setup .requirement satisfies="need-live-results"} | FR | Each concurrent streaming stage reads its own positive limit once at setup and keeps it for the run. |
 | [Bound outstanding map items]{#req-stream-limit .requirement satisfies="need-live-results"} | NFR (resource use) | Each admitted item occupies a slot while waiting to start, running or waiting for delivery. Delivery, a skip or disposal frees the slot. Further intake requires both demand and space. |
 | [Deliver ready matches and errors]{#req-deliver-ready-matches-and-errors .requirement satisfies="need-live-results"} | FR | A later match or check error can reach the reader while an earlier check waits. |
@@ -149,8 +149,8 @@ Each need has an acceptance scenario and a table of requirements. Functional req
 | [Handle errors supplied as data]{#req-handle-errors-supplied-as-data .requirement satisfies="need-summary"} | FR | An error supplied as a stream item reaches the summary step, which can count it and continue. |
 | [Stop on a summary step error]{#req-stop-on-a-summary-step-error .requirement satisfies="need-summary"} | FR | A failed step returns its error and leaves the rest of a borrowed source unread. |
 | [Release a pending summary]{#req-release-a-pending-summary .requirement satisfies="need-summary"} | FR | Dropping a pending summary releases the running value, current item and any owned unread input. |
-| [Yield during long folds]{#req-yield-during-long-folds .requirement satisfies="need-summary"} | NFR (responsiveness) | The caller regains control before a long run of ready inputs ends and can resume to the same total without more input. |
-| [Bound array storage for a fold]{#req-bound-array-storage-for-a-fold .requirement satisfies="need-summary"} | NFR (resource use) | With 16,384 immediately ready items and steps, each poll processes fewer than 8,192 items. Every pause follows progress and wakes the caller. Resuming without new input gives the same total as an uninterrupted fold. |
+| [Yield during long folds]{#req-yield-during-long-folds .requirement satisfies="need-summary"} | NFR (responsiveness) | With 16,384 immediately ready items and steps, each poll processes fewer than 8,192 items. Every pause follows progress and wakes the caller. Resuming without new input gives the same total as an uninterrupted fold. |
+| [Bound array storage for a fold]{#req-bound-array-storage-for-a-fold .requirement satisfies="need-summary"} | NFR (resource use) | For an owned array of 4,096 signed 32-bit integers, the direct fold future occupies less than the equivalent stream fold future plus 8,192 bytes. Both use the same accumulator and step. |
 
 ### Recover an item when its receiver closes {#need-send-recovery .need}
 
@@ -164,19 +164,23 @@ Each need has an acceptance scenario and a table of requirements. Functional req
 
 ### Finish or stop connected stages together {#need-connected-stages .need}
 
-**Acceptance.** A reader gets one item from each of two open feeds. Closing the left feed drains its queued records once, and a new right-hand record still arrives. If either stage on the right fails, the reader keeps that record. The caller can interrupt the wait for shutdown, resume it and receive the original error once both stages exit.
+**Acceptance.** A reader gets one item from each of two open feeds. With owned stages, the reader pauses while both feeds fill their queues. Closing the left feed drains its queued records once, and a new right-hand record still arrives. If either stage on the right fails, the reader keeps that record. The caller can interrupt the wait for shutdown, resume it and receive the original error once both stages exit.
 
 | Requirement | Type | Expected behavior |
 | --- | --- | --- |
 | [Finish a bounded connection]{#req-finish-a-bounded-connection .requirement satisfies="need-connected-stages"} | FR | On normal closure the next stage receives each accepted item once in send order. A concurrent stage can return results as they become ready. Success follows delivery and both stage exits. |
 | [Stop waiting for unread output]{#req-stop-waiting-for-unread-output .requirement satisfies="need-connected-stages"} | FR | A normal shutdown wait stays pending while output remains unread. The caller can keep reading to finish or cancel to release the unread output and await both exits. |
 | [Drain feeds independently]{#req-drain-feeds-independently .requirement satisfies="need-connected-stages"} | FR | A reader can drain one closed feed and continue reading the other. Merging preserves the order each feed emits and ends only after both drain. |
+| [Select connection execution]{#req-select-connection-execution .requirement satisfies="need-connected-stages"} | FR | Changing the application’s executor binding runs the same connection inline, on a local executor or on a worker without changing the stage definitions. A nested map can use a different context. |
+| [Advance owned stages while reading pauses]{#req-advance-owned-stages-while-reading-pauses .requirement satisfies="need-connected-stages"} | FR | Once started on a running executor, both owned stages can advance without the caller polling the reader or the shutdown wait. Each stops when it needs input or reaches its limit and can resume when input or capacity becomes available. |
 | [Wake the peer after a stage fails]{#req-wake-the-peer-after-a-stage-fails .requirement satisfies="need-connected-stages"} | FR | A stage failure wakes its blocked peer without a separate signal from the caller. |
 | [Release pending work after producer failure]{#req-release-pending-work-after-producer-failure .requirement satisfies="need-connected-stages"} | FR | If the producer fails, the connection stops taking input and releases queued items and unfinished or undelivered work once. Readers and external destinations keep what they already received. |
 | [Report early consumer exit]{#req-report-early-consumer-exit .requirement satisfies="need-connected-stages"} | FR | If the consumer finishes successfully with input outstanding, the producer wakes. If this exit starts shutdown, the caller receives a distinct downstream-closed outcome after both stages exit. |
-| [Recover from an abandoned connection]{#req-recover-from-an-abandoned-connection .requirement satisfies="need-connected-stages"} | FR | When consumer failure or early exit starts shutdown, the connection releases the items left in its queue. Awaiting the failed send returns the unsent item. Dropping the send releases it. A borrowed source resumes at the first unread item. |
+| [Recover from an abandoned connection]{#req-recover-from-an-abandoned-connection .requirement satisfies="need-connected-stages"} | FR | Dropping the consumer’s input releases queued items immediately, even if the consumer still has a final result to deliver. Consumer failure or early exit also releases any remaining input. Awaiting a failed send returns the unsent item. Dropping the send releases it. A borrowed source resumes at the first unread item. |
+| [Resume interrupted forwarding]{#req-resume-interrupted-forwarding .requirement satisfies="need-connected-stages"} | FR | Dropping a forward while its send is blocked releases the pending item once. Accepted items stay queued. The producer can reuse the same sender and resume the borrowed source at its first unread item. |
 | [Bound the queue between stages]{#req-bound-the-queue-between-stages .requirement satisfies="need-connected-stages"} | NFR (resource use) | A positive queue limit counts successful sends until receipt. At capacity a serial producer may hold one unsent item and must leave the next input unread. |
-| [Bound adjacent stages independently]{#req-bound-adjacent-stages-independently .requirement satisfies="need-connected-stages"} | NFR (resource use) | An admitted job counts toward the processing limit even before it starts. Delivery, a skip or disposal frees its slot. Queued items and a pending send count separately. |
+| [Yield during continuous forwarding]{#req-yield-during-continuous-forwarding .requirement satisfies="need-connected-stages"} | NFR (responsiveness) | With 16,384 ready inputs, room for all of them and a paused consumer, inline forwarding yields and wakes the caller after progress and before exhausting the source. Stopping leaves the borrowed source at its first unread item. |
+| [Bound adjacent stages independently]{#req-bound-adjacent-stages-independently .requirement satisfies="need-connected-stages"} | NFR (resource use) | Each map counts a job from admission, even before it starts, until the map yields its result, observes a skip or discards the job. A pending send, accepted queue entries and unread connection output count separately from each map’s limit. |
 | [Pause a producer with a result waiting]{#req-pause-a-producer-with-a-result-waiting .requirement satisfies="need-connected-stages"} | NFR (resource use) | When the output queue is full, a producer may hold one result outside the processing limit. It takes no further results until that send completes. |
 | [Resume a connection read]{#req-resume-a-connection-read .requirement satisfies="need-connected-stages"} | FR | Dropping a pending read leaves the connection usable. Its next item can still be read once. |
 | [Resume a connection shutdown wait]{#req-resume-a-connection-shutdown-wait .requirement satisfies="need-connected-stages"} | FR | Interrupting the wait for shutdown leaves the owner able to resume it and receive the same terminal outcome once. |
@@ -184,7 +188,7 @@ Each need has an acceptance scenario and a table of requirements. Functional req
 | [Account for items after cancellation]{#req-account-for-items-after-cancellation .requirement satisfies="need-connected-stages"} | FR | Records already delivered to a reader or accepted by a caller-owned destination stay with the recipient. When cancellation starts shutdown, it releases the connection’s queued items, pending sends, outstanding results and occupied slots. The next input stays unread. |
 | [Release a dropped connection]{#req-release-a-dropped-connection .requirement satisfies="need-connected-stages"} | FR | Dropping the owner releases inline work immediately and requests abort of spawned work. Spawned cleanup completes as the executor runs. |
 | [Report the first terminal cause]{#req-report-the-first-terminal-cause .requirement satisfies="need-connected-stages"} | FR | The first cause the connection records determines the outcome, whether it is a stage error, early consumer exit or cancellation. After both stages exit, the caller receives that outcome unchanged, including the original error if a stage failed first. |
-| [Continue past a connected item error]{#req-continue-past-a-connected-item-error .requirement satisfies="need-connected-stages"} | FR | An item error occupies a processing slot until the caller receives it or the result is discarded. Later items can still arrive. |
+| [Continue past a connected item error]{#req-continue-past-a-connected-item-error .requirement satisfies="need-connected-stages"} | FR | An item error occupies a map slot until the map yields or discards it. After handoff the next stage can hold the error while the final reader pauses. Later items can still arrive. |
 
 ### Route an open feed to bounded outputs {#need-stream-routing .need}
 
@@ -470,3 +474,57 @@ Each need has an acceptance scenario and a table of requirements. Functional req
 | [Compare throughput and memory use]{#req-compare-throughput-and-memory-use .requirement satisfies="need-performance"} | FR | For equivalent reports, callers can compare time to first result, throughput and peak heap use under the same execution conditions. |
 | [Compare graph concurrency limits]{#req-compare-graph-concurrency-limits .requirement satisfies="need-performance"} | FR | Callers can compare throughput at one and two concurrent graph requests with the same workload and account for every result. |
 | [Measure group overhead]{#req-measure-group-overhead .requirement satisfies="need-performance"} | FR | Callers can measure the cost of starting and waiting for a group at a given job count and execution setting. |
+
+### Convert an input before handing it to a handler {#need-conversion .need}
+
+**Acceptance.** A caller passes a port number to a handler that accepts a narrower integer type. The handler receives 443 once. A value above the target range returns the conversion error without contacting the handler.
+
+| Requirement | Type | Expected behavior |
+| --- | --- | --- |
+| [Pass a converted value to the next handler]{#req-convert-handler-input .requirement satisfies="need-conversion"} | FR | For an infallible conversion or a successful fallible conversion, the next handler receives the converted value exactly once. |
+| [Preserve a conversion failure]{#req-preserve-conversion-error .requirement satisfies="need-conversion"} | FR | If conversion fails, the caller receives the original cause in the application error and no later handler runs. |
+
+### Approve the image built for this release {#need-build-approval .need}
+
+**Acceptance.** Two releases share a pool. The caller drops A during a tool call. B passes its checks and publishes its own signed image while A finishes cleanup. Repeating B with all receipts naming A’s image stops the release before signing.
+
+| Requirement | Type | Expected behavior |
+| --- | --- | --- |
+| [Isolate concurrent release runs]{#req-isolate-build-runs .requirement satisfies="need-build-approval"} | FR | Releases sharing clients and a blocking pool use distinct workspaces, candidates and temporary keys. Ending one run leaves the others usable. |
+| [Keep build resources through the last tool call]{#req-retain-build-resources .requirement satisfies="need-build-approval"} | NFR (resource use) | Even if the caller drops a run, its temporary files and keys remain usable through the last active tool call and are released once that call exits. |
+| [Check one build without Docker]{#req-check-image-in-memory .requirement satisfies="need-build-approval"} | FR | With in-memory providers, the same pipeline builds once and both checks inspect that image without invoking Docker. |
+| [Publish a release without external tools]{#req-publish-image-in-memory .requirement satisfies="need-build-approval"} | FR | In-memory staging, signing and publication use the same approved digest and make zero external tool calls. |
+| [Identify a failed build operation]{#req-preserve-build-failure .requirement satisfies="need-build-approval"} | FR | A service error reports the failed operation, its original cause and the image digest when available. |
+| [Reject receipts for another image]{#req-approve-original-image .requirement satisfies="need-build-approval"} | FR | Signing starts only when all required receipts match the original build digest. Even if they all agree on another image, the caller sees the failed check and both digests. |
+
+### Choose the build profile and release destination {#need-build-requests .need}
+
+**Acceptance.** A caller submits Debug, local Release and published Release together. Debug finishes last. The caller gets the requested profiles in order, can verify the local artifact after cleanup and can verify the published tag. If the local build fails, only its result becomes an error.
+
+| Requirement | Type | Expected behavior |
+| --- | --- | --- |
+| [Run the CLI in both profiles]{#req-run-image-cli .requirement satisfies="need-build-requests"} | FR | The same smoke test runs the CLI successfully in both Debug and Release images. |
+| [Distinguish Debug and Release images]{#req-distinguish-image-contents .requirement satisfies="need-build-requests"} | FR | Debug includes symbols and debugging tools. The minimal Release image contains a stripped binary. |
+| [Reject a blank build source]{#req-reject-blank-build-source .requirement satisfies="need-build-requests"} | FR | A blank source fails before any service call. |
+| [Select the requested build pipeline]{#req-dispatch-build-request .requirement satisfies="need-build-requests"} | FR | A valid typed request runs only the selected profile under the caller’s tag and returns the common build outcome. |
+| [Skip reporting a failed build]{#req-skip-failed-build-report .requirement satisfies="need-build-requests"} | FR | A failed build returns its error without calling the reporting service. |
+| [Keep a signed artifact locally]{#req-keep-local-signature .requirement satisfies="need-build-requests"} | FR | Without a repository, the build uses the local format and makes no registry calls. The returned artifact and signature remain usable after cleanup. |
+| [Publish the staged image]{#req-publish-staged-release .requirement satisfies="need-build-requests"} | FR | With a repository, staging can overlap the checks. Publication requires a matching staging receipt and the caller can verify the tag and signature against the approved digest. |
+| [Account for artifacts after a release failure]{#req-account-for-staged-artifacts .requirement satisfies="need-build-requests"} | FR | If the run fails after staging, the caller can determine which artifacts remain under the application’s ownership policy. |
+| [Choose the first compatible image format]{#req-choose-registry-format .requirement satisfies="need-build-requests"} | FR | For a registry build the first builder preference supported by the registry is selected before building exactly once. |
+| [Report incompatible image formats]{#req-reject-registry-formats .requirement satisfies="need-build-requests"} | FR | If no format is shared, the caller receives both supported sets and the builder never runs. |
+| [Return one outcome per build request]{#req-order-build-outcomes .requirement satisfies="need-build-requests"} | FR | A batch returns every success and error in submission order, even when later builds finish first. |
+| [Bound build requests independently of image checks]{#req-bound-build-requests .requirement satisfies="need-build-requests"} | NFR (resource use) | At a batch limit of two, a third request waits for an admitted request to finish. Checks within a release use their own limit. |
+
+### Track and resume a workflow across attempts {#need-workflow-recovery .need}
+
+**Acceptance.** Two runs overlap. One fails permanently. The other retries a transient failure and saves step A. After interruption, the caller resumes at B using A’s saved result. Each run has its own history and one final outcome.
+
+| Requirement | Type | Expected behavior |
+| --- | --- | --- |
+| [Keep each run’s history separate]{#req-isolate-run-history .requirement satisfies="need-workflow-recovery"} | FR | A run’s history starts with its own start event and contains only its own progress, even when two runs interleave. |
+| [Record one terminal event per run]{#req-finish-run-history .requirement satisfies="need-workflow-recovery"} | FR | Each completed run has exactly one terminal event matching its outcome, including when it needed several attempts. |
+| [Bound retries of transient failures]{#req-limit-workflow-attempts .requirement satisfies="need-workflow-recovery"} | FR | The application sets the attempt limit, including the first call. A transient failure permits another attempt within that limit. Success or exhaustion ends retries. |
+| [Stop retries on permanent failure or cancellation]{#req-stop-workflow-retries .requirement satisfies="need-workflow-recovery"} | FR | A failure classified as permanent or cancellation before the next attempt prevents that attempt from starting. |
+| [Resume from the last saved step]{#req-resume-saved-step .requirement satisfies="need-workflow-recovery"} | FR | After restoring a checkpoint for A, B receives the saved output without another invocation of A. |
+| [Avoid duplicate effects during recovery]{#req-account-for-unconfirmed-effect .requirement satisfies="need-workflow-recovery"} | FR | If B produced an external effect before its checkpoint was saved, the caller can determine whether B is replayed and prevent the same effect from being applied twice. |

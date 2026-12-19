@@ -4,6 +4,8 @@
 //! for one request. For example, `once([1, 2])` supplies one array to a stage.
 
 use core::marker::PhantomData;
+use core::pin::Pin;
+use core::task::{Context, Poll};
 
 use cgp_handler::Computer;
 pub use futures_lite::stream::{Stream, iter, once};
@@ -131,23 +133,59 @@ pub type Any<P> = crate::Any<P, Native>;
 /// [`crate::All`] binding for a tagged handler receiving a raw stream.
 pub type All<P> = crate::All<P, Native>;
 
-// Yield before the next source poll so cancellation leaves its tail unread.
-pub(crate) fn cooperative_reads<S: Stream>(
-    mut source: core::pin::Pin<&mut S>,
-) -> impl Stream<Item = S::Item> + Unpin {
-    use core::task::Poll;
-    const BUDGET: usize = 64;
-    let mut remaining = BUDGET;
-    futures_lite::stream::poll_fn(move |cx| {
-        if remaining == 0 {
-            remaining = BUDGET;
+/// Pause periodically before reading another item from an always-ready source.
+///
+/// Each adapter has its own polling budget. When exhausted, it wakes the
+/// caller and returns `Pending` without touching the source. Dropping the
+/// adapter at this point leaves a borrowed source at its first unread item.
+/// This controls polling fairness, independent of any concurrency limit.
+///
+/// ```rust
+/// use cgp_handler_extra::stream::{AttachStream, CooperativeReads, iter};
+/// use futures_lite::{StreamExt, future::block_on};
+///
+/// let mut input = iter(1..=4);
+/// let pair = CooperativeReads.attach(&mut input).take(2);
+/// assert_eq!(block_on(pair.collect::<Vec<_>>()), [1, 2]);
+/// assert_eq!(block_on(input.next()), Some(3));
+/// ```
+pub struct CooperativeReads;
+
+impl<S: Stream> AttachStream<S> for CooperativeReads {
+    type Item = S::Item;
+
+    fn attach(self, source: S) -> impl Stream<Item = S::Item> {
+        Cooperative {
+            source,
+            remaining: BUDGET,
+        }
+    }
+}
+
+const BUDGET: usize = 64;
+
+pin_project_lite::pin_project! {
+    struct Cooperative<S> {
+        #[pin]
+        source: S,
+        remaining: usize,
+    }
+}
+
+impl<S: Stream> Stream for Cooperative<S> {
+    type Item = S::Item;
+
+    fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<S::Item>> {
+        let this = self.project();
+        if *this.remaining == 0 {
+            *this.remaining = BUDGET;
             cx.waker().wake_by_ref();
             return Poll::Pending;
         }
-        let next = source.as_mut().poll_next(cx);
-        if matches!(next, Poll::Ready(Some(_))) {
-            remaining -= 1;
+        let item = this.source.poll_next(cx);
+        if matches!(item, Poll::Ready(Some(_))) {
+            *this.remaining -= 1;
         }
-        next
-    })
+        item
+    }
 }

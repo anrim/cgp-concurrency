@@ -16,7 +16,7 @@ mod tests;
 pub(crate) use context::{BindBranches, BranchContext};
 pub(crate) use task::{Guard, local_handler_task, worker_handler_task};
 
-/// Selects branch execution for joins, bounded batches, default parallel groups and graphs.
+/// Selects execution for joins, bounded batches, connected streams, default parallel groups and graphs.
 /// Wire [`AsyncExecutorComponent`] to [`InlineExecution`], [`LocalExecution`] or [`WorkerExecution`].
 #[cgp_component(AsyncExecutor)]
 pub trait HasAsyncExecutor {
@@ -50,7 +50,8 @@ pub struct InlineExecution;
 /// Spawn one owned task per admitted branch on the application's local executor.
 ///
 /// Wire `LocalTaskSpawnerComponent` and drive its Tokio local set or Smol local
-/// executor. The tasks share one clone of the context. Inputs, results and errors
+/// executor. Branches share one clone of a borrowed context or the context
+/// moved into [`Map::owned`](crate::Map::owned). Inputs, results and errors
 /// must be `'static` and may contain `Rc`. Handlers can hold local state across
 /// awaits. Use [`InlineExecution`] when a branch borrows from its caller.
 ///
@@ -80,11 +81,12 @@ pub struct LocalExecution;
 /// threads, independent branches can execute simultaneously. Dropping a join, batch
 /// or graph requests abort for its pending tasks.
 ///
-/// Branches share a clone of the context. The context, inputs, results and errors
+/// Branches share one clone of a borrowed context or the context moved into
+/// [`Map::owned`](crate::Map::owned). The context, inputs, results and errors
 /// must be `Send + 'static`, and the context must also be `Sync`. Implement
 /// `CanRaiseError<TaskFailure>` to report a task that terminates without a result.
-/// Wire `AsyncExecutorComponent: WorkerExecution` and provide a cloneable
-/// context. For graphs, wire the same scheduling provider as for inline execution.
+/// Wire `AsyncExecutorComponent: WorkerExecution`. For graphs, wire the same
+/// scheduling provider as for inline execution.
 ///
 /// A handler holding an `Rc` across an await can register inline or in a local task. Worker registration
 /// requires [`SendHandler`](crate::SendHandler). The compiler also checks the future

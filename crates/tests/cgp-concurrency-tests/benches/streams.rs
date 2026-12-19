@@ -1,4 +1,4 @@
-//! Stream setup, fold, and inline map over a lazy integer source and constant-size sink.
+//! Stream setup, folds, bounded maps and forwarding over a lazy integer source.
 extern crate cgp_core as cgp;
 
 #[path = "support/stream_cost.rs"]
@@ -132,8 +132,49 @@ fn phases<S: Stream<Item: Debug + Eq>>(
     );
 }
 
+// Keep the connection sink constant in size. The ordered map retains its report.
+#[cfg(feature = "heap-profile")]
+fn bounded_processing() {
+    let app = App {
+        map_limit: NonZeroUsize::new(8).unwrap(),
+    };
+    for n in [64_u64, 4096] {
+        for capacity in [1, 16] {
+            let slots = NonZeroUsize::new(capacity).unwrap();
+            cost::measure(
+                "connection",
+                capacity,
+                n,
+                || {
+                    block_on(async {
+                        let owner = cgp_concurrency::stream::connect(slots, inputs(n))
+                            .start(&app, |input| input);
+                        let mut owner = pin!(owner);
+                        let mut next = 0;
+                        while let Some(item) = owner.next().await {
+                            assert_eq!(item, next);
+                            next += 1;
+                        }
+                        (next, owner.wait().await)
+                    })
+                },
+                |result| assert_eq!(result, (n, Some(ConnectionOutcome::Drained))),
+            );
+        }
+        cost::measure(
+            "ordered_map",
+            app.map_limit.get(),
+            n,
+            || block_on(Map::<ReturnInput>::map(&app, inputs(n))),
+            |report| assert!(report.into_iter().eq((0..n).map(Ok))),
+        );
+    }
+}
+
 fn main() {
     cost::header();
+    #[cfg(feature = "heap-profile")]
+    bounded_processing();
     for n in [1, 4096, 1_048_576] {
         let check = |sum| assert_eq!(sum, n * (n - 1) / 2);
         let app = App {

@@ -2,6 +2,96 @@
 
 Each entry records the change in that version. Its requirement links describe the current contract under the relevant caller need. The original task checklists and test receipts for v0.1 through v0.10 are preserved at the v0.10 tag. [Tagged task records](https://github.com/anrim/cgp-concurrency/blob/v0.10.0/TASKS.md) · [Planning](docs/ROADMAP.md)
 
+## Unreleased
+
+### Read from two connected stages inline
+
+[`stream::connect(capacity, source).start(&app, consumer)`](crates/main/cgp-concurrency/examples/connect_inline.rs)
+lets a caller read results while the source stays open. Choose a positive
+queue capacity. The connection holds at most one more item waiting to enter
+the queue. Polling the reader drives both stages without a runtime binding.
+Drop a pending read to pause, or drop the owner to release both inline stages
+and their queued and pending items immediately.
+Long ready feeds yield before exhaustion. A borrowed source can resume at
+its first unread item.
+[Caller need](docs/REQUIREMENTS.md#need-connected-stages "Addresses") · [Queue capacity](docs/REQUIREMENTS.md#req-bound-the-queue-between-stages "Delivers") · [Resumable read](docs/REQUIREMENTS.md#req-resume-a-connection-read "Delivers") · [Inline owner drop](docs/REQUIREMENTS.md#req-release-a-dropped-connection "Delivers") · [Forwarding responsiveness](docs/REQUIREMENTS.md#req-yield-during-continuous-forwarding "Delivers")
+
+### Drain a closed feed while another stays live
+
+Use [`futures_util::stream::select`](crates/main/cgp-concurrency/examples/drain_feeds.rs)
+to read two inline connections. Closing one feed drains its queued records
+and leaves the other live. Each owner's `wait()` borrows it until the
+wait finishes or is dropped. Interrupt a pending wait to read the last
+result, then resume to collect `Drained` once after both stages exit.
+If the [consumer exits early](docs/REQUIREMENTS.md#req-report-early-consumer-exit "Delivers")
+with input outstanding, the outcome is `ConsumerEndedEarly`.
+[Caller need](docs/REQUIREMENTS.md#need-connected-stages "Addresses") · [Normal drain](docs/REQUIREMENTS.md#req-finish-a-bounded-connection "Delivers") · [Independent feeds](docs/REQUIREMENTS.md#req-drain-feeds-independently "Delivers") · [Read the last result](docs/REQUIREMENTS.md#req-stop-waiting-for-unread-output "Delivers") · [Resume a wait](docs/REQUIREMENTS.md#req-resume-a-connection-shutdown-wait "Delivers")
+
+### Run connected stages using the application’s executor
+
+Use the same `AsyncExecutorComponent` binding as `Map` and `Join`.
+Start a source with `stream::connect(capacity, source).start(&app, consumer)`
+or explicit stages with `stream::connect_with(capacity, producer).start(&app, consumer)`.
+A [nested map](crates/main/cgp-concurrency/examples/connect_map.rs) can
+use its own application context. Import `Connection` for the borrowed wait.
+
+Wire [`LocalExecution`](crates/main/cgp-concurrency/examples/connect_owned.rs)
+with a `CanSpawnLocalTask` binding or `WorkerExecution` with
+`CanSpawnTask`. Both stages progress while the executor runs. The consumer
+holds one unread output. Resume reading to let it continue, or drop the
+owner to request abort. A borrowed wait observes both exits and returns
+the outcome once.
+[Caller need](docs/REQUIREMENTS.md#need-connected-stages "Addresses") · [Execution selection](docs/REQUIREMENTS.md#req-select-connection-execution "Delivers") · [Independent progress](docs/REQUIREMENTS.md#req-advance-owned-stages-while-reading-pauses "Delivers") · [Queue capacity](docs/REQUIREMENTS.md#req-bound-the-queue-between-stages "Delivers") · [Independent feeds](docs/REQUIREMENTS.md#req-drain-feeds-independently "Delivers") · [Resume a read](docs/REQUIREMENTS.md#req-resume-a-connection-read "Delivers") · [Resume a wait](docs/REQUIREMENTS.md#req-resume-a-connection-shutdown-wait "Delivers") · [Owner drop](docs/REQUIREMENTS.md#req-release-a-dropped-connection "Delivers")
+
+### Bound a live map on either side of the queue
+
+Use [`Map::<Job>::owned(app, tag)`](crates/main/cgp-concurrency/examples/connect_map.rs)
+with `stream::AttachStream` to move a tagged map into either stage.
+The application's `AsyncExecutorComponent` controls the calls. Set the map
+limit independently of queue capacity. A later record can finish first,
+and an item error leaves the connection open. A full queue holds back
+the upstream map after one pending send.
+
+Maps, folds, searches and connection forwarding now share
+[`CooperativeReads`](crates/main/cgp-handler-extra/src/stream.rs).
+Custom stages can use `stream::CooperativeReads.attach(source)` through
+the facade prelude to yield during long runs of ready items. Existing
+applications need no new bindings.
+[Caller need](docs/REQUIREMENTS.md#need-connected-stages "Addresses") · [Normal drain](docs/REQUIREMENTS.md#req-finish-a-bounded-connection "Delivers") · [Independent limits](docs/REQUIREMENTS.md#req-bound-adjacent-stages-independently "Delivers") · [Upstream pause](docs/REQUIREMENTS.md#req-pause-a-producer-with-a-result-waiting "Delivers") · [Item errors](docs/REQUIREMENTS.md#req-continue-past-a-connected-item-error "Delivers")
+
+### Recover a blocked send when the consumer exits
+
+Use [`stream::connect_with`](crates/main/cgp-concurrency/examples/recover_send.rs)
+to recover an unsent record or drop the blocked send to release it.
+Run inline or use the same local or worker task bindings as an owned
+connection. The wait returns `ConsumerFailed(error)` or `ConsumerEndedEarly`
+once both stages exit. `stream::connect` treats every output as data.
+Dropping the consumer’s input immediately releases queued records, even
+when the consumer still has a final result to deliver.
+Dropping a blocked `StageSender::forward` releases the pending item.
+Reuse the sender to continue from the borrowed source while the consumer stays open.
+[Caller need](docs/REQUIREMENTS.md#need-connected-stages "Addresses") · [Producer wake](docs/REQUIREMENTS.md#req-wake-the-peer-after-a-stage-fails "Delivers") · [Early exit](docs/REQUIREMENTS.md#req-report-early-consumer-exit "Delivers") · [Send recovery](docs/REQUIREMENTS.md#req-recover-from-an-abandoned-connection "Delivers") · [Resume a wait](docs/REQUIREMENTS.md#req-resume-a-connection-shutdown-wait "Delivers") · [Original cause](docs/REQUIREMENTS.md#req-report-the-first-terminal-cause "Delivers") · [Resume forwarding](docs/REQUIREMENTS.md#req-resume-interrupted-forwarding "Delivers")
+
+### Keep delivered records when the producer fails
+
+Call [`output.fail(error)`](crates/main/cgp-concurrency/examples/producer_failure.rs)
+to stop the consumer and release queued and undelivered work. Readers and
+external destinations keep the records they received. Resume a borrowed
+wait for `ProducerFailed(error)` once both stages exit. The existing
+inline, local and worker bindings apply.
+[Caller need](docs/REQUIREMENTS.md#need-connected-stages "Addresses") · [Consumer wake](docs/REQUIREMENTS.md#req-wake-the-peer-after-a-stage-fails "Delivers") · [Release pending work](docs/REQUIREMENTS.md#req-release-pending-work-after-producer-failure "Delivers") · [Resume a wait](docs/REQUIREMENTS.md#req-resume-a-connection-shutdown-wait "Delivers") · [Original cause](docs/REQUIREMENTS.md#req-report-the-first-terminal-cause "Delivers")
+
+### Cancel without draining unread output
+
+Call [`owner.as_mut().request_cancel()`](crates/main/cgp-concurrency/examples/cancel_connection.rs)
+to stop both stages and release unread work. Use `cancel().await` to also
+wait for cleanup. If interrupted, resume with `wait()` to collect `Cancelled` or the earlier
+outcome once both stages exit. Delivered records stay with the caller.
+Cancellation and producer failure both stop a filter from taking another
+queued record, even within the current poll.
+
+[Caller need](docs/REQUIREMENTS.md#need-connected-stages "Addresses") · [Unread output](docs/REQUIREMENTS.md#req-stop-waiting-for-unread-output "Delivers") · [Resume a wait](docs/REQUIREMENTS.md#req-resume-a-connection-shutdown-wait "Delivers") · [Blocked stages](docs/REQUIREMENTS.md#req-stop-a-blocked-connection "Delivers") · [Release work](docs/REQUIREMENTS.md#req-account-for-items-after-cancellation "Delivers") · [First cause](docs/REQUIREMENTS.md#req-report-the-first-terminal-cause "Delivers")
+
 ## v0.11.0 — 2026-12-15
 
 ### Run more than one request at once
