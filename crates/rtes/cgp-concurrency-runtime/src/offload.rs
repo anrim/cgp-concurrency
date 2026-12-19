@@ -278,6 +278,33 @@ mod tests {
     }
 
     #[test]
+    fn cancellation_before_and_after_admission_skips_native_work() {
+        block_on(async {
+            let limit = BlockingLimit::new(NonZeroUsize::MIN);
+            for admitted in [false, true] {
+                let mut submission = None;
+                let mut owner = limit.submit(
+                    || panic!("cancelled closure ran"),
+                    |job| submission = Some(job),
+                );
+                let job = submission.unwrap();
+                if admitted {
+                    // Hold the actual closure that would be handed to the native pool.
+                    let queued = job.admit().await.unwrap();
+                    assert!(poll_once(owner.cancel()).await.is_none());
+                    assert!(limit.0.try_acquire().is_none());
+                    queued();
+                } else {
+                    owner.request_cancel();
+                    assert!(job.admit().await.is_none());
+                }
+                assert_eq!(poll_once(owner).await, Some(TaskOutcome::Cancelled));
+                assert!(limit.0.try_acquire().is_some());
+            }
+        });
+    }
+
+    #[test]
     fn native_submission_waits_for_a_permit_even_before_queued_closures_start() {
         block_on(async {
             let limit = BlockingLimit::new(NonZeroUsize::new(2).unwrap());

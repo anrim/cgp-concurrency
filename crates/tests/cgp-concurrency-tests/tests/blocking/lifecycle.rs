@@ -126,17 +126,15 @@ where
     assert_eq!(running.drain().await, TaskOutcome::Completed(42));
     assert!(!slot_is_occupied(limit).await);
 
-    // Occupy the sole native worker without taking this pool's admission slot.
+    // The native worker is busy. Either side of admission can observe cancellation.
     let (occupier, release) = gated_job(other_pool).await;
     let (ran, calls) = bounded(1);
-    let mut queued = pool.unblock(move || ran.try_send(()).unwrap());
-    while !slot_is_occupied(limit).await {
-        future::yield_now().await;
-    }
-    assert!(future::poll_once(queued.cancel()).await.is_none());
+    let queued = pool.unblock(move || ran.try_send(()).unwrap());
+    queued.request_cancel();
     drop(release);
     assert_eq!(queued.await, TaskOutcome::Cancelled);
     assert!(calls.recv().await.is_err());
+    assert!(!slot_is_occupied(limit).await);
     assert_eq!(occupier.await, TaskOutcome::Completed(42));
 
     let (running, release) = gated_job(pool).await;

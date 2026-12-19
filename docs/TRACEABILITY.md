@@ -285,9 +285,9 @@ capacity, delivery, item errors and shutdown.
 | [Wait for borrowed async work](REQUIREMENTS.md#req-wait-for-borrowed-async-work) | [Blocking work] | [Blocking API] | [Borrowed result] | Documented |
 | [Offload a blocking call](REQUIREMENTS.md#req-offload-a-blocking-call) | [Blocking work] | [Blocking API] | [Shared slots] | Documented |
 | [Check blocking work for transfer](REQUIREMENTS.md#req-check-blocking-work-for-transfer) | [Blocking work] | [Blocking API] | [Closure bounds] | Documented |
-| [Cancel queued blocking work](REQUIREMENTS.md#req-cancel-queued-blocking-work) | [Blocking work] | [Offload] | [Pool lifecycle] | Documented |
+| [Cancel queued blocking work](REQUIREMENTS.md#req-cancel-queued-blocking-work) | [Blocking work] | [Offload] | [Blocking admission], [Pool lifecycle] | Documented |
 | [Await a running blocking call](REQUIREMENTS.md#req-await-a-running-blocking-call) | [Blocking work] | [Offload] | [Pool lifecycle] | Documented |
-| [Bound blocking pool occupancy](REQUIREMENTS.md#req-bound-blocking-pool-occupancy) | [Blocking work] | [Offload] | [Shared slots], [Pool lifecycle] | Documented |
+| [Bound blocking pool occupancy](REQUIREMENTS.md#req-bound-blocking-pool-occupancy) | [Blocking work] | [Offload] | [Blocking admission], [Shared slots], [Pool lifecycle] | Documented |
 | [Reject a zero blocking limit](REQUIREMENTS.md#req-reject-a-zero-blocking-limit) | [Blocking work] | [Blocking pool] | [Pool settings] | Documented |
 | [Return the original file error](REQUIREMENTS.md#req-return-the-original-file-error) | [Blocking work] | [File read] | [Pool lifecycle] | Documented |
 
@@ -722,6 +722,7 @@ capacity, delivery, item errors and shutdown.
 [Application clones]: ../crates/tests/cgp-concurrency-tests/tests/dispatch/executor/combinators.rs "Verifies"
 [Batch checks]: TESTING.md#build-batch "Verifies"
 [Batch unit tests]: ../crates/main/cgp-concurrency/src/batch/mod.rs "Verifies"
+[Blocking admission]: ../crates/rtes/cgp-concurrency-runtime/src/offload.rs "Verifies"
 [Borrowed result]: ../crates/tests/cgp-concurrency-tests/tests/blocking/native.rs "Verifies"
 [Branch errors]: ../crates/tests/cgp-concurrency-tests/tests/dispatch/executor/branch_errors.rs "Verifies"
 [Branch tests]: ../crates/main/cgp-handler-extra/tests/branch.rs "Verifies"
