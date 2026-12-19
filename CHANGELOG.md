@@ -85,6 +85,8 @@ Call [`owner.as_mut().request_cancel()`](crates/main/cgp-concurrency/examples/ca
 to stop both stages and release unread work. Use `cancel().await` to also
 wait for cleanup. If interrupted, resume with `wait()` to collect `Cancelled` or the earlier
 outcome once both stages exit. Delivered records stay with the caller.
+Cancellation and producer failure both stop a filter from taking another
+queued record, even within the current poll.
 
 [Caller need](docs/REQUIREMENTS.md#need-connected-stages "Addresses") · [Unread output](docs/REQUIREMENTS.md#req-stop-waiting-for-unread-output "Delivers") · [Resume a wait](docs/REQUIREMENTS.md#req-resume-a-connection-shutdown-wait "Delivers") · [Blocked stages](docs/REQUIREMENTS.md#req-stop-a-blocked-connection "Delivers") · [Release work](docs/REQUIREMENTS.md#req-account-for-items-after-cancellation "Delivers") · [First cause](docs/REQUIREMENTS.md#req-report-the-first-terminal-cause "Delivers")
 

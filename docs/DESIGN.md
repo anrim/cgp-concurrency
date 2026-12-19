@@ -2078,9 +2078,11 @@ consumes the sender. Both stages share one error type. A separate slot
 holds the first cause, even when the output slot is full. A failure wakes
 the inline owner or the owned consumer even if a handler is waiting on
 something other than the input queue. A normal close lets the consumer
-drain buffered items. Failure marks the queue abandoned. Each input read
-checks that flag, including a filter’s next read within the same poll.
-Both paths also check for failure before delivery. Shutdown releases queued
+drain buffered items. Producer failure and cancellation both stop intake
+through the first-cause channel. Its sender sets the shared stop flag before
+waking stages waiting for shutdown. Each input read checks that flag,
+including a filter’s next read within the same poll. Both execution paths
+also check for shutdown before delivery. Shutdown releases queued
 input, unfinished calls and undelivered results. Records already read or
 accepted by an external destination stay with the recipient.
 

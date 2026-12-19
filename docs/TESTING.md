@@ -439,6 +439,14 @@ In `cancel_releases_three_queued_items_and_one_pending_send`, pause the
 consumer with A–C queued and D waiting. In each of the five modes,
 cancellation releases A–D and leaves E available from the source.
 
+In the [owned filter check](../crates/tests/cgp-concurrency-tests/tests/dispatch/connection/owned.rs),
+queue A and B. Archive A, call `request_cancel()` from the filter and skip A.
+The filter must leave B out of the archive even when it asks for B in the
+same poll. Collect `Cancelled` once. Run on Tokio and Smol local and worker
+executors. The inline poll already borrows the owner exclusively. The
+[producer failure check](#producer-failure) exercises that read boundary
+in all five modes.
+
 In all five modes, read to EOF after a consumer failure and keep the producer
 endpoint alive. Check that the owner holds the error until dropped without
 calling `wait()`. The error must be released immediately, even while the

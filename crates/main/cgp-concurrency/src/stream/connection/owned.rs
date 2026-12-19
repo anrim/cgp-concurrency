@@ -272,7 +272,7 @@ mod tests {
             drained: true,
         });
         let failure = ConnectionOutcome::ProducerFailed("source");
-        owner.shutdown.report.0.try_send(failure).unwrap();
+        owner.shutdown.report.sender.try_send(failure).unwrap();
         assert_eq!(
             block_on(owner.as_mut().wait()),
             Some(ConnectionOutcome::ProducerFailed("source"))

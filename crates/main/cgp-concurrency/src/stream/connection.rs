@@ -75,7 +75,6 @@ pub trait Connection: Stream {
 pub struct StageSender<T, E = Infallible> {
     sender: Sender<T>,
     report: Report<E>,
-    abandoned: Arc<AtomicBool>,
 }
 
 // Keep the handler context private. Only the producer's exclusive borrow
@@ -125,7 +124,6 @@ impl<T, E> StageSender<T, E> {
     /// ```
     pub fn fail(self, error: E) {
         self.report.record(ConnectionOutcome::ProducerFailed(error));
-        self.abandoned.store(true, Ordering::Release);
         self.sender.close();
     }
 
@@ -194,17 +192,16 @@ pub fn connect_with<T, E, P: Future<Output = ()>>(
     producer: impl FnOnce(StageSender<T, E>) -> P,
 ) -> ProducerBuilder<P, T, E> {
     let (sender, receiver) = bounded(capacity.get());
+    let shutdown = Shutdown::new();
     let queue = QueueGuard {
         receiver,
-        abandoned: Arc::new(AtomicBool::new(false)),
+        input_stopped: shutdown.report.input_stopped.clone(),
     };
-    let shutdown = Shutdown::new();
     ProducerBuilder {
         producer: Stage {
             work: producer(StageSender {
                 sender: sender.clone(),
                 report: shutdown.report.clone(),
-                abandoned: queue.abandoned.clone(),
             }),
             queue: sender,
         },
@@ -246,7 +243,7 @@ impl<P: Future<Output = ()>, T, E> ProducerBuilder<P, T, E> {
             consumer: Stage {
                 work: consumer(StageInput {
                     receiver: self.queue.receiver.clone(),
-                    abandoned: self.queue.abandoned.clone(),
+                    input_stopped: self.queue.input_stopped.clone(),
                 }),
                 queue: self.queue,
             },
@@ -260,7 +257,7 @@ pin_project! {
     pub struct StageInput<T> {
         #[pin]
         receiver: Receiver<T>,
-        abandoned: Arc<AtomicBool>,
+        input_stopped: Arc<AtomicBool>,
     }
 
     impl<T> PinnedDrop for StageInput<T> {
@@ -268,7 +265,7 @@ pin_project! {
             // Dropping input can precede the consumer's final result or error.
             // Remember who closed the queue, but decide the outcome at EOF.
             if this.receiver.close() {
-                this.abandoned.store(true, Ordering::Release);
+                this.input_stopped.store(true, Ordering::Release);
             }
         }
     }
@@ -278,9 +275,9 @@ impl<T> Stream for StageInput<T> {
     type Item = T;
 
     fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<T>> {
-        // A filter can ask for more input during the poll that reported
-        // failure. A closed channel alone would still yield buffered items.
-        if self.abandoned.load(Ordering::Acquire) {
+        // A filter can request another item in the same poll that started
+        // shutdown, before the executor can abort the consumer.
+        if self.input_stopped.load(Ordering::Acquire) {
             return Poll::Ready(None);
         }
         self.project().receiver.poll_next(cx)
@@ -314,9 +311,12 @@ struct Shutdown<E> {
 
 impl<E> Shutdown<E> {
     fn new() -> Self {
-        let (report, cause) = bounded(1);
+        let (sender, cause) = bounded(1);
         Self {
-            report: Report(report),
+            report: Report {
+                sender,
+                input_stopped: Arc::new(AtomicBool::new(false)),
+            },
             cause: Cause { receiver: cause },
         }
     }
@@ -345,11 +345,17 @@ impl<E> Stream for Cause<E> {
     }
 }
 
-struct Report<E>(Sender<ConnectionOutcome<E>>);
+struct Report<E> {
+    sender: Sender<ConnectionOutcome<E>>,
+    input_stopped: Arc<AtomicBool>,
+}
 
 impl<E> Clone for Report<E> {
     fn clone(&self) -> Self {
-        Self(self.0.clone())
+        Self {
+            sender: self.sender.clone(),
+            input_stopped: self.input_stopped.clone(),
+        }
     }
 }
 
@@ -357,18 +363,21 @@ impl<E> Report<E> {
     fn recorded(&self) -> bool {
         // The first cause occupies the slot before its sender closes.
         // After the wait collects it, the sender stays closed.
-        self.0.is_full() || self.0.is_closed()
+        self.sender.is_full() || self.sender.is_closed()
     }
 
     fn closed(&self) -> impl Future<Output = ()> {
-        self.0.closed()
+        self.sender.closed()
     }
 
     // try_send can wake the owner before the reporting thread calls close.
     // The owner also closes the channel so removing the cause cannot
     // leave a free slot for another outcome.
     fn close(&self) {
-        self.0.close();
+        // Publish the stop before waking peers. Normal producer EOF only
+        // closes the data channel so buffered input can still drain.
+        self.input_stopped.store(true, Ordering::Release);
+        self.sender.close();
     }
 
     fn poll_closed(&self, cause: Pin<&mut Peekable<Cause<E>>>, cx: &mut Context<'_>) -> Poll<()> {
@@ -379,7 +388,7 @@ impl<E> Report<E> {
 
     // Only the winner can start shutdown.
     fn record(&self, cause: ConnectionOutcome<E>) -> bool {
-        if let Err(later) = self.0.try_send(cause) {
+        if let Err(later) = self.sender.try_send(cause) {
             discard(later.into_inner());
             false
         } else {
@@ -410,14 +419,14 @@ fn discard_queued<T>(queue: &Receiver<T>) {
 // A closed() listener can keep the channel alive beyond either owner.
 struct QueueGuard<T> {
     receiver: Receiver<T>,
-    abandoned: Arc<AtomicBool>,
+    input_stopped: Arc<AtomicBool>,
 }
 
 impl<T> QueueGuard<T> {
     fn drained(&self) -> bool {
         self.receiver.is_closed()
             && self.receiver.is_empty()
-            && !self.abandoned.load(Ordering::Acquire)
+            && !self.input_stopped.load(Ordering::Acquire)
     }
 }
 
@@ -550,7 +559,7 @@ mod tests {
         ));
         // A retained endpoint can wake the reader inside try_send, before close.
         let failure = ConnectionOutcome::ProducerFailed("source");
-        owner.report.0.try_send(failure).unwrap();
+        owner.report.sender.try_send(failure).unwrap();
         assert_eq!(
             block_on(owner.as_mut().wait()),
             Some(ConnectionOutcome::ProducerFailed("source"))

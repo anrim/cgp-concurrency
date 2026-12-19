@@ -322,8 +322,56 @@ async fn drop_owner<Owner: Connection<Item = u8, Error = Infallible>>(
     assert_eq!(feed.len(), 1);
 }
 
+// An owned consumer can cancel its connection while its own poll is running.
+// The inline owner is already exclusively borrowed for the duration of a poll.
+macro_rules! cancel_in_filter {
+    ($app:expr, $action:ty) => {{
+        let (sent, queued) = bounded(1);
+        let (cancel, action) = bounded::<$action>(1);
+        let (return_owner, cancelled) = bounded(1);
+        let (archive, records) = bounded(2);
+        let mut owner = Box::pin(
+            stream::connect_with(NonZeroUsize::new(2).unwrap(), |mut output| async move {
+                output.send(b'A').await.unwrap();
+                output.send(b'B').await.unwrap();
+                sent.try_send(()).unwrap();
+            })
+            .start($app, |input| {
+                input
+                    .inspect(move |&id| archive.try_send(id).unwrap())
+                    .filter_map(move |id| {
+                        let action = action.clone();
+                        async move {
+                            if id == b'A' {
+                                action.recv().await.unwrap()();
+                            }
+                            // Skipping A requests B before the executor can abort the task.
+                            None::<Result<(), Infallible>>
+                        }
+                    })
+            }),
+        );
+        queued.recv().await.unwrap();
+        cancel
+            .try_send(Box::new(move || {
+                owner.as_mut().request_cancel();
+                return_owner.try_send(owner).unwrap();
+            }))
+            .unwrap();
+        let mut owner = cancelled.recv().await.unwrap();
+        assert_eq!(
+            owner.as_mut().wait().await,
+            Some(ConnectionOutcome::Cancelled)
+        );
+        assert_eq!(records.try_recv(), Ok(b'A'));
+        assert!(records.is_empty());
+        assert_eq!(owner.as_mut().wait().await, None);
+    }};
+}
+
 async fn local(runtime: impl CanSpawnLocalTask) {
     let app = App::new(Rc::new(runtime));
+    cancel_in_filter!(&app, Box<dyn FnOnce()>);
     let shared = Rc::new(Cell::new(0));
     let stage = Rc::clone(&shared);
     let feed = stream::connect(NonZeroUsize::MIN, stream::once(stage));
@@ -346,6 +394,7 @@ async fn local(runtime: impl CanSpawnLocalTask) {
 
 async fn worker(runtime: impl CanSpawnTask) {
     let app = App::new(std::sync::Arc::new(runtime));
+    cancel_in_filter!(&app, Box<dyn FnOnce() + Send>);
     // Only the streams and items cross threads. The factory can borrow a
     // non-Sync counter and the source can move a non-Sync value.
     let builds = Cell::new(0);
