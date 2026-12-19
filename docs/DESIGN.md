@@ -1712,8 +1712,8 @@ sees the complete result from the sender. For example, a downstream
 the predicate succeeded and kept the original error as data.
 
 `Logs::stream(&app, tag, lines)` prepares the stages and reads the
-application’s `queue_capacity: NonZeroUsize` once. The first poll attaches
-the source and starts the [bounded connection](#shutdown-of-a-bounded-connection).
+configured capacity once. The default field is `queue_capacity: NonZeroUsize`.
+The first poll attaches the source and starts the [bounded connection](#shutdown-of-a-bounded-connection).
 The caller reads the downstream results as a stream.
 
 `AsyncExecutorComponent` selects execution for both stages. Inline stages
@@ -1729,6 +1729,21 @@ can reuse the send to a selected destination, but the destination keeps its
 accepted records when routing stops. A [pool](#worker-pool-ownership)
 also needs to decide which waiting submitter gets the next free slot.
 [Requirements and evidence](TRACEABILITY.md#stream-queue)
+
+##### Configure queue capacity {.design}
+
+The third type parameter chooses a `FieldGetter` keyed by the full queue
+type. It defaults to `UseField<Symbol!("queue_capacity")>`. To give logs
+a separate limit, select a different field on the same application.
+
+```rust
+type Logs = stream::Queue<Map<Decode>, Map<Report>, UseField<Symbol!("log_capacity")>>;
+```
+
+For a lookup specific to this stage pair, pass `UseContext` and implement
+`HasField` for that queue type. Setup reads the value once. The getter
+changes how many results can wait, leaving the map limits, FIFO storage
+and [backpressure rules](#connection-admission-and-delivery) unchanged.
 
 #### Shared bounded processing {.design}
 

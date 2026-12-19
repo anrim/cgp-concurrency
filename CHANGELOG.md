@@ -12,6 +12,8 @@ The application selects the executor through `AsyncExecutorComponent`
 and supplies a `queue_capacity: NonZeroUsize` field by default.
 The [log reader](crates/main/cgp-concurrency/examples/queue.rs) can read
 a valid status after a bad line while the feed stays open.
+Set [queue capacity](docs/REQUIREMENTS.md#req-configure-a-stream-queue "Delivers")
+independently of each map’s limit. A custom getter can select another field.
 
 ### Read from two connected stages inline
 

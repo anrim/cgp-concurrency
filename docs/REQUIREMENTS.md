@@ -208,6 +208,7 @@ backpressure and shutdown for this pipeline.
 | Requirement | Type | Expected behavior |
 | --- | --- | --- |
 | [Declare queued stages at the type level]{#req-declare-queued-stages .requirement satisfies="need-stream-queue"} | FR | A caller names two stream stages and their bounded handoff in one CGP provider type. Either stage can be a `Map`, `Filter` or `FilterMap` that accepts its input type. Both stages receive the caller’s code tag. The same type works across application executor bindings. |
+| [Configure a stream queue]{#req-configure-a-stream-queue .requirement satisfies="need-stream-queue"} | FR | Setup reads one positive capacity from the application for the run. The caller can use the default field or supply a getter keyed by the queue type. Changing capacity leaves both map limits unchanged. |
 
 ### Route an open feed to bounded outputs {#need-stream-routing .need}
 

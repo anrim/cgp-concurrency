@@ -19,6 +19,7 @@ type Decision = Result<Option<Row>, RecvError>;
 type Select = Map<Keep<Approved>>;
 type Record = Map<RecordDecision, UseField<Symbol!("record_limit")>>;
 type CountedRecord = Map<RecordDecision, UseContext>;
+type Decisions = Queue<Select, Record, UseContext>;
 
 #[derive(Default)]
 struct Counts {
@@ -67,6 +68,16 @@ impl HasField<CountedRecord> for App<'_> {
         let lookups = &self.counts.lookups;
         lookups.set(lookups.get() + 1);
         &self.record_limit
+    }
+}
+
+impl HasField<Decisions> for App<'_> {
+    type Value = NonZeroUsize;
+
+    fn get_field(&self, _: PhantomData<Decisions>) -> &NonZeroUsize {
+        let lookups = &self.counts.lookups;
+        lookups.set(lookups.get() + 1);
+        &NonZeroUsize::MIN
     }
 }
 
@@ -181,6 +192,18 @@ fn named_pipe_charges_each_map_until_its_own_delivery() {
     ));
     assert!(matches!(try_finish(pin!(output.next())), Ok(None)));
     assert_eq!(counts.outstanding(), (0, 0));
+}
+
+#[test]
+fn queue_reads_its_capacity_once_even_if_dropped_before_attachment() {
+    let counts = Counts::default();
+    let (_, app) = App::new(&counts);
+    let (_, vote) = prefilled_inbox(true);
+    let source = stream::iter([(7, vote)]).inspect(|_| counts.reads.set(counts.reads.get() + 1));
+    let output = Decisions::stream(&app, PhantomData::<Review>, source);
+    assert_eq!(counts.lookups.get(), 1);
+    drop(output);
+    assert_eq!((counts.lookups.get(), counts.reads.get()), (1, 0));
 }
 
 #[test]

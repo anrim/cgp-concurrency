@@ -46,6 +46,9 @@ under the `Log` tag. `Report` receives the whole result of `Decode`,
 including item errors. Give `app` a `queue_capacity: NonZeroUsize` field
 and derive `HasField`. With one slot and the second map busy, A can wait
 in the queue and B can wait at the sender. Each map keeps its own limit.
+To choose a different field, pass `UseField<Symbol!("log_capacity")>` as
+the third type argument. For a lookup keyed by the full queue type, pass
+`UseContext` and implement `HasField<Logs>`. Setup reads the capacity once.
 
 The first poll attaches both stages. Inline stages can borrow. Local
 and worker stages own their inputs and clone the application once per map.

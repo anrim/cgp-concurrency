@@ -1,7 +1,8 @@
 use core::convert::Infallible;
 use core::num::NonZeroUsize;
 
-use cgp::field::traits::HasField;
+use cgp::field::impls::UseField;
+use cgp::field::traits::FieldGetter;
 use cgp::prelude::*;
 use cgp_handler::{Computer, ComputerComponent, Handler};
 use futures_util::Stream;
@@ -26,8 +27,10 @@ use crate::{HasAsyncExecutor, InlineExecution, LocalExecution, SendHandler, Work
 /// source unwinds inline. If a spawned stage fails, the result stream ends
 /// without an item for that failure.
 ///
-/// Derive `HasField` for an application with `queue_capacity: NonZeroUsize`.
-/// Setup reads it once. The application's [`crate::AsyncExecutorComponent`]
+/// Derive `HasField` for an application with `queue_capacity: NonZeroUsize`,
+/// select another field with `UseField<Symbol!("log_capacity")>`, or use
+/// `UseContext` with `HasField` keyed by the full queue type. Setup reads
+/// the capacity once. The application's [`crate::AsyncExecutorComponent`]
 /// selects borrowed inline stages or owned local or worker stages.
 ///
 /// Use [`crate::StreamPipeline::stream`] to read results. Stages attach on
@@ -41,7 +44,9 @@ use crate::{HasAsyncExecutor, InlineExecution, LocalExecution, SendHandler, Work
 /// ```rust
 #[doc = include_str!("../../examples/queue.rs")]
 /// ```
-pub struct Queue<Upstream, Downstream>(PhantomData<(Upstream, Downstream)>);
+pub struct Queue<Upstream, Downstream, Capacity = UseField<Symbol!("queue_capacity")>>(
+    PhantomData<(Upstream, Downstream, Capacity)>,
+);
 
 /// A queue and its two configured stages, before the source is attached.
 pub struct PreparedQueue<'a, App, Upstream, Downstream, Executor> {
@@ -52,10 +57,11 @@ pub struct PreparedQueue<'a, App, Upstream, Downstream, Executor> {
     executor: PhantomData<Executor>,
 }
 
-#[cgp_impl(Queue<Upstream, Downstream>)]
-impl<'a, App, Code, Upstream, Downstream> Computer<Code, ()> for &'a App
+#[cgp_impl(Queue<Upstream, Downstream, Capacity>)]
+impl<'a, App, Code, Upstream, Downstream, Capacity> Computer<Code, ()> for &'a App
 where
-    App: HasAsyncExecutor + HasField<Symbol!("queue_capacity"), Value = NonZeroUsize>,
+    App: HasAsyncExecutor,
+    Capacity: FieldGetter<App, Queue<Upstream, Downstream, Capacity>, Value = NonZeroUsize>,
     Upstream: Computer<&'a App, Code, ()>,
     Downstream: Computer<&'a App, Code, ()>,
 {
@@ -66,7 +72,7 @@ where
             app: self,
             upstream: Upstream::compute(self, tag, ()),
             downstream: Downstream::compute(self, tag, ()),
-            capacity: *self.get_field(PhantomData::<Symbol!("queue_capacity")>),
+            capacity: *Capacity::get_field(self, PhantomData),
             executor: PhantomData,
         }
     }

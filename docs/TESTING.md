@@ -178,6 +178,34 @@ Check that an upstream `FilterMap` skips an empty item and forwards the
 error. A downstream `FilterMap` must skip `None`, forward the original
 error and still deliver the next value, `Ok(7)`.
 
+#### Independent queue map limits {.verification}
+
+In `typed_queue_keeps_independent_map_limits`, run the first map with
+one slot, the queue with one and the second map with two in all five
+modes. Hold A and B. C queues, D waits and E stays unread. Deliver B’s
+error first. Only C can start, and E is read once. Release the remaining
+records individually and check that all four arrive.
+
+Reverse the limits in `typed_queue_limits_the_downstream_map_to_one_slot`.
+With two upstream slots, either A or B can reach the single downstream
+slot first. Gate that handler. One item queues, one waits to send and
+one remains in the first map. Drop the stream and check that E stayed unread,
+only one handler started and all five items were released.
+
+#### Queue capacity lookup {.verification}
+
+In `queued_stages_release_a_full_custom_queue_on_drop`, keep both map
+limits at one and gate A in the second map. With the default one-slot
+field, B queues, C waits and D stays unread. Select a two-slot field
+with `UseField` on the same application. B and C queue, D waits and E
+stays unread. For each capacity, drop the stream, check the unread count
+and account for all five items in every mode. After spawned cleanup,
+verify that only A started.
+
+The [lookup test](../crates/tests/cgp-concurrency-tests/tests/dispatch/stream_map/composition.rs)
+uses `UseContext` with `HasField` keyed by the exact queue type. Drop the
+stream before polling it. Expect one capacity lookup and zero source reads.
+
 ### Inline connection {.verification .validation}
 
 The [two tagged handlers](../crates/main/cgp-concurrency/examples/connect_inline.rs)

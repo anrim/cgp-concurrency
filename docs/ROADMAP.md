@@ -115,6 +115,12 @@ owns the work. [Requirements and checks](TRACEABILITY.md#stream-queue)
   Read an item error and then a valid record before the feed closes.
   [Direct pipe or queue](DESIGN.md#stream-queue) · [Stream checks](TESTING.md#queue-executors)
 
+- [x] [**Configure queue capacity through the application.**]{#configure-stream-queue .task}
+  Set both map limits to one and block the first report. Selecting a
+  two-slot field instead of the one-slot default permits one more source
+  read. A getter keyed by the queue type runs once at setup.
+  [Capacity lookup](DESIGN.md#configure-queue-capacity) · [Capacity checks](TESTING.md#queue-capacity-lookup)
+
 **Forward compatibility.** A [router](#route-an-open-feed-to-bounded-outputs)
 must let each destination drain accepted records when routing stops.
 A [pool](#submit-jobs-to-a-bounded-pool-and-drain-accepted-work) must share

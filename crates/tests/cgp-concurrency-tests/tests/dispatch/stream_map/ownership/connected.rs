@@ -4,6 +4,7 @@ use core::pin::{Pin, pin};
 use core::task::Poll;
 
 use async_channel::{Receiver, Sender, bounded, unbounded};
+use cgp::field::impls::UseField;
 use cgp::field::traits::FieldGetter;
 use cgp::prelude::*;
 use cgp_concurrency::prelude::*;
@@ -17,13 +18,13 @@ use super::{GatedItem, Probe, WaitForRelease, job};
 
 struct Log;
 
-// Override only the downstream map's limit on the same application.
+// Override a map's limit independently of the queue.
 struct OneAtATime;
 
-impl<App> FieldGetter<App, Map<Read, OneAtATime>> for OneAtATime {
+impl<App, Job> FieldGetter<App, Map<Job, OneAtATime>> for OneAtATime {
     type Value = NonZeroUsize;
 
-    fn get_field(_: &App, _: PhantomData<Map<Read, OneAtATime>>) -> &NonZeroUsize {
+    fn get_field(_: &App, _: PhantomData<Map<Job, OneAtATime>>) -> &NonZeroUsize {
         &NonZeroUsize::MIN
     }
 }
@@ -131,6 +132,14 @@ fn feed() -> (Feed, impl Stream<Item = GatedItem>) {
 }
 
 impl Feed {
+    async fn first_report_started(&self) {
+        // Either of the first two upstream calls can finish first.
+        let [a, b, ..] = &self.jobs;
+        futures_lite::future::or(a.started.recv(), b.started.recv())
+            .await
+            .unwrap();
+    }
+
     async fn fill(&self, mut reader: Pin<&mut impl Stream>) {
         assert!(
             try_finish(pin!(reader.next())).is_err(),
@@ -156,17 +165,23 @@ impl Feed {
         assert_eq!(reader.next().await, None);
     }
 
-    async fn assert_released(self, spawned: bool) {
+    async fn assert_released(self, spawned: bool, unread: usize) {
         if !spawned {
             assert!(self.input.is_closed());
         }
         self.input.closed().await;
-        assert_eq!(self.input.len(), 1, "E must stay unread");
+        assert_eq!(
+            self.input.len(),
+            unread,
+            "read another item during shutdown"
+        );
         drop(self.input);
         for probe in &self.jobs {
             probe.assert_released(spawned).await;
+            // Each expected start was observed before shutdown. Check only
+            // after cleanup so a deferred start cannot escape the assertion.
+            assert!(probe.started.is_empty(), "unexpected handler start");
         }
-        assert!(self.jobs[2..].iter().all(|probe| probe.started.is_empty()));
     }
 }
 
@@ -183,13 +198,20 @@ fn finish_b(b: &Probe, error: bool) -> Record {
 async fn downstream(
     mut reader: Pin<&mut impl Stream<Item = Record>>,
     feed: &Feed,
-    admitted: Receiver<()>,
+    admitted: Option<Receiver<()>>,
     error: bool,
     spawned: bool,
 ) {
     let [a, b, c, d, e] = &feed.jobs;
+    // Only the direct connection exposes the receiver for instrumentation.
+    let check_admissions = |expected| {
+        if let Some(records) = &admitted {
+            assert_eq!(records.len(), expected);
+        }
+    };
     feed.fill(reader.as_mut()).await;
-    assert_eq!(admitted.len(), 2);
+    check_admissions(2);
+    assert!(c.started.is_empty());
     let expected = finish_b(b, error);
     // A spawned call can finish without the reader. Inline, the read drives it.
     if spawned {
@@ -197,12 +219,13 @@ async fn downstream(
     } else {
         assert!(!b.value.is_closed());
     }
-    assert_eq!((admitted.len(), feed.input.len()), (2, 1));
+    check_admissions(2);
+    assert_eq!(feed.input.len(), 1);
     assert_eq!(reader.next().await, Some(expected));
     try_finish(pin!(reader.next())).expect_err("A and C are gated");
     c.started.recv().await.unwrap();
     feed.expect_reads(1, 0).await;
-    assert_eq!(admitted.len(), 3, "only C can replace B");
+    check_admissions(3);
     assert!(d.started.is_empty() && e.started.is_empty());
 
     for (probe, id) in [(c, b'C'), (a, b'A'), (d, b'D'), (e, b'E')] {
@@ -210,7 +233,7 @@ async fn downstream(
         assert_eq!(reader.next().await, Some(Ok(id)));
     }
     feed.close(reader).await;
-    assert_eq!(admitted.len(), 5);
+    check_admissions(5);
 }
 
 async fn upstream(
@@ -396,6 +419,63 @@ macro_rules! cases {
         }
 
         #[test]
+        fn typed_queue_keeps_independent_map_limits() {
+            type Logs = Queue<Map<ReturnInput, OneAtATime>, Map<ReadQueued>>;
+            run(2, async |app| {
+                let (feed, source) = feed();
+                let reader = pin!(Logs::stream(&*app, PhantomData::<Log>, source));
+                // A and B run, C queues and D waits. A second upstream slot would read E.
+                downstream(reader, &feed, None, true, $spawned).await;
+            });
+        }
+
+        #[test]
+        fn typed_queue_limits_the_downstream_map_to_one_slot() {
+            type Logs = Queue<Map<ReturnInput>, Map<ReadQueued, OneAtATime>>;
+            run(2, async |app| {
+                let (feed, source) = feed();
+                let mut owner = Box::pin(Logs::stream(&*app, PhantomData::<Log>, source));
+                try_finish(pin!(owner.next())).expect_err("the first report is gated");
+                feed.first_report_started().await;
+                // One reporting, one queued, one waiting to send and one in the first map.
+                feed.expect_reads(4, 1).await;
+                drop(owner);
+                feed.assert_released($spawned, 1).await;
+            });
+        }
+
+        #[test]
+        fn queued_stages_release_a_full_custom_queue_on_drop() {
+            type DefaultQueue = Queue<Map<ReturnInput, OneAtATime>, Map<ReadQueued, OneAtATime>>;
+            // Use the application's two-slot field for the queue only.
+            type Custom = Queue<
+                Map<ReturnInput, OneAtATime>,
+                Map<ReadQueued, OneAtATime>,
+                UseField<Symbol!("map_limit")>,
+            >;
+            run(2, async |app| {
+                assert_eq!(app.queue_capacity, NonZeroUsize::MIN);
+                let (baseline, source) = feed();
+                let mut stream = Box::pin(DefaultQueue::stream(&*app, PhantomData::<Log>, source));
+                try_finish(pin!(stream.next())).expect_err("A is gated");
+                baseline.jobs[0].started.recv().await.unwrap();
+                baseline.expect_reads(3, 2).await;
+                drop(stream);
+                baseline.assert_released($spawned, 2).await;
+
+                let (feed, source) = feed();
+                let mut output = Box::pin(Custom::stream(&*app, PhantomData::<Log>, source));
+                try_finish(pin!(output.next())).expect_err("A is gated");
+                feed.jobs[0].started.recv().await.unwrap();
+                // A is gated, B and C queued, D blocked and E still unread.
+                feed.expect_reads(4, 1).await;
+                assert!(feed.jobs[1].started.is_empty());
+                drop(output);
+                feed.assert_released($spawned, 1).await;
+            });
+        }
+
+        #[test]
         fn producer_failure_releases_the_queue_and_both_map_slots() {
             run(2, async |$app| {
                 for retain in [true, false].into_iter().take(if $spawned { 2 } else { 1 }) {
@@ -476,11 +556,12 @@ macro_rules! cases {
                     }
                     // A worker can refill the queue between the take and its probe.
                     admitted.recv().await.unwrap();
+                    feed.first_report_started().await;
                     feed.expect_reads(4, 1).await;
                     assert!(yielded.is_empty() && admitted.is_empty());
                     if cancel {
                         assert_eq!(owner.as_mut().cancel().await, Some(ConnectionOutcome::Cancelled));
-                        feed.assert_released($spawned).await;
+                        feed.assert_released($spawned, 1).await;
                         assert!(yielded.is_empty() && admitted.is_empty(), "refilled during cancellation");
                     } else {
                         feed.input.close();
@@ -510,7 +591,7 @@ macro_rules! cases {
                         map.attach(input.inspect(move |_| take.try_send(()).unwrap()))
                     });
                     let mut owner = pin!(owner);
-                    downstream(owner.as_mut(), &feed, admitted, error, $spawned).await;
+                    downstream(owner.as_mut(), &feed, Some(admitted), error, $spawned).await;
                     assert_eq!(owner.as_mut().wait().await, Some(ConnectionOutcome::Drained));
                 }
             });
@@ -568,7 +649,7 @@ macro_rules! cases {
                     assert_eq!(owner.as_mut().wait().await, None);
                 }
                 drop(owner);
-                feed.assert_released($spawned).await;
+                feed.assert_released($spawned, 1).await;
             });
         }
     };
