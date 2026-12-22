@@ -38,3 +38,7 @@ tokio = { version = "1.54.1", default-features = false }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
+
+[profile.test.package.cgp-concurrency-tests]
+debug = 0
+incremental = false

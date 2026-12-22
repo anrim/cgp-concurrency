@@ -19,11 +19,11 @@ A workflow can still need validation when its individual checks exist.
 Only passing evidence for the relevant commit and modes meets the
 [definition of done](TESTING.md#definition-of-done).
 
-- **Handlers and streams** — [Pipeline](#pipeline) · [Routing](#routing) · [Open stream](#open-stream) · [Parallel checks](#parallel-checks) · [Live results](#live-results) · [Ordered report](#ordered-report) · [Search](#search) · [Grouping](#grouping) · [Summary](#summary) · [Send recovery](#send-recovery) · [Connected stages](#connected-stages) · [Type-level queue](#stream-queue) · [Stream routing](#stream-routing)
-- **Execution** — [Runtime choice](#runtime-choice) · [Placement](#execution-placement) · [Policy](#execution-policy) · [Blocking work](#blocking-work) · [Task ownership](#owned-task) · [Worker pool](#worker-pool) · [Job group](#job-group)
+- **Handlers and streams** — [Pipeline](#pipeline) · [Routing](#routing) · [Open stream](#open-stream) · [Parallel checks](#parallel-checks) · [Live results](#live-results) · [Ordered report](#ordered-report) · [Search](#search) · [Grouping](#grouping) · [Summary](#summary) · [Send recovery](#send-recovery) · [Connected stages](#connected-stages) · [Type-level queue](#stream-queue) · [Borrowed promotions](#borrowed-promotions) · [Ordered matching](#ordered-match) · [Stream routing](#stream-routing) · [Partitions](#stream-partition)
+- **Execution** — [Runtime choice](#runtime-choice) · [Placement](#execution-placement) · [Policy](#execution-policy) · [Blocking work](#blocking-work) · [Task ownership](#owned-task) · [Worker pool](#worker-pool) · [Stream load balancing](#stream-balance) · [Job group](#job-group)
 - **Graphs** — [Validation](#graph-validation) · [Execution](#graph-execution) · [Reuse](#graph-reuse) · [Concurrent requests](#concurrent-graphs) · [Shutdown](#graph-shutdown)
 - **Service instances** — [Durable queue](#durable-queue) · [Remote retry](#remote-retry) · [Remote workers](#remote-workers) · [Partition handoff](#partition-handoff)
-- **Measurement** — [Diagnostics](#diagnostics) · [Performance](#performance)
+- **Measurement** — [Capacity](#destination-capacity) · [Load](#destination-load) · [Stage counts](#stream-observation) · [Diagnostics](#diagnostics) · [Performance](#performance)
 - **Independent proposals** — [Conversion](#conversion) · [Image approval](#build-approval) · [Build requests](#build-requests) · [Run history and recovery](#workflow-recovery)
 
 ## Pipeline {.traceability}
@@ -222,23 +222,103 @@ capacity, delivery, item errors and shutdown.
 | [Start a queue with a connection owner](REQUIREMENTS.md#req-start-a-stream-queue) | [Owner lifetime](DESIGN.md#keep-the-connection-owner "Realizes"), [Drain], [Cancellation] | [Queue provider], [Connection binding] · [v0.12.0][Queue release] | [Queue example], [Queue owner checks], [Queue intake cancellation], [Queue source failure], [Nested queue shutdown], [Queue handler failure] | Documented |
 | [Compose a queue in a stream pipeline](REQUIREMENTS.md#req-compose-a-stream-queue) | [Queue in a pipe](DESIGN.md#compose-a-queue-in-a-pipe "Realizes"), [Stream composition] | [Queue provider], [Stream adapters] · [v0.12.0][Queue release] | [Queue composition], [Two queues], [Compose streams], [Nested queue shutdown] | Documented |
 
-## Stream routing {.traceability}
+## Borrowed promotions {.traceability}
 
-[Route an open feed to bounded outputs](REQUIREMENTS.md#need-stream-routing) · [Planned workflow](TESTING.md#router-shutdown "Validates")
+[Reuse a check without giving up the input](REQUIREMENTS.md#need-borrowed-promotions) · [Planned gateway workflow](TESTING.md#promotion-workflow "Validates")
 
 | Requirement | Design | Task or implementation | Verification | Status |
 | --- | --- | --- | --- | --- |
-| [Give the router dedicated outputs](REQUIREMENTS.md#req-give-the-router-dedicated-outputs) | [Publishing] | [Route files] | [Router shutdown] | Planned |
-| [Deliver each item to its selected output](REQUIREMENTS.md#req-deliver-each-item-to-its-selected-output) | [Publishing] | [Route files], [Route variants] | [Router shutdown] | Planned |
-| [Report a routing check failure](REQUIREMENTS.md#req-report-a-routing-check-failure) | [Publishing] | [Route files] | [Router shutdown] | Planned |
-| [Keep a key on one output](REQUIREMENTS.md#req-keep-a-key-on-one-output) | [Publishing] | [Route by key] | [Router shutdown] | Planned |
-| [Keep each output in arrival order](REQUIREMENTS.md#req-keep-each-output-in-arrival-order) | [Publishing] | [Route by key] | [Router shutdown] | Planned |
-| [Drain routed outputs after input closes](REQUIREMENTS.md#req-drain-routed-outputs-after-input-closes) | [Publishing] | [Drain outputs] | [Router shutdown] | Planned |
-| [Pause intake at a full output](REQUIREMENTS.md#req-pause-intake-at-a-full-output) | [Capacity rules], [Branch selection] | [Wait for space] | [Router shutdown] | Planned |
-| [Account for a router item at shutdown](REQUIREMENTS.md#req-account-for-a-router-item-at-shutdown) | [Publishing] | [Recover send] | [Router shutdown] | Planned |
-| [Report destination closure](REQUIREMENTS.md#req-report-destination-closure) | [Publishing] | [Recover send] | [Router shutdown] | Planned |
-| [Resolve a send during shutdown](REQUIREMENTS.md#req-resolve-a-send-during-shutdown) | [Publishing] | [Recover send] | [Router shutdown] | Planned |
-| [Drain outputs after the router stops](REQUIREMENTS.md#req-drain-outputs-after-the-router-stops) | [Publishing] | [Recover send], [Drain outputs] | [Router shutdown] | Planned |
+| [Make a borrowed check fallible](REQUIREMENTS.md#req-promote-computer-ref) | [Borrowed promotions] | [Borrowed adapters] | [Promotion checks] | Planned |
+| [Await a synchronous check](REQUIREMENTS.md#req-await-computer-ref) | [Borrowed promotions] | [Borrowed adapters] | [Promotion checks] | Planned |
+| [Await a fallible check](REQUIREMENTS.md#req-await-try-computer-ref) | [Borrowed promotions] | [Borrowed adapters] | [Promotion checks] | Planned |
+| [Make an async check fallible](REQUIREMENTS.md#req-promote-async-computer-ref) | [Borrowed promotions] | [Borrowed adapters] | [Promotion checks] | Planned |
+| [Propagate a synchronous result](REQUIREMENTS.md#req-propagate-sync-result) | [Borrowed promotions] | [Borrowed adapters] | [Borrowed result checks] | Planned |
+| [Inspect a synchronous error](REQUIREMENTS.md#req-capture-sync-result) | [Borrowed promotions] | [Borrowed adapters] | [Borrowed result checks] | Planned |
+| [Propagate an asynchronous result](REQUIREMENTS.md#req-propagate-async-result) | [Borrowed promotions] | [Borrowed adapters] | [Borrowed result checks] | Planned |
+| [Inspect an asynchronous error](REQUIREMENTS.md#req-capture-async-result) | [Borrowed promotions] | [Borrowed adapters] | [Borrowed result checks] | Planned |
+| [Supply a default independent of the item](REQUIREMENTS.md#req-promote-producer-ref) | [Borrowed promotions] | [Borrowed adapters] | [Borrowed producer checks] | Planned |
+| [Preserve the borrowed call](REQUIREMENTS.md#req-promotion-call) | [Borrowed promotions] | [Borrowed adapters] | [Promotion checks] | Planned |
+| [Release a suspended borrow](REQUIREMENTS.md#req-promotion-drop) | [Borrowed promotions] | [Borrowed adapters] | [Promotion checks], [Borrowed result checks] | Planned |
+| [Use promotions on the caller](REQUIREMENTS.md#req-promotion-local) | [Borrowed execution] | [Borrowed adapters] | [Borrowed execution checks] | Planned |
+| [Promote without allocating](REQUIREMENTS.md#req-promotion-allocation) | [Borrowed execution] | [Borrowed adapters] | [Borrowed execution checks] | Planned |
+| [Promote local inputs](REQUIREMENTS.md#req-promotion-bounds) | [Borrowed execution] | [Borrowed adapters] | [Borrowed execution checks] | Planned |
+| [Use an infallible context](REQUIREMENTS.md#req-promotion-infallible) | [Borrowed promotions] | [Borrowed adapters] | [Promotion compatibility] | Planned |
+| [Keep existing provider choices](REQUIREMENTS.md#req-promotion-interop) | [Borrowed promotions] | [Borrowed adapters] | [Promotion compatibility] | Planned |
+
+## Ordered matching {#ordered-match .traceability}
+
+[Choose the first matching handler](REQUIREMENTS.md#need-ordered-match) · [Gateway decisions](TESTING.md#match-checks "Validates") · [Reuse a boolean policy](TESTING.md#match-consumers "Validates")
+
+| Requirement | Design | Task or implementation | Verification | Status |
+| --- | --- | --- | --- | --- |
+| [Compose different predicate forms](REQUIREMENTS.md#req-match-predicates) | [Ordered match], [Borrowed promotions] | [Borrowed adapters], [Match cases] | [Match types] | Planned |
+| [Choose the result type](REQUIREMENTS.md#req-match-output) | [Ordered match] | [Match cases] | [Match types] | Planned |
+| [Reuse a match as a predicate](REQUIREMENTS.md#req-match-consumers) | [Ordered match], [Branch selection] | [Match cases] | [Match consumers] | Planned |
+| [Borrow throughout a match](REQUIREMENTS.md#req-match-borrow) | [Ordered match] | [Match cases] | [Match checks] | Planned |
+| [Start on first poll](REQUIREMENTS.md#req-match-lazy) | [Ordered match] | [Match cases] | [Match lifecycle] | Planned |
+| [Match rules in order](REQUIREMENTS.md#req-ordered-route-guards) | [Ordered match] | [Match cases] | [Match checks] | Planned |
+| [Wait for the current guard](REQUIREMENTS.md#req-match-sequential) | [Ordered match] | [Match cases] | [Match lifecycle] | Planned |
+| [Run the default once](REQUIREMENTS.md#req-match-default) | [Ordered match] | [Match cases] | [Match checks], [Match lifecycle] | Planned |
+| [Stop on a matching error](REQUIREMENTS.md#req-match-error) | [Ordered match] | [Match cases] | [Match checks] | Planned |
+| [Stop a pending match](REQUIREMENTS.md#req-match-drop) | [Ordered match] | [Match cases] | [Match lifecycle] | Planned |
+| [Reuse a policy independently](REQUIREMENTS.md#req-match-reuse) | [Ordered match] | [Match cases] | [Match lifecycle] | Planned |
+| [Match on the caller](REQUIREMENTS.md#req-match-local) | [Borrowed execution] | [Match cases] | [Borrowed execution checks] | Planned |
+| [Avoid heap allocation during matching](REQUIREMENTS.md#req-match-allocation) | [Borrowed execution] | [Match cases] | [Borrowed execution checks] | Planned |
+| [Match local inputs](REQUIREMENTS.md#req-match-bounds) | [Borrowed execution] | [Match cases] | [Borrowed execution checks] | Planned |
+| [Preserve a transferable match](REQUIREMENTS.md#req-match-transfer) | [Borrowed execution] | [Match cases] | [Match transfer] | Planned |
+
+## Stream routing {.traceability}
+
+[Route an open feed to bounded outputs](REQUIREMENTS.md#need-stream-routing) · [Typed workflow](TESTING.md#typed-route-checks "Validates") · [Borrowed variants](TESTING.md#variant-checks "Validates") · [Shutdown workflow](TESTING.md#router-shutdown "Validates") · [Pipeline workflow](TESTING.md#routed-pipes "Validates") · [Search an output](TESTING.md#route-search "Validates")
+
+| Requirement | Design | Task or implementation | Verification | Status |
+| --- | --- | --- | --- | --- |
+| [Declare a typed stream route](REQUIREMENTS.md#req-declare-stream-route) | [Typed route] | [Route files], [Wait for space], [Route pipe] | [Route checks], [Routed pipes] | Planned |
+| [Select a destination for one item](REQUIREMENTS.md#req-select-borrowed-route) | [Typed route], [Borrowed promotions] | [Route files] | [Route checks] | Planned |
+| [Require a complete routing decision](REQUIREMENTS.md#req-exhaustive-route) | [Typed route] | [Route files] | [Route checks] | Planned |
+| [Distinguish named destinations](REQUIREMENTS.md#req-route-identity) | [Typed route] | [Route files] | [Route checks] | Planned |
+| [Route by variant name](REQUIREMENTS.md#req-route-by-variant-name) | [Typed route], [Variant routing] | [Route variants] | [Variant checks] | Planned |
+| [Compose a terminal route](REQUIREMENTS.md#req-compose-stream-route) | [Stream reuse], [Route composition], [Typed queue] | [Route pipe], [Retain upstream] | [Routed pipes] | Planned |
+| [Configure bounded outputs](REQUIREMENTS.md#req-configure-route-capacity) | [Typed route], [Capacity rules] | [Route files], [Wait for space], [Retain upstream] | [Route checks], [Routed pipes] | Planned |
+| [Deliver while the feed stays open](REQUIREMENTS.md#req-live-route) | [Route composition] | [Route files], [Route variants] | [Route checks] | Planned |
+| [Start routing on demand](REQUIREMENTS.md#req-route-lazy-start) | [Route composition], [Route outcome] | [Route files], [Cancel route], [Route pipe], [Recover send] | [Route checks], [Routed pipes], [Intake boundary] | Planned |
+| [Take a named receiver once](REQUIREMENTS.md#req-take-route-output) | [Typed route] | [Route files] | [Route checks] | Planned |
+| [Resume after an output search](REQUIREMENTS.md#req-route-search) | [Route composition], [Typed route] | [Route pipe] | [Output search] | Planned |
+| [Hold an untaken receiver](REQUIREMENTS.md#req-untaken-output) | [Typed route] | [Wait for space] | [Route checks], [Router shutdown] | Planned |
+| [Release abandoned receivers](REQUIREMENTS.md#req-abandon-output) | [Typed route], [Stream reuse], [Publishing] | [Recover send] | [Route checks], [Router shutdown], [Receiver disposal] | Planned |
+| [Give the router dedicated outputs](REQUIREMENTS.md#req-give-the-router-dedicated-outputs) | [Publishing], [Typed route] | [Route files], [Wait for space], [Recover send], [Cancel route] | [Route checks], [Router shutdown] | Planned |
+| [Deliver each item to its selected output](REQUIREMENTS.md#req-deliver-each-item-to-its-selected-output) | [Typed route], [Publishing] | [Route files], [Route variants], [Wait for space], [Recover send], [Cancel route], [Route by key], [Route pipe] | [Route checks], [Routed pipes], [Partition checks], [Router shutdown] | Planned |
+| [Report a routing check failure](REQUIREMENTS.md#req-report-a-routing-check-failure) | [Publishing], [Typed route], [Route composition] | [Route files], [Recover selection], [Recover send], [Route pipe] | [Route checks], [Router shutdown], [Routed pipes], [Suspended selection] | Planned |
+| [Keep each output in arrival order](REQUIREMENTS.md#req-keep-each-output-in-arrival-order) | [Publishing], [Route composition] | [Wait for space], [Route pipe], [Route by key] | [Routed pipes], [Partition checks], [Router shutdown] | Planned |
+| [Drain routed outputs after input closes](REQUIREMENTS.md#req-drain-routed-outputs-after-input-closes) | [Publishing] | [Wait for space] | [Router shutdown] | Planned |
+| [Pause intake at a full output](REQUIREMENTS.md#req-pause-intake-at-a-full-output) | [Capacity rules], [Route composition] | [Wait for space], [Route by key] | [Routed pipes], [Router shutdown] | Planned |
+| [Account for a router item at shutdown](REQUIREMENTS.md#req-account-for-a-router-item-at-shutdown) | [Publishing], [Route outcome] | [Cancel route] | [Router shutdown], [Suspended selection] | Planned |
+| [Report destination closure](REQUIREMENTS.md#req-report-destination-closure) | [Publishing], [Route outcome] | [Wait for space], [Recover send] | [Router shutdown], [Suspended selection] | Planned |
+| [Finish when all outputs close](REQUIREMENTS.md#req-idle-outputs-closed) | [Route outcome], [Stream reuse] | [Recover send], [Cancel route], [Route by key] | [Router shutdown], [Output closure checks], [Intake boundary], [Suspended selection] | Planned |
+| [Settle a read racing the last output closure](REQUIREMENTS.md#req-route-poll-close) | [Route outcome] | [Recover send], [Route by key] | [Intake boundary], [Router shutdown] | Planned |
+| [Stop during a long filter scan](REQUIREMENTS.md#req-route-skip-yield) | [Route composition], [Shared processing] | [Route pipe] | [Intake boundary], [Routed pipes] | Planned |
+| [Release a panicking selection](REQUIREMENTS.md#req-route-unwind) | [Route outcome] | [Recover selection] | [Router shutdown] | Planned |
+| [Resolve a send during shutdown](REQUIREMENTS.md#req-resolve-a-send-during-shutdown) | [Route outcome] | [Recover send], [Cancel route] | [Router shutdown], [Output closure checks] | Planned |
+| [Drain outputs after the router stops](REQUIREMENTS.md#req-drain-outputs-after-the-router-stops) | [Publishing] | [Wait for space], [Recover selection], [Recover send], [Cancel route] | [Router shutdown] | Planned |
+| [Interrupt a routing wait](REQUIREMENTS.md#req-interrupt-route-wait) | [Route outcome] | [Cancel route] | [Router shutdown], [Output closure checks], [Suspended selection] | Planned |
+| [Collect the routing outcome](REQUIREMENTS.md#req-route-outcome) | [Route outcome], [Route composition] | [Wait for space], [Recover selection], [Recover send], [Cancel route], [Retain upstream] | [Router shutdown], [Output closure checks], [Routed pipes] | Planned |
+| [Resume a borrowed feed](REQUIREMENTS.md#req-resume-route) | [Route composition], [Stream reuse] | [Recover selection], [Recover send], [Cancel route], [Retain upstream], [Route pipe] | [Route checks], [Routed pipes], [Router shutdown] | Planned |
+
+## Stream partitioning {#stream-partition .traceability}
+
+[Keep related items on one partition](REQUIREMENTS.md#need-stream-partition) · [Planned workflow](TESTING.md#partition-checks "Validates") · [Publishing workflow](TESTING.md#routed-pipes "Validates")
+
+| Requirement | Design | Task or implementation | Verification | Status |
+| --- | --- | --- | --- | --- |
+| [Declare a keyed partition](REQUIREMENTS.md#req-declare-partition) | [Typed partitions] | [Route by key], [Custom partition], [Route pipe] | [Partition checks], [Routed pipes] | Planned |
+| [Reuse a partition ID](REQUIREMENTS.md#req-partition-id-marker) | [Typed partitions] | [Route by key] | [Group ID checks], [Partition checks] | Planned |
+| [Partition without copying a key](REQUIREMENTS.md#req-partition-borrowed-key) | [Typed partitions] | [Borrow partition key] | [Partition checks], [Shared assignment], [Assignment transfer] | Planned |
+| [Configure a fixed partition set](REQUIREMENTS.md#req-partition-count) | [Typed partitions] | [Route by key], [Custom partition] | [Partition checks], [Layout setup], [Shared assignment] | Planned |
+| [Take partition readers by ID](REQUIREMENTS.md#req-partition-readers) | [Typed partitions], [Typed route] | [Route by key] | [Partition checks] | Planned |
+| [Keep a key on one output](REQUIREMENTS.md#req-keep-a-key-on-one-output) | [Typed partitions] | [Route by key] | [Layout setup], [Partition checks], [Shared assignment] | Planned |
+| [Map equivalent byte keys consistently](REQUIREMENTS.md#req-partition-bytes) | [Typed partitions] | [Route by key], [Custom partition], [Serialize jobs] | [Shared assignment], [Partition checks] | Planned |
+| [Wait for the assigned partition](REQUIREMENTS.md#req-partition-full) | [Typed partitions], [Capacity rules] | [Route by key], [Route pipe] | [Partition checks], [Router shutdown], [Routed pipes] | Planned |
+| [Settle a stopped partitioned feed](REQUIREMENTS.md#req-partition-stop) | [Typed partitions], [Stream reuse], [Route outcome], [Typed route] | [Route by key], [Custom partition], [Route pipe] | [Partition checks], [Router shutdown], [Output closure checks], [Receiver disposal], [Routed pipes], [Suspended selection] | Planned |
 
 ## Runtime choice {.traceability}
 
@@ -309,24 +389,148 @@ capacity, delivery, item errors and shutdown.
 | [Report a spawned handler failure](REQUIREMENTS.md#req-report-a-spawned-handler-failure) | [Task ownership] | [Task dispatch] · [v0.8.0] | [Branch errors] | Documented |
 | [Propagate an inline panic](REQUIREMENTS.md#req-propagate-an-inline-panic) | [Task outcomes] | [Inline dispatch] | [Inline panic], [Graph lifecycle], [Queue handler failure] | Documented |
 
-## Worker pool {.traceability}
+## Destination capacity {.traceability}
 
-[Share a bounded worker pool](REQUIREMENTS.md#need-worker-pool) · [Planned workflow](TESTING.md#worker-pool-shutdown "Validates")
+[See which destinations have room](REQUIREMENTS.md#need-destination-capacity) · [Inspect a queue and a route](TESTING.md#capacity-checks "Validates") · [Final counts](TESTING.md#final-counts "Validates") · [Queue ownership](TESTING.md#observer-bindings "Validates")
 
 | Requirement | Design | Task or implementation | Verification | Status |
 | --- | --- | --- | --- | --- |
-| [Share admission capacity](REQUIREMENTS.md#req-share-admission-capacity) | [Pool ownership] | [Share capacity] | [Pool shutdown] | Planned |
+| [Read available queue capacity](REQUIREMENTS.md#req-read-queue-space) | [Observation wiring], [Capacity observation] | [Read capacity], [Measure route] | [Observer bindings], [Queue space checks] | Planned |
+| [Read bounded queue estimates](REQUIREMENTS.md#req-capacity-snapshot) | [Capacity observation] | [Read capacity], [Measure route], [Observe closure] | [Queue space checks], [Concurrent accounting] | Planned |
+| [Locate a pending send](REQUIREMENTS.md#req-observe-destination) | [Capacity observation] | [Measure route] | [Queue space checks] | Planned |
+| [Clear a waiting send](REQUIREMENTS.md#req-clear-pending-send) | [Capacity observation] | [Read capacity], [Measure route], [Observe closure] | [Queue space checks], [Concurrent accounting] | Planned |
+| [Distinguish closed and full](REQUIREMENTS.md#req-observe-closed) | [Capacity observation] | [Observe closure] | [Queue space checks], [Concurrent accounting] | Planned |
+| [Inspect without taking ownership](REQUIREMENTS.md#req-observe-passively) | [Capacity observation] | [Read capacity], [Observe closure] | [Queue space checks] | Planned |
+| [Read settled values without further activity](REQUIREMENTS.md#req-observation-progress) | [Capacity observation], [Load measurement] | [Read capacity], [Measure load] | [Queue space checks], [Load checks] | Planned |
+| [Keep views specific to a run](REQUIREMENTS.md#req-type-observation) | [Observation wiring] | [Read capacity], [Measure route] | [Queue space checks], [Observer bindings] | Planned |
+| [Preserve observed queue ownership](REQUIREMENTS.md#req-observed-owner) | [Observation wiring] | [Read capacity] | [Observer bindings] | Planned |
+| [Count routed reads once](REQUIREMENTS.md#req-route-delivery-count) | [Stream reuse], [Capacity observation], [Terminal accounting] | [Measure route] | [Queue space checks] | Planned |
+| [Account for every accepted queue item](REQUIREMENTS.md#req-queue-terminal) | [Capacity observation], [Terminal accounting], [Typed route] | [Read capacity], [Measure route], [Observe closure] | [Queue space checks], [Receiver disposal], [Final counts] | Planned |
+| [Recognize final queue counts](REQUIREMENTS.md#req-final-queue-counts) | [Capacity observation], [Terminal accounting] | [Observe closure] | [Final count probe], [Final counts], [Queue space checks] | Planned |
+
+## Destination load {.traceability}
+
+[Compare unfinished work across consumers](REQUIREMENTS.md#need-destination-load) · [Compare three consumers](TESTING.md#load-checks "Validates")
+
+| Requirement | Design | Task or implementation | Verification | Status |
+| --- | --- | --- | --- | --- |
+| [Estimate outstanding work](REQUIREMENTS.md#req-compare-outstanding) | [Observation wiring], [Load measurement], [Connection delivery] | [Measure load] | [Load checks] | Planned |
+| [Account for an early exit](REQUIREMENTS.md#req-finish-before-confirmation) | [Load measurement], [Terminal accounting] | [Measure load] | [Load checks], [Queue space checks] | Planned |
+| [Distinguish running from outstanding](REQUIREMENTS.md#req-observe-running) | [Load measurement] | [Measure load] | [Load checks] | Planned |
+| [Read load across a handoff](REQUIREMENTS.md#req-load-snapshot) | [Load measurement] | [Measure load], [Compare consumers] | [Load checks], [Concurrent accounting] | Planned |
+| [Compare load locally](REQUIREMENTS.md#req-local-load) | [Observation wiring], [Load measurement] | [Compare consumers] | [Load checks], [Observer bindings] | Planned |
+| [Measure one job per input](REQUIREMENTS.md#req-measured-consumer) | [Observation wiring], [Load measurement], [Connection delivery] | [Measure load], [Count jobs] | [Load checks], [Observer bindings] | Planned |
+
+## Stream observation {.traceability}
+
+[Explain why a stream stopped reading](REQUIREMENTS.md#need-stream-observation) · [Explain a stalled report](TESTING.md#stream-observation "Validates") · [Stage and reader deliveries](TESTING.md#delivery-boundaries "Validates") · [Handler completions](TESTING.md#completion-origin "Validates") · [Final counts](TESTING.md#final-counts "Validates") · [Nested progress](TESTING.md#observer-bindings "Validates")
+
+| Requirement | Design | Task or implementation | Verification | Status |
+| --- | --- | --- | --- | --- |
+| [Reuse a stage with an observer](REQUIREMENTS.md#req-compose-observed-stage) | [Observation wiring] | [Read capacity], [Count jobs], [Count skips] | [Observer bindings] | Planned |
+| [Retain the observed result](REQUIREMENTS.md#req-observe-result) | [Observation wiring] | [Read capacity], [Measure route], [Count jobs] | [Observer bindings], [Queue space checks] | Planned |
+| [Settle an unattached observation](REQUIREMENTS.md#req-unattached-view) | [Observation wiring], [Terminal accounting] | [Observe closure], [Count exits] | [Observer bindings], [Final counts] | Planned |
+| [Read processing progress](REQUIREMENTS.md#req-read-stage-progress) | [Observation wiring], [Map slots], [Terminal accounting] | [Count jobs], [Count exits], [Count skips] | [Observer bindings], [Observation checks], [Final counts] | Planned |
+| [Observe borrowed and local work](REQUIREMENTS.md#req-observe-local-work) | [Observation wiring] | [Read capacity], [Count jobs] | [Observer bindings] | Planned |
+| [Identify which limit stopped intake](REQUIREMENTS.md#req-identify-which-limit-stopped-intake) | [Observation] | [Count jobs], [Identify limits] | [Observation checks] | Planned |
+| [Count each admission once](REQUIREMENTS.md#req-count-each-admission-once) | [Observation], [Terminal accounting] | [Measure load], [Count jobs] | [Observer bindings], [Load checks], [Observation checks] | Planned |
+| [Account for every delivery](REQUIREMENTS.md#req-account-for-every-delivery) | [Observation wiring], [Map slots], [Connection delivery], [Terminal accounting] | [Count jobs], [Count exits], [Count skips], [Identify limits] | [Observer bindings], [Observation checks], [Delivery boundaries] | Planned |
+| [Account for connection output](REQUIREMENTS.md#req-connection-output) | [Observation wiring], [Map slots], [Terminal accounting] | [Observe closure], [Identify limits] | [Delivery boundaries], [Final counts] | Planned |
+| [Remove exited jobs from running counts](REQUIREMENTS.md#req-remove-exited-jobs-from-running-counts) | [Observation], [Load measurement] | [Measure load], [Count jobs], [Count exits] | [Load checks], [Observation checks] | Planned |
+| [Count handler returns independently of delivery](REQUIREMENTS.md#req-handler-completions) | [Outcome origin], [Map slots] | [Count exits] | [Completion origin], [Observation checks] | Planned |
+| [Account for discarded work](REQUIREMENTS.md#req-account-for-discarded-work) | [Outcome origin], [Map slots], [Terminal accounting] | [Count exits], [Count skips], [Identify limits] | [Completion origin], [Observation checks], [Delivery boundaries], [Final counts] | Planned |
+| [Recognize final processing counts](REQUIREMENTS.md#req-final-stage-counts) | [Terminal accounting], [Map slots] | [Count exits], [Count skips] | [Final count probe], [Final counts], [Observation checks] | Planned |
+| [Count intentional skips separately](REQUIREMENTS.md#req-count-intentional-skips-separately) | [Observation], [Terminal accounting] | [Count skips] | [Observation checks], [Final counts] | Planned |
+| [Isolate application counts](REQUIREMENTS.md#req-isolate-application-counts) | [Observation wiring], [Observation] | [Read capacity], [Compare consumers], [Count jobs], [Count exits] | [Observer bindings], [Observation checks] | Planned |
+| [Observe a run without changing its results](REQUIREMENTS.md#req-observe-a-run-without-changing-its-results) | [Observation wiring], [Observation] | [Read capacity], [Count jobs], [Observation cost] | [Observer bindings], [Observation checks] | Planned |
+| [Preserve cleanup under observation](REQUIREMENTS.md#req-preserve-cleanup-under-observation) | [Observation], [Terminal accounting] | [Count exits], [Observation cost] | [Observation checks], [Final counts] | Planned |
+| [Preserve zero-allocation workloads with observation disabled](REQUIREMENTS.md#req-preserve-zero-allocation-workloads-with-observation-disabled) | [Observation] | [Observation cost] | [Observation checks], [Observation costs] | Planned |
+| [Compare queue observation costs](REQUIREMENTS.md#req-queue-observation-cost) | [Capacity observation], [Load measurement], [Terminal accounting] | [Observation cost] | [Concurrent accounting], [Final count cost], [Observation costs] | Planned |
+| [Bound destination labels](REQUIREMENTS.md#req-bound-observation-labels) | [Capacity observation] | [Identify limits] | [Observation checks] | Planned |
+
+## Worker pool {.traceability}
+
+[Share a bounded worker pool](REQUIREMENTS.md#need-worker-pool) · [Planned workflow](TESTING.md#worker-pool-shutdown "Validates") · [Complete or abandon close](TESTING.md#pool-close-races "Validates") · [Dependent work](TESTING.md#pool-dependencies "Validates") · [Owner drop and wake-up](TESTING.md#pool-admission-races "Validates") · [Group startup](TESTING.md#pool-startup "Validates") · [Claim during loss](TESTING.md#loss-during-admission "Validates") · [Worker loss](TESTING.md#pool-failure-checks "Validates") · [Retry a claim](TESTING.md#retry-progress "Validates") · [Ready jobs](TESTING.md#worker-yield "Validates") · [Custom executors](TESTING.md#job-isolation "Validates") · [Independent keys](TESTING.md#affinity-progress "Validates")
+
+| Requirement | Design | Task or implementation | Verification | Status |
+| --- | --- | --- | --- | --- |
+| [Keep worker groups separate](REQUIREMENTS.md#req-pool-scope) | [Pool ownership], [Worker selection] | [Share capacity], [Rotate workers] | [Pool shutdown], [Policy checks] | Planned |
+| [Bind the pool job type](REQUIREMENTS.md#req-pool-job-type) | [Pool ownership], [Load balancing] | [Share capacity], [Balance feed] | [Pool job type], [Typed balance] | Planned |
+| [Reuse a worker ID](REQUIREMENTS.md#req-worker-id-marker) | [Typed partitions], [Worker selection] | [Share capacity], [Worker health] | [Group ID checks], [Health checks] | Planned |
+| [Bound unfinished work per worker](REQUIREMENTS.md#req-pool-worker-limit) | [Pool ownership] | [Share capacity], [Other keys] | [Pool shutdown] | Planned |
+| [Yield between ready jobs](REQUIREMENTS.md#req-worker-yield) | [Pool ownership], [Shared processing], [Pool close] | [Share capacity], [Close the pool], [Drop pool] | [Worker yield] | Planned |
+| [Recover from partial startup](REQUIREMENTS.md#req-pool-start-failure) | [Pool ownership] | [Pool failure], [Worker health] | [Pool startup], [Health checks] | Planned |
+| [Identify a startup failure](REQUIREMENTS.md#req-startup-cause) | [Pool ownership] | [Pool failure], [Worker health] | [Pool startup], [Health checks] | Planned |
+| [Abandon pool startup](REQUIREMENTS.md#req-startup-drop) | [Pool ownership], [Pool close] | [Pool failure] | [Pool startup] | Planned |
+| [Start submission on demand](REQUIREMENTS.md#req-submit-start) | [Pool ownership], [Worker selection], [Pool close] | [Share capacity], [Close the pool], [Drop pool], [Serialize jobs] | [Submission start], [Pool shutdown] | Planned |
+| [Claim a slot once](REQUIREMENTS.md#req-pool-claim) | [Worker selection], [Pool ownership], [Pool admission] | [Share capacity], [Rotate workers], [Balance feed], [Recheck slot], [Worker health] | [Pool shutdown], [Unified submission], [Policy checks], [Health checks], [Admission races] | Planned |
+| [Yield during repeated lost claims](REQUIREMENTS.md#req-yield-claim-retries) | [Pool admission], [Worker selection], [Load balancing] | [Share capacity], [Rotate workers], [Balance feed], [Recheck slot], [Serialize jobs] | [Retry progress], [Health checks] | Planned |
+| [Wake a parked worker](REQUIREMENTS.md#req-pool-worker-wake) | [Pool admission] | [Share capacity], [Rotate workers] | [Admission races] | Planned |
+| [Share admission capacity](REQUIREMENTS.md#req-share-admission-capacity) | [Pool ownership], [Pool admission] | [Share capacity], [Other keys] | [Pool shutdown], [Policy checks], [Concurrent accounting], [Admission costs] | Planned |
 | [Free a queue slot when a worker takes a job](REQUIREMENTS.md#req-free-a-queue-slot-when-a-worker-takes-a-job) | [Capacity rules], [Pool ownership] | [Share capacity] | [Pool shutdown] | Planned |
-| [Withdraw a waiting job](REQUIREMENTS.md#req-withdraw-a-waiting-job) | [Pool ownership] | [Share capacity] | [Pool shutdown] | Planned |
-| [Refuse waiting jobs on closure](REQUIREMENTS.md#req-refuse-waiting-jobs-on-closure) | [Pool ownership] | [Close the pool] | [Pool shutdown] | Planned |
-| [Account for every accepted pool job](REQUIREMENTS.md#req-account-for-every-accepted-pool-job) | [Pool ownership] | [Close the pool] | [Pool shutdown] | Planned |
-| [Stop work when the pool owner is dropped](REQUIREMENTS.md#req-stop-work-when-the-pool-owner-is-dropped) | [Pool ownership] | [Close the pool] | [Pool shutdown] | Planned |
-| [Keep accepted jobs when a submitter leaves](REQUIREMENTS.md#req-keep-accepted-jobs-when-a-submitter-leaves) | [Pool ownership] | [Close the pool] | [Pool shutdown] | Planned |
-| [Isolate a failed pool job](REQUIREMENTS.md#req-isolate-a-failed-pool-job) | [Pool ownership] | [Close the pool] | [Pool shutdown] | Planned |
-| [Choose a worker with room](REQUIREMENTS.md#req-choose-a-worker-with-room) | [Pool ownership] | [Rotate workers] | [Pool shutdown] | Planned |
-| [Keep a key on its assigned worker](REQUIREMENTS.md#req-keep-a-key-on-its-assigned-worker) | [Pool ownership] | [Serialize jobs], [Other keys] | [Pool shutdown] | Planned |
-| [Serialize jobs for the same key](REQUIREMENTS.md#req-serialize-jobs-for-the-same-key) | [Pool ownership] | [Serialize jobs] | [Pool shutdown] | Planned |
-| [Keep unrelated jobs moving](REQUIREMENTS.md#req-keep-unrelated-jobs-moving) | [Pool ownership] | [Other keys] | [Pool shutdown] | Planned |
+| [Withdraw a waiting job](REQUIREMENTS.md#req-withdraw-a-waiting-job) | [Pool ownership], [Pool admission] | [Share capacity], [Rotate workers] | [Pool shutdown], [Policy checks], [Close races], [Wait cleanup] | Planned |
+| [Refuse waiting jobs on closure](REQUIREMENTS.md#req-refuse-waiting-jobs-on-closure) | [Pool ownership], [Pool close] | [Close the pool], [Drop pool] | [Pool shutdown], [Close races], [Admission races], [Admission interruption] | Planned |
+| [Interrupt a blocked claim](REQUIREMENTS.md#req-interrupt-claim) | [Pool admission], [Pool close] | [Drop pool], [Rotate workers], [Health recovery], [Key health] | [Admission interruption], [Admission races], [Wait cleanup] | Planned |
+| [Finish admission during graceful close](REQUIREMENTS.md#req-pool-close-progress) | [Pool admission], [Pool close] | [Close the pool], [Rotate workers], [Least loaded] | [Close races] | Planned |
+| [Account for every accepted pool job](REQUIREMENTS.md#req-account-for-every-accepted-pool-job) | [Pool ownership], [Outcome origin], [Job boundary], [Pool close], [Terminal accounting] | [Share capacity], [Close the pool], [Drop pool], [Pool failure] | [Pool shutdown], [Close races], [Job outcomes] | Planned |
+| [Await pool shutdown](REQUIREMENTS.md#req-pool-close) | [Pool close] | [Close the pool] | [Pool shutdown], [Close races] | Planned |
+| [Abandon graceful close](REQUIREMENTS.md#req-pool-close-drop) | [Pool close] | [Drop pool] | [Close races], [Admission races], [Worker exit] | Planned |
+| [Resolve a claim racing owner drop](REQUIREMENTS.md#req-pool-drop-claim) | [Pool close], [Pool admission] | [Drop pool], [Rotate workers] | [Admission races], [Pool shutdown] | Planned |
+| [Drop the owner without waiting for a claim](REQUIREMENTS.md#req-pool-drop-progress) | [Pool close] | [Drop pool] | [Admission races], [Close races], [Worker exit], [Admission interruption] | Planned |
+| [Stop work when the pool owner is dropped](REQUIREMENTS.md#req-stop-work-when-the-pool-owner-is-dropped) | [Pool ownership], [Terminal accounting], [Pool close], [Job boundary] | [Drop pool] | [Pool shutdown], [Admission races], [Close races], [Worker exit], [Worker yield] | Planned |
+| [Keep accepted jobs when a submitter leaves](REQUIREMENTS.md#req-keep-accepted-jobs-when-a-submitter-leaves) | [Pool ownership] | [Share capacity], [Close the pool] | [Pool shutdown] | Planned |
+| [Isolate a failed pool job](REQUIREMENTS.md#req-isolate-a-failed-pool-job) | [Pool ownership], [Job boundary] | [Close the pool], [Serialize jobs] | [Pool shutdown], [Job isolation] | Planned |
+| [Contain a panicking job](REQUIREMENTS.md#req-pool-job-panic) | [Outcome origin], [Job boundary] | [Close the pool], [Serialize jobs], [Drop pool] | [Completion origin], [Job outcomes], [Job isolation], [Pool shutdown], [Pool failure checks] | Planned |
+| [Run jobs on a custom executor](REQUIREMENTS.md#req-portable-job) | [Pool ownership], [Job boundary], [Pool close] | [Close the pool], [Drop pool], [Pool failure] | [Job isolation], [Job outcomes], [Pool failure checks] | Planned |
+| [Release an abandoned reply](REQUIREMENTS.md#req-pool-unclaimed) | [Pool ownership], [Job boundary], [Pool close] | [Close the pool] | [Unclaimed reply], [Job isolation] | Planned |
+| [Settle work after worker loss](REQUIREMENTS.md#req-worker-lost) | [Pool ownership], [Pool close], [Job boundary] | [Pool failure], [Rotate workers] | [Pool failure checks], [Worker exit], [Claim during loss], [Job outcomes] | Planned |
+| [Resolve a claim racing worker loss](REQUIREMENTS.md#req-loss-claim) | [Pool admission], [Pool close] | [Pool failure], [Rotate workers] | [Claim during loss], [Admission races] | Planned |
+| [Report worker failure on close](REQUIREMENTS.md#req-pool-close-failure) | [Pool close], [Job boundary] | [Close the pool], [Pool failure] | [Pool failure checks], [Pool shutdown] | Planned |
+| [Resolve worker loss racing stop](REQUIREMENTS.md#req-loss-stop-order) | [Pool close], [Job boundary] | [Pool failure], [Drop pool] | [Pool failure checks], [Worker exit] | Planned |
+| [Choose a worker with room](REQUIREMENTS.md#req-choose-a-worker-with-room) | [Pool ownership], [Worker selection] | [Rotate workers], [Balance feed], [Worker health] | [Pool shutdown], [Policy checks], [Ranking samples], [Health checks] | Planned |
+| [Keep a key on its assigned worker](REQUIREMENTS.md#req-keep-a-key-on-its-assigned-worker) | [Pool ownership], [Typed partitions], [Worker selection] | [Serialize jobs], [Other keys], [Key health] | [Pool shutdown], [Health checks], [Shared assignment], [Affinity progress] | Planned |
+| [Reuse a partition assignment for affinity](REQUIREMENTS.md#req-share-assignment) | [Typed partitions], [Worker selection], [Pool admission] | [Serialize jobs], [Key health] | [Layout setup], [Shared assignment], [Assignment transfer], [Submission start], [Unified submission], [Pool shutdown], [Health checks] | Planned |
+| [Serialize jobs for the same key](REQUIREMENTS.md#req-serialize-jobs-for-the-same-key) | [Pool ownership], [Worker selection] | [Serialize jobs] | [Pool shutdown], [Unified submission], [Nested submission] | Planned |
+| [Submit from a handler](REQUIREMENTS.md#req-handler-submit) | [Pool ownership], [Worker selection], [Typed partitions] | [Submit from handler], [Serialize jobs] | [Nested submission], [Assignment transfer], [Submission start] | Planned |
+| [Drain a handler that calls another pool](REQUIREMENTS.md#req-pool-dependency) | [Pool ownership], [Pool close] | [Close the pool], [Submit from handler] | [Pool dependencies] | Planned |
+| [Keep unrelated jobs moving](REQUIREMENTS.md#req-keep-unrelated-jobs-moving) | [Pool ownership], [Pool admission], [Worker selection] | [Least loaded], [Worker health], [Other keys] | [Affinity progress], [Admission races], [Pool shutdown], [Policy checks], [Health checks] | Planned |
+| [Compare admission across independent workers](REQUIREMENTS.md#req-pool-admission-cost) | [Pool admission], [Worker selection], [Load balancing] | [Share capacity], [Least loaded], [Other keys] | [Admission costs], [Policy checks], [Limit costs] | Planned |
+
+## Stream load balancing {#stream-balance .traceability}
+
+[Balance an open feed across workers](REQUIREMENTS.md#need-stream-balance) · [Planned workflow](TESTING.md#balance-checks "Validates") · [Recover a routed feed](TESTING.md#route-balance-checks "Validates") · [Compare policies](TESTING.md#policy-checks "Validates") · [Check health](TESTING.md#health-checks "Validates") · [Deliver during retries](TESTING.md#retry-progress "Validates") · [Closing intake](TESTING.md#closing-intake "Validates") · [Independent feeds](TESTING.md#affinity-progress "Validates")
+
+| Requirement | Design | Task or implementation | Verification | Status |
+| --- | --- | --- | --- | --- |
+| [Share selection across submission paths](REQUIREMENTS.md#req-shared-balancing) | [Worker selection], [Pool admission] | [Rotate workers], [Balance feed], [Least loaded], [Serialize jobs] | [Unified submission], [Policy checks], [Balance checks], [Admission races] | Planned |
+| [Reuse local observations for selection](REQUIREMENTS.md#req-reuse-load-samples) | [Worker selection], [Pool admission], [Capacity observation], [Load measurement] | [Rotate workers], [Least loaded] | [Ranking samples], [Load checks], [Concurrent accounting], [Admission races] | Planned |
+| [Rank only eligible candidates](REQUIREMENTS.md#req-nonempty-candidates) | [Worker selection] | [Rotate workers], [Least loaded], [Worker health] | [Policy checks], [Feed API checks], [Health checks] | Planned |
+| [Reject an invalid worker choice](REQUIREMENTS.md#req-reject-worker-choice) | [Worker selection] | [Recheck slot] | [Policy checks], [Feed API checks] | Planned |
+| [Resume a blocked submission](REQUIREMENTS.md#req-wake-eligible) | [Worker selection], [Pool admission] | [Rotate workers], [Health recovery], [Drop pool] | [Health checks], [Admission races], [Admission interruption] | Planned |
+| [Balance an existing pipeline](REQUIREMENTS.md#req-balance-pipeline) | [Load balancing] | [Balance feed] | [Balance checks], [Feed API checks], [Typed balance] | Planned |
+| [Check the prepared job type](REQUIREMENTS.md#req-prepared-job) | [Load balancing], [Worker selection] | [Balance feed], [Serialize jobs] | [Typed balance], [Unified submission] | Planned |
+| [Select a balancing policy](REQUIREMENTS.md#req-declare-stream-balance) | [Load balancing], [Worker selection] | [Share capacity], [Rotate workers], [Balance feed], [Least loaded], [Serialize jobs] | [Unified submission], [Balance checks], [Feed API checks] | Planned |
+| [Make progress across affinity feeds](REQUIREMENTS.md#req-affinity-progress) | [Load balancing], [Worker selection], [Pool admission] | [Balance feed], [Other keys] | [Affinity progress], [Waiter buffering] | Planned |
+| [Collect identified job outcomes](REQUIREMENTS.md#req-live-worker-outcome) | [Pool admission], [Load balancing], [Pool ownership], [Job boundary] | [Recheck slot], [Balance feed], [Refuse feed], [Stop feed] | [Retry progress], [Balance checks], [Waiter buffering], [Feed API checks], [Job outcomes] | Planned |
+| [Correlate results with feed positions](REQUIREMENTS.md#req-feed-position) | [Load balancing] | [Balance feed], [Refuse feed], [Stop feed] | [Typed balance], [Balance checks], [Job outcomes] | Planned |
+| [Stop before reusing a position](REQUIREMENTS.md#req-position-limit) | [Load balancing] | [Balance feed] | [Routed feed checks], [Feed API checks] | Planned |
+| [End an idle feed on pool closure](REQUIREMENTS.md#req-idle-pool-close) | [Load balancing], [Pool close] | [Refuse feed] | [Closing intake], [Balance checks], [Feed API checks], [Intake boundary] | Planned |
+| [Settle a read racing pool closure](REQUIREMENTS.md#req-feed-poll-close) | [Load balancing], [Pool close], [Route outcome], [Worker selection] | [Refuse feed], [Stop feed], [Serialize jobs] | [Closing intake], [Intake boundary], [Submission start], [Feed API checks] | Planned |
+| [Collect the feed outcome once](REQUIREMENTS.md#req-feed-outcome) | [Load balancing] | [Balance feed], [Refuse feed], [Stop feed] | [Balance checks], [Feed API checks] | Planned |
+| [Bound outstanding feed items](REQUIREMENTS.md#req-balance-feed-limit) | [Load balancing], [Capacity rules] | [Balance feed], [Share capacity], [Other keys] | [Balance checks], [Waiter buffering], [Affinity progress], [Pool shutdown], [Limit costs] | Planned |
+| [Yield while delivering ready results](REQUIREMENTS.md#req-feed-yield) | [Load balancing], [Shared processing] | [Balance feed], [Stop feed] | [Delivery yield], [Waiter buffering] | Planned |
+| [Recover a refused stream item](REQUIREMENTS.md#req-balance-refusal) | [Load balancing] | [Refuse feed], [Close the pool] | [Balance checks], [Waiter buffering], [Feed API checks] | Planned |
+| [Release a stopped feed input](REQUIREMENTS.md#req-feed-release) | [Load balancing] | [Balance feed], [Refuse feed], [Stop feed] | [Feed release], [Routed feed checks] | Planned |
+| [Resume the immediate input](REQUIREMENTS.md#req-resume-balanced-input) | [Load balancing] | [Balance feed], [Refuse feed], [Recover routed feed] | [Balance checks], [Waiter buffering], [Routed feed checks] | Planned |
+| [Recover a routed feed on pool closure](REQUIREMENTS.md#req-route-balance) | [Load balancing], [Route outcome], [Typed route] | [Recover routed feed] | [Routed feed checks] | Planned |
+| [Resolve refusal and cancellation](REQUIREMENTS.md#req-balance-refusal-race) | [Load balancing], [Pool ownership] | [Refuse feed], [Stop feed], [Recover routed feed] | [Balance checks], [Closing intake], [Waiter buffering], [Routed feed checks] | Planned |
+| [Stop one feed independently](REQUIREMENTS.md#req-withdraw-feed) | [Load balancing], [Pool ownership], [Pool admission] | [Stop feed], [Recover routed feed] | [Balance checks], [Waiter buffering], [Pool shutdown], [Routed feed checks], [Wait cleanup] | Planned |
+| [Configure initial worker health](REQUIREMENTS.md#req-configure-health) | [Pool ownership], [Worker selection] | [Worker health] | [Health checks] | Planned |
+| [Publish health for a typed worker](REQUIREMENTS.md#req-publish-health) | [Worker selection], [Pool admission] | [Worker health] | [Health checks] | Planned |
+| [Respect worker health checks](REQUIREMENTS.md#req-health-eligibility) | [Worker selection], [Pool admission] | [Worker health], [Health recovery] | [Health checks], [Concurrent accounting] | Planned |
+| [Stop pending health updates](REQUIREMENTS.md#req-stop-health-update) | [Pool admission], [Pool close] | [Worker health] | [Admission interruption], [Health checks] | Planned |
+| [Preserve affinity through a health change](REQUIREMENTS.md#req-health-affinity) | [Worker selection], [Typed partitions], [Pool admission] | [Key health], [Serialize jobs] | [Health checks], [Pool shutdown], [Shared assignment] | Planned |
+| [Choose by estimated load](REQUIREMENTS.md#req-least-outstanding) | [Worker selection], [Load measurement] | [Least loaded], [Recheck slot] | [Ranking samples], [Policy checks], [Load checks] | Planned |
 
 ## Job group {.traceability}
 
@@ -438,6 +642,29 @@ capacity, delivery, item errors and shutdown.
 | [Stop a queue consumer safely](REQUIREMENTS.md#req-stop-a-queue-consumer-safely) | [Queue recovery] | [Stop consumer] | [Restart checks] | Planned |
 | [Inspect outstanding queue work](REQUIREMENTS.md#req-inspect-outstanding-queue-work) | [Queue recovery] | [Stop consumer] | [Restart checks] | Planned |
 
+## Proxy requests {.traceability}
+
+[Proxy independent requests](REQUIREMENTS.md#need-proxy) · [Unscheduled transport workflow](TESTING.md#proxy-checks "Validates") · [Forward target](TESTING.md#forward-checks "Validates") · [Reverse service](TESTING.md#service-choice "Validates") · [Reply correlation](TESTING.md#reply-correlation "Validates") · [Cancellation before dispatch](TESTING.md#proxy-dispatch "Validates") · [Drain a later reply](TESTING.md#response-order "Validates") · [Stalled reader](TESTING.md#independent-bodies "Validates") · [Overlap upload and response](TESTING.md#duplex-checks "Validates") · [Shutdown with an unread reply](TESTING.md#proxy-drain "Validates")
+
+| Requirement | Design | Task or implementation | Verification | Status |
+| --- | --- | --- | --- | --- |
+| [Check the requested target](REQUIREMENTS.md#req-proxy-target) | [Proxy composition] | [Forward target] | [Forward checks] | Planned |
+| [Use the approved endpoint](REQUIREMENTS.md#req-proxy-endpoint) | [Proxy composition] | [Forward target] | [Forward checks], [Proxy dispatch] | Planned |
+| [Keep services independent](REQUIREMENTS.md#req-proxy-service) | [Proxy composition], [Worker selection] | [Reverse service] | [Proxy checks] | Planned |
+| [Honor the selected service](REQUIREMENTS.md#req-proxy-choice) | [Proxy composition], [Typed route] | [Reverse service], [Cancel proxy dispatch] | [Service choice], [Proxy dispatch] | Planned |
+| [Withdraw a pending proxy request](REQUIREMENTS.md#req-proxy-withdraw) | [Proxy composition], [Validation], [Pool ownership] | [Cancel proxy dispatch] | [Proxy dispatch] | Planned |
+| [Check cancellation before dispatch](REQUIREMENTS.md#req-proxy-dispatch) | [Proxy composition], [Pool ownership], [Pool admission] | [Cancel proxy dispatch] | [Proxy dispatch], [Wait cleanup] | Planned |
+| [Return the matching response](REQUIREMENTS.md#req-proxy-response) | [Proxy composition], [Pool ownership] | [Forward target], [Reverse service], [Body transfer] | [Proxy checks], [Reply correlation], [Response ownership] | Planned |
+| [Handle a missing request report](REQUIREMENTS.md#req-proxy-report-loss) | [Proxy composition] | [Reverse service] | [Reply correlation] | Planned |
+| [Drain a later response first](REQUIREMENTS.md#req-proxy-response-order) | [Proxy composition] | [Reverse service], [Body transfer] | [Response order], [Response ownership] | Planned |
+| [Finish beside a stalled response](REQUIREMENTS.md#req-proxy-body-progress) | [Proxy composition], [Shared processing] | [Body transfer] | [Independent bodies], [Response order] | Planned |
+| [Start reading a streaming response](REQUIREMENTS.md#req-proxy-reader) | [Proxy composition] | [Body transfer] | [Proxy checks], [Response ownership] | Planned |
+| [Bound live transfers](REQUIREMENTS.md#req-proxy-transfer) | [Proxy composition] | [Body transfer], [Proxy duplex], [Proxy shutdown] | [Proxy checks], [Response ownership], [Duplex checks], [Proxy drain] | Planned |
+| [Serve an early response](REQUIREMENTS.md#req-proxy-duplex) | [Proxy composition] | [Proxy duplex] | [Duplex checks] | Planned |
+| [Stop an interrupted transfer](REQUIREMENTS.md#req-proxy-stop) | [Proxy composition] | [Body transfer], [Proxy duplex], [Proxy shutdown] | [Proxy checks], [Response ownership], [Duplex checks], [Proxy drain] | Planned |
+| [Stop accepting proxy requests](REQUIREMENTS.md#req-proxy-intake) | [Proxy composition], [Shared processing], [Pool close] | [Proxy shutdown] | [Proxy drain] | Planned |
+| [Drain responses during shutdown](REQUIREMENTS.md#req-proxy-drain) | [Proxy composition], [Pool close] | [Proxy shutdown] | [Proxy drain] | Planned |
+
 ## Remote retry {.traceability}
 
 [Decide whether to retry a remote request](REQUIREMENTS.md#need-remote-retry) · [Planned workflow](TESTING.md#test-remote-retry "Validates")
@@ -477,24 +704,21 @@ capacity, delivery, item errors and shutdown.
 
 ## Diagnostics {.traceability}
 
-[Find out why a stream is stalled or failed](REQUIREMENTS.md#need-diagnostics) · [Planned workflow](TESTING.md#stream-observation "Validates")
+[Diagnose failures and trace cleanup across tasks](REQUIREMENTS.md#need-diagnostics) · [Diagnose a report](TESTING.md#diagnostic-checks "Validates") · [Trace cleanup](TESTING.md#trace-checks "Validates") · [Choose exports](TESTING.md#export-checks "Validates")
 
 | Requirement | Design | Task or implementation | Verification | Status |
 | --- | --- | --- | --- | --- |
-| [Identify which limit stopped intake](REQUIREMENTS.md#req-identify-which-limit-stopped-intake) | [Observation] | [Identify limits] | [Observation checks] | Planned |
-| [Count each admission once](REQUIREMENTS.md#req-count-each-admission-once) | [Observation] | [Count jobs] | [Observation checks] | Planned |
-| [Account for every delivery](REQUIREMENTS.md#req-account-for-every-delivery) | [Observation] | [Count jobs] | [Observation checks] | Planned |
-| [Remove exited jobs from running counts](REQUIREMENTS.md#req-remove-exited-jobs-from-running-counts) | [Observation] | [Count jobs] | [Observation checks] | Planned |
-| [Account for discarded work](REQUIREMENTS.md#req-account-for-discarded-work) | [Observation] | [Count jobs] | [Observation checks] | Planned |
-| [Count intentional skips separately](REQUIREMENTS.md#req-count-intentional-skips-separately) | [Observation] | [Count jobs] | [Observation checks] | Planned |
-| [Isolate application counts](REQUIREMENTS.md#req-isolate-application-counts) | [Observation] | [Count jobs] | [Observation checks] | Planned |
-| [Observe a run without changing its results](REQUIREMENTS.md#req-observe-a-run-without-changing-its-results) | [Observation] | [Count jobs], [Trace cleanup] | [Observation checks] | Planned |
-| [Preserve cleanup under observation](REQUIREMENTS.md#req-preserve-cleanup-under-observation) | [Observation] | [Trace cleanup] | [Observation checks] | Planned |
-| [Preserve zero-allocation workloads with observation disabled](REQUIREMENTS.md#req-preserve-zero-allocation-workloads-with-observation-disabled) | [Observation] | [Identify limits] | [Observation checks] | Planned |
-| [Locate a failure across tasks](REQUIREMENTS.md#req-locate-a-failure-across-tasks) | [Observation] | [Diagnose failure], [Parent trace] | [Observation checks] | Planned |
-| [Control diagnostics per application](REQUIREMENTS.md#req-control-diagnostics-per-application) | [Observation] | [Isolate settings] | [Observation checks] | Planned |
-| [Close each trace once](REQUIREMENTS.md#req-close-each-trace-once) | [Observation] | [Trace cleanup] | [Observation checks] | Planned |
-| [Exclude raw log entries by default](REQUIREMENTS.md#req-exclude-raw-log-entries-by-default) | [Observation] | [Diagnose failure] | [Observation checks] | Planned |
+| [Identify the source of a failure](REQUIREMENTS.md#req-report-typed-failure) | [Observation wiring], [Outcome origin], [Job boundary], [Stream diagnostics] | [Diagnose failure], [Diagnose worker] | [Completion origin], [Job outcomes], [Diagnostic checks] | Planned |
+| [Exclude raw log entries by default](REQUIREMENTS.md#req-exclude-raw-log-entries-by-default) | [Stream diagnostics] | [Diagnose failure] | [Diagnostic checks] | Planned |
+| [Locate a failure across tasks](REQUIREMENTS.md#req-locate-a-failure-across-tasks) | [Stream diagnostics] | [Diagnose failure], [Diagnose worker], [Parent trace], [Trace cleanup] | [Diagnostic checks], [Trace checks] | Planned |
+| [Preserve the submitting context](REQUIREMENTS.md#req-preserve-parent-trace) | [Stream diagnostics], [Pool ownership], [Job boundary] | [Parent trace] | [Submission start], [Trace checks] | Planned |
+| [Close each trace once](REQUIREMENTS.md#req-close-each-trace-once) | [Stream diagnostics] | [Trace cleanup] | [Trace checks] | Planned |
+| [Confirm cleanup after a stop request](REQUIREMENTS.md#req-trace-cleanup-exit) | [Stream diagnostics], [Terminal accounting] | [Trace cleanup] | [Trace checks], [Final counts] | Planned |
+| [Control diagnostics per application](REQUIREMENTS.md#req-control-diagnostics-per-application) | [Stream diagnostics] | [Isolate settings] | [Export checks] | Planned |
+| [Keep shared pool diagnostics separate](REQUIREMENTS.md#req-pool-diagnostic-scope) | [Stream diagnostics], [Observation wiring], [Load balancing] | [Parent trace], [Isolate settings] | [Trace checks], [Export checks] | Planned |
+| [Choose logs and traces independently](REQUIREMENTS.md#req-select-diagnostics) | [Stream diagnostics] | [Isolate settings], [Export diagnostics] | [Export checks] | Planned |
+| [Preserve behavior under diagnostics](REQUIREMENTS.md#req-passive-diagnostics) | [Stream diagnostics] | [Export diagnostics] | [Export checks] | Planned |
+| [Keep processing during export failure](REQUIREMENTS.md#req-isolate-export-failure) | [Observation wiring], [Stream diagnostics] | [Export diagnostics] | [Diagnostic checks], [Export checks] | Planned |
 
 ## Performance {.traceability}
 
@@ -583,6 +807,24 @@ capacity, delivery, item errors and shutdown.
 [Batch handoff]: DESIGN.md#hand-a-completed-batch-to-a-bounded-receiver "Realizes"
 [Blocking work]: DESIGN.md#blocking-work "Realizes"
 [Branch execution]: DESIGN.md#one-input-per-handler "Realizes"
+[Variant routing]: DESIGN.md#dispatch-by-variant "Realizes"
+[Borrowed promotions]: DESIGN.md#borrowed-promotions "Realizes"
+[Borrowed execution]: DESIGN.md#borrowed-execution "Realizes"
+[Ordered match]: DESIGN.md#ordered-match "Realizes"
+[Typed route]: DESIGN.md#typed-route "Realizes"
+[Stream reuse]: DESIGN.md#route-reuse "Realizes"
+[Route outcome]: DESIGN.md#route-outcome "Realizes"
+[Route composition]: DESIGN.md#route-composition "Realizes"
+[Typed partitions]: DESIGN.md#typed-partitions "Realizes"
+[Capacity observation]: DESIGN.md#capacity-observation "Realizes"
+[Observation wiring]: DESIGN.md#observation-wiring "Realizes"
+[Worker selection]: DESIGN.md#worker-selection "Realizes"
+[Stream diagnostics]: DESIGN.md#stream-diagnostics "Realizes"
+[Load measurement]: DESIGN.md#load-measurement "Realizes"
+[Outcome origin]: DESIGN.md#outcome-origin "Realizes"
+[Terminal accounting]: DESIGN.md#terminal-accounting "Realizes"
+[Map slots]: DESIGN.md#explain-occupied-map-slots "Realizes"
+[Load balancing]: DESIGN.md#load-balancing "Realizes"
 [Branch selection]: DESIGN.md#choosing-one-branch "Realizes"
 [Build admission]: DESIGN.md#build-admission "Realizes"
 [Build destinations]: DESIGN.md#build-destinations "Realizes"
@@ -612,12 +854,16 @@ capacity, delivery, item errors and shutdown.
 [Peer shutdown]: DESIGN.md#stage-failure-and-early-exit "Realizes"
 [Pipe handoff]: DESIGN.md#one-input-through-a-pipe-or-across-branches "Realizes"
 [Pool ownership]: DESIGN.md#worker-pool-ownership "Realizes"
+[Job boundary]: DESIGN.md#job-boundary "Realizes"
+[Pool admission]: DESIGN.md#pool-admission "Realizes"
+[Pool close]: DESIGN.md#close-worker-pool "Realizes"
 [Provider contracts]: DESIGN.md#provider-contracts "Realizes"
 [Publishing]: DESIGN.md#publish-into-a-stream-or-router "Realizes"
 [Queue recovery]: DESIGN.md#durable-queue-recovery "Realizes"
 [Run history]: DESIGN.md#workflow-history "Realizes"
 [Scheduling]: DESIGN.md#validation-and-scheduling "Realizes"
 [Sequential operations]: DESIGN.md#combining-inputs-searching-and-running-effects "Realizes"
+[Proxy composition]: DESIGN.md#proxy-composition "Realizes"
 [Service boundaries]: DESIGN.md#work-across-service-instances "Realizes"
 [Shared processing]: DESIGN.md#shared-bounded-processing "Realizes"
 [Source compatibility]: DESIGN.md#source-compatibility "Realizes"
@@ -632,13 +878,36 @@ capacity, delivery, item errors and shutdown.
 [Worker transfers]: DESIGN.md#borrowing-errors-and-worker-boundaries "Realizes"
 [Workspace]: DESIGN.md#current-concurrency-workspace "Realizes"
 
+[Recover selection]: ROADMAP.md#recover-selection "Addresses"
+[Cancel route]: ROADMAP.md#cancel-route "Addresses"
+[Route pipe]: ROADMAP.md#route-pipe "Addresses"
+[Retain upstream]: ROADMAP.md#route-upstream "Addresses"
+[Borrow partition key]: ROADMAP.md#borrow-partition-key "Addresses"
+[Custom partition]: ROADMAP.md#custom-partition "Addresses"
+[Count exits]: ROADMAP.md#count-exits "Addresses"
+[Count skips]: ROADMAP.md#count-skips "Addresses"
+[Observation cost]: ROADMAP.md#observation-cost "Addresses"
+[Read capacity]: ROADMAP.md#read-capacity "Addresses"
+[Observe closure]: ROADMAP.md#observe-closure "Addresses"
+[Compare consumers]: ROADMAP.md#compare-consumers "Addresses"
+[Recheck slot]: ROADMAP.md#recheck-slot "Addresses"
+[Health recovery]: ROADMAP.md#health-recovery "Addresses"
+[Diagnose worker]: ROADMAP.md#diagnose-worker "Addresses"
+[Export diagnostics]: ROADMAP.md#export-diagnostics "Addresses"
+[Measure route]: ROADMAP.md#measure-route "Addresses"
+[Drop pool]: ROADMAP.md#drop-pool "Addresses"
+[Pool failure]: ROADMAP.md#pool-failure "Addresses"
+[Refuse feed]: ROADMAP.md#refuse-feed "Addresses"
+[Recover routed feed]: ROADMAP.md#recover-routed-feed "Addresses"
+[Submit from handler]: ROADMAP.md#submit-from-handler "Addresses"
+[Stop feed]: ROADMAP.md#stop-feed "Addresses"
+[Key health]: ROADMAP.md#key-health "Addresses"
 [Bound backlog]: ROADMAP.md#queue-limits "Addresses"
 [Build batch]: ROADMAP.md#report-batch-builds "Addresses"
 [Close the pool]: ROADMAP.md#pool-closure "Addresses"
 [Convert input]: ROADMAP.md#convert-value "Addresses"
 [Count jobs]: ROADMAP.md#count-jobs "Addresses"
 [Diagnose failure]: ROADMAP.md#diagnose-report "Addresses"
-[Drain outputs]: ROADMAP.md#drain-routing "Addresses"
 [Identify limits]: ROADMAP.md#identify-limits "Addresses"
 [Image CLI]: ROADMAP.md#run-image-cli "Addresses"
 [In-memory checks]: ROADMAP.md#check-image-without-docker "Addresses"
@@ -654,10 +923,22 @@ capacity, delivery, item errors and shutdown.
 [Recover send]: ROADMAP.md#recover-send "Addresses"
 [Registry formats]: ROADMAP.md#negotiate-registry-formats "Addresses"
 [Resume workflow]: ROADMAP.md#resume-checkpoint "Addresses"
+[Forward target]: ROADMAP.md#proxy-forward "Addresses"
+[Reverse service]: ROADMAP.md#proxy-reverse "Addresses"
+[Cancel proxy dispatch]: ROADMAP.md#proxy-cancel-dispatch "Addresses"
+[Body transfer]: ROADMAP.md#proxy-body "Addresses"
+[Proxy shutdown]: ROADMAP.md#proxy-shutdown "Addresses"
+[Proxy duplex]: ROADMAP.md#proxy-duplex "Addresses"
 [Retry decision]: ROADMAP.md#remote-retry "Addresses"
 [Retry operation]: ROADMAP.md#retry-operation "Addresses"
 [Rotate workers]: ROADMAP.md#rotate-workers "Addresses"
 [Route by key]: ROADMAP.md#route-by-key "Addresses"
+[Measure load]: ROADMAP.md#measure-load "Addresses"
+[Balance feed]: ROADMAP.md#balance-feed "Addresses"
+[Worker health]: ROADMAP.md#worker-health "Addresses"
+[Least loaded]: ROADMAP.md#least-loaded "Addresses"
+[Borrowed adapters]: ROADMAP.md#promote-borrowed-computers "Addresses"
+[Match cases]: ROADMAP.md#match-handlers "Addresses"
 [Route files]: ROADMAP.md#route-files "Addresses"
 [Route variants]: ROADMAP.md#route-variants "Addresses"
 [Run events]: ROADMAP.md#read-run-history "Addresses"
@@ -802,7 +1083,15 @@ capacity, delivery, item errors and shutdown.
 [Nested graphs]: ../crates/tests/cgp-concurrency-tests/tests/graphs/graph_stage.rs "Verifies"
 [Nested limits]: ../crates/tests/cgp-concurrency-tests/tests/map_collections/admission.rs "Verifies"
 [Nested scopes]: ../crates/tests/cgp-concurrency-tests/tests/dispatch/graph_runs/nested.rs "Verifies"
+[Observer bindings]: TESTING.md#observer-bindings "Verifies"
+[Concurrent accounting]: TESTING.md#concurrent-accounting "Verifies"
+[Observation costs]: TESTING.md#compare-stream-costs "Verifies"
+[Completion origin]: TESTING.md#completion-origin "Verifies"
 [Observation checks]: TESTING.md#stream-observation "Verifies"
+[Final count probe]: TESTING.md#final-count-probe "Verifies"
+[Final count cost]: TESTING.md#final-count-cost "Verifies"
+[Final counts]: TESTING.md#final-counts "Verifies"
+[Delivery boundaries]: TESTING.md#delivery-boundaries "Verifies"
 [Overlap timings]: ../crates/tests/cgp-concurrency-tests/benches/README.md#overlapping-approvals "Verifies"
 [Owned checks]: ../crates/tests/cgp-concurrency-tests/tests/dispatch/connection/owned.rs "Verifies"
 [Owned handoff]: ../crates/main/cgp-concurrency/src/stream/connection/owned.rs "Verifies"
@@ -815,6 +1104,24 @@ capacity, delivery, item errors and shutdown.
 [Pool lifecycle]: ../crates/tests/cgp-concurrency-tests/tests/blocking/lifecycle.rs "Verifies"
 [Pool settings]: ../crates/tests/cgp-concurrency-tests/tests/blocking/configuration.rs "Verifies"
 [Pool shutdown]: TESTING.md#worker-pool-shutdown "Verifies"
+[Worker yield]: TESTING.md#worker-yield "Verifies"
+[Admission races]: TESTING.md#pool-admission-races "Verifies"
+[Affinity progress]: TESTING.md#affinity-progress "Verifies"
+[Admission interruption]: TESTING.md#interrupt-admission "Verifies"
+[Wait cleanup]: TESTING.md#losing-wait "Verifies"
+[Close races]: TESTING.md#pool-close-races "Verifies"
+[Pool dependencies]: TESTING.md#pool-dependencies "Verifies"
+[Pool job type]: TESTING.md#pool-job-type "Verifies"
+[Submission start]: TESTING.md#submission-start "Verifies"
+[Admission costs]: TESTING.md#pool-admission-cost "Verifies"
+[Limit costs]: TESTING.md#pool-limit-cost "Verifies"
+[Pool failure checks]: TESTING.md#pool-failure-checks "Verifies"
+[Pool startup]: TESTING.md#pool-startup "Verifies"
+[Claim during loss]: TESTING.md#loss-during-admission "Verifies"
+[Worker exit]: TESTING.md#pool-exit-checks "Verifies"
+[Job isolation]: TESTING.md#job-isolation "Verifies"
+[Job outcomes]: TESTING.md#job-outcomes "Verifies"
+[Unclaimed reply]: TESTING.md#unclaimed-reply "Verifies"
 [Predicate tests]: ../crates/tests/cgp-concurrency-tests/tests/dispatch/input_combinators.rs "Verifies"
 [Producer checks]: TESTING.md#producer-failure "Verifies"
 [Profile checks]: TESTING.md#build-profiles "Verifies"
@@ -839,8 +1146,60 @@ capacity, delivery, item errors and shutdown.
 [Request-specific steps]: ../crates/tests/cgp-concurrency-tests/tests/dispatch/mapped_graphs.rs "Verifies"
 [Restart checks]: TESTING.md#durable-queue-recovery "Verifies"
 [Result type]: ../crates/main/cgp-concurrency/src/group/handlers.rs "Verifies"
+[Proxy checks]: TESTING.md#proxy-checks "Verifies"
+[Reply correlation]: TESTING.md#reply-correlation "Verifies"
+[Service choice]: TESTING.md#service-choice "Verifies"
+[Forward checks]: TESTING.md#forward-checks "Verifies"
+[Proxy dispatch]: TESTING.md#proxy-dispatch "Verifies"
+[Response ownership]: TESTING.md#response-ownership "Verifies"
+[Response order]: TESTING.md#response-order "Verifies"
+[Independent bodies]: TESTING.md#independent-bodies "Verifies"
+[Proxy drain]: TESTING.md#proxy-drain "Verifies"
+[Duplex checks]: TESTING.md#duplex-checks "Verifies"
+[Routed feed checks]: TESTING.md#route-balance-checks "Verifies"
+[Nested submission]: TESTING.md#nested-submission "Verifies"
 [Retry checks]: TESTING.md#test-remote-retry "Verifies"
+[Promotion checks]: TESTING.md#promotion-checks "Verifies"
+[Borrowed result checks]: TESTING.md#promotion-result-checks "Verifies"
+[Borrowed producer checks]: TESTING.md#promotion-producer-checks "Verifies"
+[Promotion compatibility]: TESTING.md#promotion-compatibility "Verifies"
+[Borrowed execution checks]: TESTING.md#borrowed-execution-checks "Verifies"
+[Match checks]: TESTING.md#match-checks "Verifies"
+[Match lifecycle]: TESTING.md#match-lifecycle "Verifies"
+[Match types]: TESTING.md#match-types "Verifies"
+[Match consumers]: TESTING.md#match-consumers "Verifies"
+[Match transfer]: TESTING.md#match-transfer "Verifies"
+[Route checks]: TESTING.md#typed-route-checks "Verifies"
+[Variant checks]: TESTING.md#variant-checks "Verifies"
+[Routed pipes]: TESTING.md#routed-pipes "Verifies"
+[Output search]: TESTING.md#route-search "Verifies"
+[Partition checks]: TESTING.md#partition-checks "Verifies"
+[Group ID checks]: TESTING.md#group-id-checks "Verifies"
+[Layout setup]: TESTING.md#layout-setup "Verifies"
+[Shared assignment]: TESTING.md#shared-assignment "Verifies"
+[Assignment transfer]: TESTING.md#assignment-transfer "Verifies"
+[Queue space checks]: TESTING.md#capacity-checks "Verifies"
+[Policy checks]: TESTING.md#policy-checks "Verifies"
+[Ranking samples]: TESTING.md#ranking-samples "Verifies"
+[Health checks]: TESTING.md#health-checks "Verifies"
+[Diagnostic checks]: TESTING.md#diagnostic-checks "Verifies"
+[Trace checks]: TESTING.md#trace-checks "Verifies"
+[Export checks]: TESTING.md#export-checks "Verifies"
+[Load checks]: TESTING.md#load-checks "Verifies"
+[Balance checks]: TESTING.md#balance-checks "Verifies"
+[Feed API checks]: TESTING.md#balance-api "Verifies"
+[Closing intake]: TESTING.md#closing-intake "Verifies"
+[Unified submission]: TESTING.md#unified-submission "Verifies"
+[Typed balance]: TESTING.md#typed-balance "Verifies"
+[Waiter buffering]: TESTING.md#balance-composition "Verifies"
+[Delivery yield]: TESTING.md#feed-yield "Verifies"
+[Retry progress]: TESTING.md#retry-progress "Verifies"
+[Feed release]: TESTING.md#feed-release "Verifies"
 [Router shutdown]: TESTING.md#router-shutdown "Verifies"
+[Output closure checks]: TESTING.md#route-closure-probe "Verifies"
+[Suspended selection]: TESTING.md#suspended-selection "Verifies"
+[Intake boundary]: TESTING.md#intake-boundary "Verifies"
+[Receiver disposal]: TESTING.md#route-disposal "Verifies"
 [Run isolation]: TESTING.md#build-isolation "Verifies"
 [Search cases]: ../crates/main/cgp-handler-extra/tests/search.rs "Verifies"
 [Selection cases]: ../crates/tests/cgp-concurrency-tests/tests/dispatch/stream_map/selection.rs "Verifies"

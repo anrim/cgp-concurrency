@@ -93,6 +93,17 @@ for future work.
 | [Recover an item when its receiver closes](TRACEABILITY.md#send-recovery){#case-send-recovery .verification .validation} | The [publishing tests](../crates/tests/cgp-concurrency-tests/tests/dispatch/input_combinators/publishing.rs) close a full inbox or drop a pending send and check where each document ends up. | The receiver keeps the queued item. The sender recovers the waiting item and resumes at the unread tail. |
 | [Finish or stop connected stages together](TRACEABILITY.md#connected-stages){#case-connected-stages .verification .validation} | [Executor selection](#connection-execution) and [map limits](#map-limits-and-delivery) cover all five modes. Check [inline reads](#inline-connection), [shutdown waits](#inline-shutdown) and [owned stages](#queue-capacity-and-reads) for backpressure and recovery. | Drain left and read a fresh right record [inline](#two-live-feeds) and [on both runtimes](#owned-stage-progress). Keep it after [consumer exit](#consumer-exit) or [producer failure](#failure-on-a-live-feed). [Cancellation](#connected-stages) preserves delivered records. |
 | [Define a bounded stream pipeline once](TRACEABILITY.md#stream-queue){#case-stream-queue .verification .validation} | [One queue type](#queue-executors) runs in all five modes. The [pipe test](#queue-composition) checks attachment and delivery through adjacent stages. | The [log reader](#stream-queue) reports a bad line, reads a valid status on the open feed and then drains. |
+| [Reuse a check without giving up the input](TRACEABILITY.md#borrowed-promotions){#case-borrowed-promotions .verification .validation} | Planned [nine conversions](#promotion-checks) and [compatibility checks](#promotion-compatibility) on the caller. | [Gateway workflow](#promotion-workflow) propagates an error, inspects it on another call and selects a producer default. |
+| [Choose the first matching handler](TRACEABILITY.md#ordered-match){#case-ordered-match .verification .validation} | Planned [dispatch](#match-checks) and [drop and reuse](#match-lifecycle) on the caller. Compile [public types](#match-types) and [transfer](#match-transfer). | Compare with native Rust `match`, then [reuse a boolean policy](#match-consumers) in two consumers. |
+| [Route an open feed](TRACEABILITY.md#stream-routing){#case-stream-routing .verification .validation} | Planned [typed selection](#typed-route-checks), [composition across bindings](#routed-pipes) and [shutdown](#router-shutdown). | Route two files before EOF, recover the third and restart at the fourth. |
+| [Keep keys together](TRACEABILITY.md#stream-partition){#case-stream-partition .verification .validation} | Planned [partition checks](#partition-checks) with the routing modes. | Pause and drain colliding keys on a live article feed. |
+| [Inspect admission capacity](TRACEABILITY.md#destination-capacity){#case-destination-capacity .verification .validation} | Planned [queue and output readings](#capacity-checks). | Locate a waiting send and account for each accepted item through drain or discard. |
+| [Compare unfinished work](TRACEABILITY.md#destination-load){#case-destination-load .verification .validation} | Planned [load samples](#load-checks). | Distinguish idle and busy consumers with equal free space. |
+| [Explain a stall](TRACEABILITY.md#stream-observation){#case-stream-observation .verification .validation} | Planned [stage accounting](#stream-observation) across bindings. | Release one result, see intake resume and distinguish a stage yield from a reader delivery. |
+| [Share worker capacity](TRACEABILITY.md#worker-pool){#case-worker-pool .verification .validation} | Planned [pool ownership](#worker-pool-shutdown) and [close checks](#pool-close-races) on four spawned modes. | Compete for one slot, preserve affinity order and report idle worker loss after peer exit. |
+| [Distribute a feed](TRACEABILITY.md#stream-balance){#case-stream-balance .verification .validation} | Planned [balancing checks](#balance-checks) on four spawned modes. | Correlate reversed outcomes, share turns with direct jobs and race two feeds for the last slot. |
+| [Proxy independent requests](TRACEABILITY.md#proxy-requests){#case-proxy .verification .validation} | Unscheduled [application transport checks](#proxy-checks). | Deny before lookup, isolate a stalled service and stop intake while active calls drain. |
+| [Investigate a failure](TRACEABILITY.md#diagnostics){#case-diagnostics .verification .validation} | Planned [diagnoses](#diagnostic-checks), [cleanup](#trace-checks) and [export](#export-checks). | Trace one failed report and its cancelled peer under independent settings. |
 | [Build with the runtimes the application uses](TRACEABILITY.md#runtime-choice){#case-runtime-choice .verification .validation} | The [consumer build checks](../scripts/check-facade-features.sh) inspect the dependency tree, build the runtime combinations and compile a consumer using a Cargo alias. [CI](../.github/workflows/tests.yml) checks the minimum Rust version. | The handler extensions build alone. Each service can select one runtime without depending on the other. |
 | [Choose where work runs](TRACEABILITY.md#execution-placement){#case-execution-placement .verification .validation} | Borrowing and transfer rules have [type checks](../crates/main/cgp-concurrency/src/executor/mod.rs). Both [local executors](../crates/tests/cgp-concurrency-tests/tests/dispatch/executor/local.rs) retain owned local values. Both [worker pools](../crates/tests/cgp-concurrency-tests/tests/dispatch/executor/parallel.rs) run two branches simultaneously on distinct threads. | The [same report](../crates/tests/cgp-concurrency-tests/examples/http_logs/tests/executors.rs) keeps its borrowed input on the caller and reports one 40 ms request in all five modes. |
 | [Change how an application runs the same pipeline](TRACEABILITY.md#execution-policy){#case-execution-policy .verification .validation} | [Admission](../crates/tests/cgp-concurrency-tests/tests/fork_handlers/admission.rs) covers refusals on all four spawned configurations. A [custom owner](../crates/tests/cgp-concurrency-tests/tests/task_ownership/native_control.rs) checks cooperative and forced shutdown. [Tagged calls](#tagged-calls-and-group-shutdown) check the input and result types at compile time. | The [same report](../crates/main/cgp-concurrency/examples/parallel.rs) returns two words with either execution choice. The counting version records one group. |
@@ -665,11 +676,419 @@ connection. Both calls must return `None`.
 Use independent observations to detect missed or duplicate work. Run each
 scenario in every supported execution mode and record any exclusions.
 
+#### Reuse a gateway check {#promotion-workflow .validation}
+
+Validate [borrowed promotions](TRACEABILITY.md#borrowed-promotions)
+through `cgp_handler_extra::borrowed` on one non-cloneable request.
+
+1. For `/preview`, call `CheckDeployment::try_compute_ref` directly
+   and await `PromoteAsync<CheckDeployment>`. Both select Green.
+2. Clear the path. Get the original missing-path error and zero default calls.
+3. On a fresh call use `TryPromote<CheckDeployment>` to inspect the error.
+   Explicitly select the producer default once, get Blue, correct the
+   request and verify Green again.
+
+#### Verify the borrowed conversions {#promotion-checks .verification}
+
+Check all [nine conversions](DESIGN.md#borrowed-promotions) with providers
+implementing only the source trait. Compare each with a direct call.
+Check one invocation, context, non-unit tag and input address where applicable.
+Exercise true, false and error results. Reach `HandlerRef` from
+`ComputerRef` in both promotion orders.
+
+Drop an unpolled future and expect zero calls. Gate each async source,
+poll twice and count one start. Wake it to completion, including
+`Ok(false)`. Separately drop it pending. Observe one cleanup, reuse
+the input immediately and verify no later completion.
+
+##### Propagate or inspect results {#promotion-result-checks .verification}
+
+Round-trip success and error through `TryPromote` in both directions,
+sync and async. Assert exact types. For a computer returning `Err(e)`,
+expect `Ok(Err(e))` through `Promote` and `Err(e)` through `TryPromote`.
+Reject propagation from a plain value or mismatched error type at compile
+time. Repeat the pending checks in both async directions.
+
+##### Use an input-independent default {#promotion-producer-checks .verification}
+
+Use `Promote<P>` on a standalone `Producer` over unrelated request and
+document types. Change the context setting between calls. Expect one
+fresh default per call under the original tag and both items intact.
+
+##### Check caller compatibility {#promotion-compatibility .verification}
+
+Build `cgp-handler-extra` independently on Rust 1.89 with no default
+features. Compile both infallible paths without `HasErrorType`. Check
+`delegate_components!`, `check_components!` and delegation by tag and
+input type. Give one provider different answers for `TryComputerRef`,
+`TryComputer` over a reference and direct `HandlerRef`. Verify each
+explicit choice against existing `PromoteRef` chains.
+
+Use full `cgp` v0.8.0 as a test-only dependency in the downstream
+fixture for `#[cgp_producer]` and sync and async `#[cgp_computer]`
+with plain and `Result` outputs. Exercise true, false and error paths
+in the facade's `Keep` and the extension crate's `BranchHandlers`.
+
+**Feasibility only.** Rust 1.89 compiled all nine delegations against
+CGP v0.8.0. A separate upstream experiment passed 71 existing and
+seven focused tests. The public extension still needs verification here.
+
+#### Check execution on the caller {#borrowed-execution-checks .verification}
+
+Run these checks first for promotions, then for matching. Use stack
+borrows, non-cloneable items, local `Rc` values and a non-`Send` tag.
+Compare allocation-free direct calls with their adapted and matched
+forms on the same input. Exclude fixture setup. Require zero heap
+allocations and no spawned tasks. Run inline without an executor
+binding. Tokio and Smol modes apply to the [pipeline](#routed-pipes).
+Check transfer on the [complete worker future](DESIGN.md#borrowing-errors-and-worker-boundaries)
+since `PromoteRef` can capture the tag.
+
+#### Choose an ordered case {#match-checks .verification .validation}
+
+Compare [ordered matching](TRACEABILITY.md#ordered-match) with a native
+`match`. Use a non-cloneable request. Check the same context, non-unit
+tag and input address throughout. As in the [branch tests](../crates/main/cgp-handler-extra/tests/branch.rs),
+record each invocation **before returning the future**. Count polls
+separately. Distinguish rollback from default even when both return Blue.
+For suspension and error cases, substitute controlled `HandlerRef`
+providers that can pause or fail.
+
+| Condition | Calls in order | Outcome |
+| --- | --- | --- |
+| Both guards match | Rollback → rollback arm | Blue |
+| Only preview matches | Rollback → preview → preview arm | Green |
+| Neither matches | Rollback → preview → default | Blue |
+| Empty `Product![]` | Default | Blue |
+| Rollback guard fails | Rollback | Original guard error |
+| Rollback is false and preview guard fails | Rollback → preview | Original preview guard error |
+| Preview arm fails | Rollback → preview → preview arm | Original arm error |
+| Default fails | Rollback → preview → default | Original default error |
+
+##### Suspend, drop and repeat a match {#match-lifecycle .verification}
+
+Drop before polling with both a populated list and `Product![]`.
+Expect zero provider calls, including the default. Hold the first guard
+pending across repeated polls. Count one guard invocation, multiple
+polls and zero other calls. Wake it with false, true or an error in
+separate runs. Only false advances to the next guard. Check at most
+one active provider per match throughout.
+
+Drop during a guard, selected arm and default separately. Verify one
+cleanup, immediate reuse of the request and no calls after a wake. Interleave
+two calls on different inputs, then retry after drop. Each starts at
+the first case and follows its own decisions.
+
+##### Check the public matching API {#match-types .verification}
+
+Compile the [direct policy](DESIGN.md#ordered-match) in a downstream
+example. Then combine promoted `ComputerRef`, `TryComputerRef` and
+`AsyncComputerRef` guards with a direct `HandlerRef`, a promoted arm
+and a producer default. Adapt a `Handler` over `&Request` with
+`PromoteRef`. Use a boolean match as another match's guard.
+Pair passing examples with compile failures for a missing
+default, a non-boolean guard or an incompatible arm or default output.
+
+##### Reuse one boolean policy {#match-consumers .verification .validation}
+
+In the downstream example, use the same boolean `MatchHandlers` alias
+`Eligible` directly and in both consumers below. Run inline with fresh
+non-cloneable items under the same tag. Compare each guard and arm log
+with one direct decision. Track ownership by item ID and drop count.
+
+| Decision | Facade `Keep<Eligible>` | `BranchHandlers<Eligible, Publish, Review>` |
+| --- | --- | --- |
+| True | Return the original in `Ok(Some(item))`. | Only Publish receives the original. |
+| False | Drop the item once and return `Ok(None)`. | Only Review receives the original. |
+| Policy error | Drop the item once and return the same error. | Drop the item once, start neither branch and return the same error. |
+
+##### Check transfer of the complete match {#match-transfer .verification}
+
+Use a shareable context and item, a non-`Send` tag containing `Rc` and
+direct `HandlerRef` providers that discard the tag before returning
+`Send` futures. Pass the complete `MatchHandlers::handle_ref` future
+to a helper requiring `Send`. Include a suspending guard, arm and default.
+No executor is needed for this compile check.
+
+As a control, retain the tag across an await in one provider. The call
+must still run inline and fail the `Send` check. Upstream `PromoteRef`
+can retain the tag too. Keep this bound local to the check.
+
+#### Typed routing on a live feed {#typed-route-checks .verification .validation}
+
+Planned for [stream routing](TRACEABILITY.md#stream-routing). Run one
+facade example as a doctest and repeat the workflow downstream. Start
+with a borrowed, pinned feed and capacity one. Call the [same selector](DESIGN.md#typed-route)
+directly on a borrowed file and through the route under a non-unit tag.
+Check the direct decision leaves its input intact. Run the
+[native matches](DESIGN.md#typed-route) first as `ComputerRef` and
+`TryComputerRef`, then through their promoted providers. For `/preview`
+and an ordinary path compare the actual variants. For the empty path
+check the original `TryComputerRef` error and request. Compare existing
+`Computer` and `TryComputer` providers over `&Request`. Repeat with the
+ordered provider and an async policy. Count one selector invocation per
+item separately from guard evaluations. Start stream counters at zero.
+In fresh runs cancel or drop before first poll. Expect zero source
+attachments and reads, and EOF on both receivers.
+
+Count one application capacity lookup per standalone start, including
+an unpolled run. Change the setting before the first read. In the
+[backpressure cases](#router-shutdown), fill each output to its
+initial limit and hold one extra send. Only a fresh run uses the
+new setting. Check independent map and queue limits with [routed pipes](#routed-pipes).
+
+1. Make two guards match the Markdown file. The first wins and the
+   second has zero calls. Read the file while input stays open.
+2. Match neither guard for plain text. Check the catch-all and read the
+   original from the other receiver. Leave a fourth file buffered behind
+   a third whose guard fails after a controlled suspension.
+3. Observe three decisions. Recover the third file with its error and
+   no delivery. Drain both readers to EOF. Release the owner and start
+   the same type with fresh receivers. Its first file must be the fourth.
+   Repeat with a selector error after a successful guard.
+4. Repeat [validation and retry](#case-routing) with alerts and storage.
+   Reject the oversized entry before selecting an output. Raise the
+   limit, retry explicitly and check exactly one delivery to alerts.
+
+Take receivers out of declaration order, then take one again and
+expect `None`. Check one original event at the named receiver
+and zero at its peers. Drop the collection with one receiver taken.
+That receiver still works. Selecting an abandoned output returns the
+item. Route to Blue and Green using a destination enum whose custom
+equality groups them. Take Green first and compare distinct item IDs at
+both receivers. Verify a second enum without equality works. Accept unit
+variants and explicit `Nil`. Reject an empty enum, a non-`Nil` payload,
+an incomplete guarded match, the wrong enum, the wrong tag and an
+incompatible item type.
+
+##### Route by a borrowed variant {#variant-checks .verification .validation}
+
+A Rust 1.89 probe with CGP v0.8.0 used Build, Test and Publish carrying
+the same non-cloneable payload type. A value-only computer saw the same
+input type for all three. Both [tagged aliases](DESIGN.md#typed-route)
+distinguished them. Each async arm suspended, then returned its destination
+or an error, preserving the original in all six cases. Omitting Publish
+or using the matcher directly as a borrowed provider for these tagged
+arms failed to compile. The destination walk needed only `HasFields`
+and `FromVariant`.
+
+Repeat through the public route. Compare with native `match` under the
+same tag. Check one selected arm, one original event at its receiver
+and none at its peers. On failure check the error, original event,
+zero sends and the next event still unread.
+
+#### Compose a terminal route {#routed-pipes .verification .validation}
+
+For the [publisher](TRACEABILITY.md#stream-routing), use the same
+ordered policy directly and in `Route`. Send drafts to review and
+approved revisions to publishing. Lend the publishing receiver to
+[`Partition`](#partition-checks) and drive both owners alongside
+the readers. With capacity one, read a revision before closing input.
+Pause one partition, resume it and drain. Compare the revision IDs
+from review and both partitions with the input IDs. Each revision must
+reach exactly one final reader in that output's arrival order. In a
+separate run, close the selected partition while its peer stays open.
+Recover the refused revision from the partition owner and restart on
+the lent receiver at its next unread revision. Count upstream reads
+separately.
+
+Import `StartRoute` and compile the same `start` call on a standalone
+route and a terminal pipe. Drop an unpolled pipe and check zero source
+attachments. Also [close all readers before first poll](#intake-boundary).
+Run the same declaration after `Map`, `Filter`, `FilterMap` and
+`stream::Queue` in `PipeHandlers`. Pass a `RouteReceiver` through a
+native Rust stream adapter into `Map::stream` under the application tag.
+Also [stop an output search early](#route-search).
+Check the [shared intake path](DESIGN.md#route-reuse) with an always-ready
+source. Require a cooperative yield and a wake without losing an item.
+Check skips, a routed item error followed by success, and a selector
+failure separately. Observe one setup and one attachment. Start with
+map, queue and route limits of 3, 2 and 1. Swap the first two, then
+change only route capacity. Count getter calls, reads at the router,
+upstream starts, queued items and refills independently. Gate a send,
+change the policy setting and confirm the original decision stands.
+Interleave two runs of the same type with opposite policy settings
+and capacities one and two. Fill one, deliver two on the other and
+cancel the first. Verify the second still routes independently.
+Repeat [file grouping](#case-grouping) with a paused warning receiver
+and the failed file at index 1. Compare order with the router's input.
+Then fail files 1 and 0 in that order with identical read errors.
+Route both indexed errors and verify the indices at the reader.
+In a separate run, fail selection on an outer `Err(e)` from the map.
+Require `SelectionFailed { item: Err(e), error: guard_error }` and
+leave the next mapped item unread. The [map probe](#reply-correlation)
+checked the borrowed item shape. Repeat through the public route.
+
+An embedded queue yields items. In a separate run retain the queue
+owner and lend its pinned stream. Check both outcomes after draining,
+cancel upstream after early router exit and inject a spawned stage
+failure. Require `TaskFailed` from the queue even if routing saw EOF.
+
+Keep a prepared map stream alive outside the route. Gate its results
+in the order A, B, C while it has already read all three inputs. Lend
+the pinned stream, fail routing B and restart on the same stream at C.
+Compare raw reads with router reads. Repeat with an embedded map,
+drop the pipe and account for prefetched items during cleanup. Never
+expect C to reappear at the original source.
+
+Use the [facade configurations](#local-checks-and-ci) on Rust 1.89.
+Run the routing and [partition](#partition-checks) workflows inline and
+with upstream handlers on Tokio and Smol local and worker executors.
+Record where calls execute. The selector stays on the caller. Exercise
+borrowed input directly and owned sources for spawned queues. Include
+non-transferable inline and local values and reject worker submissions
+that cannot transfer. Only spawned stages can report task failure.
+
+**Feasibility evidence only.** Five isolated Rust 1.89 binaries against
+CGP 0.8.0 and the facade at `c3ec55f` with neither runtime passed.
+Each ran with `cargo +1.89.0 run --offline --locked --bin <probe>`.
+The negative builds used `cargo +1.89.0 check --offline --locked --bin <probe> --features negative`.
+
+| Probe | Observed result | Negative build |
+| --- | --- | --- |
+| `outputs` | Walked a three-variant `CgpData` sum to construct tagged receiver slots. Took Green, Blue and Maintenance, with an empty second take of Green. | Another enum failed with E0308. |
+| `guards` | A native match in `HandlerRef` short-circuited an adapted computer and an async guard. Checked fallback and error with the item retained. | Omitting the catch-all failed with E0004. |
+| `matcher` | Recursive `Case` providers agreed with the native match on overlap, preview, fallback and guard failure. All five predicate forms ran. A selected arm error propagated. | A boolean default paired with deployment arms failed with E0599. |
+| `terminal` | A terminal computer read a live item after a map and queue. A separately retained queue passed an item error, reported drain and in another run reported cancellation. Its prepared output type needed public visibility. | Calling `request_cancel` on the opaque attached stream failed with E0599. |
+| `start` | One `StartRoute` extension prepared a direct policy and a map/queue pipe without reading until polled. It used a one-item future and placeholder receiver types. | Passing `u32` where a result was required failed with E0271. |
+
+These scratch programs tested type boundaries only. Keep the matrix
+planned until the public workflows and mode checks pass.
+
+Additional Rust 1.89 checks found that the original receiver probe
+took Blue for Green under custom equality. Comparing discriminants
+selected Green correctly. The recursive base accepted an empty enum,
+and explicit `Nil` had the same shape as a unit variant. The planned
+nonempty check belongs at the outer boundary. Direct and promoted
+native matches agreed for both `Computer` and `TryComputer`, including
+the latter's error. A key tied to the input borrow compiled with
+`Computer` and `Handler` over `&'a Item`. Binding that lifetime only
+in a `HandlerRef` output failed with E0207.
+
+##### Stop a search on a routed output {#route-search .verification .validation}
+
+Six inline Rust 1.89 checks used the facade's `Find::find_stream`
+and a one-slot channel standing in for a routed output. Lend the
+pinned reader. Pause the predicate on A, queue B and block the send
+of C. A match and a predicate error both left C blocked after the
+search returned. Resuming delivered B then C. Closing before taking
+B returned C unsent and preserved B. D stayed unread in both cases.
+Moving the sole reader into the search closed the channel on return.
+
+Repeat with [named and indexed outputs](DESIGN.md#route-reuse).
+Drive the owner alongside the readers. Check the search result
+separately from the routing outcome. Expect `DestinationClosed` for
+the refused C. After resuming instead, let D through and drain to EOF.
+
+#### Partition an article feed {#partition-checks .verification .validation}
+
+Validate [stream partitioning](TRACEABILITY.md#stream-partition) using
+three interleaved keys and two partitions with one slot each. Compare
+assignments with an independent fixture that includes a collision and
+uses both partitions. Read before EOF. Block one partition with space
+on its peer. Resume and compare whole per-partition sequences. Repeat
+with a different count on a new run. Change count and seed mid-run and
+verify that only the next run sees the changes. Check one [layout
+read](#layout-setup) and one capacity read. Reject zero count or
+capacity. Compile a loop over
+`partitions.ids()` taking readers from the same collection. Expect
+indices 0 and 1. Take them in reverse order, then expect `None` on
+repeat. Compile-fail a different group's ID.
+Pass index 1 from an earlier two-slot run to a one-slot
+run of the same type. Reject it and keep slot 0 available.
+Fail extraction and separately return the count as a custom
+index. Recover the exact item with the relevant cause and leave the
+next item buffered. Repeat [shutdown](#router-shutdown) on a full partition.
+
+Use an owned, non-cloneable item with a nonempty string key. Compare
+the key slice's address and length at extraction and hashing with the
+original storage. Check the same storage at delivery. Repeat with a
+fallible handler suspended before returning the slice. Isolate key
+extraction and assignment from channel setup in an allocation check
+and expect zero key allocations.
+
+##### Read one layout at setup {#layout-setup .verification}
+
+A Rust 1.89 probe with CGP v0.8.0 alternated settings on each read.
+For count and seed pairs (2, 11) and (3, 22), separate getters
+produced (2, 22) and (3, 11). One `ChainGetters` lookup of the
+nested layout preserved the pair. Partition and pool fixtures
+using identical snapshots agreed on 48 sample indices.
+
+Repeat with [public assignment](DESIGN.md#typed-partitions). Match
+the number of readers or workers to the captured count. Change
+settings before the first item. Require zero further layout reads.
+An unmapped pool starts without a seed. Also compile a direct
+`UseField` lookup with a borrowed stage key. The probe's nested
+`ChainGetters` required a `'static` key, so keep that bound off the stage.
+
+##### Check typed IDs independently of their markers {#group-id-checks .verification}
+
+Use a group containing `Rc` with no derives. Require `Copy + Eq + Send + Sync`
+on the [ID](DESIGN.md#typed-partitions). In the probe, deriving copy
+and equality added group bounds. `PhantomData<Group>` prevented transfer.
+Index-only implementations and `PhantomData<fn() -> Group>` passed.
+In v0.13 check `PartitionId` and reject a foreign group at lookup.
+In v0.15 repeat for `WorkerId`. Reject interchanging the two types
+even with the same group marker.
+
+##### Share one key assignment {#shared-assignment .verification}
+
+A Rust 1.89 probe used CGP v0.8.0 and a deterministic fixture hash
+with the proposed [`ByKey` contract](DESIGN.md#typed-partitions).
+Across 24 assignments, a promoted `Computer` and a suspended `Handler`
+passed the original string slice to the mapper. The partition and
+affinity models agreed for a fixed layout. Changing the seed affected
+only the new layout. Peak heap usage stayed flat during assignment.
+An owned key via `PromoteRef`, extraction failure, invalid index and
+an out-of-range ID from a larger run also behaved as expected.
+
+Rust rejected a foreign partition ID, affinity on a submitter without
+an assignment and a borrowed output forced through `HandlerRef`.
+An independent integer calculation and a Rust 1.89 CGP `Computer`
+agreed on eight [seeded assignments](DESIGN.md#typed-partitions)
+for both `&str` and `&[u8]`. In v0.13 replay these 16 checks through
+the public provider. Keep the two forms of å distinct at the byte level.
+
+| Rust string | Count | Seed | Index |
+| --- | ---: | ---: | ---: |
+| `""` | 7 | 0 | 5 |
+| `"article"` | 7 | 0 | 3 |
+| `"article"` | 7 | 11 | 0 |
+| `"å"` | 7 | 11 | 6 |
+| `"a\u{30a}"` | 7 | 11 | 3 |
+| `"article"` | 1 | 22 | 0 |
+| `"article"` | 3 | 11 | 2 |
+| `"article"` | 3 | 22 | 1 |
+
+Supply a custom mapper with a known different valid index. Preserve
+the original key borrow and item. Run the same [refusal and disposal
+checks](#route-disposal) on named and indexed outputs.
+In v0.15 replay those fixtures through direct and feed affinity.
+Require the same index on both paths. Change health and space
+between retries and require one extraction, one mapping and zero
+rotating turns. On either assignment error recover the job before
+any worker starts it.
+
+##### Transfer the key without sharing the job {#assignment-transfer .verification}
+
+Rust 1.89 and CGP v0.8.0 ran a model `ByKey` and `Affinity` through
+real `Map` handlers on Tokio and Smol local and worker bindings. Each
+revision had a `String` and a `Cell<u8>`. The tag was non-`Send`.
+Returning a ready key or suspending with just `&str` gave the same
+index as direct assignment and preserved the string's storage.
+
+Four worker builds failed as expected. The extractor, `ByKey` or
+`Affinity` captured the whole revision by reference in three cases.
+The fourth retained the tag for the mapper. Repeat the direct check
+with the v0.13 partitioner and the complete call with the v0.15
+submitter. Require transfer only at the [worker boundary](#nested-submission).
+
 #### Router shutdown {.verification .validation}
 
 Validate [routing an open feed](TRACEABILITY.md#stream-routing)
-by predicate, variant and key. Give the
-router the only senders for two dedicated capacity-one outputs.
+by predicate, variant and key. Start with two dedicated capacity-one
+outputs and take both receivers. The router owns the sole senders.
 Keep a third queue independent and verify it can send and receive after
 each router exit. Use a borrowed source. Route one item to the first output and leave
 it there. Feed the router A, B and C, all destined for the second output.
@@ -682,6 +1101,12 @@ an output, pause it and resume. Compare each key's destination
 and each output's order with the input.
 Start each shutdown case from the original blocked send.
 
+In another run keep the second receiver in its slot. Fill the queue
+with A and block B. Take the receiver and drain A to release B. Repeat
+by [dropping the collection or the taken receiver](#route-disposal).
+See A released before repolling the sender. Recover B with closure,
+leave C unread and drain the first receiver normally.
+
 | Action while B waits | Expected result |
 | --- | --- |
 | Close the destination to new sends | The closure error returns the original B once. Check that B is still live until the caller drops it. |
@@ -692,21 +1117,1009 @@ In a separate run, fail the predicate for B
 before dispatch. Check that the caller gets the original B and the predicate
 error. Count one decision for B and none for C.
 
+In a separate run close an unselected output. Deliver an item to the
+open output, then select the closed output and recover the new item.
+Cancel and independently drop while idle and during a suspended
+guard. Expect no further intake, no dispatch and one release for any
+held item. Interrupt and resume a wait. Collect the precise terminal
+cause once, then `None`. After normal EOF, leave the last accepted item
+unread until the owner reports exhaustion, then read it once.
+
+For each pending state, call `request_cancel` after dropping the wait.
+Keep the owner alive without polling it. Check releases and drain the
+receivers to EOF before collecting `Cancelled`. With an idle source
+close one output, then the last. Require progress without another
+event, `OutputsClosed` and no extra input read. If an item is already being
+sent, close every output and expect `DestinationClosed` with that item.
+Change the live policy between selection and refusal. Check the outcome
+names the original destination and the selector ran once.
+
+Under panic unwinding, panic inside the selector for B after accepting
+A. Catch outside the owner's scope. Verify B is released once, C stays
+unread and the readers can drain A and reach EOF. Expect no recovered
+B. Exclude panic-abort builds from this unwind-only case.
+
 For either error, cancellation and owner drop, drain both outputs.
 Check that each queued item arrives once, B appears on neither output and
 both readers reach the end without any caller closing the remaining outputs.
 Resume the source at C.
 
-Race closure with cancellation using the same blocked send. Gate
-the second event on the router recording the first. Delay collection of
-the outcome. Closure first returns B once. Cancellation first releases B
-once. Drop the owner before collecting a closure error in a separate run
-and observe one release of B. In all three cases C remains unread.
+To cancel through the public API, first drop the pending wait to
+release its exclusive borrow. Close the receiver without polling the
+owner, then request cancellation. Expect cancellation and one release
+of B. Repeat with cancellation before close. In another run drop just
+the wait, resume it and observe closure returning B once.
+
+At the internal decision boundary, gate collection after recording
+closure. A later cancellation must preserve B for return. Drop the
+owner instead and observe one release. Repeat with cancellation
+recorded first. In every case C stays unread. Never attempt simultaneous
+mutable borrows of the owner.
 
 For a separate check just after enqueue,
 read A to free a slot. Pause the router after the destination accepts B
 and cancel before the caller observes success. Only the destination can
 yield B, exactly once.
+
+##### Dispose of one routed output {#route-disposal .verification}
+
+In a Rust 1.89 probe, dropping the last `async-channel` 2.5.0 receiver
+resolved `Sender::closed()` but left A queued while the sender lived.
+Closing first and calling `try_recv` until empty released A immediately.
+The pending send returned the original B and a peer stayed usable.
+Closing and reading A instead counted no discard. Separate runtime
+`discard` calls released both queued values even when the first
+destructor panicked under unwinding.
+
+Across 64 two-thread races with `try_send`, the discard count equalled
+the number accepted and each value was released once. Repeat on named
+and indexed outputs, forcing both orders. Keep the router idle after
+drop. In v0.14 retain a view and check closed, empty and
+`accepted = taken + discarded` after settlement. Refusal adds nothing.
+
+##### Observe all outputs closing {#route-closure-probe .verification}
+
+The 22 routing, [balancing](#balance-composition) and [proxy](#proxy-checks)
+checks passed with Rust 1.89, CGP v0.8.0, `async-channel` 2.5.0 and
+`futures-util` 0.3.34 with controlled polls and no runtime binding.
+They exercised the facade's `CooperativeReads` and reproduced the
+private `Calls` mapping step. Public runs remain planned.
+
+The router model passed all 96 combinations of three receivers,
+six close orders, close or drop per receiver, and polling between
+closures or only at the end. Repeat for named and indexed outputs.
+Arm a counting waker before closing. A prior wake can cover several
+closures. Require a wake and no further source poll once all close.
+With a ready input, check closure wins before a read. With a held
+item, finish the suspended selector or blocked send instead.
+
+The probe pinned the input and sequential closure future separately.
+Borrowing their `take_until` stream through the forwarding loop left
+`take_result()` available to distinguish closure from normal EOF.
+Interrupting a wait preserved the call. Cancellation released a
+blocked item immediately unless refusal was already recorded.
+
+##### Close during a suspended selection {#suspended-selection .verification}
+
+Eight caller-driven cases used a real `HandlerRef`, `take_until`,
+`then` and a bounded channel. Closing the last receiver during
+selection left B pending across another poll. Resuming the selector
+returned B with its error or the closed destination. Clearing the
+pinned driver released B immediately. Dropping only the pinned
+reference retained B until scope exit. C stayed unread.
+
+Repeat through [both router types](DESIGN.md#route-reuse). Interrupt
+the owner's wait, close the last receiver and resume waiting.
+Require one decision in progress. Resolve it in both ways. Separately
+leave it suspended and cancel without another poll. Verify one release,
+no return or send and one `Cancelled` outcome. Repeat with owner drop
+and check the release alone.
+
+##### Close before or during a read {#intake-boundary .verification}
+
+Attaching a prepared `Queue` before checking an already closed
+destination allowed a raw read on all four spawned bindings. Both
+`Queue::stream` and lazy attachment of the already prepared queue
+skipped that read under `take_until`. An open destination received
+the item. This used the existing queue and a model closure guard.
+
+Ten controlled cases exercised the same guard for routing and
+balancing. Repeat with named outputs, partitions and the public
+pool. Count attachments, starts, source polls and returned items.
+
+| Last receiver or inbox closes | Expected outcome |
+| --- | --- |
+| Before first poll | One setup, zero attachments, starts or reads. Report idle closure. |
+| Inside a poll returning `Pending` | Wake and report closure without a second source poll. |
+| Inside a poll returning EOF | Report exhaustion. |
+| Inside a poll returning an item | Route or partition once and recover the item with its error or destination. A closed pool refuses the job with its position before calling a policy. |
+
+Count provider invocations **before** they return a future. In a
+`take_until` and `then` probe, closing before the read skipped both calls.
+Closing inside it gave one `HandlerRef` call on the route path and
+zero key calls in the [submission model](#submission-start).
+Count at the immediate input. A separately started connection may
+already have read ahead.
+
+**Close during a scan.** A Rust 1.89 probe closed the destination
+on the first of 4,096 ready skips followed by one value. A native
+`filter_map` read all 4,097 inputs in one poll despite the outer
+budget. Both `CooperativeReads` before the filter and inline
+`FilterMap<TryPromote<ReturnInput>>` yielded after 64 reads and
+woke the caller. The next poll observed closure with no further read.
+Repeat with the public route and partitioner at map limit one.
+Expect `OutputsClosed` and zero selections on the yielding paths.
+For the native control, settle the yielded item under the rule above.
+The exact budget is private.
+
+#### Observation and selection experiments {#observation-experiments}
+
+Isolated Rust 1.89 probes used CGP v0.8.0, the unchanged facade and
+`async-channel` 2.5.0. These results guide the planned checks below.
+
+| Experiment | Observed result | Remaining verification |
+| --- | --- | --- |
+| Composition | Delegating setup preserved the wrapped stage's own getters. All five modes recorded seven setups, a skip, a value, an item error and a successful drain. A new `AttachStream` wrapper worked inline and failed both spawned queue bounds. The recorder rejected a wrong event type. | Check [enclosing queue keys](#observer-bindings) separately and exercise per-run views in the facade. |
+| Live readings | [Native channel checks](#concurrent-accounting) reproduced stale rankings and preserved the job on a lost slot. | Verify settled readings and exact terminal counts on the facade. |
+| Selection and wake-up | Borrowed `ComputerRef` policies picked A and B respectively, rejected a different group at compile time and survived stale turns, health changes and competing claims in a model. Checking before listening missed an update. Registering and rechecking passed all [nine timing cases](#health-checks). | Integrate the policies with actual pool waiters, cancellation and both submission paths. |
+
+#### Accounting with concurrent channel owners {#concurrent-accounting .verification}
+
+Isolated Rust 1.89 probes used `async-channel` 2.5.0. The findings
+below guide [queue](#capacity-checks), [load](#load-checks) and
+[selection](#policy-checks) tests. They cover channel operations
+and a policy model outside the facade.
+
+| Forced case | Result |
+| --- | --- |
+| Pause a native wake and let the peer take or refill first | Updating a second depth counter on return produced −1 or 2 at capacity one. Read channel depth directly. |
+| Read depth and busy state across one take | The sum was zero or two for one actual job. A stale tie selected busy A over idle B. A still had room. |
+| Two senders see the same last slot | One `try_send` succeeded. The other returned the original job on `Full`. A closed queue returned the unsent job too. |
+| Change health or turn after selection | The channel alone accepted the stale assignment. A suspended send could also succeed after a failed health check. Pool admission must revalidate both. |
+| Free a slot before repolling a pending send | Another sender could take the slot. The pending send had no reservation. |
+| Close with buffered work | Channel `WeakReceiver` upgrade failed. A weak reference to the owner-held receiver still allowed a depth read through drain. Explicit cleanup also worked during a read. |
+
+**Earlier cost comparison.** On December 22, 2026 an arm64 macOS 27.2
+release build compared stricter live snapshots. Writers used one
+mutex, separate admission and removal locks, padded locks or validated
+atomic counts. Each used the same external waits around channel
+operations. The native channel used its own waits. The stricter
+designs are historical controls. These figures do not predict the
+cost of reading native depth and a busy flag.
+
+One receiver and each sender ran on separate threads. Sum 4,096 `u64`
+items at capacity 1 and 32,768 at 32. Split work evenly, warm up and
+rotate variants. The first three numeric columns show median ns/item
+over 20 drains by slots / senders. The rest use 32 slots and two
+senders. Measure a consumer read per item separately. The p95 is the
+median of 12 runs from send attempt to receipt, including waiting for
+space. Setup bytes use six separate `mod-alloc` runs.
+
+| Path | 1 / 1 | 32 / 1 | 32 / 2 | With consumer read, ns | CPU ns/item without reads | p95, µs | Extra setup bytes vs stock |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Stock channel | 5,885 | 168 | 211 | — | 400 | 9.17 | 0 |
+| Same wait path alone | 6,093 | 190 | 183 | — | 351 | 7.54 | 40 |
+| One mutex | 6,254 | 166 | 285 | 298 | 544 | 16.25 | 160 |
+| Split | 6,195 | 165 | 172 | 324 | 335 | 7.92 | 176 |
+| Split with padding | 6,179 | 161 | 169 | 321 | 334 | 7.75 | 304 |
+| Validated atomics | 6,201 | 180 | 223 | 267 | 494 | 6.38 | 160 |
+
+With two senders and no reads, splitting cut time per item by 39%
+versus one mutex. A consumer read per item reversed the advantage.
+For a separate sender comparison, sample before sending at 32 slots
+with two senders. Use 24 drains and 12 separate latency runs per case.
+
+| Accounting | No reads, ns/item | Every 64th send, ns/item | Every send, ns/item | Every send p95, µs |
+| --- | ---: | ---: | ---: | ---: |
+| One mutex | 289.2 | 290.3 | 300.5 | 16.04 |
+| Split | 168.4 | 216.1 | 317.5 | 12.06 |
+| Split with padding | 170.0 | 218.2 | 318.5 | 12.00 |
+| Validated atomics | 223.3 | 228.4 | 238.3 | 8.40 |
+
+One atomic read needed 165 retries. The live view requires no
+cross-field validation. Compare the planned [native observation path](#compare-stream-costs)
+with observation disabled on the same revision.
+
+#### Inspect admission capacity {#capacity-checks .verification .validation}
+
+Run the [capacity workflow](TRACEABILITY.md#destination-capacity) on a
+[bounded queue](#queue-capacity-and-reads), a named output and a
+partition. Start with the [queue binding](#observer-bindings) and
+keep the connection owner available for cancellation and drain.
+Use controlled polls inline and gates on Tokio and Smol
+local and worker stages. The router stays on the caller. Record IDs
+independently. Reading a view must leave the source and receiver alone.
+
+1. With limit one, sample an empty open queue, enqueue A and block B.
+   Expect one then zero free slots, depth one and one pending send.
+   Keep the peer empty. Repeated samples leave C unread.
+2. Take A before repolling B. The free slot and pending send can
+   coexist. Refill with B, then repeat with refusal and withdrawal.
+   Each settled read shows zero pending sends. Only success fills
+   the slot. Check it without a further poll or export.
+3. Force an early take and a refill before the initiating call returns.
+   During either handoff require depth within bounds and free slots
+   plus that depth equal to capacity. Allow closure and pending sends
+   to change between field reads. After the handoff the next read must
+   agree with the channel.
+4. Close with B queued. Observe closed at depth one, then drain B and
+   observe closed at zero. Repeat with cancellation and owner drop
+   during a read. Keep the view and compare cleanup, end of stream
+   and releases with an ordinary run. Let a route finish before its
+   outputs drain. After each output drains or is discarded, match
+   every accepted ID to one take or one queued discard. Compare all
+   three final totals in the view with the independent record. Exclude
+   refused and withdrawn IDs.
+5. On fresh outputs count one take through `poll_next`, `next`,
+   a Rust adapter or a map. Interrupt a pending read and poll to EOF.
+   Neither counts. Check two simultaneous runs with the same tag and
+   reject views for a different stage or group at compile time.
+
+##### Probe final counts during cleanup {#final-count-probe .verification}
+
+Rust 1.89 probes modeled [the proposed read](DESIGN.md#terminal-accounting)
+around real channels and CGP stages. The probes supplied the counters
+and guards. Public API checks remain planned.
+
+| Forced schedule | Observation |
+| --- | --- |
+| Take during a native send wake, then close before either side records the handoff | Closed, empty and balanced gave false zero totals in all four cases. Guarding the send poll and checking dispositions worked in both update orders for take and discard. A third reader saw no premature or changing totals in 96 send/close races. |
+| Cancel before and after close with one buffered item and one parked send | Counts stayed unavailable during disposal. Both orders gave one acceptance and one discard before withdrawal of the blocked send. |
+| Run a value, error and skip through `FilterMap`, then drop a separate pending `Map` on each of five bindings | All 15 filter cases reconciled. On all five drops a weak reference failed to upgrade and totals balanced while the input destructor was still running. |
+| Drop a tracked task before first poll or after `Pending`, or dispose of an unread result before or after claiming it from `TaskCompletion` | All four stayed provisional through disposal. With two cleanup guards, only the last release permitted final counts in either order. |
+
+##### Cost of final accounting {#final-count-cost .verification}
+
+On December 22, 2026, Rust 1.89 release probes on arm64 macOS 27.2
+modeled [final counts](DESIGN.md#terminal-accounting) around
+`async-channel` 2.5.0. All cases kept native waits. Live tracked
+pending sends alone. The three final variants added exact counters
+and guarded each send poll. The first cloned a separate `Arc` per
+poll. The other two borrowed the run state, with adjacent counters
+or receiver writes separated using Crossbeam's `CachePadded`.
+
+The table gives median ns/item without reads, one thread per endpoint.
+Variants rotated after warm-up. Each of 20 runs drained 32,768 `u64`
+items at 32 slots or 65,536 at 1,024. The one-slot case used 2,048
+items and 16 runs. Two senders stress shared updates. A connection
+or route has one.
+
+| Slots / senders | Native | Live | Separate `Arc` | Adjacent | Separated |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1 / 1 | 5,838 | 5,800 | 5,795 | 5,872 | 5,777 |
+| 32 / 1 | 169.7 | 181.1 | 181.9 | 180.6 | 182.3 |
+| 32 / 2 | 213.2 | 211.6 | 215.2 | 220.4 | 213.2 |
+| 1,024 / 1 | 35.8 | 54.2 | 73.7 | 90.5 | 55.5 |
+| 1,024 / 2 | 51.7 | 67.8 | 89.7 | 100.9 | 70.8 |
+
+At 1,024 slots and two senders, live, adjacent and separated used
+160, 272 and 168 CPU ns/item. Median send-to-receipt p95 including
+wait was 7.50, 8.19 and 6.62 µs in 12 separate timestamped runs.
+Six allocator runs showed 24, 56 and 512 extra setup bytes per queue
+over native. Spacing the two writers 128 bytes apart in a control
+gave 70.4 ns/item and 176 extra bytes. The allocation cost depends
+on the enclosing layout. Avoid a fixed padding rule.
+
+With one sender and 1,024 slots, the separated variant took 56.9
+ns/item without reads, 57.8 with a consumer check every 64th item
+and 65.8 on every item. Sender checks on every item took 56.1.
+These reads returned `None`. After cleanup, four concurrent readers
+averaged about 1 ns/read each in a tight loop over the same cached
+record. Prefer checking at shutdown.
+
+The stage probe modeled counters at input, job exit and yield during
+a full drain of a real `Map` with 32 slots and trivial jobs. It compared
+running counts alone, a separate guard `Arc` and shared job observation
+state. Over 40 runs, medians were 36.0, 38.2 and 36.9 ns/item inline
+(32,768 items) and 582, 610 and 585 on two Tokio workers (8,192 items).
+Replaying the [cleanup probes](#final-count-probe) with borrowed queue guards
+and shared job state preserved all outcomes. These are isolated
+measurements. [Facade checks](#compare-stream-costs) remain open.
+
+##### Recognize final counts {#final-counts .verification .validation}
+
+Check `final_counts()` on the facade with export disabled. Read twice
+at each gate. Expect `None` while open or unsettled, then identical
+`Some(counts)` matching independent IDs without another poll.
+
+- **Before attachment.** Retain a view from a lazy queue pipe and
+  later repeat with a standalone map and a nested map. Require `None`
+  after setup. Drop the pipeline unpolled. Require stable final zeros
+  with no attachment, source poll or job start. A queue view reads
+  closed and empty. Once [delivery accounting](#delivery-boundaries)
+  is available, check that dropping the plan also finishes output
+  with zero reads and discards. Poll a second run to prove normal
+  attachment still works and leaves the first view unchanged.
+- [Queue and routed outputs](TRACEABILITY.md#destination-capacity).
+  Close an empty queue and expect final zeros. Repeat with B buffered
+  and hold disposal open. Expect `None` until disposal returns.
+  Force the [early handoff](#final-count-probe) in both update orders.
+  Retain a sender and a live peer. Refusing or withdrawing a parked
+  send after the final read must leave the counts unchanged.
+- [Processing](TRACEABILITY.md#stream-observation). Interrupt a read
+  on an idle stage. Expect `None` until empty EOF or drop gives final
+  zeros. Check an unread result after job exit and each [disposition](#stream-observation).
+  Keep a delivered value alive. Separately drop the stage before
+  first poll of a dispatched job, during execution and with a result
+  unclaimed. Gate two cleanups and release them in both orders on
+  Tokio and Smol workers. Use one gated cleanup on local executors.
+  Inline, check synchronous drop and skip spawned-only states.
+
+#### Compare destination load {#load-checks .verification .validation}
+
+Use three [measured consumers](TRACEABILITY.md#destination-load), each a
+queue feeding a map with one job per revision. Reproduce
+[the publisher's comparison](ROADMAP.md#publisher-load) without export.
+Hold A running, B idle and C running with four queued. Expect estimates
+of one, zero and five. Block a sixth submission to C. Its estimate
+stays five. A raw receiver exposes queue state only. Reject a workload
+read on it at compile time.
+
+**Consumer type.** A compile probe used the existing prepared types
+with a private bound for one job per input. `Map`, `Filter` and
+`FilterMap` qualified directly and under a fixture wrapper. Identity
+and a pipe of two maps failed the workload call with E0599. Repeat
+with the public view and with a nested observer once [stage views](#observer-bindings)
+are available. Keep capacity readable in the negative cases.
+
+**Reader backpressure.** In 20 Rust 1.89 runs, a real typed queue
+and `stream::connect` with `Map::owned` both held B until A was
+read. Cancelling instead prevented B's start. The probe used a
+one-slot map, one-slot queue and source reads to witness refill
+on all five bindings. Two inline controls saw one handler start
+on the first wait poll for a typed queue and zero for a directly
+attached map. The latter had taken the item.
+
+Repeat on the observed typed queue with only A and B and the same limits.
+Check the settled states below. Sample between take and first
+poll only where a gate is available. Preserve normal polling.
+
+| State | Queued | Running | Estimated outstanding |
+| --- | ---: | ---: | ---: |
+| A running, B queued | 1 | 1 | 2 |
+| A exited, result unread | 1 | 0 | 1 |
+| Read A, B taken before first poll | 0 | 0 | 1 |
+| B running | 0 | 1 | 1 |
+| B exited or discarded | 0 | 0 | 0 |
+
+During transfer a sample may miss B or count it twice. The next
+settled read must agree with the table without another stream event.
+
+Force exit or discard before the sender resumes. Use a directly
+attached map stopped in `BeforeAdmission` as a control. Separately
+stop a spawned typed queue during its guarded input poll. Expect
+one take and zero admissions
+for that item. Separately overlap two job exits with a read, finishing
+one and cancelling the other. Check the next settled counts and
+[terminal dispositions](#stream-observation) against IDs. Late
+confirmation cannot recreate work. Use controlled polls inline for
+reachable states and gates on all four spawned bindings.
+
+#### Stream observation {.verification .validation}
+
+Validate [stage accounting](TRACEABILITY.md#stream-observation).
+Compare each report's counters with independently recorded item IDs and
+task exits. Interrupt and resume a read to check admissions.
+Distinguish queue and processing limits
+by holding the queue full with a job running. On spawned executors also
+pause a job before it starts and let it finish while delivery is paused.
+Read settled counts at each point without consuming the result. Inline,
+poll to advance the job and check the counts before and after delivery.
+
+| Event | Completions | Deliveries | Skips | Discards |
+| --- | --- | --- | --- | --- |
+| Stage yields a value or item error | 1 | 1 | 0 | 0 |
+| A filter finishes and omits the item | 1 | 0 | 1 | 0 |
+| Stage yields a spawned panic from before return | 0 | 1 | 0 | 0 |
+| Stage yields a cleanup panic after a handler return | 1 | 1 | 0 | 0 |
+| Shutdown discards that unread task failure | 1 | 0 | 0 | 1 |
+| Shutdown releases a job before start or during execution | 0 | 0 | 0 | 1 |
+| Shutdown releases a completed result before delivery | 1 | 0 | 0 | 1 |
+
+Hold a ready result with zero estimated work. The map slot stays
+occupied until delivery or discard. After cleanup, check zero waiting
+jobs, running jobs and retained results.
+Each admitted ID must appear exactly once in deliveries, skips or discards.
+A plain map has no skips. Filter four items with one match, one intentional
+skip, one delivered error and one interrupted job. Check two deliveries,
+one skip and one discard. Exclude records still upstream. Interleave a
+second report with the same tag. Check each application's counts
+while one finishes and the other waits.
+
+- Repeat the identity pipeline measurement on the plain path with
+  observation support available. Require zero allocations. Measure
+  views with `IgnoreEvents` separately.
+- Compare recording on and off
+  for the same reads, starts and outcomes. Compare releases and exits
+  after cancellation and after owner drop.
+
+Drive more distinct keys than there are partitions. Check that the
+destination label count never exceeds the configured set. Separately
+hold two map slots, one full queue slot and one blocked send. Release
+one result, then observe the next take and refill. Verify one delivery
+even when the spawned reader acknowledges it with a receipt.
+
+##### Count handler completions with identical caller errors {#completion-origin .verification .validation}
+
+The Rust 1.89 probe crossed a value, an item error and a panic before
+return with successful and panicking cleanup. Its 18 runtime cases
+covered destruction of the handler future, `TaskResult::finish` and
+destruction of the tracked task. A cleanup panic replaced either return.
+The first panic survived a second panic. Each value was released once.
+Another 24 cases exercised the real spawned `Map` on all four bindings.
+When the handler future returned and its destructor panicked, the
+probe counted a return and the reader received the raised task error.
+
+In v0.14 run two jobs on each Tokio and Smol local and worker binding.
+One returns an item error. The other panics before returning. Have
+`CanRaiseError` produce the same caller error for that task failure.
+Check [the distinction](DESIGN.md#outcome-origin) with an independent
+return counter. Neither error needs to be cloneable.
+
+| Delivered error | Handler completions | Deliveries |
+| --- | ---: | ---: |
+| Returned by the handler | 1 | 1 |
+| Raised from a panic before return | 0 | 1 |
+| Raised from cleanup after returning a value or error | 1 | 1 |
+
+Gate the first pair and release in both orders. Separately inject the
+late failure with runtime `std` and unwinding. Check one disposal of
+the superseded value or error and no second disposition. Keep final
+counts provisional through cleanup. Drop the unread failure and expect
+one completion, one discard and zero deliveries. Compare the same
+caller errors with recording on and off. Inline, check
+the returned error and let a panic unwind to the caller.
+
+Reuse these cases for [pool waiters](#job-outcomes) in v0.15 and
+[failure reports](#diagnostic-checks) in v0.16.
+
+##### Distinguish stage delivery from a reader take {#delivery-boundaries .verification .validation}
+
+Rust 1.89 ran a real `Map::owned` inside `stream::connect` inline and
+on Tokio and Smol local and worker bindings. Each run interrupted a
+read and repeated `wait()` with the source open. A value and an item
+error arrived in either order. The first was read. The second was
+read, cancelled or left to owner drop. In 30 runs, 60 map yields
+gave 40 reads and 20 disposals. In 15 nested `stream::Queue` runs,
+the last handler saw all 15 intermediate handoffs. Callers read five
+results and left ten to cancellation or drop. These probes used
+fixture values and drop witnesses.
+
+Repeat with [observed stages](TRACEABILITY.md#stream-observation)
+and ordinary items, including with `IgnoreEvents`. Close input after
+one take. Hold the result unread and interrupt two waits. Require
+stable [input totals](#final-counts), one map delivery, no map discard
+and `delivery()` showing one unread, zero reads and zero discards.
+The output is still unfinished. Repeat with an item error.
+
+| Next action | Final reader deliveries | Final connection discards |
+| --- | ---: | ---: |
+| Resume the read and drain | 1 | 0 |
+| Cancel and await exit | 0 | 1 |
+| Drop the owner and drive cleanup | 0 | 1 |
+
+Read the view during disposal and require `finished` to stay false.
+After cleanup require zero unread and stable totals through the
+retained view. Pause a sample across the last disposal. Any sample
+marked finished must contain the final counts. Repeated waits,
+receipts and EOF add nothing. In a nested run, require one
+inner delivery in every row. Also skip an input upstream of the slot
+and check that the skip creates no reader delivery or discard.
+
+##### Bind an observer per application {#observer-bindings .verification .validation}
+
+A Rust 1.89 probe ran two interleaved nested queues with one tag,
+one `FilterMap` and two instances of the same `Map`. Plain, counters
+only and `UseField` recording gave 30 successful drains across five
+bindings. Each run cloned the application zero times inline and three
+times when spawned. Spawned owners drained after setup application
+drop. Retained views outlived the recorder. Wrong view types and a
+recorder borrow across setup drop failed to compile. The probe passed
+a typed view to the recorder at nested setup and carried counters in
+fixture items. The facade must supply the state internally.
+
+**Nested keys.** In another Rust 1.89 probe the application implemented
+`HasField` only for the original map and queue keys. Leaving `UseContext`
+on either changed enclosing queue failed to compile. With
+[`UseField<Original>`](DESIGN.md#observation-wiring) at both levels,
+three maps and two nested queues each read their setting once. The
+plain, wrapped queue and wrapped map cases drained on all five bindings
+with queue capacities two and three. A fixture guard
+on the prepared pipeline gave [final zeros](#final-counts) on unpolled
+drop. A second run attached and processed the input.
+
+**First queue.** Compile [the proposed start call](DESIGN.md#observation-wiring)
+against the facade in a downstream fixture. Use `#[derive(HasField)]` and
+`UseField<Symbol!("metrics")>` to forward an owned event through
+`Computer`. Check the recorder’s `CanCompute<Code, Event, Output = ()>`
+binding with `check_components!`. Reject a missing event or wrong tag.
+Leave plain stages usable without observer fields. Keep the wrapped
+stage’s limit getter and original tag in `PipeHandlers`. Repeat with
+`UseContext` and `HasField` keyed by the original map and queue types.
+Nest an observed queue inside a second queue. Give each a distinct
+capacity and count one read of its original key. Exercise borrowed
+attachment inline and owned attachment on all four spawned bindings.
+Start two runs on one application and tag. Drop the setup application
+immediately on spawned bindings. Fill one and drain the other first.
+Compare results and shutdown for plain queues, `IgnoreEvents` and a
+recorder. Require one setup per stage and no extra application clones.
+After both spawned owners exit, verify recorder release with views
+retained. Repeat with routed outputs as they become observable.
+
+**Processing stages.** Repeat the key checks with an observed map
+inside both queues. Check `progress()` on a directly started stage
+with events disabled. Capture one view per nested observed stage at
+setup. Hold the second of two identical maps running after the first
+returns. Read both views without another poll. Expect running counts
+of zero and one and completions of one and zero. Finish a peer run
+without changing either reading. Reject a view for a different stage
+type and a raw queue's attempt to read processing progress. Check a
+skip, a value, an error and drain. Run the same map, filter, filter-map and
+queue inline with a borrow, locally with `Rc` and on workers with
+transferable state. Use
+the existing [HTTP application](../crates/tests/cgp-concurrency-tests/examples/http_logs/app.rs)
+wiring for executor and runtime selection. Reject a non-transferable
+worker recorder. Check the `no_std` facade on Rust 1.89 with CGP v0.8.0.
+
+Compare the plain map, `IgnoreEvents` and recorder. Extend the existing
+[paused executor](../crates/tests/cgp-concurrency-tests/tests/dispatch/stream_map/ownership/connected/paused.rs),
+[selection](../crates/tests/cgp-concurrency-tests/tests/dispatch/stream_map/selection.rs)
+and [connection cancellation](../crates/tests/cgp-concurrency-tests/tests/dispatch/connection/cancellation.rs)
+cases with independent event counts. A source read cancelled in
+`BeforeAdmission` starts no job. Gate spawned work before its first
+poll and after exit but before delivery. Check isolation across
+application instances and runs.
+
+#### Balance a live job feed {#balance-checks .verification .validation}
+
+Validate [stream load balancing](TRACEABILITY.md#stream-balance) using
+two feeds sharing one fixed pool. Use independent render jobs for the
+load comparison and [successive revisions](#worker-pool-shutdown) for
+key affinity. Exercise Tokio and Smol local and worker
+execution. Pool workers require owned tasks. Inline checks cover
+the upstream pipe, selector and load comparison. Reject the wrong pool group
+at compile time. Use the same handler for all three policies.
+
+Compile the proposed [feed and policy types](DESIGN.md#load-balancing).
+Pass a native stream and then the result of `Prepare::stream` from
+a tagged map, filter and queue. [Check preparation errors and positions](#typed-balance)
+and [interleave direct jobs](#unified-submission). Vary map limits, queue capacity,
+pool capacity and feed limit independently. Reject a worker ID from another group and
+a zero limit. Use one submitter for two runs. Keep direct waiters
+usable while a feed stops.
+
+1. Feed three jobs at limit two. Hold the first and finish the second.
+   The third stays unread until the second outcome leaves the run.
+   While it is unread, let a second feed or direct caller use spare
+   worker capacity. Check one refill after delivery.
+   Drain on EOF. Repeat with the second submission pending. Collect the
+   first outcome, refuse the second and verify the third stays unread.
+   Repeat with the first outcome delayed until after refusal. Cancel
+   and drain accepted feed results. Drop a separate run with work
+   pending and accepted. Count the withdrawal, accepted job exit and
+   abandoned result independently. A second feed still progresses and
+   a [direct waiter](#worker-pool-shutdown) transferred before drop
+   still collects its own job's outcome once.
+2. Hold the first result to delay collection. Record refusal of the
+   second submission before cancellation, then reverse the order.
+   Expect one returned job or one withdrawal respectively, with zero
+   starts. Repeat after acceptance and check one pool-owned job and
+   one outcome. Leave the third input unread in both pre-acceptance runs.
+3. [Start graceful close](#closing-intake) with the feed pending on
+   an idle source. Require a wake before inbox closure. Repeat with
+   a ready item before repolling.
+   Leave it unread, drain prior results and report pool closure.
+   [Check collection](#balance-api) on all five endings. Repeat with
+   a [lent route output](#route-balance-checks) and
+   [close inside the read](#intake-boundary).
+
+Count reads at the balancer's immediate input. Lend a pinned upstream
+map and resume at C after refusal of B. With an embedded queue, count
+prefetched raw inputs separately. Keep a separate connection owner in
+another run and observe a producer failure through its wait after EOF.
+
+##### Start from a native stream and collect the end {#balance-api .verification}
+
+Rust 1.89 ran the existing `PipeHandlers`, `Map`, `Filter`, `FilterMap`
+and `Queue` via `StreamPipeline::stream` inline and on Tokio and Smol
+local and worker bindings. A bounded model inbox and reply waiters
+stood in for the pool. All five upstream modes passed lazy intake,
+a skip, a value, an item error and reversed replies. Incompatible
+job types, a foreign submitter and an optional selector output failed
+to compile.
+
+With controlled native inputs, `take_until` before sequential submission
+woke an idle feed on inbox closure. The next item stayed unread.
+Closure during a held submission preserved that job for refusal.
+Earlier accepted work drained in both cases. Empty candidate samples
+skipped ranking. Nonempty borrowed samples returned a typed ID,
+resolved load ties in sample order and rejected an ID outside the set.
+The [graceful close probe](#closing-intake) covers the interval
+before the inbox closes.
+
+Through the public pool, call `take_outcome` before polling, while
+an outcome waits and after the last result but before stream EOF.
+Require `None` with no reads, admissions or discarded results. After
+EOF collect exhaustion, closure, refusal, cancellation or position
+limit exactly once, then `None`. Compare a refusal with direct
+submission of the same job. Only the feed adds a position.
+
+##### Stop intake when graceful close starts {#closing-intake .verification .validation}
+
+A Rust 1.89 model held a worker lock after the final open check.
+It compared four guards on `take_until` over seven source and
+submission schedules on each of the four spawned bindings. The
+competing claim succeeded once and drained in all 112 cases.
+
+| Guard | Result while the inbox was still open |
+| --- | --- |
+| Inbox `closed()` alone | Missed the start of close. Consumed a newly ready item and returned it as a refusal. |
+| Check the closing flag on each poll too | Preserved the item on repoll but left an idle feed asleep. |
+| Listen for changes and recheck the flag | Woke on close and also on an unrelated capacity change. |
+| [Child token](DESIGN.md#close-worker-pool) | Woke on close, skipped the extra poll and left owner stop unset. Capacity changes caused no wake. |
+
+Repeat through the public feed. Start closing before the first poll
+and while idle. Gate a winning claim on the worker lock. Require a
+wake for the idle feed and zero further source polls while held.
+Make an item ready before repolling. Recover it from the lent source.
+Drain earlier results and collect pool closure once. Release the claim
+and verify its turn, outcome and worker exit separately.
+
+Start closing [inside the input poll](#intake-boundary) for an item,
+EOF and `Pending`. A yielded job retains its position until refusal
+with zero policy calls. Separately hold a submission already underway.
+Check both sides of the final open check. With [feed cancellation](ROADMAP.md#stop-feed),
+withdraw the job before refusal. Verify owner drop also stops intake and worker loss
+allows surviving workers to drain. A graceful signal alone never
+cancels a job.
+
+##### Recover a routed feed when the pool closes {#route-balance-checks .verification .validation}
+
+A Rust 1.89 model linked a caller-driven CGP selector, bounded
+channels, sequential submission and `buffer_unordered(2)`. A real
+spawned task gated the first reply. Clearing only the pinned intake
+through `get_pin_mut` released the pending call synchronously. All
+four cases passed on Tokio and Smol local and worker executors.
+
+Lend a one-slot route reader. Accept A into the pool, suspend B before
+enqueue, queue C in the route and block the router on D. Keep E unread.
+
+| Action | Observed outcome |
+| --- | --- |
+| Close the pool, poll to record B's refusal, then cancel | Drain A. Recover B with position 1 once. |
+| Request cancellation twice before closure | B released once before repolling. A drained. No returned B. |
+| Drop the feed | B released once. A finished without a reader. |
+| Close before reading A | Report pool closure. A stayed queued and the blocked router returned B on receiver close. |
+
+In the first three cases, end the feed's borrow and close the reader
+before taking C. Collect D through the router, drain C once and
+resume at E. The other route output delivered independently.
+Cancellation before first poll left the source untouched. Starting
+at `u64::MAX` returned that position and left the next item unread.
+Cancelling after `PositionLimit` was recorded preserved that outcome.
+
+Repeat with the public [balancer](TRACEABILITY.md#stream-balance)
+and [router](TRACEABILITY.md#stream-routing). Also cancel before
+the first poll, during key extraction and after a recorded end.
+Check zero extra reads, immediate release without another poll and
+one outcome for each accepted job with a retained waiter.
+
+##### Follow a prepared revision to its result {#typed-balance .verification}
+
+Rust 1.89 and CGP v0.8.0 ran three open pipelines inline and on Tokio
+and Smol local and worker bindings. Each used the existing stages,
+a model submitter with two bounded inboxes and a CGP job handler.
+Inline drove the handlers together. The other four modes spawned them.
+
+| Input to the model | Observed outcome |
+| --- | --- |
+| One `FilterMap`, separate `Map` → `Filter` → `FilterMap`, or that pipe with a `Queue` | All 15 runs stayed lazy. Each skipped one item, reported one preparation error and submitted two revisions with affinity. The error at position 1 arrived before success at 0 while the source stayed open. |
+| Unkeyed jobs accepting `Result` | An item error reached the inbox unchanged. Identical values returned at positions 2 then 1. |
+| Affinity extraction failed on the second job | The first result drained. The model recorded the original job, position 1 and cause. The lent stream resumed at the third item. |
+
+Both a plain job consumer and a plain key extractor failed to compile
+against wrapped inputs. Repeat through the public pool in all four
+spawned modes. Reorder upstream delivery, restart at zero on each run
+and verify positions against immediate input, including a failed job
+and a refused job. Check retained positions on cancellation and drain.
+
+##### Buffer only accepted waiters {#balance-composition .verification}
+
+In the [isolated probes](#route-closure-probe), buffering three
+submission futures read C while B waited. A separate
+`try_buffer_unordered` probe reported refusal of B, then read C
+when polled to drain A. Both violate [feed intake](DESIGN.md#load-balancing).
+
+Sequential submission followed by an adapter that ends intake on
+refusal and `buffer_unordered` over waiters passed these checks.
+Repeat on all four pool bindings.
+
+- Use limits 1, 2 and 4 with one inbox slot. Count the pending
+  submission and undelivered waiters together. A job error releases
+  its slot on delivery and permits another submission.
+- Block submission while an earlier outcome becomes ready. Return
+  it immediately. Refuse B, poll through drain and take the refusal
+  once. A borrowed input must still yield C next.
+- Cancel before and after recording refusal. Check one release or
+  one return. Retain accepted outcomes on cancellation. Drop a run
+  and verify a peer can still submit and collect its own result.
+
+Check [when the input is released](#feed-release) independently of
+when the final result arrives.
+
+##### Yield after repeated lost claims {#retry-progress .verification .validation}
+
+A Rust 1.89 model forced 4,096 losses using a real capacity-one
+channel or a simulated stale turn. With only intake and delivery
+budgets, one submission made 4,097 attempts in one poll. At feed
+limit two the ready first result waited for the second acceptance.
+With [`CooperativeReads` inside submission](DESIGN.md#pool-admission),
+the first result arrived after 64 attempts with both locks free.
+Direct submission yielded and scheduled a wake 64 times. Resuming
+accepted once. Dropping at the first yield released the job once.
+The current budget is private.
+
+Repeat on all four pool bindings. Start with one worker and two direct
+callers competing for the last slot. Add stale turns with round robin,
+then repeat with least loaded. Require a wake before the losses end
+and every lock available at each yield. In a feed deliver position 0
+while 1 retries. Leave 2 unread. Resume to one acceptance, withdraw or
+cancel for one release, or close for one refusal with the original job.
+Check the position and no turn spent on a loss. With every queue full
+and unchanged, require a parked wait without repeated wakes. For
+affinity, force lost slots and check one extraction across retries.
+
+##### Yield during ready delivery {#feed-yield .verification}
+
+An inline collector polled 4,096 ready submissions and waiters.
+With only the intake budget, `buffer_unordered` delivered all 4,096
+in one poll at limits 2, 4 and 128. Limit one yielded after 64.
+Wrapping the buffer in `CooperativeReads` yielded at every limit
+but hid `get_pin_mut`, needed for synchronous intake cancellation.
+
+The [separate delivery budget](DESIGN.md#load-balancing) passed
+eight resume and cancellation cases across those limits. Repeat with
+a counting waker and controlled ready waiters. Require a partial drain
+and a wake. Resume and compare all positions. Once [feed cancellation](ROADMAP.md#stop-feed)
+lands, cancel at the yield in a fresh run. Hold one submission pending and check immediate drop,
+no extra read, every accepted position once and an intact lent tail.
+Repeat with the public feed on all four pool bindings.
+
+##### Release intake before draining waiters {#feed-release .verification}
+
+In 24 inline cases a gated waiter stood in for accepted job A.
+Compare an owned channel, a lent channel and a real inline
+`stream::Queue` on refusal, idle pool closure, EOF and cancellation.
+After refusal or closure, `buffer_unordered(2)` alone retained the
+owned input even past result EOF until the run dropped. Clearing
+the pinned intake on end released the input before A finished.
+The lent source kept its unread tail. An inline queue already released
+its source on normal exhaustion.
+
+Two limit-one checks filled the only slot with A. Pool closure was
+observed on the next refill after delivering A. Explicit cancellation
+cleared intake immediately. Both left B unread. Repeat with the public
+[feed](DESIGN.md#load-balancing) on all four pool bindings. Count one
+input drop or one retained tail, one result for A and one terminal
+outcome, including the original refused job if any. For spawned input
+distinguish the drop request from eventual task exit.
+
+##### Keep job outcomes distinct {#job-outcomes .verification}
+
+Using real `TaskOutcome` values and two model waiters, position 1
+arrived before 0 for success, application error, cancellation, panic
+and runtime failure. With `TaskFailure` as the application error,
+`into_result()` distinguished `Ok(Err(RuntimeFailure))` from
+`Err(RuntimeFailure)`. A caller expecting a single `Result` failed to compile.
+
+Submit the [v0.14 cases](#completion-origin) to the pool. A returned
+error stays inside `Completed` after successful cleanup. Fail cleanup
+after a value and an error. Expect one `Panicked` outcome after cleanup
+and a successful next job on that worker. On each spawned binding, require a
+[direct waiter](DESIGN.md#worker-pool-ownership)
+to yield `TaskOutcome<Result<Output, App::Error>>` and the
+[feed](DESIGN.md#load-balancing) to yield the same type paired with
+`u64`. Repeat the five cases through both APIs. Cause cancellation
+by owner drop and runtime failure by worker loss. Preserve positions
+even without an application ID in the outcome. After a returned error
+or isolated panic, finish a third job. A refusal returns the job
+without a waiter. Check the feed end and pool exit separately.
+
+##### Share one submission operation {#unified-submission .verification}
+
+In the [typed probe](#typed-balance), `submit::<Policy>` compiled
+for direct jobs and inside the feed. `HandlerComponent` delegation
+let round robin and estimated load share a ranking adapter over
+`ComputerRef`. Affinity used the pool's [assignment](#shared-assignment).
+An unmapped affinity call and a foreign feed group failed to compile.
+
+One driver controlled two inboxes. Direct and feed calls alternated
+workers on each independent cursor. A suspended affinity extraction
+ran once per job across a full inbox. A bad ID, a bad index and a
+closed send consumed no turn. A direct affinity job and a rotating
+job with the same key reached different workers before either replied.
+
+Repeat with [real admission races](#pool-admission-races) on all four
+pool bindings. Keep the pool binding fixed while varying feed limits.
+Gate the first affinity job. Queue a second job for that key and
+require its start to wait for the first job's exit. Switch the second
+call to round robin with the peer next. Require it to start on the
+peer before release.
+
+##### Make progress across affinity feeds {#affinity-progress .verification .validation}
+
+A Rust 1.89 model used a CGP `Computer` for assignment, one-slot
+channels, sequential `then` and `buffer_unordered` over replies.
+All 32 cases passed on Tokio and Smol local and worker bindings.
+They varied feed limit, direct or second-feed submission, and
+resuming or dropping the blocked feed. The channels modeled space
+and replies. The pool must also enforce health, closure and turns.
+
+Repeat on all four pool bindings with [real admission](DESIGN.md#pool-admission).
+Hold A's worker busy with a full inbox. Lend a stream of A then B to
+`Balance`. Keep B's worker idle. Poll through the wait for A several
+times. Check one immediate read, one assignment and no spill. Submit
+another job for B from a second feed, then repeat with a direct caller.
+Require its result before freeing A's slot.
+
+| First feed | Expected progress |
+| --- | --- |
+| Limit one | Accept A. Leave B unread until A's result is delivered. |
+| Limit two | Accept A and hold its reply. Finish B and deliver positions 1 then 0. |
+| Cancel or drop before acceptance | Release A once with no start. Resume the lent input at B. |
+
+Keep both rotating turns unchanged. Check immediate reads independently
+of prefetch by earlier stages. A paused rotating claim can hold its
+own turn. Test [independent claims](#policy-checks) on a peer with
+affinity or a different policy. [Feed workflow](TRACEABILITY.md#stream-balance)
+
+##### Submit from a handler {#nested-submission .verification}
+
+Rust 1.89 and CGP v0.8.0 ran 16 real `stream::Map` calls on Tokio
+and Smol local and worker bindings. Each outer handler submitted to
+one of two model inboxes and awaited a spawned task's reply. The worker
+path used `impl_send_handler!`. Two additional caller-driven submissions
+used a suspended borrow of `Cell<u8>` and sent the owned job to a worker.
+
+| Boundary | Observed outcome |
+| --- | --- |
+| Worker, rotation or immediate key | `Cell<u8>` moved successfully. A fresh tag at dispatch and a choice returned with `ready` kept the borrow and non-`Send` marker out of the future. |
+| Worker, suspended key | Borrowing a `String` across a yield worked. The same borrow of `Cell<u8>` failed to compile. |
+| Local | A suspended `Rc<Cell<u8>>` borrow and a promoted synchronous choice worked. |
+
+Six negative builds rejected the suspended cell borrow, a captured
+tag, a local job on workers, a generic `Handler` offered as a `Send`
+future, and two promoted choices retaining the tag (one also retained
+the cell borrow). Repeat with the public submitter and the
+[field-only borrow](#assignment-transfer). Check the complete outer operation.
+
+On all four bindings a gated `FilterMap` with limit two sent revisions
+3 then 1 of one article to the model. At limit one they
+arrived 1 then 3. In the pool compare actual starts to acceptance
+in both orders. Use one submitter for the source-order case.
+
+##### Keep child work runnable during drain {#pool-dependencies .verification .validation}
+
+A [pool](TRACEABILITY.md#worker-pool) model ran six cases on each of
+the four spawned bindings. One worker ran a parent CGP handler with
+one inbox slot. Submitting to itself with the slot full waited until
+close returned the child unsent. With space, enqueue succeeded but the
+child could only start after the parent exited. Closing admission left
+the parent waiting. A fixture interrupt broke the cycle and the child
+then ran once with no waiter.
+
+Calling `PipeHandlers` directly or submitting to an independent
+worker both returned 42 for input 41. Closing the parent inbox before
+its handler submitted still worked with the target open. Closing the
+target first returned 41 unsent. Repeat with both public owners and
+gate the parent's submission to force each order. Check that the
+parent can handle refusal and both pools drain. Keep the circular
+case as a controlled example of an application dependency.
+
+##### Compare worker choices {#policy-checks .verification .validation}
+
+Run both [rotating policies](DESIGN.md#worker-selection) as `ComputerRef`
+providers on nonempty borrowed views inline. Count zero calls on
+an empty sample and one after a worker becomes eligible. Reject an
+optional return or a different group at compile time. Repeated reads
+consume no turns. Repeat through direct and feed submission in all
+four pool modes, with no exporter. Verify queue and workload samples
+against the [same expectations](#load-checks) used before the pool.
+Inject a choice outside the sampled set through a test provider. Return
+the job once with a selection error, no start and no cursor movement.
+
+Compare a single worker with the three-worker case below. Measure
+candidate reads separately from admission. Count lost claims and
+include every attempt in submission time.
+
+1. Reuse [A, B and C](#load-checks) with A next. Round robin chooses
+   A, least loaded chooses B and neither chooses full C. Deliver B's
+   outcome before A exits or input closes. Rotate ties. Interleave
+   direct and feed calls and check one cursor per policy per pool.
+   Withdrawal, failed claims and keyed work consume no turns. Give two
+   callers the same turn with room for both on A. After A accepts one,
+   round robin must offer the next to B. Repeat with different sampled
+   destinations on the same turn. Reject the stale choice even after
+   the cursor returns to A. Hold A's lock and verify a claimant
+   releases the policy lock before waiting. Withdraw it without a turn.
+2. Give busy A and idle B equal low estimates and A the next turn.
+   `LeastLoaded` must break the tie in A's favor
+   even if B has less work by admission. Check one acceptance, one turn
+   and one outcome. Repeat with A full or closed before the claim.
+   A stale estimate must never authorize the send.
+3. Let two callers see one free slot and race to claim it. Either may
+   win. Before another slot opens only one can succeed there. Give the
+   loser two peers with space and unequal settled loads. Require the
+   same job ID to go to the peer with the lower estimate. Repeat with
+   all queues full. Expect a wait followed by one acceptance per job
+   when space opens and no extra source read. Close before the retry
+   and recover the original job once without a start or turn.
+4. Pause round robin on A. Admit a least-loaded job on B before A
+   resumes. Repeat with a job pinned to B. Race both policies and a
+   keyed caller for A's final slot. Count one acceptance and advance
+   only the winning policy's turn, or neither turn for a keyed winner.
+
+##### Rank one sample per attempt {#ranking-samples .verification}
+
+An inline `ComputerRef` probe compared a fixed policy and a
+`UseField` getter against the minimum of (estimate, distance from
+the cursor). For each of three workers vary eligibility (available,
+full, unhealthy or closed) and outstanding work (0, 1 or 2). Try all
+three starting positions. Of 5,184 cases, 2,187 skipped ranking and
+2,997 agreed on the winner even after changing the live values.
+With one taken job per busy worker, ranking only queued jobs changed
+99 winners. These counts describe the fixture.
+
+Repeat with [both submission paths](#unified-submission). Start at C
+with C and A tied below B. Choose C, then A after acceptance with the
+tie held. Reset to C, exclude C and choose A. Count one workload sample per
+eligible worker per least-loaded attempt and zero for round robin.
+Change the live scores after sampling. Keep the choice if admission
+succeeds. Force a lost claim and check the retry reads fresh values.
+For round robin compare the first eligible candidate with a full
+rotation on the same fixed inputs. Count no visits past the winner
+and one full pass when none qualifies.
+
+##### Check health and capacity together {#health-checks .verification .validation}
+
+Start with default pool settings and no health field. Opt in through
+the pool's worker settings. Reject an invalid position with zero spawns.
+Configure all workers to require a first pass. Obtain the owner before
+publishing any result. Submit immediately and check zero acceptances.
+Change the setup settings and confirm this pool still waits. Publish
+one pass and admit there. Repeat with only B configured.
+
+Get a publisher from `owner.health()`. Enumerate the fixed group and
+publish opposite results for one worker in both commit orders. Expect
+the last committed value. Reject a foreign group at compile time and
+an out-of-range position at update. Retain the publisher through
+close. An update must fail and leave a new pool of that type unchanged.
+
+For both rotating policies and both submission paths, start with no health check,
+then gate a configured check’s first result. Fail B with space available.
+Choose A. Fail A too and verify a pending submission stops polling until
+woken. Publish capacity and recovery in both orders. Require both before
+acceptance. Change health between sampling and claiming, then immediately
+after acceptance. Only the former can change that job’s assignment.
+Also fill B, start a waiting submission and fail B's health check.
+Free B's slot. It must remain unavailable until health recovers, even
+if a native channel send would now succeed.
+Pause admission on A and publish B's failed check. Require the update
+to finish before A resumes. Race the same change with a claim on B
+and check both orders. [Interrupt a blocked update](#interrupt-admission)
+on owner stop and on closure. Unlock and check the health value stayed
+unchanged.
+
+While B is unhealthy, pin a job to B and recover A. Require it to wait
+for B’s health and space. Close and recover a waiting job. Separately
+cancel without another update or timer. Check all four pool modes.
+
+Force each of three changes (space, passing health check, closure)
+at each of three points (after sampling but before registration, after
+registration but before the first wait poll, after a pending poll).
+Use a counting waker and no further update. Expect one acceptance or
+one refusal. A cancelled wait cannot claim a later slot. Repeat with
+two waiters and one slot. A wake alone cannot admit both.
 
 #### Worker pool shutdown {.verification .validation}
 
@@ -715,7 +2128,7 @@ with two collectors, two workers and one queue slot per worker. Record
 acceptance, starts, exits, releases and outcomes independently by job ID.
 
 1. Hold both workers busy and queue B1 on the second. Have both collectors
-   submit for key A on the first worker. Call the accepted job A1. Withdraw the waiting
+   use affinity for key A on the first worker. Call the accepted job A1. Withdraw the waiting
    submission. Expect one release, no returned job
    and zero starts even after space opens.
 2. Let the first worker take A1. Hold it running and have the same collector
@@ -723,17 +2136,34 @@ acceptance, starts, exits, releases and outcomes independently by job ID.
    The other collector's submission A3 waits. Let the second
    worker finish B1 while A3 waits. Check worker assignments
    and verify that the idle worker takes no job for A.
-3. Drop A1's submitter while
-   another caller retains the ability to wait. Close the pool and check that
-   A3 comes back with the refusal.
-   Fail A1 and require A2 to start only after A1 exits. Collect
-   one outcome per accepted ID.
+3. Transfer A1's waiter and drop its submitter. Poll `owner.close()`
+   while A1 runs. Recover A3 with its refusal. Fail A1 and require A2
+   to start only after A1 exits. Keep a submitter clone and wait for
+   `Ok(())` from close before reading plain results. Collect one per accepted ID.
 
 Repeat with a panic in A1 under unwinding.
 Keep B1 active through the failure and verify it still finishes. In a third
 run, let A1 exit and A2 start, then close just after A3 is accepted. Check
 that A3 runs after A2 and yields one outcome. Also submit to an already
 closed pool and verify the original job returns without starting.
+[Count policy invocations](#submission-start) separately from job starts.
+
+Before keyed submission is available, run the capacity, closure and
+owner-drop cases on one worker with unkeyed jobs. Transfer a waiter
+before its submitter leaves and count one outcome. With queue limit
+`N` hold one job running, fill `N` slots and block the next submitter.
+Assert no second take until exit, including for different keys on that
+worker. After exit, gate the next job in the handler and refill the
+freed slot before that job finishes. Check the `N + 1` bound against
+accepted IDs and actual exits, including when a stale reading shows
+spare capacity. Repeat
+the [cost comparison](#compare-stream-costs) with one and two submitters
+on one worker. Compare occasional reads with a capacity read before
+each submission. Keep the wait path and job fixed. Repeat on Tokio
+and Smol local and worker executors. Inline execution cannot host
+the pool's owned tasks. Check one shared application clone per pool,
+local `Rc` state and worker transfer checks. With keyed submission,
+run the full workflow and [compare assignments](#shared-assignment).
 
 For pool owner drop, retain
 waiters for a completed job, a running job and an accepted queued job.
@@ -745,54 +2175,524 @@ three outcomes, including the unchanged completed result.
 
 Separately have two callers compete for the last slot
 with unkeyed jobs. Count one acceptance before another slot opens. Submit
-the same key from both callers and compare the order of starts with the
-order of acceptance. Rotate unkeyed work across three
-workers. Fill one queue, check turns among the other two, then reopen
-the first and verify it participates again.
+the same key by [direct and feed affinity](#unified-submission) and
+compare starts with acceptance order. Rotate unkeyed work across three
+workers. Fill one queue, check turns among the other two, then free
+space on the first and verify it participates again. Include the
+[close](#pool-close-races) and [admission races](#pool-admission-races)
+and the [independent queue comparison](#pool-admission-cost).
 
-#### Stream observation {.verification .validation}
+##### Start submission on demand {#submission-start .verification}
 
-Validate [diagnosis of a stalled or failed stream](TRACEABILITY.md#diagnostics).
-Compare each report's counters with independently recorded item IDs and
-task exits. Interrupt and resume a read to check admissions.
-Distinguish queue and processing limits
-by holding the queue full with a job running. On spawned executors also
-pause a job before it starts and let it finish while delivery is paused.
-Read the counts at each point without consuming the result. Inline, poll
-to advance the job and check the counts before and after delivery.
+A Rust 1.89 probe counted calls to a CGP key extractor before
+it returned its future. Passing that future to `select` with an
+already cancelled token gave **one call and zero polls**. The
+[owning future](DESIGN.md#worker-selection) deferred the check and
+call together. Dropping it unpolled released the job once. Stopping
+during extraction returned the original allocation.
 
-| Event | Completions | Deliveries | Skips | Discards |
-| --- | --- | --- | --- | --- |
-| Reader receives a value or item error | 1 | 1 | 0 | 0 |
-| A filter finishes and omits the item | 1 | 0 | 1 | 0 |
-| Reader receives a spawned task’s panic as an error | 0 | 1 | 0 | 0 |
-| Shutdown releases a job before start or during execution | 0 | 0 | 0 | 1 |
-| Shutdown releases a completed result before delivery | 1 | 0 | 0 | 1 |
+Across 15 `Map` calls inline and on Tokio and Smol local and worker
+bindings, a closed channel or prior stop gave zero calls. Open
+admission gave one suspended borrow of the string field. Wrapping
+the extraction in `async { ... }` over the full job failed the
+worker proof on a separate `Cell<u8>` field.
 
-After cleanup, check zero waiting jobs, running jobs and retained results.
-Each admitted ID must appear exactly once in deliveries, skips or discards.
-A plain map has no skips. Filter four items with one match, one intentional
-skip, one delivered error and one interrupted job. Check two deliveries,
-one skip and one discard. Exclude records still upstream. Interleave a
-second report with the same tag. Check each application's counts
-while one finishes and the other waits.
+Repeat with the public pool in all four spawned modes. Drop an
+unpolled submission. Separately close the pool or drop its owner
+between construction and first poll. Check one release or one
+refusal respectively, zero policy calls, claims, turns and starts.
+Use a key extractor that would fail if called. Repeat with
+[closure during a feed read](#intake-boundary). Include an open
+control and [interrupt a suspended call](#interrupt-admission).
 
-- Measure allocations with recording disabled.
-  Repeat the identity pipeline measurement
-  with observation available but turned off. The allocation count must stay at zero.
-- Compare recording on and off
-  for the same reads, starts and outcomes. Compare releases and exits
-  after cancellation and after owner drop.
-- Trace each failure and cancellation to
-  its run, stage and item. Give the applications opposite filters and sampling
-  settings and compare their output.
-  Include a unique marker in a log line and check that default diagnostics
-  omit it.
+##### Bind the job before the first submission {#pool-job-type .verification}
 
-Check one trace ending on success, failure,
-explicit cancellation and owner drop. Cancel a connected run, await
-cleanup and drop the owner. Verify that the cancellation still identifies
-the correct run, stage and item and the drop adds no second ending.
+A Rust 1.89 signature probe used one CGP handler for two inputs
+with different reply types. Later use inferred the job and reply.
+An idle binding was ambiguous (E0283). Naming the job explicitly
+resolved it. Mixing job types in one binding failed to compile.
+
+Repeat with [pool startup](DESIGN.md#load-balancing) on all four
+pool bindings. Start and close an idle pool. In a separate run
+infer the job from a direct submission and check the same reply
+type through a feed. Reject the handler's other input on that pool.
+
+##### Yield between immediately ready jobs {#worker-yield .verification .validation}
+
+In 24 Rust 1.89 cases a spawned driver polled a model worker before
+a controlled peer. A bounded inbox held 4,096 ready jobs. Each CGP
+handler returned a value or application error under `TaskCompletion`.
+On all four bindings a plain loop drained the inbox in one poll.
+Both `CooperativeReads` and `Fold` let the peer run after 64 jobs with
+the next ID still queued. Resuming drained in order. Signalling stop
+at the yield left all 4,032 remaining jobs unstarted. The fixture
+checked pending IDs directly. The polling budget stays private.
+
+With the [public pool](DESIGN.md#worker-pool-ownership), gate a worker
+before dequeue and fill the same backlog. Require a partial drain,
+a wake and a chance to poll the peer before another take. Resume and
+check each ID in order. Repeat during graceful close with individual
+job errors. Drop the owner at the yield in another run. Require zero
+more starts and one cancelled outcome per remaining job after cleanup.
+An empty open inbox must park without repeated wakes.
+
+##### Settle jobs when a worker stops polling {#pool-exit-checks .verification}
+
+A Rust 1.89 model used one bounded inbox, result senders and real
+Tokio and Smol task handles in local and worker modes. Dropping a
+suspended task skipped the code after its await. Guards moved into
+the task before spawn and carried with jobs settled every accepted
+ID once on all four bindings.
+
+| Schedule | Observed |
+| --- | --- |
+| Await consuming close | Finished running and queued jobs. Collected results after join. |
+| Drop owner before the worker's first poll or after take before start | Cancelled the unstarted job with zero starts. |
+| Drop during work, drop unpolled close or drop close during drain | Preserved the finished result, cancelled active work after cleanup and cancelled queued work. The blocked send returned its job. |
+| Abort a worker without signalling pool stop | The model classified stranded jobs as lost before anyone joined the task. The aborted task itself reported cancellation. |
+
+On both worker bindings a barrier held a poll while another thread
+dropped the owner. Drop returned with the waiter pending. Returning
+ready preserved the result. Returning pending led to cancellation
+after destruction. Repeat all cases with public waiters and retained
+submitters. Drive the executor through cleanup. Check [loss of one
+worker among peers](#pool-failure-checks) separately.
+
+##### Close admission and drain workers {#pool-close-races .verification .validation}
+
+Exercise [consuming close](DESIGN.md#close-worker-pool) on Tokio and
+Smol, local and worker modes. Use controlled polls locally and barriers
+across threads. Reject a second use of the moved owner at compile time.
+Check the [two signals](DESIGN.md#close-worker-pool) in both orders.
+Graceful close ends intake while the owner stop wait stays pending.
+Abandoning close then signals stop. Dropping the owner first wakes
+both waits. Repeat with [idle feeds](#closing-intake) once available.
+
+1. Start closing before the final open check, after it but before
+   enqueue, and after enqueue but before turn publication. In the
+   first case refuse the job. In the others give it space and require
+   one acceptance and one applicable turn before admission closes.
+   Pause a new submitter during `Closing`. Withdraw it or wake it with
+   its original job on closure. No start, turn or extra source read.
+2. Hold both worker locks. Release A's, let close pass A, then hold
+   A's lock again before releasing B's. Require admission to close
+   without revisiting A. Hold both jobs running and gate worker exit
+   separately. Close stays pending through both stages and completes
+   with plain outcomes unread. See [resource-owning replies](#proxy-drain)
+   for the application dependency. Repeat with two independent policies paused
+   inside claims on different workers. Settle both turns before
+   admission closes.
+3. Drop the close future unpolled, while blocked on a worker lock,
+   and after inbox closure with a job still running. In every case
+   require [owner-drop outcomes](#worker-pool-shutdown), immediate
+   closure to later sends and no reopening. Retain the completed
+   result and release the running job only after drop returns.
+
+An isolated probe forced 64 retries when close needed every worker
+lock at once. The sequential pass finished with the locks available
+in turn. Across 1,200 shutdown races the four coordination strategies
+accounted for 2,122,833 accepted IDs and 7,200 refusals. The probe used
+a borrowed close operation. The [single-worker probe](#pool-exit-checks)
+covered consuming close separately. Combine both with real admission
+locks in the public pool tests.
+
+With four 32-slot inboxes, mix two keyed submitters with one per
+rotating policy, then double the submitters. Over 60 races per case,
+p95 time to close admission was 24.3 and 43.1 µs for the sequential
+pass, 37.7 and 70.7 µs for acquiring all locks together, and 22.0 and
+50.2 µs for one pool mutex. Adding a shared `RwLock` gave 18.7 and
+22.5 µs but required a read lock on every claim. Measure drain and
+worker exit separately from admission closure.
+
+##### Interrupt admission while a lock is held {#interrupt-admission .verification}
+
+A plain `async_lock::Mutex` wait stayed pending without a wake after
+stop and channel closure. In a separate Rust 1.89 model,
+`futures_util::future::select` raced the wait against the runtime
+token and `Sender::closed()`. All 30 controlled schedules passed.
+
+- Hold the policy lock, force a worker lock retry, hold a keyed
+  worker lock, withhold health or fill the inbox.
+- Signal stop or closure before polling, after a pending poll or
+  together with availability before repolling. Require interruption,
+  no send and zero turns. A health recovery alone allowed one claim.
+
+Four more checks interrupted a blocked health writer and a suspended
+key borrow with either signal. The health value was unchanged and
+the caller recovered the original string allocation.
+
+Repeat with real submissions on both providers and bindings. Count
+wakes and recover the same job while the lock holder remains paused.
+Repeat with withdrawal. Release the lock and check for no stale
+enqueue or update.
+Separately let the final check win and apply the [claim races](#pool-admission-races).
+Graceful close may wait for the in-flight claim.
+
+##### Release a cancelled wait before cleanup {#losing-wait .verification}
+
+Rust 1.89 probes registered two callers in order with separate
+counting wakers. Race the first wait against `CancellationToken`.
+Release the resource just before cancellation or after the race.
+In six controls covering a mutex, a bounded send and a semaphore,
+dropping the losing `Pin<&mut _>` left the peer unwoken until scope
+exit. Ending the [wait block](DESIGN.md#pool-admission) first let
+one release wake the peer in all six cases. A suspended `HandlerRef`
+also kept its input borrowed after dropping that reference. Returning
+the owned input failed to compile until the pinned future went out
+of scope.
+
+With `buffer_unordered(2)`, keep A's waiter pending and block B
+on the lock ahead of a peer. Retaining intake stalled the peer in
+both orders. Replacing only intake through `get_pin_mut` released B
+once and woke the peer before A drained. A delivered once. C stayed
+unread. Repeat on each pool binding with direct withdrawal and
+[feed cancellation](#balance-checks). Keep the cancelled feed unpolled.
+One unlock must suffice for the sole remaining eligible submitter
+to progress. Require zero starts or turns for B.
+
+##### Race admission with wake-up and owner drop {#pool-admission-races .verification .validation}
+
+Isolated Rust 1.89 tests used real bounded channels, `async_lock::Mutex`,
+`event_listener::Event` and the runtime's `CancellationToken`. Barriers
+paused a submitter while another thread dropped a two-queue owner.
+The model recorded enqueue, turn and cancellation separately.
+In a separate case, drop returned with both inboxes closed while
+a claimant held the admission guard and a running job remained paused.
+On resumption the claimant recovered its job and the running job
+reported its outcome after exit.
+
+| Where the submitter paused | Observed outcome for the second queue |
+| --- | --- |
+| Before the final stop check | Refused with the original job |
+| After the check until both queues closed | `Closed` returned the job |
+| After the check until only the first queue closed | Enqueue won on the second queue. Cancelled once. |
+| After enqueue, before updating the turn | Accepted and cancelled once, even before the sender resumed |
+| After unlocking, before worker notification | Accepted and cancelled once. The late notification added no work. |
+
+An empty inbox observed during closure could still receive the racing
+send. A parked native receiver's waker ran inside `try_send`. An
+explicit notification after unlock let the waker observe the updated
+turn. An active receiver took the job and published its result before
+the sender recorded the turn. A competing claim waited for the guard
+and saw the new turn. Deferring a wake alone cannot order a take.
+
+Repeat on the [planned pool](DESIGN.md#pool-admission) with Tokio and
+Smol local and worker bindings. Use controlled polls on one thread and
+barriers across threads. Start with one inbox. Add the staggered close
+and competing turn when multiple workers are available. Pause all
+dequeues. Give direct and feed callers the same [round-robin sample](#ranking-samples)
+with one slot left in the pool. Require one acceptance, one turn and
+one pending job. Repeat without a recorder or exporter.
+Recheck [ordinary queue waits](#queue-capacity-and-reads)
+and [route shutdown](#router-shutdown) independently of the pool.
+
+1. Hold a claim at each point above. Also hold a running job and
+   pause the claimant inside admission. Require owner drop to return
+   before releasing either. Reject later submissions. Match
+   every unwithdrawn ID to one refusal with zero turns, or one accepted
+   outcome and one applicable turn. Check the last cancellation drain
+   reaches closed and empty. Gate after take and before start, then
+   reverse the order. Expect zero starts or an outcome only after exit.
+2. Park a worker with a waker that attempts to reenter admission.
+   Verify notification follows unlock with the turn committed. Let an
+   active worker take and finish before sender confirmation. A competing
+   claim must see the committed turn. Preserve one outcome and never
+   start a job twice.
+3. Publish data, space or closure before registration, between registration
+   and recheck, and after a pending poll. Require progress without another
+   change. Let A and B have keyed waiters and free only B. B must wake
+   even when A registered first. Repeat the [health cases](#health-checks).
+
+##### Compare admission across independent queues {#pool-admission-cost .verification}
+
+On December 22, 2026 a Rust 1.89 release probe on arm64 macOS 27.2
+used `async-channel` 2.5.0, `async-lock` 3.4.2 and `event-listener`
+5.4.2. Each producer thread sent 16,384 IDs to its own worker thread
+through a 32-slot queue. Keep destinations fixed to isolate contention.
+Use native channel waits for the first row. The others use private
+`try_send` and `try_recv` with separate data and space events per
+queue. Each guarded send increments a counter on acceptance. Verify
+counts and per-queue ID order outside timing.
+
+Warm up and rotate the variants. Report median elapsed ns per item
+across all queues over 24 drains. The last three columns use four
+queues. Measure p95 from send attempt to receipt, including waits,
+in 12 separate runs and report the median run p95.
+
+| Guard and wait path | 1 queue | 2 queues | 4 queues | M items/s | CPU ns/item | p95 µs |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Native channel | 166.7 | 110.3 | 95.0 | 10.52 | 506.3 | 18.67 |
+| Deferred notifications alone | 185.9 | 113.9 | 97.5 | 10.25 | 510.0 | 15.21 |
+| Pool mutex on send | 188.6 | 124.4 | 172.3 | 5.80 | 779.2 | 10.35 |
+| Worker mutex on send | 190.5 | 116.5 | 101.5 | 9.86 | 537.5 | 16.10 |
+| Pool mutex on send and take | 196.3 | 334.8 | 629.1 | 1.59 | 2,995.4 | 136.48 |
+| Worker mutex on send and take | 192.7 | 118.2 | 118.8 | 8.42 | 607.2 | 20.94 |
+
+At four queues a shared mutex on both operations took 3.65 times as
+long per item as guarding sends alone. Worker-local locks improved
+throughput but did not coordinate policy turns. In separate four-queue
+trials, a shared `RwLock` reduced elapsed ns/item from 172.8 to 123.4
+when all submitters only read state. With two senders reading state
+and two updating a turn counter it increased from 194.3 to 247.7.
+
+With rotating policies, worker locks alone lost a turn when two
+different workers accepted against the same cursor. In 24 drains of
+16,384 jobs split equally between round robin and least loaded,
+median elapsed ns/job was 777 with a pool mutex, 633 with policy
+first and 786 with worker first. With only round robin, policy first
+took 688 versus 617 for the pool mutex. Keep both workloads.
+
+##### Compare queue capacity and feed limits {#pool-limit-cost .verification}
+
+In a separate probe on the same host, four submitters each sent 2,048
+jobs to four workers. Two used distinct keys, one used round robin
+and one used least loaded. Direct calls measured inbox capacity.
+Simulated feeds also collected a receipt per job. Compare rows within
+each group. Report medians over 18 rotated runs for elapsed time and
+18 separate runs for latency from submission to receipt by the worker,
+including the wait for feed capacity.
+
+| Caller and admission | Slots per worker | Limit per feed | Elapsed ns/job | p95 µs | p99 µs |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Direct, pool mutex | 32 | — | 365 | 11.7 | 22.2 |
+| Direct, policy first | 32 | — | 231 | 25.3 | 36.6 |
+| Direct, policy first | 16 | — | 294 | 14.4 | 20.9 |
+| Feed, policy first | 32 | 256 | 220 | 45.6 | 54.2 |
+| Feed, policy first | 32 | 16 | 294 | 17.1 | 26.3 |
+| Feed, policy first | 32 | 8 | 459 | 15.5 | 21.2 |
+
+Reducing either limit cut mixed-workload tail latency at a throughput
+cost. With all callers pinned to one worker, halving the inbox to 16
+raised direct p95 from 10.3 to 12.3 µs. These are workload examples.
+Choose limits from application measurements.
+
+Repeat with real handlers on all four spawned bindings and one, two
+and four workers. Compare independent keys, a hot key and mixed traffic.
+Hold one limit fixed while varying the other. Report throughput, CPU
+time per job and p95/p99 including backpressure. Separate selection,
+failed claims, wake-ups and time in the inbox. Verify job IDs, order
+and turns outside timing.
+
+##### Isolate a job panic {#job-isolation .verification .validation}
+
+On all four [spawned bindings](#pool-exit-checks), calling
+`TaskResult::finish` alone let a handler panic end the worker.
+Tracking each call with `TaskCompletion` let the same worker run
+the next job after an application error or a panic in construction,
+polling, destruction or final cleanup. A poll panic survived a second
+panic in destruction. Destroying a pending tracked future before
+collecting its outcome also exposed its cleanup panic. A separate
+spawn per job isolated the same six completed cases.
+
+| Binding | Direct | Tracked in worker | Spawn and join per job |
+| --- | ---: | ---: | ---: |
+| Tokio local | 18 | 50 | 438 |
+| Tokio worker | 19 | 52 | 386 |
+| Smol local | 20 | 46 | 311 |
+| Smol worker | 19 | 47 | 298 |
+
+Values are median ns per ready successful handler call, Rust 1.89
+release on arm64. Rotate the three paths over two warm-up and 13
+measured batches of 2,048 serial calls each. Each executor used one
+driver. These numbers exclude admission, contention and panic costs.
+
+Repeat under unwinding through the public pool. Distinguish application
+error from task panic. Require one outcome after cleanup, admission
+still open and a successful follow-up on that worker. Repeat during
+graceful drain with the follow-up already queued. Drop a waiter and
+check cleanup still runs.
+
+**Custom providers.** A separate Rust 1.89 host fixture disabled both
+bundled providers and delegated local and worker spawning through
+`UseRuntime` to custom bindings over `async-executor`. With runtime
+`std` off, each passed a value, an application error, abort before
+and after first poll via `TaskControl`, and another success. A poll
+panic escaped to the fixture. Importing `TaskCompletion` failed with
+`E0432`. Enabling only runtime `std` made that import work. Each
+binding passed the same five cases plus six isolated panics and
+one pending drop without a cleanup panic. The latter returned
+`RuntimeFailure` from `finish(None)`.
+
+The fixture selected the two paths itself. In v0.15 compile the
+[same job path](DESIGN.md#job-boundary) in two isolated builds so
+another dependency cannot enable runtime `std` accidentally. Run
+the [public pool](TRACEABILITY.md#worker-pool) with both custom bindings.
+Check one spawn per worker, local `Rc`, worker transfer and identical
+ordinary outcomes.
+Drop the owner and separately lose a worker during a suspended job.
+Expect cancellation and runtime failure respectively. With runtime
+`std` and unwinding, preserve a cleanup panic in either case.
+
+##### Discard an unclaimed reply {#unclaimed-reply .verification}
+
+After `TaskCompletion::finish`, a one-slot reply channel carried a
+success or application error whose destructor panicked. Drop the
+waiter before publication or with its reply buffered. Raw drops
+unwound in all four controls. Discarding the refused or buffered
+outcome through [`TaskOutcome::discard`](DESIGN.md#job-boundary)
+contained all four panics and returned the held permit exactly once.
+
+Repeat under unwinding on all four pool bindings. Hold an earlier
+job, accept a second and drop its waiter before it starts. Release
+the first. Check one start, exit and discard for the second. Repeat
+after publication. Require no panic escaping drop, a successful follow-up on
+the same worker and a clean close. For a live response, check the
+[transfer permit](#response-ownership) through relay cleanup.
+
+##### Start the group or roll it back {#pool-startup .verification .validation}
+
+A Rust 1.89 model ran nine schedules on each Tokio and Smol local
+and worker binding. It used real fallible spawns, controlled worker
+exits and a gate before draining. All 36 passed. The refused future
+also ran its drop guard. Counting drops as admitted workers would
+have misreported a refusal as worker loss.
+
+Repeat through the [pool](TRACEABILITY.md#worker-pool). Check the
+typed ID and cause. Count attempts, admitted handles and releases
+separately. Gate rollback while checking that startup stays pending.
+
+| Schedule | Expected result |
+| --- | --- |
+| Drop unpolled or supply invalid settings | Zero spawns. Only the invalid start returns an error. |
+| Refuse the first or second spawn | Return its ID and `SpawnError` after draining earlier handles. |
+| Lose the first worker and refuse the second spawn | Report the first worker's ID and task failure. |
+| Lose a worker after both spawns, before opening | Roll back the group. No usable submitter. |
+| Drop during rollback after refusal or loss | No admission. Drive cleanup and count each release once. |
+| Lose a worker immediately after opening | Follow the [running pool rules](#pool-failure-checks). |
+
+Use a controlled provider for the spawn ordering. Fallible spawn is
+synchronous. The fixture's gates do not require new production yields.
+
+##### Race worker loss with a claim {#loss-during-admission .verification .validation}
+
+A two-inbox model forced five claim timings, both closure orders,
+both targets and worker abort or panic across four spawned bindings.
+Of 160 claims, 80 returned the original job, 40 stranded jobs
+reported runtime failure and 40 drained on the peer. The fixture
+used real task handles and bounded channels. A hook issued the
+overlapping send between closes. Turn publication was modeled.
+
+Repeat with [pool admission](DESIGN.md#pool-admission) before and
+after adding rotation. Keep the owner idle. Pause before the last
+open check, after it until both inboxes close, between closures,
+after enqueue before turn publication and after publication.
+Require refusal if the check sees loss or the target has closed.
+Otherwise verify a single acceptance and outcome, even when the
+worker exits before sender confirmation. Count turns only for
+accepted rotating jobs. Confirm the original handle failure on close.
+
+##### Distinguish job failure from worker loss {#pool-failure-checks .verification .validation}
+
+Before [rotation](ROADMAP.md#rotate-workers), exercise the group
+with two controlled workers. Hold accepted work on the first and
+lose the idle peer. Close waits for the survivor and reports the
+peer's ID. Use a single busy worker for stranded jobs. Once rotation
+lands, repeat with jobs on both workers through public submission.
+
+A two-worker version of the [lifetime probe](#pool-exit-checks)
+aborted one worker, then repeated with a panic outside the job.
+On all four bindings its exit guard closed both inboxes. The waiting
+submission got its job back. The lost worker's running and queued
+jobs each reported loss once. A gated survivor finished its accepted
+job. All three results arrived before either handle was polled.
+
+On all four bindings a consuming close model drained an aborted idle
+worker and a gated peer. It returned `Err(TaskFailure::Cancelled)`
+only after peer exit. This was an explicit task abort. In the pool,
+panic a worker outside a job. Require `RuntimeFailure` for stranded
+jobs and the worker's own `Panicked` failure on close. Then
+lose an idle worker unexpectedly. With no job waiter, check
+the handle's failure through close. Fail two workers with distinct
+causes in both orders. Report the typed ID and unchanged failure of
+the first in pool order after both exit, including with no job waiter.
+An isolated job error or caught job panic alone leaves close successful.
+
+After [startup](#pool-startup), lose a worker with one running job,
+one queued and one waiting.
+Keep the owner unpolled. Require admission to close, the waiting job
+to return and each accepted ID to settle once. Preserve completed
+results, report task failure for stranded work and drain a surviving worker. Repeat
+with an individual job panic and verify the worker can take another
+job. Use controlled task providers in both local and worker modes.
+
+Race owner drop and loss in both orders. A two-inbox model retained
+one stop decision per exiting worker. In the pool, pause between
+recording loss and settling the first job. Drop the owner. Require
+task failure for the lost worker's stranded jobs and stop for its
+peer. Reverse the order and require cancellation for unresolved work.
+Preserve actual results and cleanup panics. Count one outcome per ID.
+
+#### Diagnose a failed HTTP report {#diagnostic-checks .verification .validation}
+
+A Rust 1.89 fixture used the [report's decode pipe](../crates/tests/cgp-concurrency-tests/examples/http_logs/report.rs)
+and a CGP `ComputerRef` to distinguish malformed input from a failed
+read. An application error and a simulated task failure gave identical
+caller errors and distinct records. `UseField` forwarded owned events
+to a `Computer` returning `()`. A full sink and a closed sink each
+added one local loss. Export failure remains a separate check.
+
+Validate [diagnostics](TRACEABILITY.md#diagnostics) with two reports
+using the same tag. Keep raw lines out of default records, verified by
+a unique marker. Count `Issue::Malformed` and continue. Fail the next
+read with `BrokenPipe`. Inspect the in-memory run, stage, item and cause.
+Return `Issue::Read` with the original error kind. The peer finishes.
+On spawned bindings, repeat with an unwinding panic and preserve
+`TaskFailure` in `Issue::Task`. Inline panics unwind to the caller.
+Replay the [first two identical errors](#completion-origin). Require
+distinct origins, unchanged caller errors, two deliveries and one
+handler completion. Separately report a panic after return as one
+task failure with one completion and one delivery. Compare the
+[pool outcomes](#job-outcomes) before and after enabling diagnostics.
+
+#### Follow a task through cleanup {#trace-checks .verification .validation}
+
+Link the failure log to the submitting parent on all five bindings.
+Interleave two runs across an await and verify their parents after
+resumption. Interrupt a read and resume it. Trace one delivery.
+Record one trace ending per run on success, error, cancellation or drop.
+
+On the four pool bindings, construct a direct submission under parent
+A, first poll under B and retry under C. Require one capture of B.
+Drop a second submission unpolled and check zero captures and job
+records. Repeat through a feed with its item parent active on first
+submission poll. Use a local `Rc` recorder with a worker pool.
+
+Submit two revisions under one tag from different runs to the same
+worker. Let it take the first before its submitter resumes. Force
+the second to retry with its original parent.
+Suspend the first job, then fail it. Repeat with an
+unwinding job panic. Check the first parent through cleanup and the
+second parent on every poll of the next job. Check no job parent is
+active between calls. Inline has no persistent pool worker.
+
+Cancel a connected run, await cleanup and drop its owner. Separately
+drop a map with work pending. On spawned bindings gate task exit after
+an abort request and observe both events in order. Inline cleanup is
+immediate. Late exit records retain the original run ID and never
+close its trace twice. With exit gated, the trace can already have
+ended while [final counts](#final-counts) are still unavailable.
+
+#### Choose what leaves the application {#export-checks .verification .validation}
+
+Give two instances of one application type different log filters and
+opposite sampling settings. Inject the same failure and inspect each
+subscriber. Compare logs only, traces only, both and neither using an
+in-memory exporter. Have both applications submit through one pool
+with a third recorder. Require intake and delivery at the submitting
+feed and execution and cleanup at the pool, each under its own
+settings. Match the parent across records. Disable each sink in turn
+and check that the other applications keep their settings. Submit from
+a local feed with an `Rc` recorder to a worker pool.
+
+Repeat [stage accounting](#stream-observation)
+on all five bindings and [worker selection](#policy-checks) on all four
+pool bindings. Replay fixed inputs, samples and interleavings. Expect
+identical counts, choices, results and cleanup, including without any
+subscriber. Stall a bounded sink, reject one record while full and
+another after close. Fail a separate export after successful enqueue.
+Require three local losses and zero in a peer. Complete submission and
+shutdown without waiting for export. Keep `Rc` recorders local and
+require transfer only when the recording operation crosses threads.
 
 #### Convert a handler input {#conversion .verification .validation}
 
@@ -887,6 +2787,244 @@ increase. Separately, save A on its first call and interrupt B after its
 external effect but before its checkpoint. Resume and compare B’s attempts
 with the declared replay policy. Count one call to A and exactly one
 external effect at the destination, even if B ran twice.
+
+### Proxy independent requests {#proxy-checks .verification .validation}
+
+The [proxy workflow](TRACEABILITY.md#proxy-requests) is unscheduled.
+The first [local probes](#route-closure-probe) used CGP providers,
+bounded inboxes and reply channels standing in for pool submission.
+Neither these nor the [body checks](#response-ownership) ran a network
+transport or a public pool.
+
+| Probe | Observed outcome |
+| --- | --- |
+| Forward `PipeHandlers` with `Validate` | Denial skipped the resolver. The allowed target reached it once. [Verify the endpoint after resolution](#forward-checks). |
+| Three Blue requests then Green, with Blue's one-slot inbox full | With one route slot, one Blue request waited for admission, one queued and one blocked the router before Green. Four independently polled handlers let Green finish before Blue had room. |
+| Direct submission and distinct reply waiters | Reversed completions and an error reached the correct callers. Dropping a waiter left accepted work in the inbox. |
+| One transfer permit and one buffered response chunk | Releasing at headers admitted another transfer with the first body still live. Holding through relay blocked a second transfer. Interrupted cleanup released the permit when no reader retained it. A later body error followed the delivered chunks. |
+
+Repeat with an application transport in [both directions](DESIGN.md#proxy-composition).
+Gate request and response readers. Distinguish handler exit, relay exit
+and consumption of buffered bytes. Exercise actual deadline expiry and
+disconnect before admission and during relay. Check one terminal result,
+no second response after a partial body, and continued progress for a
+peer with independent capacity. [Stall a reader](#independent-bodies),
+[reverse identical failures](#reply-correlation),
+[drain a later reply first](#response-order),
+[interrupt before dispatch](#proxy-dispatch),
+[overlap the two directions](#duplex-checks)
+and [shut down with an unread reply](#proxy-drain).
+
+#### Keep the reply with its caller {#reply-correlation .verification .validation}
+
+Rust 1.89 and CGP v0.8.0 ran `Map` over a gated two-step
+`PipeHandlers` call. B finished while A waited. Inline and on Tokio
+and Smol local and worker bindings, numbering results gave B position
+0 in all ten controls with identical errors at either step. Keeping a
+reply sender around the pipe passed 15 cases across both failures and
+success. A `HandlerRef` saw the complete `Result<(Id, Result<T, E>), E>`.
+The outer error alone carried no ID.
+
+A native match on the service result moved a non-cloneable writer
+into either rejection or body handling. All 30 cases passed with
+channel stand-ins across the same five modes. Closing B's reader
+before delivery affected only B.
+
+On each spawned binding a panic just before or after B's send produced
+the same outer map error. B's receiver closed empty in the first case
+and delivered one reply in the second. A still completed. Inline
+unwinds on the caller and has no task failure conversion.
+
+Repeat with the [application transport](TRACEABILITY.md#proxy-requests).
+Gate A, then reject B and A with identical target denials, pool
+refusals and job errors in separate runs. Observe only B's caller
+settled before release. Inject both task failures around delivery.
+Require an interrupted exchange or the original response respectively,
+one terminal observation per caller, no duplicate dispatch and no
+leaked transfer permit. Repeat with B disconnected and with a partial body.
+
+#### Keep the reverse proxy's service choice {#service-choice .verification .validation}
+
+An inline CGP probe compared native `match` with the
+[tagged pair dispatcher](DESIGN.md#proxy-composition) using one-slot
+channels. Both delivered a non-cloneable request once to Blue or
+Green. Full Blue waited for space. Closed Blue returned an error.
+Neither sent to Green. A selector error invoked neither arm.
+The CGP matcher rejected a missing arm and required `HasExtractor`.
+All five native cases also passed with just `HasFields` and `FromVariant`.
+
+Repeat with independent service pools. Count one selection even if
+the configuration changes while Blue is full. On closure recover the
+unsent request from Blue. Confirm zero submissions to Green for it.
+
+#### Connect to the checked endpoint {#forward-checks .verification .validation}
+
+A controlled [forward pipe](DESIGN.md#proxy-composition) used a fake
+resolver and recorded the endpoint passed to dispatch. Denying the
+name caused zero lookups. Lookup error, endpoint denial and cancellation
+after approval each gave one lookup and zero attempts. With dispatch
+paused, change the answer from allowed A to denied B. The pipe used A.
+A control that resolved again used B. Removing the approval step failed
+to compile because dispatch required its output.
+
+Repeat with the application transport. Count actual lookups and inspect
+the endpoint used to connect. Check the original request reaches A once.
+Require distinct lookup, denial and cancellation outcomes.
+
+#### Cancel a request before dispatch {#proxy-dispatch .verification .validation}
+
+Stop inside a successful target check. A single cancellation race
+around `PipeHandlers` still invoked the resolver in that poll.
+Adding [the second validation](DESIGN.md#proxy-composition) skipped
+the lookup. With real `Map` calls across all five modes, ten forward
+cases checked stop during the target check and normal success. Fifteen reverse
+cases checked prior stop, stop during selection and success. Only
+success reached the lookup or submission counter. Caller-driven
+checks also interrupted a suspended target check and service selection.
+
+Repeat with the application policies. Count construction separately
+from polling. A prior stop must invoke neither policy. A stop inside
+one must leave the next provider uncalled, even when it could start
+work before returning a future. Check one request release.
+
+With both operations ready, polling a channel send first accepted
+the request. Polling `CancellationToken::cancelled()` first prevented
+that send. Four caller checks used `Validate` and `PipeHandlers`.
+Denial and a prior stop skipped lookup. Stopping a suspended lookup
+or a blocked submission caused zero dispatches, including when space
+reopened before the next poll.
+
+Six spawned cases passed on each Tokio and Smol local and worker
+binding. Cancelling a queued request, a permit wait or a request
+just before the final check produced one application error and zero
+attempts. A blocked permit stayed held by its original owner. A stop
+after dispatch interrupted one attempt. Dropping only the waiter
+allowed the same single dispatch as ordinary success.
+
+A separate `Map` probe paused error reporting after cancelling
+the first of two permit waits. Inline and on all four spawned
+bindings the peer got no wake on release until reporting finished.
+With the [scoped wait](#losing-wait) the peer took the sole permit
+while reporting was still paused in all five modes. Repeat with
+independent callers, spare call capacity and a blocked error writer.
+Count one dispatch for the peer and zero for the cancelled request.
+
+These probes counted attempts in a handler. Repeat the
+[proxy workflow](TRACEABILITY.md#proxy-requests) with a real transport,
+a deadline and a disconnect. Gate the dispatch check in both orders.
+Also stop after completion. Preserve the result and verify no
+automatic replay or second outcome.
+
+#### Drain a later response first {#response-order .verification .validation}
+
+A Rust 1.89 probe used two requests, one exchange permit and a
+one-chunk channel per reply. B acquired the permit before A. Inline
+batch `Map<Serve>` held B's body while waiting for A, which needed
+that permit. Repeated polls stayed pending. Dropping the batch
+released the permit.
+
+Two alternatives completed inline and on Tokio and Smol local and
+worker executors. Streaming `Map` delivered B then A for immediate
+consumption. A batch mapping `PipeHandlers<Product![Serve, FinishBody]>`
+consumed each body inside its call and returned reports in A, B order.
+Both returned the permit. Repeat with the [application transport](DESIGN.md#proxy-composition)
+and independent requests. Gate B's final chunk and cleanup. Check A
+can start after both settle. Repeat with B discarded.
+
+#### Finish a peer during a stalled read {#independent-bodies .verification .validation}
+
+With two call slots and two permits, start reading A and hold it.
+Let B proceed only after A starts reading. An inline loop awaiting
+each body before requesting another result stalled B with capacity
+available. Mapping the whole pipe and using two maps passed 20
+cases across all five modes using gated handlers. B finished
+or reported its service error before A resumed. A failed B never
+entered body handling. Both permits returned after A finished.
+
+Repeat with [independent transport requests](DESIGN.md#proxy-composition).
+Check each caller's reply and no body call on service error. For separate maps give
+each stage two slots. A single shared slot can serialize the pair.
+
+#### Own a streaming response {#response-ownership .verification}
+
+Sending two chunks to a one-slot channel before returning its only
+reader left the handler pending on the second send. A separate probe
+returned headers and a [connection](DESIGN.md#proxy-composition)
+together. Six cases passed with `stream::connect_with` inline and
+through real task results on Tokio and Smol local and worker bindings.
+
+- Read the first chunk before allowing the second. Read to EOF and
+  collect `Drained` once. Waiting first stalled on unread output.
+- Pause the reader. A spawned connection held one unread output plus
+  one queued chunk at capacity one. The third send waited. In the
+  planned transport test, allow one total chunk in each direction.
+  Pause before the first read. Require handoff two to wait, then
+  release exactly one chunk slot. Keep the transfer permit occupied.
+- Releasing the sole permit at headers let a second transfer start
+  early. Sharing it across reader and stages blocked reuse through
+  final read and cleanup.
+- Fail after the first chunk or explicitly cancel. Collect one
+  `ProducerFailed` or `Cancelled` outcome. On reader drop, inline
+  cleanup released capacity immediately. Spawned cleanup held it
+  until the executor drove task destruction.
+
+On all four spawned bindings, dropping an unclaimed task result
+also released the permit after cleanup. Repeat with a pool waiter
+abandoned before the reply arrives. Check the accepted handler can
+finish and its unread body releases capacity without a reader.
+
+#### Serve a response during upload {#duplex-checks .verification .validation}
+
+A [proxy](TRACEABILITY.md#proxy-requests) model ran five cases on
+Tokio and Smol local and worker executors. Two spawned relays shared
+one exchange permit. Each direction reserved one chunk before
+production through take or discard. With a stalled upload, a second
+exchange permit and the same chunk slot both polled pending.
+Independent chunk slots let the response proceed under the first permit.
+
+| Case | Observed outcome |
+| --- | --- |
+| Overlap | The second response chunk arrived before the first upload chunk was taken. |
+| Early final response | Cancelling the upload's child token preserved both response chunks. |
+| Disconnect and deadline | Closing readers first or signalling the parent first stopped both relays. A waiting peer could not enter while either relay held its cleanup gate. |
+| Last response unread | Both relays exited. Capacity returned only after the remaining response was consumed and its reader released. |
+
+The model used bounded channels and explicit signals. Repeat with
+an application transport, including an actual disconnect and expiry.
+Verify both cleanup orders, at most one chunk per direction and one
+permit returned per exchange. Inline alone cannot exercise spawned cleanup.
+
+#### Drain replies while closing the pool {#proxy-drain .verification .validation}
+
+First test [intake shutdown](DESIGN.md#proxy-composition) separately.
+With two gated handlers in `Map::stream`, applying `take_until` to
+the result stream and dropping it on EOF abandoned both calls.
+Applying it to the input let A and B finish and left C unread.
+Stopping before the first read started nothing. Stopping inside a
+read settled its one yielded request and left the next unread.
+All four cases passed in each of the five modes with a lent source.
+
+A [proxy](TRACEABILITY.md#proxy-requests) model ran five cases on
+each Tokio and Smol local and worker executor. One spawned worker
+handled two accepted requests with a CGP `Handler`, a one-slot body
+channel per response, spawned relays and one shared transfer permit.
+The probe used controlled polls and gates in place of network timing.
+
+- A's unread reply held the permit. B waited for it and close stayed
+  pending. Reading A or disconnecting after headers let B proceed
+  only after A's relay cleanup.
+- A deadline signal stopped A's relay. Even after relay exit, close
+  stayed pending until the caller discarded the reply. Abandoning
+  the waiter before publication also released capacity after cleanup.
+- Cancelling B while it awaited the permit let A finish normally.
+  In successful B runs the worker could exit with B's reply unread.
+
+Repeat with the application transport. Stop intake with A and B
+accepted and C ready. Require zero starts for C. Separately pause
+B before admission and let pool closure win. Return its refusal to
+B's caller once. Drive close and consumers concurrently. Gate the
+last relay past pool exit. Require one settlement per active request,
+no permit leak and no shutdown completion until cleanup finishes.
 
 ### Work across service instances {.verification .validation}
 
@@ -1159,6 +3297,25 @@ allocations and peak live bytes. Keep the sink constant in size. Measure
 growing report state separately. Distinguish scheduler allocations from
 boxing a stream or future. Record observations and explain regressions
 before setting any numerical performance target.
+
+For [planned observation](#stream-observation), compare the ordinary
+pipeline, `IgnoreEvents` and an in-memory recorder on one revision.
+For queues keep [native waits](#concurrent-accounting). Include a
+[large queue](#final-count-cost) where both ends can make progress
+without frequent waits. Compare live counters alone as a benchmark
+control with full accounting on queues and concurrent maps. Report
+setup bytes per output. Check final totals outside the timing window.
+Repeat without reads, then sample every 64th item and every item at
+each end separately. Report send-to-receipt p95 including the wait
+for space. Keep work counts independent of export.
+Match inputs, executor, limits and consumer across construction, fold,
+map and HTTP workloads. Measure setup, time to first result, drain
+throughput, CPU time, allocations and peak and retained heap. Include
+recording in the timed operation. Format or export afterward.
+Check outputs, fold steps, admissions and deliveries against independent
+counts outside the timing window. Dropping before first poll must
+record zero attachments. A pending first poll records one. Preserve
+the baseline's zero-allocation cases with recording disabled.
 
 ## Local checks and CI {.verification}
 

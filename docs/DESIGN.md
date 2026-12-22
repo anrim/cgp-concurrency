@@ -10,7 +10,7 @@ the next stage must see and who owns unfinished work.
 - [Compare a pipe with a graph](#when-a-graph-adds-something) and check [graph failure rules](#failure-cancellation-and-drop).
 - [Fork owned jobs](#fork-owned-tasks), [request cancellation](#cancellation-and-outcomes) or [offload blocking work](#blocking-work).
 - [Find the owning crate](#where-each-operation-belongs) and review [planned adapters](#general-handler-adapters) and [combinators](#combinators).
-- Read about [graphs on workers](#graphs-on-workers), [composable streams](#stream-inputs), [bounded connections](#admit-individual-stream-items), [worker pools](#worker-pool-ownership), [stream diagnostics](#observing-stream-progress) and [durable queues](#durable-queue-recovery).
+- Read about [graphs on workers](#graphs-on-workers), [composable streams](#stream-inputs), [bounded connections](#admit-individual-stream-items), [worker pools](#worker-pool-ownership), [capacity and load](#observing-stream-progress), [diagnostics](#stream-diagnostics) and [durable queues](#durable-queue-recovery).
 
 [Requirements and intended use](REQUIREMENTS.md#intended-use)
 
@@ -35,6 +35,14 @@ group responsible for the work it starts, including cancellation and cleanup.
 **Use one [model for bounded processing](#bounded-processing).** For each
 limit, specify what admission counts, who owns the item, what constitutes
 delivery and which event releases capacity.
+
+**Separate routing from scheduling.** A [route](#typed-route) chooses one
+logical destination. A [partitioner](#typed-partitions) pins a key to one
+output. A [load balancer](#load-balancing) chooses a worker within a pool.
+Share the rules for bounded handoff and keep each choice testable on its own.
+The application supplies configuration and execution policy. Each run owns
+its pending work. A shared pool owns its scheduling state. [Observation](#observing-stream-progress)
+reports those transitions without controlling them.
 
 **Execution is selected through CGP wiring.** The application chooses where
 independent work runs. Tokio and Smol implement the task operations behind
@@ -1115,7 +1123,7 @@ draining admitted work finishes the report.
 | --- | --- | --- |
 | Sequential composition | `cgp-handler` (upstream) | `PipeHandlers`, `ComposeHandlers`, `ReturnInput`, `Promote`, `TryPromote` |
 | Variant dispatch | `cgp-dispatch` (upstream) | Match by payload or by tagged field |
-| General adapters | `cgp-handler-extra` | `Keep`, `BranchHandlers` and `Validate`. Conversion and error lifting remain proposals. |
+| General adapters | `cgp-handler-extra` | `Keep`, `BranchHandlers` and `Validate`. Planned [borrowed promotions](#borrowed-promotions) precede [`MatchHandlers`](#ordered-match). Conversion and error lifting remain proposals. |
 | Group execution | `cgp-concurrency` | `Join`, `Fork`, `HandlerTasks`, local and worker group spawners |
 | Concurrent composition | `cgp-concurrency` | `ParallelHandlers`, `HandlerGraph`, graph runners and `GraphHandlers` |
 | Concurrent combinators | `cgp-concurrency` | `Map`, `FilterMap` and `Filter` |
@@ -1206,6 +1214,102 @@ use a non-`Send` tag that selects providers without entering their futures.
 Adapt a handler over `&T` with `PromoteRef<H>`. For a pure `Computer` over
 `&T` returning `bool`, use `PromoteRef<Promote<PromoteAsync<C>>>`. Both
 forms work with the same predicate bound.
+
+#### Promote a borrowed computation {#borrowed-promotions .design}
+
+Proposed for v0.13. Adapt a `TryComputerRef` to an async, fallible
+`HandlerRef` without changing the check or moving the request.
+
+```rust
+use cgp_handler::{HandlerRef, TryComputerRef};
+use cgp_handler_extra::borrowed;
+
+type Policy = borrowed::PromoteAsync<CheckDeployment>;
+let direct = CheckDeployment::try_compute_ref(&app, tag, &request);
+let promoted = Policy::handle_ref(&app, tag, &request).await;
+```
+
+Choose the target interface by wrapping `P` in a provider from `borrowed`.
+
+| Source `P` | `Promote<P>` | `PromoteAsync<P>` | `TryPromote<P>` |
+| --- | --- | --- | --- |
+| `ComputerRef` | `TryComputerRef` | `AsyncComputerRef` | `TryComputerRef` |
+| `TryComputerRef` | — | `HandlerRef` | `ComputerRef` |
+| `AsyncComputerRef` | `HandlerRef` | — | `HandlerRef` |
+| `HandlerRef` | — | — | `AsyncComputerRef` |
+| `Producer` | `ComputerRef` | — | — |
+
+`PromoteAsync` makes a call awaitable. `Promote` lets a producer
+ignore the input or wraps an infallible output in `Ok`. For a computer
+returning `Err(e)`, `Promote` gives `Ok(Err(e))` and `TryPromote`
+propagates `Err(e)`. In reverse, `TryPromote` exposes the entire
+result as data. The error type must match `App::Error`. The caller
+decides whether to recover. Only fallible interfaces require `HasErrorType`.
+
+Use `delegate_components!` on three local types. Rust's orphan rules
+prevent adding generic implementations to upstream wrappers here.
+Delegate each target to `PromoteRef<A<PromoteRef<P>>>` using the
+corresponding upstream adapter `A` over `&Item`. For a producer use
+`PromoteRef<cgp_handler::Promote<P>>`. Preserve CGP's existing
+delegation and macro-generated interfaces. Before replacing local
+types with upstream re-exports, check type identity and downstream wiring.
+
+#### Choose the first matching handler {#ordered-match .design}
+
+Proposed for v0.13. Use [native Rust `match`](#typed-route) for one
+decision or assemble reusable rules with `Case` and `MatchHandlers`.
+Here the application supplies guards and arms that already implement
+`HandlerRef`. Rollback takes priority even on a preview request.
+
+```rust
+use cgp_core::prelude::Product;
+use cgp_handler::HandlerRef;
+use cgp_handler_extra::{Case, MatchHandlers};
+
+type OrderedRollout = MatchHandlers<
+    Product![
+        Case<Rollback, SelectRollback>,
+        Case<Preview, SelectGreen>,
+    ],
+    DefaultBlue,
+>;
+
+let destination = OrderedRollout::handle_ref(&app, tag, &request).await?;
+```
+
+`MatchHandlers<Cases, Default>` implements `HandlerRef<App, Code, Item>`.
+Each `Case<P, H>` pairs a boolean guard with an arm. All arms and the
+required default return the same output type. For a provider that
+needs adaptation, use a [borrowed promotion](#borrowed-promotions)
+or `cgp_handler::PromoteRef` for a `Handler` over `&Item`.
+
+A boolean match such as `Eligible` can guard another match. Reuse it
+in `Keep<Eligible>` and [`BranchHandlers<Eligible, Publish, Review>`](#choosing-one-branch).
+The policy borrows the item. The [consumer](TESTING.md#match-consumers)
+decides what happens to it after the decision.
+
+Each invocation starts independently at the first case on its first
+poll. Construct each provider future only when its turn arrives.
+Await one guard at a time. On true, return its arm's result.
+On false, visit the next case. An empty list (`Product![]`) calls the
+default. Return any error unchanged. Dropping the future drops the
+active call and releases the borrow. Earlier effects remain.
+
+##### Execution of borrowed calls {#borrowed-execution .design}
+
+Promotions and matching forward the original context, tag and borrow.
+Async promotions start on first poll and drop the inner future on
+cancellation. Both operations run on the caller, allocate no extra
+heap memory, spawn no tasks and add no `Clone`, `Send`, `Sync` or
+`'static` bounds.
+
+In `MatchHandlers`, construct the tag at dispatch as in
+[`BranchHandlers`](../crates/main/cgp-handler-extra/src/branch.rs).
+This [preserves `Send`](TESTING.md#match-transfer) when the tag is
+the only non-`Send` value and the providers leave it behind.
+Upstream `PromoteRef` can retain the tag. Check the complete future
+at a [worker boundary](#borrowing-errors-and-worker-boundaries).
+For an output borrowing the input, use the [key extractor form](#typed-partitions).
 
 #### Validating before a pipe continues {.design}
 
@@ -2009,9 +2113,9 @@ tell the consumer which positions to skip. Bound the pending positions
 and keep errors as report entries. Finish each report at a section
 boundary or another finite cutoff.
 
-**Router.** The [proposed router](TRACEABILITY.md#stream-routing) uses dedicated queues
-for Markdown and plain text. The caller keeps the receivers and gives the
-router the only sending endpoints. Releasing them lets both readers reach
+**Router.** The [proposed router](TRACEABILITY.md#stream-routing) creates dedicated queues
+for Markdown and plain text. The caller takes the receivers. The router
+owns the only sending endpoints. Releasing them lets both readers reach
 the end without closing any unrelated writer's queue. A receiver can
 still refuse new sends. A [sequential handoff](#connection-admission-and-delivery)
 can select once and await that send before reading again. Readers retain
@@ -2027,16 +2131,16 @@ can still read that revision exactly once.
 
 | What happens before acceptance | What the router does |
 | --- | --- |
-| The predicate fails | Stop before dispatch. Return the original revision with the predicate error and leave the next input unread. |
-| The destination closes | Return the original revision with the closure error. Leave the next input unread. |
+| A guard, selector or key lookup fails | Stop before dispatch. Return the original revision with the error and leave the next input unread. |
+| The selected destination is closed or closes during the send | Return the original revision and the destination selected for it. Leave the next input unread. |
 | The caller cancels or drops the router owner | Release the waiting revision once without returning or sending it. Leave the next input unread. |
 | The input producer finishes normally | Wait for space, finish the send and route any buffered input before stopping. |
 
 Settle a pending send once. An accepted item stays in the output.
-Before acceptance, record either closure or cancellation first. Closure
-reserves the item for the caller even if cancellation arrives before the
-caller collects it. Cancellation releases the item and a later close cannot
-return it. Dropping the owner releases an uncollected return.
+Before acceptance, a recorded refusal reserves the item for the caller.
+Closing a receiver is only a signal until the router observes the refusal.
+[Cancellation](#route-outcome) can still win in that interval.
+Dropping the owner releases an uncollected return.
 
 On every exit the router closes its outputs to new sends. Each reader can
 drain accepted revisions in order and observe the end.
@@ -2044,8 +2148,390 @@ This lets readers finish even when the caller abandons the router.
 
 The [delivery tests](../crates/tests/cgp-concurrency-tests/tests/dispatch/input_combinators/publishing.rs)
 show recovery and release for a single send. The site's `Issue` carries
-only an ID and a reason. Both predicate and destination errors must also
+only an ID and a reason. Both selection and destination errors must also
 carry the unsent revision so the caller can decide whether to retry.
+
+#### Match a borrowed item and route the original {#typed-route .design}
+
+Proposed for v0.13. A `ComputerRef` can use ordinary Rust `match`
+to return a destination immediately. It borrows the request so the
+router keeps the original.
+
+```rust
+#[derive(HasFields, FromVariant)]
+enum Deployment { Blue, Green }
+
+#[cgp_impl(new PickDeployment)]
+impl ComputerRef<Serve, Request> for App {
+    type Output = Deployment;
+
+    fn compute_ref(&self, _: PhantomData<Serve>, request: &Request) -> Deployment {
+        match request.path.as_str() {
+            "/preview" => Deployment::Green,
+            _ => Deployment::Blue,
+        }
+    }
+}
+```
+
+Call `PickDeployment::compute_ref(&app, tag, &request)` for a single
+decision. A predicate answers yes or no. This computer returns the
+destination itself, so there is no separate predicate to define.
+
+If an empty path is a selection error, use `TryComputerRef`. The match
+can live in a plain Rust function that knows nothing about the context.
+The CGP provider still receives `&self` and the code tag. It can ignore
+both. Here `App::Error` is `&'static str`.
+
+```rust
+fn choose(request: &Request) -> Result<Deployment, &'static str> {
+    match request.path.as_str() {
+        "" => Err("missing path"),
+        "/preview" => Ok(Deployment::Green),
+        _ => Ok(Deployment::Blue),
+    }
+}
+
+#[cgp_impl(new CheckDeployment)]
+impl TryComputerRef<Serve, Request> for App {
+    type Output = Deployment;
+
+    fn try_compute_ref(
+        &self, _: PhantomData<Serve>, request: &Request,
+    ) -> Result<Deployment, &'static str> {
+        choose(request)
+    }
+}
+```
+
+Call `CheckDeployment::try_compute_ref(&app, tag, &request)` to get
+the `Result` immediately. The [borrowed promotion](#borrowed-promotions)
+makes that same decision awaitable on the caller.
+
+The router accepts one interface for both immediate decisions and
+decisions that wait for a lookup. It calls
+`Policy::handle_ref(&app, tag, &request).await` through
+`HandlerRef<App, Serve, Request, Output = Deployment>`. The `Ref`
+refers to the request. Both operations receive the same context and
+tag and return the same `Result<Deployment, App::Error>`. Once the
+borrow ends, the router can send the request or return it with the error.
+
+| How the application decides on `&Request` | Provider supplied to `Route` |
+| --- | --- |
+| `ComputerRef` returns a destination immediately | `borrowed::PromoteAsync<borrowed::Promote<C>>` |
+| `TryComputerRef` can fail immediately | `borrowed::PromoteAsync<C>` |
+| `AsyncComputerRef` waits for a destination | `borrowed::Promote<C>` |
+| `HandlerRef` can wait and fail | Use the provider directly, including [`MatchHandlers`](#ordered-match). |
+
+For an existing `Computer`, `TryComputer` or `AsyncComputer` over
+`&Request`, first use `cgp_handler::PromoteRef<C>` to obtain the
+matching borrowed interface. Keep the existing provider unchanged.
+
+A native guard that needs to wait can use
+`r if Preview::compute_async_ref(self, tag, r).await => Deployment::Green`
+inside a fallible async policy.
+
+**Routing an enum.** Start with native `match`. To reuse per-variant
+providers, adapt [CGP dispatch](#dispatch-by-variant) in the application.
+For a `CgpData` event, each arm takes a tagged borrow such as
+`Field<Symbol!("Build"), &Payload>`. A value-only arm loses the
+distinction between `Build` and `Test` carrying the same type.
+
+```rust
+use cgp_dispatch::MatchWithFieldHandlersRef;
+use cgp_handler::{PromoteRef, TryPromote};
+
+type BorrowedVariant<C> = PromoteRef<MatchWithFieldHandlersRef<C>>;
+type CheckedVariant<H> =
+    PromoteRef<TryPromote<MatchWithFieldHandlersRef<TryPromote<H>>>>;
+```
+
+With `Computer` arms, `BorrowedVariant<C>` is a `ComputerRef` on the event.
+With fallible async `Handler` arms, `CheckedVariant<H>` is already a
+`HandlerRef` for `Route`. The two `TryPromote` adapters carry the result
+through dispatch. The outer `PromoteRef` adapts the call over `&Event`.
+Keep these [aliases](TESTING.md#variant-checks) in the application.
+
+Guard order belongs to the policy. The router calls the supplied
+selector once per item and retains its decision until handoff or stop.
+An error stops the run with the original request. Multiple arms can
+target Green. For a canary, add a guard using a stable tenant cohort and the
+application's rollout threshold. For a blue-green switch, let the final
+arm read the active deployment. Configuration changes affect later
+decisions. A full or closed output never causes another evaluation.
+
+The proposed facade call reuses that policy on an open feed.
+
+```rust
+use cgp_handler_extra::borrowed::{Promote, PromoteAsync};
+
+type Gateway = stream::Route<PromoteAsync<Promote<PickDeployment>>>;
+type CheckedGateway = stream::Route<PromoteAsync<CheckDeployment>>;
+type OrderedGateway = stream::Route<OrderedRollout>;
+let (owner, mut outputs) = Gateway::start(&app, PhantomData::<Serve>, requests);
+let blue = outputs.take(Deployment::Blue).unwrap();
+let green = outputs.take(Deployment::Green).unwrap();
+let mut owner = pin!(owner);
+let (outcome, _) = zip(owner.as_mut().wait(), zip(serve(blue), serve(green))).await;
+```
+
+The destination enum needs only `HasFields` and `FromVariant`.
+`CgpData` also supplies both. Require an initial `Either` in the
+`HasFields` sum. Allow `Void` only as the end of the recursive walk.
+Each tagged variant must have CGP payload `Nil`. This includes unit
+variants and explicit `Nil` payloads. Build one pair of endpoints per
+variant. For both dispatch and receiver lookup, compare
+`core::mem::discriminant` with the variant constructed by `FromVariant`.
+User-defined equality can group distinct variants. No `Eq` bound or
+numeric representation of the discriminant is needed.
+
+Taking a receiver empties just that slot. A repeat take returns `None`.
+Expose a non-cloneable `RouteReceiver<T>` implementing `Stream<Item = T>`
+with `close` to refuse further sends. Keep the underlying channel private.
+All reads, including `next()` and downstream maps, pass through
+`poll_next`. A successful read releases one queue slot. This gives
+[observation](#load-measurement) one place to count deliveries.
+An untaken slot still owns a live receiver. Its queue can fill and
+pause the entire feed. Take and drain it to resume. Dropping `outputs`
+drops only untaken receivers.
+
+**Close preserves buffered items for the reader.** The router closes
+its senders on exit. A receiver can also close its own queue and drain
+it. **Dropping the reader disposes of unread items.** For both named
+and indexed outputs, close first, then reuse the
+[connection discard loop](../crates/main/cgp-concurrency/src/stream/connection.rs)
+to remove and release each item separately. A [live sender can otherwise
+retain them](TESTING.md#route-disposal). A refused send keeps its own
+item. Other receivers keep their queues.
+
+Keep the slot representation private. Read one positive capacity per
+run through a `FieldGetter` keyed by the route type, defaulting to
+`UseField<Symbol!("route_capacity")>`. Apply it independently to each queue.
+
+#### Reuse the stream stages {#route-reuse .design}
+
+`PickDeployment` is a `ComputerRef` on **one request**. A pipeline also
+uses `Computer` for **one setup call** that prepares a stage.
+Keep the existing boundaries for both named routes and partitions.
+
+| Boundary | Reuse | Responsibility of the new stage |
+| --- | --- | --- |
+| Input | [Native `Stream`, `AttachStream` and the identity stage](../crates/main/cgp-handler-extra/src/stream.rs) | Attach the prepared predecessor once. Accept a borrowed stream, a Rust adapter or another receiver. |
+| Setup | [`PipeHandlers` and queue preparation](#compose-a-queue-in-a-pipe) | Carry the same application and tag. Use `StartRoute` for an owner with multiple outputs. `StreamPipeline::stream` still produces one stream. |
+| Processing | [`Map`, `Filter` and `FilterMap`](../crates/main/cgp-concurrency/src/stream.rs) | Use these stages before selection or on any receiver. Their executor, call limits and ready order stay independent. |
+| Intake | [`Calls` and `CooperativeReads`](#shared-bounded-processing) | As in [`StageSender::forward`](#connection-admission-and-delivery), use `then(identity)` to finish one select-and-send call before another read. |
+| Handoff | Existing bounded channels and first-cause handling | Retain accepted output for readers. Connection cleanup can discard its own buffered data. |
+
+Resolve an enum variant or a checked partition ID to a private slot.
+`Route` and `Partition` share one sequential driver, receiver storage
+and shutdown path. Keep the original destination for a refused send.
+A concurrent map could read C while B waits. Use it before the route
+or on an output when ready-order processing is appropriate.
+
+#### Start and finish a routed pipeline {#route-composition .design}
+
+Treat `Route` as a terminal `Computer<&App, Code, Previous>` in
+`PipeHandlers`. Return a public prepared type with private fields.
+Use a `StartRoute` extension trait for any such computer whose prepared
+output can start on the supplied stream. Both standalone and piped
+`start` prepare once under the original tag and return an owner and
+receivers. Defer attachment until the first input poll. Use the same
+`lazy(...).flatten_stream()` pattern as
+[`StreamPipeline::stream`](../crates/main/cgp-handler-extra/src/stream.rs)
+around the prepared predecessor. Check closure **outside** that lazy
+stream. If all readers have closed, finish without starting a spawned
+queue. Dropping or cancelling before polling also skips attachment.
+A tagged selector after `Map`, `Filter`, `FilterMap` or `Queue` sees
+the entire yielded item, including `Result<T, E>`. It can route an
+`Err` as data. If selection fails on that error, `SelectionFailed`
+returns the `Err` and the selector error separately. The raw input
+may already be gone. Here `ClassifyResult` borrows the result from
+`Normalize`.
+
+```rust
+type Parse = stream::Queue<Map<Decode>, Map<Normalize>>;
+type Ingest = PipeHandlers<Product![Parse, stream::Route<ClassifyResult>]>;
+let (owner, outputs) = Ingest::start(&app, tag, records);
+```
+
+For a file report, save the source index before the concurrent read.
+Have the application handler return `Ok((index, read_result))` on
+both success and read error. A spawned task can fail before returning
+that pair. The [map executor](../crates/main/cgp-concurrency/src/executor/mod.rs)
+raises this failure as an outer `Err` with no guaranteed index.
+[Check both layers](TESTING.md#routed-pipes).
+
+Drive the coordinator and borrowed selector on the caller by polling
+the owner's wait alongside the readers. The application's
+`AsyncExecutorComponent` places independent upstream work. Keep
+`SendHandler` and transfer bounds at worker submission. Respect the
+[owned queue's source requirements](#stream-queue). Share one driver
+across typed and convenience calls. Reuse cooperative intake and the
+[sequential send](#connection-admission-and-delivery) under the facade.
+Connection cleanup discards buffered data. Router cleanup must leave
+accepted items with their readers.
+
+Count at most one item between a router read and acceptance, including
+time spent deciding. Order and unread input refer to the immediate
+input stream. Earlier maps can reorder and prefetch within their own
+limits. For exact resumption, keep that stream alive, lend it pinned to
+the route and release the stopped run before restarting. If an embedded
+map already read C, dropping the pipe can discard C. Restarting on the
+raw source cannot replay it. Retrying a returned item is explicit.
+
+**Long runs of skipped items.** Closure is checked between polls of
+the immediate input. A native filter can scan an entire ready prefix
+in one poll. Use [`FilterMap`](#compose-a-queue-in-a-pipe) or put
+`CooperativeReads.attach(raw)` before a custom skipping adapter.
+A budget after the filter cannot interrupt that scan.
+[Closure during a scan](TESTING.md#intake-boundary)
+
+**Stopping a reader early.** Lend a pinned receiver to
+[`Find::find_stream`](../crates/main/cgp-handler-extra/src/search.rs).
+A match or predicate error ends the search. The router can still
+fill that output and block the feed. Keep driving the owner alongside
+the readers. Resume reading or close the receiver and drain it.
+Moving the receiver into the search gives up any unread tail on
+drop. [Reader checks](TESTING.md#route-search)
+
+#### Settle a routing run {#route-outcome .design}
+
+Both named and indexed outputs would use the same public outcome.
+
+```rust
+pub enum RouteOutcome<Item, Destination, Error> {
+    Exhausted,
+    OutputsClosed,
+    SelectionFailed { item: Item, error: Error },
+    DestinationClosed { item: Item, destination: Destination },
+    Cancelled,
+}
+```
+
+`wait` returns `Some(outcome)` once, then `None`. For named routing
+the error is the application's error. A refused send carries the
+original decision, even if the policy has since changed. For partitions
+use `PartitionId<Group>` as destination and distinguish extraction errors
+from an invalid index with its attempted value and configured count.
+
+Keep one future that awaits each sender's `closed()` in sequence.
+Closure is permanent, so a later check immediately sees a receiver
+that closed out of order. This needs one active closure listener
+and no receiver counter. Apply `take_until` to the input **before**
+the sequential calls. Its `take_result()` distinguishes `OutputsClosed`
+from input exhaustion. Check closure before each immediate input poll.
+If the last output closes inside a poll, honor its return. A yielded
+item still needs one decision to recover its selection error or the
+refused destination. A [pool refusal](#worker-selection) can return
+the job without choosing a worker. EOF means `Exhausted`. After `Pending`, the
+closure wake ends intake before repolling the source. Retained readers
+can drain. [Input poll checks](TESTING.md#intake-boundary)
+[Closure checks](TESTING.md#route-closure-probe)
+
+Closing every receiver during selection does not interrupt the
+selector. It can still fail or select a closed destination. If it
+never resumes, explicitly cancel to release the item.
+[Suspended selection](TESTING.md#suspended-selection)
+
+Pin the owner. Its `wait` exclusively borrows it. Drop a pending wait
+to release that borrow, then resume waiting or call `request_cancel`
+on the owner. Cancellation records its cause immediately unless another
+cause already won. A receiver closing between polls is only a signal
+until the driver observes the failed send. Cancellation in that interval
+wins. A recorded failure survives a later cancellation. No separate
+cancellation handle is required. When cancellation wins, release the
+pending local future and item and close all senders before
+`request_cancel` returns. Inside the owner, keep the driver in a pinned `Option` and
+use `driver.set(None)` to drop it in place. Dropping the reference
+returned by `pin!` leaves the driver alive until scope exit.
+Readers can drain without another owner poll.
+Spawned upstream cleanup follows its own [cancellation rules](#cancellation-and-owner-drop).
+
+A selector panic unwinds on the caller. Dropping the owner on unwind
+releases the held item and senders. A caller catching a panic around
+just the wait must drop the owner. There is no recovered item or typed
+outcome for an unwinding call.
+
+An attached [queue in a pipe](#compose-a-queue-in-a-pipe) exposes only
+items. Input exhaustion alone cannot prove upstream success. When that
+matters, start the queue separately, lend its pinned stream to the router,
+cancel upstream on early exit and check the queue's own wait as well.
+
+#### Keep a key on a fixed partition {#typed-partitions .design}
+
+In v0.13, separate choosing an index from sending an item.
+`Partition` uses the same [bounded handoff](#route-reuse), refusal
+and [receiver disposal](#typed-route) as named routes. In v0.15,
+[affinity](#worker-selection) reuses the assignment and index checks
+before entering [pool admission](#pool-admission).
+
+```rust
+type Assignment = ByKey<ArticleId, StableHash>;
+type Revisions = stream::Partition<Articles, Assignment>;
+let (owner, mut partitions) = Revisions::start(&app, tag, revisions);
+for id in partitions.ids() {
+    let reader = partitions.take(id).unwrap();
+    readers.push((id, reader));
+}
+```
+
+The proposed `ids()` returns the fixed range of `PartitionId<Articles>`
+by value so the caller can take readers during iteration. As for
+[named outputs](#typed-route), `take` yields a `RouteReceiver<Item>`
+once. A taken or out-of-range slot returns `None`. Drive readers and
+the owner together.
+
+The proposed `ByKey<Extract, MapKey>` is a CGP
+`Handler<App, Code, (&'a Item, Layout), Output = usize>`.
+Copy one `Layout` containing the positive count and seed at setup.
+Use a stage-keyed `FieldGetter`, for example `UseField<Symbol!("layout")>`.
+Reading the fields separately can mix two configurations. A partitioner
+and a mapped pool that must agree can both read the same immutable
+layout. Each start takes its own snapshot. Queue capacity stays
+independent. Pass the snapshot by value and forward the original tag
+to both calls. [Setup checks](TESTING.md#layout-setup)
+
+1. Extract with `Handler<App, Code, &'a Item>`. In the example
+   `ArticleId` returns `&'a str`. Adapt a synchronous `Computer` over
+   `&'a Item` with upstream `PromoteAsync<Promote<C>>`. For an owned
+   key from `HandlerRef`, use upstream `PromoteRef<H>`.
+2. Before moving the item, call
+   `Computer<Layout, Code, Key, Output = usize>` on that key.
+   Use [the same byte mapping](TESTING.md#shared-assignment) for
+   partitions and affinity.
+   A custom mapping must give equal keys the same index for a fixed
+   layout. Resolve once per item, including across admission retries.
+3. Check the index against `0..count` before constructing
+   `PartitionId<Articles>` or `WorkerId<Rendering>`. On failure return
+   the original item and distinguish extraction error from invalid
+   index with its attempted value and count.
+
+**Proposed built-in mapping.** `StableHash` is a `Computer` over
+`Key: AsRef<[u8]>`. Run 64-bit FNV-1a over the eight little-endian
+bytes of the `u64` seed followed by the key bytes. Reduce modulo
+the positive count before converting to `usize`. Text uses its
+UTF-8 bytes unchanged. For another encoding or mapping, supply a
+different `Computer` to `ByKey`. Routing and affinity share that
+provider without a new hashing interface.
+
+Group tags prevent cross-group use. IDs denote positions. Introduce
+`PartitionId` with partitions and a distinct `WorkerId` with pools.
+For both types, use the [stream stage marker](../crates/main/cgp-concurrency/src/stream.rs)
+pattern `PhantomData<fn() -> Group>`. Copy and compare the index
+without requiring traits on the group. [ID checks](TESTING.md#group-id-checks)
+
+Recheck the range on lookup because a second run of the same type
+can be smaller. A full partition pauses this feed. Order includes colliding
+keys. Stability across restarts or resizing is outside this contract.
+[Assignment checks](TESTING.md#shared-assignment)
+
+**Keep the borrow narrow.** At dispatch, construct the extractor
+future before entering `ByKey`'s `async move` block. Carry that future
+and the layout. Reconstruct `PhantomData::<Code>` for the mapper.
+Apply the same forwarding pattern in `Affinity`. A custom extractor
+can borrow just a string field before suspension. This keeps the same
+assignment usable on a [worker](TESTING.md#assignment-transfer) even
+when another field prevents sharing the whole item.
 
 ### Admit individual stream items {.design}
 
@@ -2258,16 +2744,341 @@ Drive the executor to reclaim their work. The connection uses
 to observe both exits. Calls aborted by a dropped nested map can finish
 cleanup later as the executor runs.
 
+### Observing stream progress {.design}
+
+Proposed for v0.14. A caller can [inspect capacity](TRACEABILITY.md#destination-capacity),
+[compare load](TRACEABILITY.md#destination-load) and
+[explain stalled intake](TRACEABILITY.md#stream-observation) before
+choosing any scheduling policy. Live readings estimate current load.
+The admitting stage decides who owns an item. After cleanup,
+[terminal counts](#terminal-accounting) must reconcile exactly.
+
+#### Observe existing stages {#observation-wiring .design}
+
+Keep stage configuration in the application and live state in the run.
+Establish the typed view and optional recorder with the [first queue](ROADMAP.md#read-capacity).
+Reuse them for routed outputs. A measured consumer then adds
+[workload](#load-measurement), followed by [stage accounting](#terminal-accounting).
+The proposed pipeline below shows the combined result.
+
+```rust
+type Record = UseField<Symbol!("metrics")>;
+type Publish = stream::Queue<stream::Map<Decode>, stream::Map<PublishRevision>>;
+type Monitored = stream::Observed<Publish, Record>;
+type Reports = stream::Observed<stream::Map<ParseSample>, Record>;
+
+let (connection, view) = Monitored::start(&app, tag, revisions);
+let queue = view.capacity();
+let jobs = view.workload();
+let totals: Option<QueueCounts> = view.final_counts();
+let output = view.delivery();
+
+let (samples, stage) = Reports::start(&app, tag, reads);
+let progress = stage.progress();
+```
+
+Here `PublishRevision` accepts the full result of `Decode`. The proposed
+`Observed::start` pairs the usual result with a read-only view. For a
+map that result is a stream, for a queue a connection, and for a route
+the owner and outputs. A view belongs to one run. Index route views
+by the existing destination enum or partition ID. Only a queue with
+a measured consumer exposes `workload()`.
+
+On a connection, `final_counts()` covers the input queue. The proposed
+`delivery()` reads the [output slot](#explain-occupied-map-slots)
+without driving the run. It reports `unread` (zero or one), `delivered`,
+`discarded` and `finished`. Live readings can span a transition.
+Once finished, the totals are exact and stable. A nested connection's
+reader is the next stage. Only the outer reader counts caller reads.
+
+For a map, filter or filter-map, `progress()` estimates jobs waiting
+to start, running jobs and ready results held for delivery. It also
+reports admissions, handler completions, deliveries, skips and discards.
+Individual fields can span a transition. Use `final_counts()` for
+stable processing totals, including completions.
+
+Return the directly started boundary's view. An explicitly observed
+nested stage can pass its own typed view once to its recorder at setup.
+Use separate recorder fields to distinguish repeated stages if needed.
+Each start creates fresh state, even with the same tag. This keeps
+views out of the item type and avoids a registry or a tree of handles.
+
+Delegate `Computer<&App, Code, Previous>` to the original stage. Wrapping
+a whole queue preserves its capacity key. Wrapping a child changes the
+[enclosing queue type](../crates/main/cgp-concurrency/src/stream/queue.rs).
+For a capacity keyed by `UseContext`, select the original key explicitly
+at each changed level. Named field selectors already have stable keys.
+
+```rust
+type Original = stream::Queue<DecodeStage, PublishStage, UseContext>;
+type Measured = stream::Queue<
+    stream::Observed<DecodeStage, Record>, PublishStage, UseField<Original>,
+>;
+```
+
+Both use the same `HasField<Original>` on the application. Keep the
+original tag, limit getters and `HasAsyncExecutor` binding. Carry state
+through prepared stages and both attachment paths. Preserve the normal
+output to `PipeHandlers` and the queue owner's shutdown result. Reuse
+each spawned stage's application binding for events. While the executor
+runs, the spawned owner and views can outlive setup. Retaining a view
+keeps no recorder, task or endpoint alive. [Ownership checks](TESTING.md#observer-bindings)
+
+[`StreamPipeline::stream`](../crates/main/cgp-handler-extra/src/stream.rs)
+prepares immediately and attaches on first poll. Let the prepared
+stage own the open observation until attachment transfers it to the
+live stage. Dropping an unattached plan seals [zero totals](#terminal-accounting)
+without starting work. A directly started queue can already be running
+before its first read. [Unpolled checks](TESTING.md#final-counts)
+
+The [composition experiment](TESTING.md#observation-experiments) showed
+why the first queue needs both `AttachStream` and the [private owned
+attachment path](../crates/main/cgp-concurrency/src/stream/queue.rs).
+A generic wrapper alone failed the spawned queue bounds. Check both
+paths before extending the view to jobs.
+
+For optional events, use `Computer<App, Code, Event, Output = ()>`.
+CGP's `UseField` delegates to the field's `CanCompute<Code, Event>`.
+The recorder consumes a small owned event synchronously. Keep the
+item and original error with their existing owners. Wire the recorder’s
+`ComputerComponent` with `delegate_components!` and check the event
+and tag with `check_components!`.
+A simple context can derive `HasField`. Use `IgnoreEvents` when no
+events are needed. An ordinary stage requires no recorder.
+
+**Reuse and gaps identified in the existing implementation**
+
+| Existing boundary | Where to observe it |
+| --- | --- |
+| [`StreamPipeline` and `AttachStream`](../crates/main/cgp-handler-extra/src/stream.rs) | Keep native streams, `PipeHandlers`, demand and cooperative polling. An outer stream adapter alone sees only yielded items. |
+| [`Map`, `Filter` and `FilterMap`](../crates/main/cgp-concurrency/src/stream.rs) | Count admission at dispatch. A take can still be abandoned [before dispatch](#load-measurement). Record a skip where `PreparedSelection` removes `Ok(None)`. |
+| [`StartBranch`](../crates/main/cgp-concurrency/src/executor/mod.rs) | Count first poll and exit inside the actual job. A spawned job can exit before the map yields its result. |
+| [`Queue`](../crates/main/cgp-concurrency/src/stream/queue.rs) and [connections](../crates/main/cgp-concurrency/src/stream/connection.rs) | Follow the existing send, `StageInput` take and discard paths, including owned attachment. A [receipt](../crates/main/cgp-concurrency/src/stream/connection/owned/delivery.rs) acknowledges one delivery. |
+| [v0.13 route](#route-reuse) | Count acceptance, reads and [receiver disposal](#typed-route) separately. Closing a queue alone counts no discard. |
+
+These boundaries need internal observation points. Preserve the existing
+drivers, channel ownership and task handles. Keep inline borrows and
+local `Rc` values. Require transfer only for state crossing a worker
+boundary. Disabled observation preserves allocation-free paths.
+
+#### Read queue capacity {#capacity-observation .design}
+
+Use the existing bounded channel for connections, routed outputs and
+worker queues. Read `capacity()`, `len()` and `is_closed()`. Derive
+free slots from the same depth reading. A closed queue can have free
+slots and buffered items. Keep labels bounded by the destinations.
+
+Track a send from its first pending poll until it completes or is
+dropped. It reserves no space. A slot can reopen before the sender
+runs again. The existing `StageSender` allows one pending send. Keep
+its native `send().await` for connections and fixed route outputs.
+Even a keyed pool submission must recheck [worker eligibility](#worker-selection).
+
+Live fields can reflect different instants. Once the updates settle,
+the next read must reflect the current state without driving the stream.
+Avoid duplicate depth counters, shared observation locks and retries
+to align fields. The [channel experiments](TESTING.md#concurrent-accounting)
+show how read frequency affects cost. The channel's own `len()` can
+retry internally under contention.
+
+A view must survive close and drain without keeping an endpoint alive.
+A channel `WeakReceiver` cannot upgrade after close. One option is a
+weak reference to the receiver held by the existing `QueueGuard`.
+The owner still closes and discards explicitly. Verify that a read
+racing with owner drop preserves cleanup. Retain the final counts and
+closed, empty state independently once cleanup finishes.
+
+#### Measure load without requiring an exporter {#load-measurement .design}
+
+Expose `workload()` when the queue feeds a single `Map`, `Filter`
+or `FilterMap` directly. Each dispatches one job per admitted item,
+even when it skips the result. Check the prepared consumer type
+privately. A `PreparedMap` over `()` qualifies. `PreparedSelection`
+and observation wrappers preserve that capability. Raw receivers
+and multi-stage consumers keep their queue counts. Observe individual
+stages for their own progress. [Type checks](TESTING.md#load-checks)
+
+Use the same definitions for pool jobs.
+
+| Quantity | What it covers |
+| --- | --- |
+| Queued | Current channel depth |
+| Taken and unfinished | From dequeue through exit or cancellation before start |
+| Running | From first poll through exit, a subset of taken work |
+| Estimated outstanding | Queued plus taken and unfinished |
+
+A worker takes one job at a time, so one busy flag suffices for its
+taken work. A concurrent map can hold several jobs. Follow each take
+through dispatch or abandonment. A directly attached [`Map::owned`](../crates/main/cgp-concurrency/src/stream.rs)
+can pause in `BeforeAdmission`. A [typed queue](../crates/main/cgp-concurrency/src/stream/queue.rs)
+can dispatch in the same poll. Spawned queues check `IntakeStop`
+around the read. Keep these paths and count map admission only at
+dispatch. A take abandoned earlier adds zero map admissions.
+
+Pending sends and unread results contribute zero estimated work.
+With a one-slot map, a finished result can still hold up the next
+take until [reader delivery](#connection-admission-and-delivery).
+Measure the queued job before reading, then the next take after reading.
+
+A read across the transfer of one job can see zero or two. With the
+job held after dequeue and before first poll, the next settled read
+shows one outstanding and zero running. Use these estimates to compare
+similar workloads. Admission and shutdown follow ownership transitions.
+
+#### Reconcile each stage after cleanup {#terminal-accounting .design}
+
+The proposed `view.final_counts()` returns an owned count record for
+one observed boundary. It reads without waiting, polling or exporting.
+Return `None` until **both** conditions in the row hold. From then on,
+every read returns the same `Some(counts)`.
+
+| View and result | Intake and cleanup | Exact totals |
+| --- | --- | --- |
+| Queue or individual routed output, `Option<QueueCounts>` | Closed, with all possible acceptances recorded | Accepted = taken + discarded while queued |
+| Map, filter or filter-map, `Option<StageCounts>` | Intake ended and stage-owned work finished cleanup | Admitted = delivered + intentionally skipped + discarded |
+
+Use the existing [send, take and discard paths](../crates/main/cgp-concurrency/src/stream/connection.rs).
+Borrow the queue's observation state for one native send poll.
+Release the guard after recording success, on failure or on `Pending`.
+After closure a parked send can only fail or be withdrawn. Neither
+changes the totals. Count a take at transfer and
+a queued discard after disposal. The next stage, a retained sender
+and sibling outputs can all stay live.
+
+Processing intake ends at source EOF, permanent stop or stage drop.
+Interrupting a read leaves intake open. Track [task ownership](../crates/main/cgp-concurrency/src/executor/task.rs)
+from dispatch through cleanup, including cancellation before first
+poll and disposal of an [unclaimed result](../crates/rtes/cgp-concurrency-runtime/src/completion.rs).
+Use the same per-run state the job carries for workload observation.
+Delivery ends stage ownership even if a reader keeps the value.
+
+Keep the [open bit and active guard count](TESTING.md#final-count-probe)
+in one atomic word alongside the counters. Seal it against new guards
+once admission closes. After the last guard releases, compare the
+independently recorded totals. Deriving discards by subtraction would
+hide unfinished handoffs. This needs no separate `Arc` for the guard,
+item ledger or extra join.
+
+The input queue can finish while the connection still holds a result.
+Set `delivery().finished` independently, once the consumer can yield
+no more and every yielded item has been read or disposed of. At that
+point `unread` is zero and consumer yields equal deliveries plus
+discards. Read the finish flag before the counters so a live sample
+cannot be labeled final. A filter may take many inputs for one yield.
+Keep these totals separate even for a one-to-one map.
+
+Group frequent queue writes by owner. The sender updates the accepted
+count and guard word. The receiver records takes and discards. [Contention tests](TESTING.md#final-count-cost)
+favor separating these writes on busy queues. Check the memory cost
+per output before adding padding. Keep layout private and use the same
+read on every executor. Pool jobs retain their [waiter and close outcomes](#worker-pool-ownership).
+
+#### Distinguish handler returns from task failures {#outcome-origin .design}
+
+In v0.14, count one completion when the handler returns `Poll::Ready`
+with a value or item error, before destroying its future. A panic or
+abort before return counts as zero. [Task cleanup](../crates/rtes/cgp-concurrency-runtime/src/outcome.rs)
+can replace either return with a panic. The final task outcome alone
+cannot tell whether the handler returned.
+
+Keep that completion even when cleanup fails. Count one disposition
+for the admission, a delivery if the stage yields the raised error
+or a discard if shutdown releases it unread. Releasing the superseded
+value adds no disposition. Keep exit and cleanup separate from return.
+
+Inside [`branch_result`](../crates/main/cgp-concurrency/src/executor/mod.rs),
+inspect the spawned `TaskOutcome<Result<Output, App::Error>>` before
+`CanRaiseError` converts a task failure. Classify by reference and keep
+the existing map result. Identical caller errors can then yield different
+[completion counts](TESTING.md#completion-origin). Inline handlers
+return directly and panics unwind to the caller.
+
+Carry the same distinction through [pool job cleanup](#job-boundary)
+in v0.15. [Diagnostics](#stream-diagnostics) add run, stage and item
+identity in v0.16. Neither counting nor admission depends on tracing.
+
+#### Explain occupied map slots {.design}
+
+Each [map slot](#admission-errors-and-drop) stays occupied from admission
+through delivery, skip or discard. A ready result can block intake after
+its job exits. A spawned panic before return can yield a task error
+without a [handler completion](#outcome-origin).
+
+Count a map delivery when the map yields to its immediate consumer.
+Count a [connection delivery](#connection-admission-and-delivery)
+only on `Ready(Some(item))` to that connection's reader.
+
+- [Inline](../crates/main/cgp-concurrency/src/stream/connection.rs),
+  `wait()` can retain a result. Both that wait and a resumed read
+  can pass through `Report::deliver` for the same item. Count at
+  `InlineConnection::poll_next`.
+- [Spawned](../crates/main/cgp-concurrency/src/stream/connection/owned/delivery.rs),
+  count the successful `Delivery::poll_take` shared by intermediate
+  and outer readers. The receipt only allows the next consumer poll.
+
+On rejection, cancellation or drop, count one discard where the
+connection disposes of the yielded item. The map's delivery stands.
+Reuse the existing unread slot and disposal paths. [Handoff checks](TESTING.md#delivery-boundaries)
+
 ### Worker pool ownership {.design}
 
-A worker pool needs one admission decision shared by all submitters.
-Separate folds per submitter cannot enforce a shared limit.
+The v0.15 pool adds shared admission and job ownership to
+[v0.14 observations](#observing-stream-progress). Reuse the
+[application executor](#choosing-execution-policy), `Handler` jobs,
+task handles and [cancellation rules](#cancellation-and-outcomes).
+Local and worker bindings use `CanSpawnLocalTask` and `CanSpawnTask`
+through the existing runtime providers. Check `SendHandler` only on
+the worker path. As for an owned map, [bind the application](../crates/main/cgp-concurrency/src/executor/context.rs)
+once with `BindBranches`. Share that clone through `Rc` locally or
+`Arc` across workers. Only the jobs and state crossing the task
+boundary need the corresponding ownership and transfer bounds.
 
-All submitters [share each worker’s queue limit](TRACEABILITY.md#worker-pool). Taking a job frees
-one slot, so another job can
-queue while that worker runs. Track running work separately. For unkeyed
-jobs, rotate among queues with space. A keyed submission
-waits for its assigned worker even when a peer has space.
+Use `FieldGetter` providers keyed by the pool type for queue capacity
+and worker settings. An unmapped pool reads a positive worker count
+and needs no seed. A mapped pool uses its frozen [layout](#typed-partitions)
+count for both worker creation and assignment. Validate the group and
+exercise rollback, peer drain and failure reporting with two workers
+before adding [rotation](ROADMAP.md#rotate-workers). These lifecycle
+rules are independent of selection.
+
+Each worker waits for its current job to exit before taking another.
+Wrap the [private inbox reads](#pool-admission) in
+[`CooperativeReads`](../crates/main/cgp-handler-extra/src/stream.rs)
+once, as [`Fold`](../crates/main/cgp-handler-extra/src/accumulate.rs) does.
+When the budget runs out, yield before the next dequeue. Check stop
+again before starting a taken job. Settle each result locally so an
+application error leaves the loop running. [Ready backlog checks](TESTING.md#worker-yield)
+
+With positive queue capacity `N`,
+at most `N + 1` accepted jobs per worker can be unfinished. Taking a
+job frees queue space immediately. A per-map limit cannot enforce this
+[shared bound](TRACEABILITY.md#worker-pool) across submitters.
+Direct and feed submissions use the [same estimates](#load-measurement)
+and [admission path](#worker-selection). Check the bound against
+accepted jobs and actual exits. A low estimate grants no extra space.
+
+The proposed pool owner holds worker handles, queue senders, health and turns.
+Its cloneable submitter can outlive it but cannot keep admission open.
+Two pools of one type have separate state. Start on first poll.
+Validate settings before spawning. Use the [intake token](#close-worker-pool)
+for [fallible spawn](../crates/rtes/cgp-concurrency-runtime/src/spawn.rs)
+and the separate owner stop signal for running workers. After every
+spawn succeeds, the final check of the intake token opens admission.
+Only then expose the submitter. Loss recorded after that check
+follows the [running pool rules](#close-worker-pool).
+
+**Proposed `PoolStartError<Group>`.** Return `InvalidSettings` before any
+spawn, `SpawnRefused(WorkerId<Group>, SpawnError)` for a refused
+attempt or `WorkerFailed(WorkerId<Group>, TaskFailure)` for an
+admitted worker lost before opening. [`TaskControl::prepare`](../crates/rtes/cgp-concurrency-runtime/src/control.rs)
+drops a refused future too. Only a returned handle establishes
+admission. If an earlier exit cancelled the next spawn, report
+the original worker failure. For multiple failures use pool order.
+
+Close inboxes, abort and drain admitted handles before returning
+an error. Keep the original cause through rollback. Dropping startup
+during rollback requests cleanup through the same owner guards.
+[Startup checks](TESTING.md#pool-startup)
 
 | When submission ends | Who owns the job |
 | --- | --- |
@@ -2275,51 +3086,683 @@ waits for its assigned worker even when a peer has space.
 | The pool refuses the job | Return the original job with the refusal. It never starts. |
 | The queue accepts the job | The pool owns it, even if the caller has yet to observe acceptance. Graceful closure drains queued and running jobs with one outcome each. |
 
-Submission and waiting for an outcome have separate lifetimes. A submitter
-can leave while another caller
-waits for the result. An error or an unwinding panic
-ends only that job. Once it exits, the next job for its key can start in
-acceptance order. Other workers continue
-independently throughout.
+The future from `submitter.submit::<Policy>(job)` owns the job.
+Before its first poll, dropping it releases the job without calling
+the policy or claiming capacity. Awaiting it returns one
+waiter on acceptance or `Refusal { job, cause }`. Reuse this refusal
+in a feed. A caller can move the waiter to another caller within
+the binding's transfer bounds. Awaiting it yields the existing
+[`TaskOutcome<Result<Output, App::Error>>`](#cancellation-and-outcomes).
+The feed pairs that same outcome with its `u64` position.
+`into_result()` gives `Ok(Ok(reply))`, `Ok(Err(application_error))`
+or `Err(task_failure)`. Preserve both layers even when the application
+error type is `TaskFailure`. [Outcome checks](TESTING.md#job-outcomes)
 
-Dropping the pool owner stops
-admission and wakes waiting submitters with their jobs. Cancel accepted
-jobs still in queues without starting them and request a stop for running
-jobs. Retained waiters can collect one outcome per accepted job. Keep
-published results intact. A running job may finish before it stops, so
-publish its actual outcome after exit. Dropping the owner cannot wait
-for that cleanup.
+Each worker starts jobs in acceptance order after the previous job
+exits. [Affinity](#worker-selection) uses this order for a key.
 
-### Observing stream progress {.design}
+**Submitting from a handler.** A map task can await a pool job.
+A pool job awaiting work that needs its own occupied worker can
+block forever, even with a free queue slot. Closing admission cannot
+release an accepted child. Compose dependent steps directly with
+`PipeHandlers` inside the current job. For independently scheduled
+work use a pool that can progress without the parent. Keep dependencies
+acyclic and drain callers before closing pools they still need.
+An earlier downstream close can refuse a child submission. Handle
+that refusal in the parent. [Progress checks](TESTING.md#pool-dependencies)
 
-The [proposed monitor](TRACEABILITY.md#diagnostics) separates queue depth and blocked sends
-from map slots. An admitted job can be waiting to start, running or holding a
-result for delivery. Each occupies one slot. This explains why intake can
-pause even with no jobs running.
+#### Isolate one job inside a worker {#job-boundary .design}
 
-Count completion when a handler
-returns a value or item error. A panic can yield a delivered task error
-without a completion. A completed result can be discarded before delivery.
-Count admissions at the stage boundary. Record
-one delivery for a value or error handed on,
-one skip when selection intentionally
-omits an item, or one discard when shutdown
-releases an item still owned by the stage. After cleanup these three counts
-sum to admissions. A plain map has zero skips. A blocked upstream send has
-yet to enter this stage.
+Drive the existing [handler task](../crates/main/cgp-concurrency/src/executor/task.rs)
+directly inside the worker. Use the same local or worker binding for
+every job. Preserve [both outcome layers](#outcome-origin) through
+cleanup and return them to the waiter without the map's error conversion.
+On clean exit an application error stays an application error.
+With runtime `std` and unwinding,
+`into_result()` maps a panic to that job's `TaskFailure::Panicked`,
+including a cleanup panic after a return. Publish only the settled
+outcome. Both errors leave the worker available for the next job.
 
-For connected maps, count the source reads, map yields, successful sends,
-queue takes and reader deliveries separately. A receipt can confirm a
-delivery. Counting both as deliveries would count an item twice.
+`TaskResult::finish` resumes a captured panic. Track **each** handler
+task from construction through destruction. Keep the completion handle
+in the job guard. Destroy the tracked future before collecting its
+outcome, including on abort. Absent a result or cleanup panic,
+`finish(None)` reports runtime failure. Apply the [pool stop reason](#close-worker-pool)
+only to unresolved jobs.
 
-Keep counts and trace filters local to the application. Observe
-existing admission and delivery decisions without advancing the source
-or taking ownership of results. Leave shutdown and cleanup with the
-same owners. Disabled observation must preserve zero-allocation paths.
-Carry run, stage and item identity across task boundaries. Default HTTP
-events omit the raw log line. End the run
-trace once on success, failure, explicit cancellation
-or owner drop. A later drop or cleanup event cannot end the same trace again.
+**Portable boundary for v0.15.** [`TaskCompletion` and its output](../crates/rtes/cgp-concurrency-runtime/src/lib.rs)
+currently require runtime `std`. Make the same `track` and `finish`
+interface available in both configurations. Keep panic capture and
+cleanup storage inside the [runtime](../crates/rtes/cgp-concurrency-runtime/src/completion.rs).
+Without `std`, pass outcomes through with no panic recovery. The facade
+uses one path with the existing local and worker handler tasks.
+No per-job spawn, new executor component or provider feature check
+is needed. [Provider checks](TESTING.md#job-isolation)
+
+**Abandoning a reply.** Dropping the waiter alone leaves an accepted
+job queued or running. The pool still settles it once. Reuse the
+[connection discard path](../crates/main/cgp-concurrency/src/stream/connection.rs)
+for the single reply slot. If publication fails, the worker discards
+the returned outcome. On abandonment, the waiter closes its receiver
+and discards any buffered outcome. Use `TaskOutcome::discard` on
+whichever side owns it, outside admission locks. With runtime `std`
+and unwinding this contains destructor panics after `TaskCompletion::finish`.
+Once delivered, the caller owns the value. [Abandonment checks](TESTING.md#unclaimed-reply)
+
+#### Coordinate pool admission {#pool-admission .design}
+
+Introduce coordination only for v0.15 pool inboxes. [Live samples](#load-measurement)
+guide selection. Ordinary queues and fixed route outputs keep native
+bounded sends, including when observed. A direct submission and a
+feed submission compete through the same pool operation.
+
+Use **policy-first admission**. Each pool owns one private
+[`async_lock::Mutex`](../crates/main/cgp-concurrency/src/graph/worker.rs)
+per worker and one per rotating policy. The CGP selector ranks
+borrowed samples outside them.
+
+1. For round robin or least loaded, acquire the policy lock, then
+   `try_lock` the selected worker. If busy, release the policy lock,
+   wait for that worker lock, release it and resample with the same
+   job. Keyed submissions and health updates take only the worker lock.
+2. Under the worker lock recheck open admission, stop, withdrawal,
+   health and any sampled turn. Compare the turn generation as well
+   as the worker index. Retry a stale choice even if the cursor has
+   returned to the same worker. Only a successful `try_send`
+   transfers ownership and advances the applicable turn. Publish that
+   turn before releasing either lock.
+3. Release all guards before waiting, notifying, retrying or disposing
+   of a job. Workers take and execute jobs without admission locks.
+
+Worker locks alone let two callers spend one turn on different workers.
+Policy-first admission also keeps health updates local to the worker.
+Retain the pool mutex as a [measurement baseline](TESTING.md#pool-admission-cost).
+
+**Yield during repeated lost claims.** Intake and delivery budgets
+cannot interrupt one submission. Attach [`CooperativeReads`](../crates/main/cgp-handler-extra/src/stream.rs)
+to `futures_util::stream::repeat(())` once per submission. Advance
+it before each attempt, outside all locks. After a yield, recheck
+stop and closure before resampling. Retain the job, feed position
+and any fixed assignment. A retry spends no turn. With no candidate,
+register, recheck and sleep until a change. This bounds work per poll
+without promising turn order among callers. [Retry checks](TESTING.md#retry-progress)
+
+**Interrupt every admission wait.** Use `futures_util::future::select`
+to race a lock, suspended key extraction or eligibility wait against
+the owner's `CancellationToken::cancelled()` and inbox `Sender::closed()`.
+Include health writers waiting for a worker lock. On stop or closure,
+release the pending lock future and refuse an unaccepted job. Caller
+withdrawal drops the whole submission. Recheck under the guard even
+when the lock wins. The final check and `try_send` have no intervening
+await. The graceful closer still visits each worker lock to settle
+earlier claims. [Interruption checks](TESTING.md#interrupt-admission)
+
+**Drop the interrupted future before awaiting cleanup.** Reuse the
+[graph runner's block](../crates/main/cgp-concurrency/src/graph/runner.rs).
+Pin both futures inside the block and return only the outcome of
+the race. This ends a key extractor's borrow before returning the
+job. It also removes a cancelled lock waiter before draining results.
+Otherwise the cancelled waiter can receive the only wake a peer
+needs. [Wake checks](TESTING.md#losing-wait)
+
+**Worker notification.** Prepare the waiter and its single result
+sender before enqueue. On refusal or withdrawal, disarm the sender
+without recording an accepted job. On success it travels with the job.
+An active worker can take and even finish a job as soon as the
+channel accepts it. A competing claim on that policy still has to wait
+for the turn update. A parked worker's waker could run inside `try_send`.
+For pool inboxes use private `try_send` and `try_recv` operations
+and notify the worker after unlocking.
+
+Reuse the [runtime's register-and-recheck pattern](../crates/rtes/cgp-concurrency-runtime/src/cancellation.rs)
+with `event_listener::Event`. Add the direct facade dependency with
+the [first pool](ROADMAP.md#pool-capacity). A worker listens for data
+and rechecks its inbox before sleeping. Submitters use events for
+repeated capacity and health changes. On a
+take or eligibility change, wake all affected submitters. A single
+arbitrary waiter can be pinned to the wrong worker. [Race checks](TESTING.md#pool-admission-races)
+
+#### Close a worker pool {#close-worker-pool .design}
+
+The proposed `owner.close().await` consumes the sole owner. Calling
+`close(self)` moves it into the future. The first poll starts graceful
+shutdown. Admission moves once through `Open → Closing → Closed`.
+
+Use one [`CancellationToken`](../crates/rtes/cgp-concurrency-runtime/src/cancellation.rs)
+for owner stop. Its `child_token()` marks the end of new intake.
+Create the child once per pool. Graceful close and worker loss signal
+only the child. Owner drop signals the parent, which also closes intake.
+Keep the inboxes' own closure for settling pending submissions.
+[Signal checks](TESTING.md#closing-intake)
+
+1. Publish `Closing` by signalling the child. Check that signal before
+   new claims and health updates. A claim already past its final open
+   check can finish its send and turn
+   update. Other submissions wait for closure or withdraw.
+2. Acquire and release each worker lock once in pool order. Every send
+   and turn update finishes under that worker's lock. Once visited,
+   the worker cannot accept a later claim. No policy lock or simultaneous
+   access to all workers is needed.
+3. Publish `Closed`, close all inboxes and wake workers and submitters.
+   Return each pending, unwithdrawn job with its refusal. Drain queued
+   and running jobs and await every worker exit. Publishing an outcome
+   requires no reader acknowledgement. Retained waiters remain usable.
+
+Return `Result<(), (WorkerId<Group>, TaskFailure)>`. Drain every handle
+with `drain().await.into_result()` even after a failure. Report the ID
+and failure of the first failed handle in pool order, including an idle worker.
+An isolated job error or panic travels only through its waiter.
+If a result owns a resource another job needs, drive its consumer
+alongside close. See [proxy shutdown](#proxy-composition).
+
+**Owner drop.** Dropping an unfinished close future drops the owner,
+even before its first poll or during the drain. Never reopen admission.
+Keep cancellation separate from `Closed` so abandoning a drain can
+still stop work. Publish a pool-wide stop using `CancellationToken`,
+close every inbox synchronously and wake workers and submitters.
+Keep the senders accessible without acquiring any admission lock.
+Apply the following rules independently to each overlapping claim.
+
+| Race with owner drop | Outcome |
+| --- | --- |
+| The final check sees stop, or inbox closure wins the send | Refuse the still-pending job once. No start or turn. |
+| A claim passed its final check and enqueue wins before its inbox closes | The pool owns the job, even while other inboxes close. Commit its applicable turn once. |
+| Stop wins before the worker commits to starting the job | Cancel the accepted job once, including a job already taken. |
+| The worker already committed to starting | Request a stop. Publish the actual outcome after exit. Preserve completed results. |
+
+Check stop after take and before start. Close every inbox before
+releasing the worker handles. No enqueue can succeed after drop
+returns. A caller can still receive a waiter for an earlier acceptance.
+Keep driving the executor for cleanup. A poll already in
+progress can finish the job. A suspended job can be destroyed without
+another poll. [Worker lifetime checks](TESTING.md#pool-exit-checks)
+
+Use the existing [guard pattern](../crates/main/cgp-concurrency/src/executor/task.rs)
+at two ownership boundaries. A final async cleanup loop can be skipped.
+
+- Give each worker its inbox guard **before** spawning. Disarm failure
+  reporting on normal exit. Unexpected loss closes admission and all
+  inboxes and wakes waiters even with the owner idle. Keep the owner
+  stop token separate so peers can drain. On exit close the worker's
+  inbox and settle queued jobs until empty. An open, empty inbox can
+  still accept a racing claim.
+- Keep each accepted job's result sender guarded from enqueue through
+  take and execution. Release job state before settling it once. Preserve
+  a result or [cleanup panic](#job-boundary). Otherwise return
+  `TaskOutcome::Cancelled` on owner stop or `TaskOutcome::RuntimeFailure`
+  on worker loss. After startup, close reports the worker handle's
+  actual failure. Discard an unclaimed result after recording its outcome.
+
+**Loss during admission.** Reuse the final open check and channel
+handoff above. Closure winning the send returns the job without a turn.
+A send that wins consumes its applicable turn once, even if the worker
+exits before the submitter resumes. Fail stranded jobs after cleanup
+and let surviving workers drain theirs. Never resubmit an accepted job.
+[Claim checks](TESTING.md#loss-during-admission)
+
+**Loss racing stop.** At the first abnormal exit of a worker, read
+the owner stop flag once, before settling its active or queued jobs.
+If set, cancel unresolved work. Otherwise record worker loss for
+that worker. Keep this decision through cleanup even if the owner
+then drops. A later stop still applies to surviving workers. Graceful
+closure alone never signals cancellation. [Race checks](TESTING.md#pool-failure-checks)
+
+#### Balance a stream across a worker pool {#load-balancing .design}
+
+Proposed for v0.15. A feed submits to a fixed group of interchangeable
+workers. Keep the pool handle and `WorkerId<Rendering>` specific to
+that group. The application chooses executor bindings independently
+of the scheduling policy. This example serializes direct and streamed
+updates in pool acceptance order using one [assignment](#typed-partitions).
+
+```rust
+use core::pin::pin;
+use futures_util::StreamExt;
+
+type Assignment = ByKey<ArticleId, StableHash>;
+type RenderPool = WorkerPool<Rendering, RenderArticle, Assignment>;
+type Prepare = FilterMap<PrepareEligibleArticle>;
+type Updates = stream::Balance<Rendering, Affinity>;
+
+let owner = RenderPool::start(&app, tag).await?;
+let submitter = owner.submitter();
+match submitter.submit::<Affinity>(first_revision).await {
+    Ok(waiter) => report_direct(waiter.await.into_result()),
+    Err(refusal) => report_unsent(refusal),
+}
+
+let jobs = Prepare::stream(&app, tag, revisions).filter_map(|item| {
+    core::future::ready(item.inspect_err(report_invalid).ok())
+});
+let mut run = pin!(Updates::start(&app, tag, jobs, &submitter));
+while let Some((position, outcome)) = run.next().await {
+    report(position, outcome.into_result());
+}
+report_feed_end(run.as_mut().take_outcome().unwrap());
+report_pool_exit(owner.close().await);
+```
+
+**One job type per pool instance.** In this example the first submission
+fixes `Job` to `Revision`. The worker handler's `Output` determines the
+reply type. If the handler accepts several inputs and the pool starts
+idle, use `RenderPool::start::<Revision, _, _>(&app, tag).await?`.
+The proposed parameter order is `Job, App, Code`. Both submission paths
+use that same binding. [Inference checks](TESTING.md#pool-job-type)
+
+Here one `FilterMap` decodes, checks eligibility and prepares a revision
+under one limit. It yields `Result<Revision, Error>`. The application
+reports invalid inputs and continues with valid revisions. To process
+errors as jobs, pass the stream directly and accept the full `Result`
+in the job handler and any key extractor. `Balance` never unwraps it.
+
+Use [`StreamPipeline::stream`](../crates/main/cgp-handler-extra/src/stream.rs)
+with `PipeHandlers` for separate `Map`, `Filter` and `FilterMap` stages
+when their limits or lifetimes differ. Account for each stage's
+`Result` layer. Keep a separate [queue owner](#route-composition)
+when its terminal result matters. [Typed checks](TESTING.md#typed-balance)
+
+`Balance::start` takes a native stream and a live submitter. Use
+the feed's application and tag for its settings. The submitter
+keeps the pool's application binding, tag and assignment for all jobs.
+Read the positive feed limit once through a `FieldGetter` keyed by
+the balancing stage, independently of map limits and queue capacity.
+Smaller inboxes bound queueing for all callers. A smaller feed limit
+can reduce one feed's backlog while leaving spare slots available to
+peers. Tune both against [handoff latency and throughput](TESTING.md#pool-limit-cost).
+
+Keep the job `Handler` and the pool's [direct submission](#worker-selection)
+path. **Submit sequentially and buffer accepted waiters.**
+
+1. Apply `take_until(intake.cancelled())` outside the [lazy input](#route-composition)
+   and before submission. [Closing](#close-worker-pool) wakes an idle
+   feed even while a claim delays inbox closure. If observed before
+   a read, end intake without consuming or refusing another job.
+   Honor the [current poll](#route-outcome). EOF wins as exhaustion,
+   `Pending` ends without another read and a yielded item goes to
+   submission. If already closing, skip selection and await closure
+   for its refusal. A claim already past its final check can still win.
+   The feed reports when intake stops. Await `owner.close()` to
+   confirm worker exit. [Race checks](TESTING.md#closing-intake)
+2. As in [batch collection](../crates/main/cgp-concurrency/src/batch/mod.rs),
+   number the immediate input from zero and attach positions to waiters.
+   For an open feed use a checked `u64` counter. After acceptance at
+   `u64::MAX`, report `PositionLimit` on the next intake poll without
+   reading the source, unless another end wins first.
+   Use [`Calls`](#shared-bounded-processing) and `then(identity)` to
+   submit the item alone. On refusal, record `Refused { position, refusal }`
+   and end intake permanently.
+3. Apply `buffer_unordered(feed_limit)` to those waiters. Each returns
+   `(position, outcome)`, including on job error. Accepted waiters
+   can deliver while the next submission waits. They keep their slot
+   until delivery. Intake can only start a submission with a free slot,
+   so pending, accepted and unread items together stay within the limit.
+
+Each feed has **at most one pending submission**, even with spare
+slots. If A waits for its assigned worker, B behind it stays
+unread on the immediate input. Another feed or direct caller can use
+B's worker. Once A is accepted, limit two lets B finish first. Limit
+one waits for delivery of A. Reuse the same stream adapters for
+[affinity](#worker-selection). [Progress checks](TESTING.md#affinity-progress)
+
+**Give delivery its own polling budget**, as in [live maps](#shared-bounded-processing).
+Ready waiters can mask an intake yield. Keep the buffer accessible
+for cancellation. The [probe](TESTING.md#feed-yield) polled a private
+`CooperativeReads.attach(futures_util::stream::repeat(()))` before
+each buffer poll. A yield wakes the caller and takes no item or
+slot. The budget stays independent of the configured feed limit.
+
+**Release intake when its end is recorded.** Store the end, including
+any refusal, outside the pinned intake. Clear the same pinned option
+used for cancellation. `buffer_unordered` can otherwise retain an
+owned source even after result EOF. Drop the owned reader or pipeline
+while accepted waiters drain. A lent reader stays with its caller.
+When all slots hold accepted waiters, intake checks for `Closing`
+on the first refill poll. Explicit cancellation still clears intake
+immediately.
+[Release checks](TESTING.md#feed-release)
+
+Positions follow upstream filtering and reordering and restart at zero.
+An ID stored only inside a job can disappear on task failure. For
+cross-run correlation, retain the ID alongside a direct waiter or
+record it against the run and position at the immediate feed input.
+Release that association on delivery, refusal or abandonment.
+
+**Cancel intake.** Call `run.as_mut().request_cancel()` even before
+first poll. If a `next()` is pending, drop it first to release its
+borrow. The first recorded end wins, including input exhaustion,
+idle pool closure, refusal or the position limit.
+If cancellation wins, synchronously drop the pending submission and
+stop reading. Keep accepted waiters. The [probe](TESTING.md#route-balance-checks)
+used `BufferUnordered::get_pin_mut` to clear the pinned intake alone.
+This [releases the admission wait](TESTING.md#losing-wait) so a peer
+can claim a slot while this feed drains earlier jobs.
+Repeated requests do nothing. Drain accepted outcomes to stream EOF.
+`take_outcome` is synchronous and returns the end once
+after EOF. Earlier or repeated calls return `None` without polling or
+consuming anything. If the pool closes while a submission waits, a
+refusal still returns its job. Dropping the run abandons unread
+results and withdraws pending work. Neither cancellation nor drop
+stops accepted jobs or closes the pool. Retain a direct waiter for an
+independent result.
+[Composition checks](TESTING.md#balance-composition) · [API checks](TESTING.md#balance-api)
+
+**From a route to a pool.** A router send transfers ownership to a
+receiver. Only pool enqueue transfers it to a worker. For recovery,
+keep the receiver and lend it pinned to `Balance`. On early feed exit,
+drain accepted outcomes, collect any refusal and end the run's borrow.
+Close the receiver before freeing a queued slot. Drain its buffered
+items and drive the router alongside the other readers. A blocked
+send to that destination returns separately through `DestinationClosed`.
+Dropping the reader instead discards its queue. Cancelling the router
+releases its pending item. Neither operation retries a job.
+
+#### Select and admit a worker {#worker-selection .design}
+
+Use `submitter.submit::<Policy>(job)` for direct jobs and inside
+`stream::Balance<Group, Policy>`. Both accept `RoundRobin`,
+`LeastLoaded` and, on a mapped pool, `Affinity`.
+Keep one admission loop. Internally use a CGP `Handler` on the
+submitter with input `&Job` to prepare a choice. Rotating policies
+delegate to a shared ranking adapter. Affinity resolves
+its assignment once and bypasses ranking on every retry.
+[Submission checks](TESTING.md#unified-submission)
+
+**Check admission before invoking the policy.** A CGP provider can
+do work while constructing its future. On the first submission poll,
+refuse immediately on stop or closure. During [graceful shutdown](#close-worker-pool)
+wait for closure if admission is still closing. Keep the final check
+under the lock for a concurrent stop.
+
+Once open, call the provider directly to [borrow only the key field](#typed-partitions).
+Wrapping that call in another `async` block over `&job` can capture
+the entire borrow and require `Job: Sync` on workers.
+[Construction checks](TESTING.md#submission-start)
+
+When a caller submits inside a worker `Handler`, check the entire
+outer future with `impl_send_handler!`. Keep generic worker callers
+on the existing `SendHandler` bound. A generic `Handler` alone
+cannot promise a transferable future. A synchronous choice can use
+`ready` after inspecting the job. Only the data actually shared across
+suspension needs `Sync`. Check [assignment](#typed-partitions) adapters
+for implicit captures of the job or tag. Keep local submission available
+without transfer bounds. [Worker checks](TESTING.md#nested-submission)
+
+A [route](#typed-route) chooses the destination once. Within that
+destination, worker selection can retry until a queue accepts the job.
+Keep the pending job with its submitter during retries.
+
+1. Read the policy's turn and walk in rotation order, wrapping once.
+   Check health and [capacity](#capacity-observation) with `is_full()`
+   and `is_closed()`. For built-in round robin the first eligible
+   worker suffices as a one-element sample. `LeastLoaded` takes one
+   [workload estimate](#load-measurement) per eligible worker.
+   Keep the sample fixed for this attempt.
+2. With no candidates, register, recheck and wait. Otherwise pass
+   the first sample and the remaining slice as a nonempty view to
+   `ComputerRef<App, Code, Candidates<'a, Group>, Output = WorkerId<Group>>`.
+   Round robin takes the first. Least loaded keeps the first minimum
+   in one pass. Neither sorts nor reads live state during ranking.
+   Only the coordinator waits. Reject any ID outside this sample
+   with the unsent job. A stale score can select a busier worker.
+3. Apply [policy-first admission](#pool-admission). The channel enforces
+   space and closure. A change in load alone leaves the choice valid.
+4. On `Full`, keep the returned job. Reconsider eligible peers for
+   unkeyed work without reading another input. Do the same on a lost
+   turn or health change. On `Closed`, apply the
+   [shutdown](#close-worker-pool) or [worker loss rules](#worker-pool-ownership)
+   and return the original refused job.
+
+The application supplies the **health check**. Use the pool's existing
+`FieldGetter` for worker settings to specify which positions require
+a first pass. The default needs no extra application field. Validate
+positions before spawning and freeze the set for this pool. Initialize
+those workers as ineligible and the others as healthy before opening
+admission. Startup returns even if all workers await a first pass.
+The proposed `owner.health()` gives the application a publisher for
+that pool. Enumerate `health.ids()` and call
+`health.set(worker_id, healthy).await`. Require `WorkerId<Group>`,
+recheck the index and apply updates in commit order under the worker
+lock. A retained publisher cannot keep admission open or update a
+replacement pool. A change wakes affected submitters to
+recheck eligibility. A healthy worker can still have a full
+queue. Exclude unhealthy and full workers from unkeyed selection.
+If none qualify, register for changes and recheck before sleeping.
+On wake, resample or settle cancellation or closure. A notification
+grants no slot. Read-only views never need to subscribe.
+[Wake checks](TESTING.md#health-checks)
+
+| Policy | Decision at submission |
+| --- | --- |
+| Round robin | Start after the last worker that accepted a job and skip ineligible workers. |
+| Least loaded | Choose the lowest [estimated outstanding work](#load-measurement) among the candidates and rotate among ties. |
+| Key affinity | Wait for the assigned worker to be healthy and have room. Never spill to a peer. |
+
+Select the policy at the type level. The only load measure in v0.15
+is `estimated_outstanding`, so `LeastLoaded` needs no metric parameter.
+[Queue depth alone can change the winner.](TESTING.md#ranking-samples)
+
+Keep one cursor per rotating policy in each pool, shared by its feeds and direct
+submitters. Start at the first worker in pool order. Rotate from the
+last acceptance under that policy, including when breaking a load tie.
+Keyed work leaves both cursors unchanged.
+
+**Affinity.** Bind the [assignment](#typed-partitions) and frozen layout
+once on the pool. Without an assignment, `Affinity` fails to compile.
+After the open check, apply the assignment to the actual job type
+before checking worker eligibility. Reject an extraction error or invalid index
+with the unsent job. Keep the assigned worker across waits and skip
+candidate ranking entirely. The same layout, key and algorithm give
+the same index in a partitioned feed and a worker group.
+
+For ordered updates, send every revision of a key through `Affinity`
+on the same pool. For source order, also use one submitting feed and
+preserve order before admission. Set a preparing map's limit to one
+or restore order using original positions. A concurrent `FilterMap`
+can submit a later revision first. Affinity cannot undo that reorder.
+A rotating submission of that key can run concurrently
+on a peer. An assigned job uses the same admission checks without a
+turn and waits only for its worker. Independent claims on a free
+peer can proceed. Claims sharing a rotating policy can wait for
+its turn lock. Rotation promises no order or bounded wait among
+submitters.
+
+#### Using these operations in a proxy {#proxy-composition .design}
+
+Start with one application `Handler` per request. Bound the number
+driven concurrently. See [HTTP intermediaries](https://www.rfc-editor.org/rfc/rfc9110.html#section-3.7).
+Reserve upstream and downstream for stream direction.
+
+- **Forward proxy.** Check the requested target before lookup. Resolve
+  once and authorize the selected endpoint. Carry that endpoint with
+  the request through any wait and use it for the connection.
+- **Reverse proxy.** Choose the configured service once with a
+  [borrowed policy](#typed-route). Match its enum in Rust. Where
+  shared capacity is needed, submit directly to the selected pool
+  and await that request's own waiter. Keep its request ID at the
+  caller through refusal, job completion and task failure.
+
+For existing per-service handlers, CGP can dispatch the pair
+`(service, request)` after selection. The application alias
+`TryPromote<MatchFirstWithFieldHandlers<TryPromote<Submit>>>`
+passes `(Field<Symbol!("Blue"), Nil>, Request)` to the Blue arm
+under the original code tag. Use `CgpData` on that service enum.
+Native `match` works with the [minimal routing enum](#typed-route).
+Neither path reselects on a full or closed pool.
+[Service checks](TESTING.md#service-choice)
+
+Independent requests can progress while another service is full,
+given spare caller and transfer capacity. Use [`Route` followed by
+`Balance`](#load-balancing) when a shared feed should pause behind
+a blocked destination.
+
+**Proposed forward pipe.** Keep the application types and policy local.
+
+```rust
+use cgp_handler::{PipeHandlers, PromoteAsync};
+use cgp_handler_extra::Validate;
+
+type Forward = PipeHandlers<Product![
+    Validate<AllowTarget, Deny>,
+    Validate<StillActive, RejectStopped>,
+    Resolve, PromoteAsync<Authorize>, Dispatch
+]>;
+```
+
+Both validators pass the original request on success. `Resolve` returns
+the request and selected endpoint together. A synchronous
+`TryComputer` checks that pair and constructs an `Approved` value
+with a private constructor. `Dispatch` accepts only `Approved`, so a
+pipe that skips endpoint approval fails to compile. Test the initial
+target check separately because `Validate` preserves the input type.
+[Check the actual connection](TESTING.md#forward-checks) too, since
+resolving the name again can give a different answer.
+
+**Cancellation before dispatch.** Check the request token before
+invoking a target check, service selector, lookup, submission or
+permit wait. Race suspended calls against the token, polling cancellation
+first. A single race around `PipeHandlers` can miss a stop raised
+between stages in the same poll. Here `StillActive` checks the token
+and [`Validate`](#validating-before-a-pipe-continues) uses `RejectStopped`
+to report cancellation. Omit that stage when the resolver checks the
+token itself before starting work. Apply the same rule between
+service selection and submission.
+
+Use the [scoped wait](#pool-admission) so a
+cancelled request releases its pending submission or permit wait
+before reporting the interruption. A peer can then take the next
+permit even if reporting stalls. Acceptance still gives the pool the
+job. Check the token in the accepted handler and again
+immediately before initiating transport I/O. If already stopped, return
+an application cancellation outcome without dispatch. After that final
+check an attempt may have started. Signal stop, finish cleanup and
+never infer safe replay from cancellation or a lost waiter.
+[Dispatch checks](TESTING.md#proxy-dispatch)
+
+**Return headers and a readable body together.** A handler that fills
+a bounded body before returning its only reader can block forever.
+Return the body owner through the same request waiter. The worker
+can now take another job. The transport reads the body and collects
+one terminal outcome. A late error ends that response. Dispose of
+an unclaimed reply with its body if the waiter has gone.
+
+**Drain ready responses.** Collecting live bodies into a batch can
+strand the only exchange permit in a later reply. Even with ready-order
+delivery, waiting for each body before asking for the next can stall
+peers. For independent requests, keep body handling inside
+the bounded call.
+
+**Keep the reply with the request.** The application's `Respond`
+handler keeps the transport writer while `Serve` runs the forward
+pipe or reverse service call. Match the result before moving the
+writer. Only the successful arm starts the body. A later error ends
+that response. In this example `reject` belongs to the transport.
+
+```rust
+match Serve::handle(app, tag, request).await {
+    Ok(response) => FinishBody::handle(app, tag, (reply, response)).await,
+    Err(error) => reply.reject(error).await,
+}
+```
+
+Drive `Map::<Respond>::stream(&app, tag, requests)` for independent
+calls. Never match reports to callers by arrival order.
+A task failure can produce the same outer error before or
+after a reply. On writer loss the transport interrupts an unfinished
+response and preserves a finished one. Never replay or send another
+reply on the strength of a map error. [Correlation checks](TESTING.md#reply-correlation)
+
+With spare call and transfer capacity, a peer can finish during a
+stalled read. Split `Map<Serve>` and the body map only for separate
+limits. Handle service errors with their caller before the split.
+[`TryPromote<ReturnInput>`](#compose-a-queue-in-a-pipe) can skip body
+handling on error but cannot recover the caller. Collect ordered
+reports after each call finishes its own transfer.
+[Response order](TESTING.md#response-order) · [Stalled reader](TESTING.md#independent-bodies)
+
+**One permit per exchange.** The transport shares one permit between
+the upload and response readers and their relays. Keep it through the
+last read or discard and both relay exits. An early response can start
+while the upload is blocked. Use separate chunk budgets for each
+direction. At one chunk each, up to two chunks can coexist. Acquire
+before production and release on take or discard. A one-slot spawned
+[connection](#connection-admission-and-delivery) can also retain an
+unread output. Use a chunk permit when the total must be exact.
+
+Use the existing request `CancellationToken` with a child per direction.
+If a final response ends the upload early, stop and dispose of the upload
+while serving the response. A deadline or disconnect stops both.
+Dropping a waiter alone leaves accepted work running.
+[Duplex checks](TESTING.md#duplex-checks)
+
+**Graceful shutdown.** Stop polling for new requests at the input to
+`Map<Respond>`. Use a separate intake signal so running calls keep
+their request tokens.
+
+```rust
+use futures_util::StreamExt;
+
+let input = requests.take_until(stop_intake.cancelled());
+let reports = Map::<Respond>::stream(&app, tag, input);
+```
+
+Keep polling reports to EOF. Stopping the result stream instead can
+abandon the active calls. A read already in progress can yield one
+last request. Settle it once. If the [pool closes](#close-worker-pool)
+before admission, return the refusal to its caller. Accepted jobs drain.
+Drive close and response consumers concurrently. An unread response can hold the
+only permit needed by the next accepted job. On interruption, signal
+the request token and dispose of the waiter or body, including a reply
+already buffered. Keep driving relay cleanup. Finish transport shutdown
+after the active calls, pool and transfers settle. Pool exit alone
+says nothing about the last reader. [Shutdown checks](TESTING.md#proxy-drain)
+
+Transport, discovery and retries stay with the application.
+[Proxy checks](TESTING.md#proxy-checks) are [unscheduled](ROADMAP.md#proxy-work).
+
+### Diagnose a run across tasks {#stream-diagnostics .design}
+
+Proposed for v0.16. [Diagnostics](TRACEABILITY.md#diagnostics) consume
+the [existing observations](#observation-wiring). Add run, stage and item
+identity to records at submission. Keep these identities out of metric
+labels. Carry the submitting parent into the job and restore it for
+each poll. Interleaved reports can share an application tag.
+
+For a [shared worker](#job-boundary), capture the submitting parent
+on the [submission future's first poll](#worker-pool-ownership),
+before selection or locking. A feed polls under its run and item
+parent. Dropping an unpolled submission creates no job record.
+Carry the same parent through retries and enqueue. A worker can
+take the job before submission returns. Scope the parent to that
+job's polls and cleanup. Restore the previous
+context on suspension, return and unwind. [Parent checks](TESTING.md#trace-checks)
+
+The [feed and pool](#load-balancing) can belong to different applications.
+The feed records intake and delivery. The pool records execution and
+cleanup. Each applies its own filters, sampling and exporter through
+its [recorder](#observation-wiring). Pass only the parent and correlation
+IDs across the boundary. A local feed can keep its `Rc` recorder while
+submitting to a worker. [Application isolation](TESTING.md#export-checks)
+
+Inspect [map](#outcome-origin) and [pool](#job-boundary) outcomes
+before error conversion. For a returned application error, use
+`ComputerRef<App, Code, App::Error, Output = Kind>` to classify
+the borrowed error. Classify task failures directly, including a
+cleanup panic after return. Forward only the category and correlation
+IDs to the existing [recorder](#observation-wiring). Preserve the
+caller's typed result and omit raw HTTP log lines by default. Close a
+run trace once on success, failure, cancellation or drop. Record a stop
+request and actual task exit separately. Later cleanup can reference
+the run without closing it again. A trace ending cannot certify
+[final stage counts](#terminal-accounting).
+
+Choose filters, sampling, subscribers and exporters per application.
+Record synchronously only through a nonblocking sink. Keep formatting
+and transport outside the scheduling path and the `no_std` facade.
+The application sink counts rejected records locally. Its exporter
+counts later failures in the same application. Each lost record counts
+once. Keep the recorder's `()` return and continue processing. An application
+recorder must return promptly and must not panic. No balancing decision
+depends on the recorder.
 
 ### Work across service instances {.design}
 

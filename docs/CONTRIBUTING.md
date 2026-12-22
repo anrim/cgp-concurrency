@@ -218,6 +218,20 @@ the [matrix](TRACEABILITY.md#requirements-traceability).
    `cgp-handler-extra`, the portable runtime and `cgp-concurrency-macros`
    before the facade. Publish the runtime providers after the portable runtime.
    Publish the facade last. Wait for dependencies to appear in the registry
-   before publishing their consumers.
-   Use the dated changelog as the release notes and
-   verify the published crates and docs. Ship corrections in a new release.
+   before publishing their consumers. Verify the published crates and docs.
+   Ship corrections in a new release.
+6. Publish a GitHub release for the signed tag. Check for an existing release
+   or draft first. Use only the matching [changelog](../CHANGELOG.md#changelog)
+   entry, from just below `## vX.Y.Z — YYYY-MM-DD` to the next version heading.
+   Keep subheadings and examples. Replace relative links with GitHub URLs for
+   the files at that tag. Save the notes in a temporary Markdown file and set
+   `notes` to its path.
+
+   If the release is missing, create it and verify the published notes and links.
+   For older versions, add `--latest=false` to `gh release create` to keep the
+   current release marked as latest.
+
+   ```sh
+   gh release create "$tag" --verify-tag --title "$tag" --notes-file "$notes"
+   gh release view "$tag" --web
+   ```
