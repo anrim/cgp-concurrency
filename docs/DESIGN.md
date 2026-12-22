@@ -1123,7 +1123,7 @@ draining admitted work finishes the report.
 | --- | --- | --- |
 | Sequential composition | `cgp-handler` (upstream) | `PipeHandlers`, `ComposeHandlers`, `ReturnInput`, `Promote`, `TryPromote` |
 | Variant dispatch | `cgp-dispatch` (upstream) | Match by payload or by tagged field |
-| General adapters | `cgp-handler-extra` | `Keep`, `BranchHandlers` and `Validate`. Planned [borrowed promotions](#borrowed-promotions) precede [`MatchHandlers`](#ordered-match). Conversion and error lifting remain proposals. |
+| General adapters | `cgp-handler-extra` | `Keep`, `BranchHandlers`, `Validate` and [borrowed promotions](#borrowed-promotions). [`MatchHandlers`](#ordered-match), conversion and error lifting remain proposals. |
 | Group execution | `cgp-concurrency` | `Join`, `Fork`, `HandlerTasks`, local and worker group spawners |
 | Concurrent composition | `cgp-concurrency` | `ParallelHandlers`, `HandlerGraph`, graph runners and `GraphHandlers` |
 | Concurrent combinators | `cgp-concurrency` | `Map`, `FilterMap` and `Filter` |
@@ -1217,8 +1217,9 @@ forms work with the same predicate bound.
 
 #### Promote a borrowed computation {#borrowed-promotions .design}
 
-Proposed for v0.13. Adapt a `TryComputerRef` to an async, fallible
-`HandlerRef` without changing the check or moving the request.
+The [gateway](../crates/main/cgp-handler-extra/examples/borrowed.rs) adapts
+a `TryComputerRef` to an async, fallible `HandlerRef` without changing the
+check or moving the request.
 
 ```rust
 use cgp_handler::{HandlerRef, TryComputerRef};
@@ -1246,11 +1247,14 @@ propagates `Err(e)`. In reverse, `TryPromote` exposes the entire
 result as data. The error type must match `App::Error`. The caller
 decides whether to recover. Only fallible interfaces require `HasErrorType`.
 
-Use `delegate_components!` on three local types. Rust's orphan rules
+The [three local types](../crates/main/cgp-handler-extra/src/borrowed.rs)
+use `delegate_components!`. Rust's orphan rules
 prevent adding generic implementations to upstream wrappers here.
-Delegate each target to `PromoteRef<A<PromoteRef<P>>>` using the
-corresponding upstream adapter `A` over `&Item`. For a producer use
-`PromoteRef<cgp_handler::Promote<P>>`. Preserve CGP's existing
+Each target delegates to `PromoteRef<A<PromoteRef<P>>>` using the
+corresponding upstream adapter `A` over `&Item`. The inner `PromoteRef`
+selects the borrowed source even when `P` also handles `&Item` by value.
+A producer needs only `PromoteRef<cgp_handler::Promote<P>>`.
+[Caller checks](TESTING.md#promotion-compatibility) cover explicit
 delegation and macro-generated interfaces. Before replacing local
 types with upstream re-exports, check type identity and downstream wiring.
 

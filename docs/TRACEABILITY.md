@@ -224,26 +224,26 @@ capacity, delivery, item errors and shutdown.
 
 ## Borrowed promotions {.traceability}
 
-[Reuse a check without giving up the input](REQUIREMENTS.md#need-borrowed-promotions) · [Planned gateway workflow](TESTING.md#promotion-workflow "Validates")
+[Reuse a check without giving up the input](REQUIREMENTS.md#need-borrowed-promotions) · [Gateway workflow](TESTING.md#promotion-workflow "Validates")
 
 | Requirement | Design | Task or implementation | Verification | Status |
 | --- | --- | --- | --- | --- |
-| [Make a borrowed check fallible](REQUIREMENTS.md#req-promote-computer-ref) | [Borrowed promotions] | [Borrowed adapters] | [Promotion checks] | Planned |
-| [Await a synchronous check](REQUIREMENTS.md#req-await-computer-ref) | [Borrowed promotions] | [Borrowed adapters] | [Promotion checks] | Planned |
-| [Await a fallible check](REQUIREMENTS.md#req-await-try-computer-ref) | [Borrowed promotions] | [Borrowed adapters] | [Promotion checks] | Planned |
-| [Make an async check fallible](REQUIREMENTS.md#req-promote-async-computer-ref) | [Borrowed promotions] | [Borrowed adapters] | [Promotion checks] | Planned |
-| [Propagate a synchronous result](REQUIREMENTS.md#req-propagate-sync-result) | [Borrowed promotions] | [Borrowed adapters] | [Borrowed result checks] | Planned |
-| [Inspect a synchronous error](REQUIREMENTS.md#req-capture-sync-result) | [Borrowed promotions] | [Borrowed adapters] | [Borrowed result checks] | Planned |
-| [Propagate an asynchronous result](REQUIREMENTS.md#req-propagate-async-result) | [Borrowed promotions] | [Borrowed adapters] | [Borrowed result checks] | Planned |
-| [Inspect an asynchronous error](REQUIREMENTS.md#req-capture-async-result) | [Borrowed promotions] | [Borrowed adapters] | [Borrowed result checks] | Planned |
-| [Supply a default independent of the item](REQUIREMENTS.md#req-promote-producer-ref) | [Borrowed promotions] | [Borrowed adapters] | [Borrowed producer checks] | Planned |
-| [Preserve the borrowed call](REQUIREMENTS.md#req-promotion-call) | [Borrowed promotions] | [Borrowed adapters] | [Promotion checks] | Planned |
-| [Release a suspended borrow](REQUIREMENTS.md#req-promotion-drop) | [Borrowed promotions] | [Borrowed adapters] | [Promotion checks], [Borrowed result checks] | Planned |
-| [Use promotions on the caller](REQUIREMENTS.md#req-promotion-local) | [Borrowed execution] | [Borrowed adapters] | [Borrowed execution checks] | Planned |
-| [Promote without allocating](REQUIREMENTS.md#req-promotion-allocation) | [Borrowed execution] | [Borrowed adapters] | [Borrowed execution checks] | Planned |
-| [Promote local inputs](REQUIREMENTS.md#req-promotion-bounds) | [Borrowed execution] | [Borrowed adapters] | [Borrowed execution checks] | Planned |
-| [Use an infallible context](REQUIREMENTS.md#req-promotion-infallible) | [Borrowed promotions] | [Borrowed adapters] | [Promotion compatibility] | Planned |
-| [Keep existing provider choices](REQUIREMENTS.md#req-promotion-interop) | [Borrowed promotions] | [Borrowed adapters] | [Promotion compatibility] | Planned |
+| [Make a borrowed check fallible](REQUIREMENTS.md#req-promote-computer-ref) | [Borrowed promotions] | [Borrowed adapters] | [Promotion checks] | Documented |
+| [Await a synchronous check](REQUIREMENTS.md#req-await-computer-ref) | [Borrowed promotions] | [Borrowed adapters] | [Promotion checks] | Documented |
+| [Await a fallible check](REQUIREMENTS.md#req-await-try-computer-ref) | [Borrowed promotions] | [Borrowed adapters] | [Promotion checks] | Documented |
+| [Make an async check fallible](REQUIREMENTS.md#req-promote-async-computer-ref) | [Borrowed promotions] | [Borrowed adapters] | [Promotion checks] | Documented |
+| [Propagate a synchronous result](REQUIREMENTS.md#req-propagate-sync-result) | [Borrowed promotions] | [Borrowed adapters] | [Borrowed result checks] | Documented |
+| [Inspect a synchronous error](REQUIREMENTS.md#req-capture-sync-result) | [Borrowed promotions] | [Borrowed adapters] | [Borrowed result checks] | Documented |
+| [Propagate an asynchronous result](REQUIREMENTS.md#req-propagate-async-result) | [Borrowed promotions] | [Borrowed adapters] | [Borrowed result checks] | Documented |
+| [Inspect an asynchronous error](REQUIREMENTS.md#req-capture-async-result) | [Borrowed promotions] | [Borrowed adapters] | [Borrowed result checks] | Documented |
+| [Supply a default independent of the item](REQUIREMENTS.md#req-promote-producer-ref) | [Borrowed promotions] | [Borrowed adapters] | [Borrowed producer checks] | Documented |
+| [Preserve the borrowed call](REQUIREMENTS.md#req-promotion-call) | [Borrowed promotions] | [Borrowed adapters] | [Promotion checks] | Documented |
+| [Release a suspended borrow](REQUIREMENTS.md#req-promotion-drop) | [Borrowed promotions] | [Borrowed adapters] | [Promotion checks], [Borrowed result checks] | Documented |
+| [Use promotions on the caller](REQUIREMENTS.md#req-promotion-local) | [Borrowed execution] | [Borrowed adapters] | [Borrowed execution checks] | Documented |
+| [Promote without allocating](REQUIREMENTS.md#req-promotion-allocation) | [Borrowed execution] | [Borrowed adapters] | [Borrowed execution checks] | Documented |
+| [Promote local inputs](REQUIREMENTS.md#req-promotion-bounds) | [Borrowed execution] | [Borrowed adapters] | [Borrowed execution checks] | Documented |
+| [Use an infallible context](REQUIREMENTS.md#req-promotion-infallible) | [Borrowed promotions] | [Borrowed adapters] | [Promotion compatibility] | Documented |
+| [Keep existing provider choices](REQUIREMENTS.md#req-promotion-interop) | [Borrowed promotions] | [Borrowed adapters] | [Promotion compatibility] | Documented |
 
 ## Ordered matching {#ordered-match .traceability}
 
@@ -937,7 +937,6 @@ capacity, delivery, item errors and shutdown.
 [Balance feed]: ROADMAP.md#balance-feed "Addresses"
 [Worker health]: ROADMAP.md#worker-health "Addresses"
 [Least loaded]: ROADMAP.md#least-loaded "Addresses"
-[Borrowed adapters]: ROADMAP.md#promote-borrowed-computers "Addresses"
 [Match cases]: ROADMAP.md#match-handlers "Addresses"
 [Route files]: ROADMAP.md#route-files "Addresses"
 [Route variants]: ROADMAP.md#route-variants "Addresses"
@@ -958,6 +957,7 @@ capacity, delivery, item errors and shutdown.
 [Batch selection]: ../crates/main/cgp-concurrency/src/batch/filter_map.rs "Implements"
 [Blocking API]: ../crates/rtes/cgp-concurrency-runtime/src/blocking.rs "Implements"
 [Blocking pool]: ../crates/rtes/cgp-concurrency-runtime/src/blocking_executor.rs "Implements"
+[Borrowed adapters]: ../crates/main/cgp-handler-extra/src/borrowed.rs "Implements"
 [Branch]: ../crates/main/cgp-handler-extra/src/branch.rs "Implements"
 [Command parser]: ../crates/macros/cgp-concurrency-macros/src/lib.rs "Implements"
 [Connection binding]: ../crates/main/cgp-concurrency/src/stream/connection/execution.rs "Implements"

@@ -2,6 +2,16 @@
 
 [Task records through v0.10](https://github.com/anrim/cgp-concurrency/blob/v0.10.0/TASKS.md) · [Roadmap](docs/ROADMAP.md)
 
+## Unreleased
+
+### Reuse borrowed checks and defaults
+
+`cgp_handler_extra::borrowed` adds `Promote`, `PromoteAsync` and `TryPromote`.
+Await an existing borrowed check, propagate its error or inspect the result
+and choose a producer default. The [gateway example](crates/main/cgp-handler-extra/examples/borrowed.rs)
+corrects and retries the same request without cloning it. No executor binding
+or changes to existing providers are required.
+
 ## v0.12.0 — 2026-12-19
 
 ### Connect two stages with a bounded queue

@@ -10,6 +10,20 @@ adapters in `futures-lite` with default features disabled.
 Import these providers from `cgp_handler_extra`. For bounded batches, parallel
 groups or task ownership, use `cgp-concurrency`. It builds on this crate.
 
+## Reuse a borrowed check
+
+Use [`borrowed`] to adapt an existing provider while keeping the input.
+For a `ComputerRef` predicate, either `borrowed::PromoteAsync<borrowed::Promote<P>>`
+or `borrowed::Promote<borrowed::PromoteAsync<P>>` supplies the `HandlerRef`
+that `Keep` and `BranchHandlers` expect. For a `TryComputerRef`, use
+`borrowed::PromoteAsync<P>` directly.
+
+When a computer returns a `Result`, [`borrowed::Promote`] wraps the entire
+value in `Ok`. [`borrowed::TryPromote`] propagates the context's error.
+In reverse it exposes a fallible call's result for inspection. The
+[gateway example](examples/borrowed.rs) uses a producer as a fallback
+only after inspecting the error, then retries the original request.
+
 ## Keep one item
 
 `Keep<P>` owns an item and lends it to a boolean `HandlerRef` predicate.

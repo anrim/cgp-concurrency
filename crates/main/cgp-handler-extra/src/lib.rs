@@ -5,6 +5,7 @@
 extern crate cgp_core as cgp;
 
 mod accumulate;
+pub mod borrowed;
 mod branch;
 mod keep;
 mod search;

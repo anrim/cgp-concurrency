@@ -82,7 +82,7 @@ over preview and skip the preview check when rollback applies. The same
 policy can later select a [stream route](#route-an-open-feed-to-bounded-outputs).
 Both commits include [caller-side checks](TESTING.md#borrowed-execution-checks).
 
-- [ ] [**Reuse borrowed checks and defaults in one policy.**]{#promote-borrowed-computers .task} *S*
+- [x] [**Reuse borrowed checks and defaults in one policy.**]{#promote-borrowed-computers .task} *S*
   [Compose borrowed computations]{#compose-borrowed-computations} through
   [nine delegated conversions](DESIGN.md#borrowed-promotions).
   Await a check in either promotion order, [propagate or inspect its result]{#convert-borrowed-results}

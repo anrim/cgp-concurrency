@@ -93,7 +93,7 @@ for future work.
 | [Recover an item when its receiver closes](TRACEABILITY.md#send-recovery){#case-send-recovery .verification .validation} | The [publishing tests](../crates/tests/cgp-concurrency-tests/tests/dispatch/input_combinators/publishing.rs) close a full inbox or drop a pending send and check where each document ends up. | The receiver keeps the queued item. The sender recovers the waiting item and resumes at the unread tail. |
 | [Finish or stop connected stages together](TRACEABILITY.md#connected-stages){#case-connected-stages .verification .validation} | [Executor selection](#connection-execution) and [map limits](#map-limits-and-delivery) cover all five modes. Check [inline reads](#inline-connection), [shutdown waits](#inline-shutdown) and [owned stages](#queue-capacity-and-reads) for backpressure and recovery. | Drain left and read a fresh right record [inline](#two-live-feeds) and [on both runtimes](#owned-stage-progress). Keep it after [consumer exit](#consumer-exit) or [producer failure](#failure-on-a-live-feed). [Cancellation](#connected-stages) preserves delivered records. |
 | [Define a bounded stream pipeline once](TRACEABILITY.md#stream-queue){#case-stream-queue .verification .validation} | [One queue type](#queue-executors) runs in all five modes. The [pipe test](#queue-composition) checks attachment and delivery through adjacent stages. | The [log reader](#stream-queue) reports a bad line, reads a valid status on the open feed and then drains. |
-| [Reuse a check without giving up the input](TRACEABILITY.md#borrowed-promotions){#case-borrowed-promotions .verification .validation} | Planned [nine conversions](#promotion-checks) and [compatibility checks](#promotion-compatibility) on the caller. | [Gateway workflow](#promotion-workflow) propagates an error, inspects it on another call and selects a producer default. |
+| [Reuse a check without giving up the input](TRACEABILITY.md#borrowed-promotions){#case-borrowed-promotions .verification .validation} | [Nine conversions](#promotion-checks), [compatibility](#promotion-compatibility) and [zero allocations](#borrowed-execution-checks) on the caller. | The [gateway](#promotion-workflow) propagates an error, inspects it on another call and selects a producer default. |
 | [Choose the first matching handler](TRACEABILITY.md#ordered-match){#case-ordered-match .verification .validation} | Planned [dispatch](#match-checks) and [drop and reuse](#match-lifecycle) on the caller. Compile [public types](#match-types) and [transfer](#match-transfer). | Compare with native Rust `match`, then [reuse a boolean policy](#match-consumers) in two consumers. |
 | [Route an open feed](TRACEABILITY.md#stream-routing){#case-stream-routing .verification .validation} | Planned [typed selection](#typed-route-checks), [composition across bindings](#routed-pipes) and [shutdown](#router-shutdown). | Route two files before EOF, recover the third and restart at the fourth. |
 | [Keep keys together](TRACEABILITY.md#stream-partition){#case-stream-partition .verification .validation} | Planned [partition checks](#partition-checks) with the routing modes. | Pause and drain colliding keys on a live article feed. |
@@ -671,15 +671,14 @@ This models the owner waking before the reporting thread calls `close`.
 Collect the error, then cancel inline or wait again on the owned
 connection. Both calls must return `None`.
 
-### Checks for planned features {.verification .validation}
-
-Use independent observations to detect missed or duplicate work. Run each
-scenario in every supported execution mode and record any exclusions.
+### Borrowed handler adapters {.verification .validation}
 
 #### Reuse a gateway check {#promotion-workflow .validation}
 
-Validate [borrowed promotions](TRACEABILITY.md#borrowed-promotions)
-through `cgp_handler_extra::borrowed` on one non-cloneable request.
+The [acceptance suite](../crates/tests/cgp-concurrency-tests/tests/acceptance/main.rs)
+runs the [gateway example](../crates/main/cgp-handler-extra/examples/borrowed.rs)
+to validate [borrowed promotions](TRACEABILITY.md#borrowed-promotions)
+on one non-cloneable request.
 
 1. For `/preview`, call `CheckDeployment::try_compute_ref` directly
    and await `PromoteAsync<CheckDeployment>`. Both select Green.
@@ -690,7 +689,8 @@ through `cgp_handler_extra::borrowed` on one non-cloneable request.
 
 #### Verify the borrowed conversions {#promotion-checks .verification}
 
-Check all [nine conversions](DESIGN.md#borrowed-promotions) with providers
+The [extension tests](../crates/main/cgp-handler-extra/tests/borrowed.rs)
+check all [nine conversions](DESIGN.md#borrowed-promotions) with providers
 implementing only the source trait. Compare each with a direct call.
 Check one invocation, context, non-unit tag and input address where applicable.
 Exercise true, false and error results. Reach `HandlerRef` from
@@ -706,8 +706,10 @@ the input immediately and verify no later completion.
 Round-trip success and error through `TryPromote` in both directions,
 sync and async. Assert exact types. For a computer returning `Err(e)`,
 expect `Ok(Err(e))` through `Promote` and `Err(e)` through `TryPromote`.
-Reject propagation from a plain value or mismatched error type at compile
-time. Repeat the pending checks in both async directions.
+The [compile-fail examples](../crates/main/cgp-handler-extra/src/borrowed.rs)
+reject propagation from a plain value or mismatched error type. Inspect
+the rustdoc output for `E0599` at `try_compute_ref` and `handle_ref` respectively.
+Repeat the pending checks in both async directions.
 
 ##### Use an input-independent default {#promotion-producer-checks .verification}
 
@@ -724,25 +726,41 @@ input type. Give one provider different answers for `TryComputerRef`,
 `TryComputer` over a reference and direct `HandlerRef`. Verify each
 explicit choice against existing `PromoteRef` chains.
 
-Use full `cgp` v0.8.0 as a test-only dependency in the downstream
-fixture for `#[cgp_producer]` and sync and async `#[cgp_computer]`
-with plain and `Result` outputs. Exercise true, false and error paths
-in the facade's `Keep` and the extension crate's `BranchHandlers`.
-
-**Feasibility only.** Rust 1.89 compiled all nine delegations against
-CGP v0.8.0. A separate upstream experiment passed 71 existing and
-seven focused tests. The public extension still needs verification here.
+The [downstream fixture](../crates/tests/cgp-concurrency-tests/tests/borrowed.rs)
+uses full `cgp` v0.8.0 as a test-only dependency. Check the producer
+through the wired default. Compare sync and async `#[cgp_computer]`
+providers and their promotions with the original functions for both
+plain and `Result` outputs. Then run one promoted check through the
+facade's `Keep` and the extension crate's `BranchHandlers`. Check the
+returned item and selected arm separately for true, false and error.
 
 #### Check execution on the caller {#borrowed-execution-checks .verification}
 
-Run these checks first for promotions, then for matching. Use stack
-borrows, non-cloneable items, local `Rc` values and a non-`Send` tag.
-Compare allocation-free direct calls with their adapted and matched
-forms on the same input. Exclude fixture setup. Require zero heap
-allocations and no spawned tasks. Run inline without an executor
-binding. Tokio and Smol modes apply to the [pipeline](#routed-pipes).
-Check transfer on the [complete worker future](DESIGN.md#borrowing-errors-and-worker-boundaries)
-since `PromoteRef` can capture the tag.
+The [allocation test](../crates/tests/cgp-concurrency-tests/tests/borrowed_allocations.rs)
+runs alone because `mod-alloc` counts allocations across the process.
+Measure direct calls and all nine promotions separately after setup.
+Each group of ready calls must finish in one poll with zero allocations
+on success and failure. The request, success value and error borrow a
+local `Rc` and cannot be cloned. Use a non-`Send` tag and run inline
+without spawning or binding an executor.
+Repeat for matching when implemented. Tokio and Smol modes apply to the
+[pipeline](#routed-pipes).
+The [wiring test](../crates/tests/cgp-concurrency-tests/tests/borrowed.rs)
+checks `Send` on the [complete future](DESIGN.md#borrowing-errors-and-worker-boundaries)
+with a transferable tag since `PromoteRef` can capture it.
+
+```sh
+cargo +1.89.0 build --locked -p cgp-handler-extra --no-default-features
+cargo nextest run --locked -p cgp-handler-extra -p cgp-concurrency-tests \
+  --test borrowed --test borrowed_allocations --test acceptance \
+  -E 'binary(~borrowed) | test(~borrowed_gateway)'
+cargo test --locked -p cgp-handler-extra --doc borrowed -- --show-output
+```
+
+### Checks for planned features {.verification .validation}
+
+Use independent observations to detect missed or duplicate work. Run each
+scenario in every supported execution mode and record any exclusions.
 
 #### Choose an ordered case {#match-checks .verification .validation}
 
