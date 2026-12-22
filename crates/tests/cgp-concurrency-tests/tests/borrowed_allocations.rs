@@ -8,6 +8,7 @@ use std::task::{Context, Waker};
 use cgp::prelude::*;
 use cgp_handler::{AsyncComputerRef, ComputerRef, HandlerRef, Producer, TryComputerRef};
 use cgp_handler_extra::borrowed::{Promote, PromoteAsync, TryPromote};
+use cgp_handler_extra::{Case, MatchHandlers};
 use mod_alloc::ModAlloc;
 
 #[global_allocator]
@@ -38,6 +39,11 @@ fn fallback() -> bool {
     false
 }
 
+#[cgp_computer]
+fn accepted(request: &Request<'_>) -> bool {
+    **request.0
+}
+
 #[track_caller]
 fn assert_no_allocations<T>(calls: impl AsyncFnOnce() -> T) {
     let mut cx = Context::from_waker(Waker::noop());
@@ -51,7 +57,8 @@ fn assert_no_allocations<T>(calls: impl AsyncFnOnce() -> T) {
 }
 
 #[test]
-fn borrowed_promotions_do_not_allocate() {
+fn borrowed_promotions_and_matches_do_not_allocate() {
+    type Policy = MatchHandlers<Product![Case<Fallback, Check>, Case<Accepted, Check>], Check>;
     let tag = PhantomData::<Rc<()>>;
     for accepted in [true, false] {
         let value = Rc::new(black_box(accepted));
@@ -84,5 +91,7 @@ fn borrowed_promotions_do_not_allocate() {
                 TryPromote::<Check>::compute_async_ref(&app, tag, &request).await,
             )
         });
+        // Skip the first case, then take the second arm or the failing default.
+        assert_no_allocations(async || Policy::handle_ref(&app, tag, &request).await);
     }
 }

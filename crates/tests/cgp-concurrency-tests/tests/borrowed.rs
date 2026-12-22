@@ -8,6 +8,9 @@ use cgp_handler_extra::BranchHandlers;
 use cgp_handler_extra::borrowed::{Promote, PromoteAsync, TryPromote};
 use futures_lite::future::block_on;
 
+#[path = "borrowed/match_handlers.rs"]
+mod match_handlers;
+
 struct App;
 struct Deploy;
 struct Audit;

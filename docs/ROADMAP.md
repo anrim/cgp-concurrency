@@ -88,7 +88,7 @@ Both commits include [caller-side checks](TESTING.md#borrowed-execution-checks).
   Await a check in either promotion order, [propagate or inspect its result]{#convert-borrowed-results}
   and [supply a producer default]{#promote-borrowed-producer}. Verify the
   [gateway workflow](TESTING.md#promotion-workflow) and [CGP compatibility](TESTING.md#promotion-compatibility).
-- [ ] [**Compose ordered conditional handlers.**]{#match-handlers .task} *M*
+- [x] [**Compose ordered conditional handlers.**]{#match-handlers .task} *M*
   Combine promoted and direct providers in [`MatchHandlers`](DESIGN.md#ordered-match).
   Match Rust's guard order, chosen arm and default on the same input.
   Check [calls and errors](TESTING.md#match-checks) and [when each future

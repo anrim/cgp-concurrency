@@ -251,21 +251,21 @@ capacity, delivery, item errors and shutdown.
 
 | Requirement | Design | Task or implementation | Verification | Status |
 | --- | --- | --- | --- | --- |
-| [Compose different predicate forms](REQUIREMENTS.md#req-match-predicates) | [Ordered match], [Borrowed promotions] | [Borrowed adapters], [Match cases] | [Match types] | Planned |
-| [Choose the result type](REQUIREMENTS.md#req-match-output) | [Ordered match] | [Match cases] | [Match types] | Planned |
-| [Reuse a match as a predicate](REQUIREMENTS.md#req-match-consumers) | [Ordered match], [Branch selection] | [Match cases] | [Match consumers] | Planned |
-| [Borrow throughout a match](REQUIREMENTS.md#req-match-borrow) | [Ordered match] | [Match cases] | [Match checks] | Planned |
-| [Start on first poll](REQUIREMENTS.md#req-match-lazy) | [Ordered match] | [Match cases] | [Match lifecycle] | Planned |
-| [Match rules in order](REQUIREMENTS.md#req-ordered-route-guards) | [Ordered match] | [Match cases] | [Match checks] | Planned |
-| [Wait for the current guard](REQUIREMENTS.md#req-match-sequential) | [Ordered match] | [Match cases] | [Match lifecycle] | Planned |
-| [Run the default once](REQUIREMENTS.md#req-match-default) | [Ordered match] | [Match cases] | [Match checks], [Match lifecycle] | Planned |
-| [Stop on a matching error](REQUIREMENTS.md#req-match-error) | [Ordered match] | [Match cases] | [Match checks] | Planned |
-| [Stop a pending match](REQUIREMENTS.md#req-match-drop) | [Ordered match] | [Match cases] | [Match lifecycle] | Planned |
-| [Reuse a policy independently](REQUIREMENTS.md#req-match-reuse) | [Ordered match] | [Match cases] | [Match lifecycle] | Planned |
-| [Match on the caller](REQUIREMENTS.md#req-match-local) | [Borrowed execution] | [Match cases] | [Borrowed execution checks] | Planned |
-| [Avoid heap allocation during matching](REQUIREMENTS.md#req-match-allocation) | [Borrowed execution] | [Match cases] | [Borrowed execution checks] | Planned |
-| [Match local inputs](REQUIREMENTS.md#req-match-bounds) | [Borrowed execution] | [Match cases] | [Borrowed execution checks] | Planned |
-| [Preserve a transferable match](REQUIREMENTS.md#req-match-transfer) | [Borrowed execution] | [Match cases] | [Match transfer] | Planned |
+| [Compose different predicate forms](REQUIREMENTS.md#req-match-predicates) | [Ordered match], [Borrowed promotions] | [Borrowed adapters], [Match cases] | [Match types] | Documented |
+| [Choose the result type](REQUIREMENTS.md#req-match-output) | [Ordered match] | [Match cases] | [Match types] | Documented |
+| [Reuse a match as a predicate](REQUIREMENTS.md#req-match-consumers) | [Ordered match], [Branch selection] | [Match cases] | [Match consumers] | Documented |
+| [Borrow throughout a match](REQUIREMENTS.md#req-match-borrow) | [Ordered match] | [Match cases] | [Match checks] | Documented |
+| [Start on first poll](REQUIREMENTS.md#req-match-lazy) | [Ordered match] | [Match cases] | [Match lifecycle] | Documented |
+| [Match rules in order](REQUIREMENTS.md#req-ordered-route-guards) | [Ordered match] | [Match cases] | [Match checks] | Documented |
+| [Wait for the current guard](REQUIREMENTS.md#req-match-sequential) | [Ordered match] | [Match cases] | [Match lifecycle] | Documented |
+| [Run the default once](REQUIREMENTS.md#req-match-default) | [Ordered match] | [Match cases] | [Match checks], [Match lifecycle] | Documented |
+| [Stop on a matching error](REQUIREMENTS.md#req-match-error) | [Ordered match] | [Match cases] | [Match checks] | Documented |
+| [Stop a pending match](REQUIREMENTS.md#req-match-drop) | [Ordered match] | [Match cases] | [Match lifecycle] | Documented |
+| [Reuse a policy independently](REQUIREMENTS.md#req-match-reuse) | [Ordered match] | [Match cases] | [Match lifecycle] | Documented |
+| [Match on the caller](REQUIREMENTS.md#req-match-local) | [Borrowed execution] | [Match cases] | [Borrowed execution checks] | Documented |
+| [Avoid heap allocation during matching](REQUIREMENTS.md#req-match-allocation) | [Borrowed execution] | [Match cases] | [Borrowed execution checks] | Documented |
+| [Match local inputs](REQUIREMENTS.md#req-match-bounds) | [Borrowed execution] | [Match cases] | [Borrowed execution checks] | Documented |
+| [Preserve a transferable match](REQUIREMENTS.md#req-match-transfer) | [Borrowed execution] | [Match cases] | [Match transfer] | Documented |
 
 ## Stream routing {.traceability}
 
@@ -937,7 +937,6 @@ capacity, delivery, item errors and shutdown.
 [Balance feed]: ROADMAP.md#balance-feed "Addresses"
 [Worker health]: ROADMAP.md#worker-health "Addresses"
 [Least loaded]: ROADMAP.md#least-loaded "Addresses"
-[Match cases]: ROADMAP.md#match-handlers "Addresses"
 [Route files]: ROADMAP.md#route-files "Addresses"
 [Route variants]: ROADMAP.md#route-variants "Addresses"
 [Run events]: ROADMAP.md#read-run-history "Addresses"
@@ -990,6 +989,7 @@ capacity, delivery, item errors and shutdown.
 [Log command]: ../crates/tests/cgp-concurrency-tests/examples/http_logs/command.rs "Implements"
 [Macro exports]: ../crates/main/cgp-concurrency/src/lib.rs "Implements"
 [Mapped graphs]: ../crates/main/cgp-concurrency/examples/graph_checks.rs "Implements"
+[Match cases]: ../crates/main/cgp-handler-extra/src/match_handlers.rs "Implements"
 [Offload]: ../crates/rtes/cgp-concurrency-runtime/src/offload.rs "Implements"
 [Owned predicate]: ../crates/main/cgp-handler-extra/src/keep.rs "Implements"
 [Owned stages]: ../crates/main/cgp-concurrency/src/stream/connection/owned.rs "Implements"

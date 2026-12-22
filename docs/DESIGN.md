@@ -1123,7 +1123,7 @@ draining admitted work finishes the report.
 | --- | --- | --- |
 | Sequential composition | `cgp-handler` (upstream) | `PipeHandlers`, `ComposeHandlers`, `ReturnInput`, `Promote`, `TryPromote` |
 | Variant dispatch | `cgp-dispatch` (upstream) | Match by payload or by tagged field |
-| General adapters | `cgp-handler-extra` | `Keep`, `BranchHandlers`, `Validate` and [borrowed promotions](#borrowed-promotions). [`MatchHandlers`](#ordered-match), conversion and error lifting remain proposals. |
+| General adapters | `cgp-handler-extra` | `Keep`, `BranchHandlers`, `Validate`, [borrowed promotions](#borrowed-promotions) and [`MatchHandlers`](#ordered-match). Conversion and error lifting remain proposals. |
 | Group execution | `cgp-concurrency` | `Join`, `Fork`, `HandlerTasks`, local and worker group spawners |
 | Concurrent composition | `cgp-concurrency` | `ParallelHandlers`, `HandlerGraph`, graph runners and `GraphHandlers` |
 | Concurrent combinators | `cgp-concurrency` | `Map`, `FilterMap` and `Filter` |
@@ -1260,9 +1260,10 @@ types with upstream re-exports, check type identity and downstream wiring.
 
 #### Choose the first matching handler {#ordered-match .design}
 
-Proposed for v0.13. Use [native Rust `match`](#typed-route) for one
+Use [native Rust `match`](#typed-route) for one
 decision or assemble reusable rules with `Case` and `MatchHandlers`.
-Here the application supplies guards and arms that already implement
+The [gateway](../crates/main/cgp-handler-extra/examples/match_handlers.rs)
+supplies guards and arms that already implement
 `HandlerRef`. Rollback takes priority even on a preview request.
 
 ```rust
@@ -1287,7 +1288,8 @@ required default return the same output type. For a provider that
 needs adaptation, use a [borrowed promotion](#borrowed-promotions)
 or `cgp_handler::PromoteRef` for a `Handler` over `&Item`.
 
-A boolean match such as `Eligible` can guard another match. Reuse it
+A [boolean match](../crates/tests/cgp-concurrency-tests/examples/eligible.rs)
+such as `Eligible` can guard another match. Reuse it
 in `Keep<Eligible>` and [`BranchHandlers<Eligible, Publish, Review>`](#choosing-one-branch).
 The policy borrows the item. The [consumer](TESTING.md#match-consumers)
 decides what happens to it after the decision.
@@ -1307,7 +1309,10 @@ cancellation. Both operations run on the caller, allocate no extra
 heap memory, spawn no tasks and add no `Clone`, `Send`, `Sync` or
 `'static` bounds.
 
-In `MatchHandlers`, construct the tag at dispatch as in
+The [matching provider](../crates/main/cgp-handler-extra/src/match_handlers.rs)
+handles an empty list by awaiting the default. For a nonempty list,
+only a false guard enters the remaining list. Both implementations
+construct the tag at dispatch as in
 [`BranchHandlers`](../crates/main/cgp-handler-extra/src/branch.rs).
 This [preserves `Send`](TESTING.md#match-transfer) when the tag is
 the only non-`Send` value and the providers leave it behind.

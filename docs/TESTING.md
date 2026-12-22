@@ -94,7 +94,7 @@ for future work.
 | [Finish or stop connected stages together](TRACEABILITY.md#connected-stages){#case-connected-stages .verification .validation} | [Executor selection](#connection-execution) and [map limits](#map-limits-and-delivery) cover all five modes. Check [inline reads](#inline-connection), [shutdown waits](#inline-shutdown) and [owned stages](#queue-capacity-and-reads) for backpressure and recovery. | Drain left and read a fresh right record [inline](#two-live-feeds) and [on both runtimes](#owned-stage-progress). Keep it after [consumer exit](#consumer-exit) or [producer failure](#failure-on-a-live-feed). [Cancellation](#connected-stages) preserves delivered records. |
 | [Define a bounded stream pipeline once](TRACEABILITY.md#stream-queue){#case-stream-queue .verification .validation} | [One queue type](#queue-executors) runs in all five modes. The [pipe test](#queue-composition) checks attachment and delivery through adjacent stages. | The [log reader](#stream-queue) reports a bad line, reads a valid status on the open feed and then drains. |
 | [Reuse a check without giving up the input](TRACEABILITY.md#borrowed-promotions){#case-borrowed-promotions .verification .validation} | [Nine conversions](#promotion-checks), [compatibility](#promotion-compatibility) and [zero allocations](#borrowed-execution-checks) on the caller. | The [gateway](#promotion-workflow) propagates an error, inspects it on another call and selects a producer default. |
-| [Choose the first matching handler](TRACEABILITY.md#ordered-match){#case-ordered-match .verification .validation} | Planned [dispatch](#match-checks) and [drop and reuse](#match-lifecycle) on the caller. Compile [public types](#match-types) and [transfer](#match-transfer). | Compare with native Rust `match`, then [reuse a boolean policy](#match-consumers) in two consumers. |
+| [Choose the first matching handler](TRACEABILITY.md#ordered-match){#case-ordered-match .verification .validation} | [Dispatch](#match-checks), [drop and reuse](#match-lifecycle) and [allocation](#borrowed-execution-checks) on the caller. Compile [public types](#match-types) and [transfer](#match-transfer). | Compare with native Rust `match`, then [reuse a boolean policy](#match-consumers) in two consumers. |
 | [Route an open feed](TRACEABILITY.md#stream-routing){#case-stream-routing .verification .validation} | Planned [typed selection](#typed-route-checks), [composition across bindings](#routed-pipes) and [shutdown](#router-shutdown). | Route two files before EOF, recover the third and restart at the fourth. |
 | [Keep keys together](TRACEABILITY.md#stream-partition){#case-stream-partition .verification .validation} | Planned [partition checks](#partition-checks) with the routing modes. | Pause and drain colliding keys on a live article feed. |
 | [Inspect admission capacity](TRACEABILITY.md#destination-capacity){#case-destination-capacity .verification .validation} | Planned [queue and output readings](#capacity-checks). | Locate a waiting send and account for each accepted item through drain or discard. |
@@ -738,12 +738,14 @@ returned item and selected arm separately for true, false and error.
 
 The [allocation test](../crates/tests/cgp-concurrency-tests/tests/borrowed_allocations.rs)
 runs alone because `mod-alloc` counts allocations across the process.
-Measure direct calls and all nine promotions separately after setup.
+Measure direct calls, all nine promotions and an ordered match separately
+after setup. The match skips one case, then selects the next arm or
+propagates the default's error.
 Each group of ready calls must finish in one poll with zero allocations
 on success and failure. The request, success value and error borrow a
 local `Rc` and cannot be cloned. Use a non-`Send` tag and run inline
 without spawning or binding an executor.
-Repeat for matching when implemented. Tokio and Smol modes apply to the
+Tokio and Smol modes apply to the
 [pipeline](#routed-pipes).
 The [wiring test](../crates/tests/cgp-concurrency-tests/tests/borrowed.rs)
 checks `Send` on the [complete future](DESIGN.md#borrowing-errors-and-worker-boundaries)
@@ -757,20 +759,16 @@ cargo nextest run --locked -p cgp-handler-extra -p cgp-concurrency-tests \
 cargo test --locked -p cgp-handler-extra --doc borrowed -- --show-output
 ```
 
-### Checks for planned features {.verification .validation}
-
-Use independent observations to detect missed or duplicate work. Run each
-scenario in every supported execution mode and record any exclusions.
-
 #### Choose an ordered case {#match-checks .verification .validation}
 
-Compare [ordered matching](TRACEABILITY.md#ordered-match) with a native
-`match`. Use a non-cloneable request. Check the same context, non-unit
-tag and input address throughout. As in the [branch tests](../crates/main/cgp-handler-extra/tests/branch.rs),
+The [gateway](../crates/main/cgp-handler-extra/examples/match_handlers.rs)
+compares [ordered matching](TRACEABILITY.md#ordered-match) with a native
+`match`. The [acceptance suite](../crates/tests/cgp-concurrency-tests/tests/acceptance/main.rs)
+reuses the same request after guard and arm failures. The
+[controlled providers](../crates/tests/cgp-concurrency-tests/tests/borrowed/match_handlers.rs)
 record each invocation **before returning the future**. Count polls
-separately. Distinguish rollback from default even when both return Blue.
-For suspension and error cases, substitute controlled `HandlerRef`
-providers that can pause or fail.
+separately. Check the original context, non-unit tag and input address.
+Distinguish rollback from default even when both return Blue.
 
 | Condition | Calls in order | Outcome |
 | --- | --- | --- |
@@ -779,6 +777,7 @@ providers that can pause or fail.
 | Neither matches | Rollback → preview → default | Blue |
 | Empty `Product![]` | Default | Blue |
 | Rollback guard fails | Rollback | Original guard error |
+| Rollback arm fails | Rollback → rollback arm | Original arm error |
 | Rollback is false and preview guard fails | Rollback → preview | Original preview guard error |
 | Preview arm fails | Rollback → preview → preview arm | Original arm error |
 | Default fails | Rollback → preview → default | Original default error |
@@ -789,8 +788,10 @@ Drop before polling with both a populated list and `Product![]`.
 Expect zero provider calls, including the default. Hold the first guard
 pending across repeated polls. Count one guard invocation, multiple
 polls and zero other calls. Wake it with false, true or an error in
-separate runs. Only false advances to the next guard. Check at most
-one active provider per match throughout.
+separate runs. Only false advances to the next guard. Suspend the selected
+arm and the default separately. Repoll with a fresh waker, then release
+the provider and check that it returns its result or error without
+restarting dispatch. Check at most one active provider per match throughout.
 
 Drop during a guard, selected arm and default separately. Verify one
 cleanup, immediate reuse of the request and no calls after a wake. Interleave
@@ -799,20 +800,29 @@ the first case and follows its own decisions.
 
 ##### Check the public matching API {#match-types .verification}
 
-Compile the [direct policy](DESIGN.md#ordered-match) in a downstream
-example. Then combine promoted `ComputerRef`, `TryComputerRef` and
+Compile the [direct policy](DESIGN.md#ordered-match) downstream.
+In the gateway, use `delegate_and_check_components!` to check
+`HandlerRefComponent` for `(Deploy, Request)` and call it through `CanHandleRef`.
+The [eligibility example](../crates/tests/cgp-concurrency-tests/examples/eligible.rs)
+combines promoted `ComputerRef`, `TryComputerRef` and
 `AsyncComputerRef` guards with a direct `HandlerRef`, a promoted arm
 and a producer default. Adapt a `Handler` over `&Request` with
 `PromoteRef`. Use a boolean match as another match's guard.
-Pair passing examples with compile failures for a missing
-default, a non-boolean guard or an incompatible arm or default output.
+The [rustdoc tests](../crates/main/cgp-handler-extra/src/match_handlers.rs)
+reject a missing default. Assert the `HandlerRef` bound directly for
+three invalid policies. One guard returns a number, one arm disagrees
+with the default, and one disagrees with a later arm that matches the
+default. Stable rustdoc accepts any compilation error in a `compile_fail`
+example. Use the pinned nightly below to verify the annotated error codes.
 
 ##### Reuse one boolean policy {#match-consumers .verification .validation}
 
-In the downstream example, use the same boolean `MatchHandlers` alias
+In the [downstream example](../crates/tests/cgp-concurrency-tests/examples/eligible.rs),
+use the same boolean `MatchHandlers` alias
 `Eligible` directly and in both consumers below. Run inline with fresh
-non-cloneable items under the same tag. Compare each guard and arm log
-with one direct decision. Track ownership by item ID and drop count.
+non-cloneable items under the same tag. Check the direct call, both
+consumers and the nested policy against the expected guard and arm
+sequence for each status. Track ownership by item ID and drop count.
 
 | Decision | Facade `Keep<Eligible>` | `BranchHandlers<Eligible, Publish, Review>` |
 | --- | --- | --- |
@@ -822,7 +832,8 @@ with one direct decision. Track ownership by item ID and drop count.
 
 ##### Check transfer of the complete match {#match-transfer .verification}
 
-Use a shareable context and item, a non-`Send` tag containing `Rc` and
+The [transfer tests](../crates/tests/cgp-concurrency-tests/tests/borrowed/match_handlers.rs)
+use a shareable context and item, a non-`Send` tag containing `Rc` and
 direct `HandlerRef` providers that discard the tag before returning
 `Send` futures. Pass the complete `MatchHandlers::handle_ref` future
 to a helper requiring `Send`. Include a suspending guard, arm and default.
@@ -830,7 +841,21 @@ No executor is needed for this compile check.
 
 As a control, retain the tag across an await in one provider. The call
 must still run inline and fail the `Send` check. Upstream `PromoteRef`
-can retain the tag too. Keep this bound local to the check.
+can retain the tag too. Keep this bound local to the check. Inspect
+the diagnostic for the retained `Rc` tag because it has no error code.
+
+```sh
+cargo nextest run --locked -p cgp-concurrency-tests \
+  --test borrowed --test borrowed_allocations --test acceptance \
+  -E 'test(~match_handlers) | binary(=borrowed_allocations)'
+cargo test --locked -p cgp-handler-extra --doc MatchHandlers -- --show-output
+cargo +nightly-2026-10-17 test --locked -p cgp-handler-extra --doc MatchHandlers -- --show-output
+```
+
+### Checks for planned features {.verification .validation}
+
+Use independent observations to detect missed or duplicate work. Run each
+scenario in every supported execution mode and record any exclusions.
 
 #### Typed routing on a live feed {#typed-route-checks .verification .validation}
 

@@ -190,9 +190,10 @@ ownership, typed joins, forked groups and blocking. Run the portable blocking te
 
 ## Check borrowed promotions
 
-The [allocation test](tests/borrowed_allocations.rs) measures direct calls
-and all nine promotions separately. Each group finishes in one poll on
-success and failure. Run it in its own process with
+The [eligibility example](examples/eligible.rs) reuses one ordered policy
+in `Keep`, `BranchHandlers` and another match. The [allocation test](tests/borrowed_allocations.rs)
+measures direct calls, all nine promotions and an ordered match separately.
+Each group finishes in one poll on success and failure. Run it in its own process with
 `cargo nextest run --locked -p cgp-concurrency-tests --test borrowed_allocations`.
 
 ## Check native stream conversion

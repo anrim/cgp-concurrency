@@ -24,6 +24,29 @@ In reverse it exposes a fallible call's result for inspection. The
 [gateway example](examples/borrowed.rs) uses a producer as a fallback
 only after inspecting the error, then retries the original request.
 
+## Choose the first matching handler
+
+Use [`MatchHandlers`] to check a `Product!` of [`Case`]s in order. The
+[rollout example](examples/match_handlers.rs) gives rollback priority
+over preview. Both guards can match, but rollback skips the preview check.
+
+```rust
+extern crate cgp_core as cgp;
+use cgp::prelude::Product;
+use cgp_handler_extra::{Case, MatchHandlers};
+
+type Rollout<Rollback, Preview, Blue, Green> = MatchHandlers<
+    Product![Case<Rollback, Blue>, Case<Preview, Green>],
+    Blue,
+>;
+```
+
+Call `Rollout::handle_ref` on a borrowed request. Only a false guard
+advances to the next case. If none match, the required default runs.
+An error ends the call immediately. Dropping a pending call releases
+the borrow and drops the active provider future. A policy returning
+`bool` can itself guard another match, [`Keep`] or [`BranchHandlers`].
+
 ## Keep one item
 
 `Keep<P>` owns an item and lends it to a boolean `HandlerRef` predicate.

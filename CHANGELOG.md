@@ -12,6 +12,15 @@ and choose a producer default. The [gateway example](crates/main/cgp-handler-ext
 corrects and retries the same request without cloning it. No executor binding
 or changes to existing providers are required.
 
+### Choose the first matching handler
+
+`cgp_handler_extra::MatchHandlers` checks each `Case` in order and runs
+only the first matching arm. Supply a default for when no guard matches.
+The [rollout example](crates/main/cgp-handler-extra/examples/match_handlers.rs)
+skips preview during rollback and keeps the request available for retry on
+error. A [boolean policy](crates/tests/cgp-concurrency-tests/examples/eligible.rs)
+works unchanged in `Keep` and `BranchHandlers`. No executor binding is needed.
+
 ## v0.12.0 — 2026-12-19
 
 ### Connect two stages with a bounded queue
