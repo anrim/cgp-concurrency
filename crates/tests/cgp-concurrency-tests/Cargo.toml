@@ -68,6 +68,7 @@ smol = { workspace = true, optional = true }
 tokio = { workspace = true, optional = true, features = ["rt-multi-thread"] }
 
 [dev-dependencies]
+cgp = "0.8.0"
 cgp-concurrency = { workspace = true }
 cgp-core = { workspace = true }
 cgp-handler = { workspace = true }

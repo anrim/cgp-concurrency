@@ -188,6 +188,14 @@ ownership, typed joins, forked groups and blocking. Run the portable blocking te
 `cargo test --locked -p cgp-concurrency-tests --no-default-features --test blocking`.
 [Testing strategy](../../../docs/TESTING.md) · [Benchmark commands and baselines](benches/README.md)
 
+## Check borrowed promotions
+
+The [eligibility example](examples/eligible.rs) reuses one ordered policy
+in `Keep`, `BranchHandlers` and another match. The [allocation test](tests/borrowed_allocations.rs)
+measures direct calls, all nine promotions and an ordered match separately.
+Each group finishes in one poll on success and failure. Run it in its own process with
+`cargo nextest run --locked -p cgp-concurrency-tests --test borrowed_allocations`.
+
 ## Check native stream conversion
 
 Converting an owned native stream, preparing a `ReturnInput` pipeline and
