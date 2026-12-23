@@ -17,8 +17,12 @@ use cgp_handler_extra::borrowed::{Promote, PromoteAsync};
 use cgp_handler_extra::{Case, MatchHandlers};
 use futures_util::{FutureExt, StreamExt};
 
+#[path = "routing/closure.rs"]
+mod closure;
 #[path = "routing/handoff.rs"]
 mod handoff;
+#[path = "routing/intake.rs"]
+mod intake;
 #[path = "routing/recovery.rs"]
 mod recovery;
 #[path = "routing/retry.rs"]

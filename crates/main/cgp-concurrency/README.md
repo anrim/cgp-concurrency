@@ -64,6 +64,13 @@ For fallible async arms supplied by `H`, use
 the selector. Both adapters come from `cgp-handler`. A failed arm returns
 the event with its error and leaves the next input unread.
 
+The example closes each reader after its event. When the last reader
+closes or drops, an idle owner wakes and reports `RouteOutcome::OutputsClosed`
+without waiting for another event or EOF. If every output closes before
+the first poll, the route skips upstream attachment. An item already
+read still gets one decision. The owner returns it with the selection
+error or the destination that refused it.
+
 ### Direct pipe or bounded queue?
 
 With `PipeHandlers<Product![Map<Decode>, Map<Report>]>`, the second map

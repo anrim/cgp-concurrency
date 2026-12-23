@@ -52,6 +52,18 @@ struct App {
     approval: async_channel::Receiver<Result<(), &'static str>>,
 }
 
+impl App {
+    fn gated() -> (Self, async_channel::Sender<Result<(), &'static str>>) {
+        let (release, approval) = async_channel::bounded(1);
+        let app = Self {
+            route_capacity: NonZeroUsize::MIN,
+            selected: Cell::new(None),
+            approval,
+        };
+        (app, release)
+    }
+}
+
 impl HasErrorType for App {
     type Error = &'static str;
 }
@@ -87,12 +99,7 @@ fn dispatch(
     expected: Lane,
     decision: Result<(), &'static str>,
 ) -> (Outcome, Vec<(Lane, Event)>) {
-    let (release, approval) = async_channel::bounded(1);
-    let app = App {
-        route_capacity: NonZeroUsize::MIN,
-        selected: Cell::new(None),
-        approval,
-    };
+    let (app, release) = App::gated();
     let (owner, mut outputs) =
         Route::<CheckedVariant<Authorize>>::start(&app, PhantomData::<Release>, input);
     let mut readers = [Lane::Build, Lane::Test, Lane::Publish]
@@ -118,19 +125,23 @@ fn dispatch(
     (outcome, delivered)
 }
 
+#[track_caller]
+fn assert_delivery(input: &mut (impl Stream<Item = Event> + Unpin), expected: (Lane, *const u8)) {
+    let (outcome, delivered) = dispatch(input, expected.0, Ok(()));
+    assert!(matches!(outcome, RouteOutcome::Exhausted));
+    let [(lane, item)] = delivered.as_slice() else {
+        panic!("expected exactly one delivery, got {delivered:?}");
+    };
+    assert_eq!(*lane, expected.0);
+    assert_eq!(identity(item), expected);
+}
+
 #[test]
 fn suspended_arm_delivers_only_to_its_named_lane() {
     for make in [Event::Build, Event::Test, Event::Publish] {
         let event = make(Revision("abc".into()));
-        let (expected, buffer) = identity(&event);
-        let mut input = stream::iter([event]);
-        let (outcome, delivered) = dispatch(&mut input, expected, Ok(()));
-        assert!(matches!(outcome, RouteOutcome::Exhausted));
-        let [(lane, item)] = delivered.as_slice() else {
-            panic!("expected exactly one delivery, got {delivered:?}");
-        };
-        assert_eq!(*lane, expected);
-        assert_eq!(identity(item), (expected, buffer));
+        let expected = identity(&event);
+        assert_delivery(&mut stream::iter([event]), expected);
     }
 }
 
@@ -139,7 +150,9 @@ fn rejected_arm_returns_the_event_and_leaves_the_next_unread() {
     for make in [Event::Build, Event::Test, Event::Publish] {
         let event = make(Revision("abc".into()));
         let (expected, buffer) = identity(&event);
-        let mut input = stream::iter([event, Event::Build(Revision("next".into()))]);
+        let next = Event::Build(Revision("abc".into()));
+        let next_id = identity(&next);
+        let mut input = stream::iter([event, next]);
         let (outcome, delivered) = dispatch(&mut input, expected, Err("denied"));
         let RouteOutcome::SelectionFailed { item, error } = outcome else {
             panic!("expected the arm's rejection, got {outcome:?}");
@@ -147,6 +160,52 @@ fn rejected_arm_returns_the_event_and_leaves_the_next_unread() {
         assert_eq!(error, "denied");
         assert_eq!(identity(&item), (expected, buffer));
         assert!(delivered.is_empty());
-        assert!(matches!(ready(input.next()), Some(Event::Build(Revision(id))) if id == "next"));
+        assert_delivery(&mut input, next_id);
+    }
+}
+
+#[test]
+fn closing_all_outputs_during_approval_preserves_the_arm_result_and_unread_tail() {
+    for decision in [Ok(()), Err("denied")] {
+        let (app, release) = App::gated();
+        let event = Event::Test(Revision("abc".into()));
+        let original = identity(&event);
+        let next = Event::Build(Revision("abc".into()));
+        let next_id = identity(&next);
+        let mut input = stream::iter([event, next]);
+        {
+            let (owner, outputs) =
+                Route::<CheckedVariant<Authorize>>::start(&app, PhantomData::<Release>, &mut input);
+            let mut owner = pin!(owner);
+            assert!(owner.as_mut().wait().now_or_never().is_none());
+            assert_eq!(app.selected.get(), Some(Lane::Test));
+            drop(outputs);
+            let result = {
+                let mut wait = pin!(owner.as_mut().wait());
+                let gated = try_finish(wait.as_mut()).expect_err("approval still owns the event");
+                gated.assert_triggered_by(|| release.try_send(decision).unwrap());
+                ready(wait)
+            };
+            let item = match (decision, result) {
+                (
+                    Ok(()),
+                    Some(RouteOutcome::DestinationClosed {
+                        item,
+                        destination: Lane::Test,
+                    }),
+                ) => item,
+                (
+                    Err("denied"),
+                    Some(RouteOutcome::SelectionFailed {
+                        item,
+                        error: "denied",
+                    }),
+                ) => item,
+                other => panic!("unexpected approval result: {other:?}"),
+            };
+            assert_eq!(identity(&item), original);
+            assert!(ready(owner.as_mut().wait()).is_none());
+        }
+        assert_delivery(&mut input, next_id);
     }
 }

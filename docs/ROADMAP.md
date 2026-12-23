@@ -138,7 +138,7 @@ and releases by ID. Retained readers drain accepted items once to EOF.
 Restart the borrowed source at its next unread item. An independent
 queue stays usable.
 
-- [ ] [**Stop intake when the last output closes.**]{#recover-send .task} *M*
+- [x] [**Stop intake when the last output closes.**]{#recover-send .task} *M*
   [Close the final output while idle]{#close-idle-route}. Wake the owner
   and report `OutputsClosed` without another read. If all outputs closed
   before the first poll, skip attachment and upstream starts. Check
@@ -149,7 +149,7 @@ queue stays usable.
   and never poll again after closure.
   [Close during selection](TESTING.md#suspended-selection) and
   recover the held item with the selection error or refused destination.
-  Preserve [existing refusal and disposal](TESTING.md#route-baseline).
+  Preserve [refusal and disposal](TESTING.md#named-closure).
   An open peer still works. If the destination closes before the send
   or while B waits, return B and its original destination once. Dropping the collection
   closes only untaken receivers. [Dropping a reader](TESTING.md#route-disposal)

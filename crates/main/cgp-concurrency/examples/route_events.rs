@@ -120,12 +120,15 @@ pub async fn route_events(id: String) -> String {
                 _ => panic!("expected the original event at its named receiver"),
             };
             assert_eq!(app.decisions.replace(0), 1);
+            // This stage is finished. The other readers can still receive their events.
+            reader.close();
         }
-        drop(feed);
         revision.0
     })
     .await;
-    assert!(matches!(outcome, Some(RouteOutcome::Exhausted)));
+    // The last close wakes the owner without another event or input EOF.
+    assert!(matches!(outcome, Some(RouteOutcome::OutputsClosed)));
+    assert!(owner.as_mut().wait().await.is_none());
     for mut reader in [builders, testers, registry] {
         assert!(reader.next().await.is_none());
     }

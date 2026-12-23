@@ -95,7 +95,7 @@ for future work.
 | [Define a bounded stream pipeline once](TRACEABILITY.md#stream-queue){#case-stream-queue .verification .validation} | [One queue type](#queue-executors) runs in all five modes. The [pipe test](#queue-composition) checks attachment and delivery through adjacent stages. | The [log reader](#stream-queue) reports a bad line, reads a valid status on the open feed and then drains. |
 | [Reuse a check without giving up the input](TRACEABILITY.md#borrowed-promotions){#case-borrowed-promotions .verification .validation} | [Nine conversions](#promotion-checks), [compatibility](#promotion-compatibility) and [zero allocations](#borrowed-execution-checks) on the caller. | The [gateway](#promotion-workflow) propagates an error, inspects it on another call and selects a producer default. |
 | [Choose the first matching handler](TRACEABILITY.md#ordered-match){#case-ordered-match .verification .validation} | [Dispatch](#match-checks), [drop and reuse](#match-lifecycle) and [allocation](#borrowed-execution-checks) on the caller. Compile [public types](#match-types) and [transfer](#match-transfer). | Compare with native Rust `match`, then [reuse a boolean policy](#match-consumers) in two consumers. |
-| [Route an open feed](TRACEABILITY.md#stream-routing){#case-stream-routing .verification .validation} | [Typed selection](#typed-route-checks), [variant dispatch](#variant-checks), [bounded handoff](#route-handoff) and [selection recovery](#extend-the-file-workflow) run on the caller. [Composition across bindings](#routed-pipes) and [further shutdown checks](#router-shutdown) remain open. | Read two files before EOF, recover a rejected third file and resume at the fourth. Retry a rejected log entry explicitly. Route one revision by event name. Drain both readers after exhaustion. |
+| [Route an open feed](TRACEABILITY.md#stream-routing){#case-stream-routing .verification .validation} | [Typed selection](#typed-route-checks), [variant dispatch](#variant-checks), [bounded handoff](#route-handoff), [selection recovery](#extend-the-file-workflow) and [final closure](#named-closure) run on the caller. [Composition across bindings](#routed-pipes) and [further shutdown checks](#router-shutdown) remain open. | Read two files before EOF, recover a rejected third file and resume at the fourth. Retry a rejected log entry explicitly. Route one revision by event name and stop on the last reader close. Drain both file readers after exhaustion. |
 | [Keep keys together](TRACEABILITY.md#stream-partition){#case-stream-partition .verification .validation} | Planned [partition checks](#partition-checks) with the routing modes. | Pause and drain colliding keys on a live article feed. |
 | [Inspect admission capacity](TRACEABILITY.md#destination-capacity){#case-destination-capacity .verification .validation} | Planned [queue and output readings](#capacity-checks). | Locate a waiting send and account for each accepted item through drain or discard. |
 | [Compare unfinished work](TRACEABILITY.md#destination-load){#case-destination-load .verification .validation} | Planned [load samples](#load-checks). | Distinguish idle and busy consumers with equal free space. |
@@ -920,8 +920,10 @@ Under one `Release` tag, pass a single non-cloneable revision through
 Build, Test and Publish. Compare [borrowed dispatch](DESIGN.md#typed-route)
 with native `match`. Count one arm call for the direct check and one for
 routing each event. Use the revision from each reader to create the next
-event while the feed stays open. Check that publication returns the original
-string buffer and all three readers reach EOF without extra items.
+event while the feed stays open. Close each reader after its event.
+Check that publication returns the original string buffer and all three
+readers reach EOF without extra items. Collect `OutputsClosed` and then
+`None` with the input sender still live.
 The pinned nightly checks that omitting the Publish arm rejects the route
 with `E0277` even for a Build-only feed.
 
@@ -960,7 +962,7 @@ selected output.
   Reading A admits B and leaves C waiting. Read B, collect exhaustion,
   then drain Q and C. Expect ABC and PQ in order and EOF on both readers.
 - Reverse the policy and close the selected output. Recover B once with
-  its original destination, drain A and P, and read C from the lent source.
+  its original destination, drain A and P, and restart on the lent source at C.
   The caller controls when B is released. Repeat with each output as
   the original destination.
 - Interleave two runs of the same type with opposite policies and capacities
@@ -1003,18 +1005,48 @@ Check that alerts receive the original string allocation once.
 
 [Stream routing](TRACEABILITY.md#stream-routing) · [Further shutdown checks](#router-shutdown)
 
-#### Named routing before final closure and cancellation {#route-baseline .verification}
+#### Stop intake when the last output closes {#named-closure .verification .validation}
 
-The [routing suite](../crates/tests/cgp-concurrency-tests/tests/routing.rs)
-covers typed selection, variant dispatch, bounded sends and recovery.
-Thirteen additional temporary checks used inline execution and controlled
-polls through the public API. The observations below identify existing
-behavior and gaps. The remaining cases still need coverage in the suite.
+The [release events example](#variant-checks) finishes on reader closure
+without another input. The [downstream tests](../crates/tests/cgp-concurrency-tests/tests/routing/closure.rs)
+exercise the public route inline. Use three receivers in six orders, close
+or drop each and poll between closures or just after the last. Register
+a fresh waker on each poll. Across all 96 cases require a wake of the
+latest waiter and no further input poll. One wake may cover several
+closures before the next poll. Drop all outputs before polling with a ready item,
+then recover it by starting a fresh route on the same input.
+
+- [Input polls](../crates/tests/cgp-concurrency-tests/tests/routing/intake.rs)
+  compare an open and a closed inline queue pipe. Both prepare once.
+  Only the open run attaches, reads, starts upstream work and selects.
+  Close inside a source poll. A pending poll must wake the owner without
+  another read. EOF yields `Exhausted`. For an item, count one selector
+  invocation before polling its future and recover the item with its
+  error or destination. [Compare filter scans](#intake-boundary).
+- [Suspended dispatch](../crates/tests/cgp-concurrency-tests/tests/routing/variants.rs)
+  interrupts a wait and drops all receivers during approval. A fresh wait
+  stays pending until the arm resolves. Check the original buffer and
+  precise error or destination. Collect the outcome once. Restart on the
+  same input and check that only the next event's buffer reaches its lane.
+- [Bounded sends](../crates/tests/cgp-concurrency-tests/tests/routing/handoff.rs)
+  retain the peer when a slot is abandoned and resume a lent source after
+  refusal. Drop the taken reader or its untaken slot with A queued and B
+  blocked. A is released before repolling. Pass the returned B through
+  an independent retry queue.
+  Close retained readers with C ready before repolling. Drain A and P
+  after `OutputsClosed`. After each stop, restart on the same live feed,
+  route C once and drain both readers to EOF. Count reads, decisions and
+  releases per ID. [Receiver disposal](#route-disposal)
+
+[Stream routing](TRACEABILITY.md#stream-routing) · [Further shutdown checks](#router-shutdown)
+
+#### Remaining integration checks {#route-baseline .verification}
+
+Temporary caller checks used inline execution and controlled polls
+through the public API. The remaining cases still need coverage in the suite.
 
 | Caller action | Observed result | Remaining work |
 | --- | --- | --- |
-| Drop the output collection after taking one reader. Separately drop a reader with A queued and B blocked. | The taken reader worked. The untaken output refused a send and the feed resumed at the next item. Dropping the full reader released A before repolling and returned B on repoll. | [Disposal races](#route-disposal) and [closure during selection](#suspended-selection). |
-| Drop all outputs before polling or while waiting on empty input. | Both a standalone route and a route after `Map` read a ready item and returned `DestinationClosed`. An idle owner received no wake and stayed pending on repoll. | [Stop before attachment or another read](#intake-boundary) and [wake on final closure](#route-closure-probe). |
 | Interrupt a blocked wait or drop the owner. | A fresh wait completed the original send. Owner drop released B, preserved queued A and left C unread. | [Explicit cancellation and competing outcomes](#router-shutdown). |
 | End `PipeHandlers` with a named route after `Map`, `Filter`, `FilterMap` or `Queue`. | All four delivered. A failed selection on an upstream error kept both errors. After a successful `Find`, a downstream map read the tail. | [Search errors](#route-search), [partition composition and execution modes](#routed-pipes). |
 | Lend an upstream stream to a route. | A lent map resumed at C after B failed. A separately owned queue reported `Drained` after route exhaustion. | [Spawned failures, independent limits and prefetched items](#routed-pipes). |
@@ -1265,13 +1297,9 @@ leave C unread and drain the first receiver normally.
 
 The [selection recovery checks](#extend-the-file-workflow) cover guard
 failure, selected arm failure and unwinding on a standalone route.
-Extend the same file workflow to cancellation before the first poll.
-Expect no attachment or reads and EOF on both receivers. Separately drop
-the collection with one receiver taken. Check that receiver still works
-and selecting the abandoned output returns the original item.
-
-In a separate run close an unselected output. Deliver an item to the
-open output, then select the closed output and recover the new item.
+The [closure checks](#named-closure) cover an unselected output closing
+and the last reader leaving. Extend the file workflow to cancellation
+before the first poll. Expect no attachment or reads and EOF on both receivers.
 Cancel and independently drop while idle and during a suspended
 guard. Expect no further intake, no dispatch and one release for any
 held item. Interrupt and resume a wait. Collect the precise terminal
@@ -1320,9 +1348,10 @@ Closing and reading A instead counted no discard. Separate runtime
 destructor panicked under unwinding.
 
 Across 64 two-thread races with `try_send`, the discard count equalled
-the number accepted and each value was released once. Repeat on named
-and indexed outputs, forcing both orders. Keep the router idle after
-drop. In v0.14 retain a view and check closed, empty and
+the number accepted and each value was released once. The [named route](#named-closure)
+forces reader drop on a second thread before and after acceptance.
+Check the returned allocation on refusal and its immediate release on
+discard while the sender is live. Repeat for indexed outputs. In v0.14 retain a view and check closed, empty and
 `accepted = taken + discarded` after settlement. Refusal adds nothing.
 
 ##### Observe all outputs closing {#route-closure-probe .verification}
@@ -1331,12 +1360,12 @@ The 22 routing, [balancing](#balance-composition) and [proxy](#proxy-checks)
 checks passed with Rust 1.89, CGP v0.8.0, `async-channel` 2.5.0 and
 `futures-util` 0.3.34 with controlled polls and no runtime binding.
 They exercised the facade's `CooperativeReads` and reproduced the
-private `Calls` mapping step. The [public route](#route-baseline) still
-needs the full set of closure orders.
+private `Calls` mapping step. The [named route](#named-closure) now runs
+the full set of closure orders through the public API.
 
 The router model passed all 96 combinations of three receivers,
 six close orders, close or drop per receiver, and polling between
-closures or only at the end. Repeat for named and indexed outputs.
+closures or only at the end. Repeat for indexed outputs.
 Arm a counting waker before closing. A prior wake can cover several
 closures. Require a wake and no further source poll once all close.
 With a ready input, check closure wins before a read. With a held
@@ -1357,8 +1386,9 @@ returned B with its error or the closed destination. Clearing the
 pinned driver released B immediately. Dropping only the pinned
 reference retained B until scope exit. C stayed unread.
 
-Repeat through [both router types](DESIGN.md#route-reuse). Interrupt
-the owner's wait, close the last receiver and resume waiting.
+The [named route](#named-closure) covers both arm results. Repeat for
+[indexed outputs](DESIGN.md#route-reuse). Interrupt the owner's wait,
+close the last receiver and resume waiting.
 Require one decision in progress. Resolve it in both ways. Separately
 leave it suspended and cancel without another poll. Verify one release,
 no return or send and one `Cancelled` outcome. Repeat with owner drop
@@ -1373,7 +1403,8 @@ skipped that read under `take_until`. An open destination received
 the item. This used the existing queue and a model closure guard.
 
 Ten controlled cases exercised the same guard for routing and
-balancing. Repeat with named outputs, partitions and the public
+balancing. The [named route](#named-closure) covers the four results
+below inline. Repeat with spawned pipelines, partitions and the public
 pool. Count attachments, starts, source polls and returned items.
 
 | Last receiver or inbox closes | Expected outcome |
@@ -1396,7 +1427,8 @@ on the first of 4,096 ready skips followed by one value. A native
 budget. Both `CooperativeReads` before the filter and inline
 `FilterMap<TryPromote<ReturnInput>>` yielded after 64 reads and
 woke the caller. The next poll observed closure with no further read.
-Repeat with the public route and partitioner at map limit one.
+The [named route](#named-closure) checks all three paths at map limit one.
+Repeat with the partitioner.
 Expect `OutputsClosed` and zero selections on the yielding paths.
 For the native control, settle the yielded item under the rule above.
 The exact budget is private.

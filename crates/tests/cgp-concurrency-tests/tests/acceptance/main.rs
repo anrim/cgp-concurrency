@@ -54,7 +54,7 @@ fn route_files_drains_both_readers_after_the_owner_finishes() {
 }
 
 #[test]
-fn route_events_distinguishes_three_steps_of_the_same_revision_on_an_open_feed() {
+fn route_events_stops_after_the_last_reader_of_the_same_revision_closes() {
     let revision = String::from("abc");
     let original = revision.as_ptr();
     let run = core::pin::pin!(route_events::route_events(revision));

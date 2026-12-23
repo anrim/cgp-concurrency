@@ -2361,10 +2361,11 @@ receivers. They defer attachment until the first input poll using the same
 `lazy(...).flatten_stream()` pattern as
 [`StreamPipeline::stream`](../crates/main/cgp-handler-extra/src/stream.rs).
 
-[Final output closure](ROADMAP.md#recover-send) still needs a check
-**outside** that lazy stream. If all readers have closed, finish without
-starting a spawned queue. Dropping the owner before polling already skips
-attachment. [Explicit cancellation](ROADMAP.md#cancel-route) must do the same.
+The [closure check](TESTING.md#named-closure) runs **outside** that lazy
+stream. If all readers have closed before the first poll, the owner
+returns `OutputsClosed` without attaching the predecessor or starting
+upstream work. Dropping the owner before polling also skips attachment.
+[Explicit cancellation](ROADMAP.md#cancel-route) must do the same.
 A tagged selector after `Map`, `Filter`, `FilterMap` or `Queue` sees
 the entire yielded item, including `Result<T, E>`. It can route an
 `Err` as data. If selection fails on that error, `SelectionFailed`
@@ -2420,9 +2421,9 @@ drop. [Reader checks](TESTING.md#route-search)
 
 #### Settle a routing run {#route-outcome .design}
 
-The [named route](TESTING.md#route-baseline) already reports exhaustion,
-selection failure and send refusal. The proposed shared outcome for
-named and indexed outputs adds `OutputsClosed` and `Cancelled`.
+The [named route](TESTING.md#named-closure) reports exhaustion, final
+output closure, selection failure and send refusal. The proposed shared
+outcome below includes `Cancelled` for [explicit cancellation](ROADMAP.md#cancel-route).
 
 ```rust
 pub enum RouteOutcome<Item, Destination, Error> {
@@ -2440,12 +2441,13 @@ original decision, even if the policy has since changed. For partitions
 use `PartitionId<Group>` as destination and distinguish extraction errors
 from an invalid index with its attempted value and configured count.
 
-Keep one future that awaits each sender's `closed()` in sequence.
+The driver awaits each sender's `closed()` in sequence.
 Closure is permanent, so a later check immediately sees a receiver
 that closed out of order. This needs one active closure listener
-and no receiver counter. Apply `take_until` to the input **before**
-the sequential calls. Its `take_result()` distinguishes `OutputsClosed`
-from input exhaustion. Check closure before each immediate input poll.
+and no receiver counter. The driver applies `take_until` to the input
+**before** the sequential calls. Its `take_result()` distinguishes
+`OutputsClosed` from input exhaustion. Closure is checked before each
+immediate input poll.
 If the last output closes inside a poll, honor its return. A yielded
 item still needs one decision to recover its selection error or the
 refused destination. A [pool refusal](#worker-selection) can return
@@ -2456,12 +2458,12 @@ can drain. [Input poll checks](TESTING.md#intake-boundary)
 
 Closing every receiver during selection does not interrupt the
 selector. It can still fail or select a closed destination. If it
-never resumes, explicitly cancel to release the item.
+never resumes, dropping the owner releases the item.
 [Suspended selection](TESTING.md#suspended-selection)
 
 Pin the owner. Its `wait` exclusively borrows it. Drop a pending wait
-to release that borrow, then resume waiting or call `request_cancel`
-on the owner. Cancellation records its cause immediately unless another
+to release that borrow, then resume waiting. The planned `request_cancel`
+operation on the owner records its cause immediately unless another
 cause already won. A receiver closing between polls is only a signal
 until the driver observes the failed send. Cancellation in that interval
 wins. A recorded failure survives a later cancellation. No separate

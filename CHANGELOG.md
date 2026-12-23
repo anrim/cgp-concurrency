@@ -35,6 +35,14 @@ fails, the caller gets the item and its error. The [file example](crates/main/cg
 resumes the same pinned feed at the next unread file and shows how to
 drain accepted files after `Exhausted`.
 
+### Stop intake when the last output closes
+
+When all readers close or drop, an idle `Route` wakes and reports
+`RouteOutcome::OutputsClosed` before another read. Handle this variant
+in exhaustive matches. An item already being routed still returns with
+its selection error or refused destination. The [release events example](crates/main/cgp-concurrency/examples/route_events.rs)
+closes each reader in turn while the feed stays open. No new binding is required.
+
 ## v0.12.0 — 2026-12-19
 
 ### Connect two stages with a bounded queue

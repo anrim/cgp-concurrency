@@ -2,7 +2,7 @@ use alloc::vec::Vec;
 use core::convert::identity;
 use core::mem::{Discriminant, discriminant};
 use core::num::NonZeroUsize;
-use core::pin::Pin;
+use core::pin::{Pin, pin};
 use core::task::{Context, Poll};
 
 use async_channel::{Receiver, Sender, bounded};
@@ -34,7 +34,15 @@ use super::{AttachStream, Calls};
 /// A selection error stops the route and returns the original item and
 /// error together. If a receiver refuses a send, the owner returns the
 /// item and its original destination in [`RouteOutcome::DestinationClosed`].
-/// Drop the owner to stop a route that is waiting for input.
+/// Closing one receiver leaves its peers usable. Closing or dropping the
+/// last receiver wakes an idle owner and returns [`RouteOutcome::OutputsClosed`]
+/// before another read. Readers that close can still drain accepted items.
+///
+/// If the last receiver closes during an input poll, the result of that
+/// poll stands. EOF means [`RouteOutcome::Exhausted`]. A yielded item still
+/// gets one decision, even if the selector suspends. The owner returns the
+/// item with its selection error or the destination that refused it.
+/// Drop the owner to stop a suspended selection.
 ///
 /// To resume after [`RouteOutcome::SelectionFailed`], pin the input outside
 /// the run and pass `files.as_mut()` to [`StartRoute::start`]. Let the owner
@@ -250,7 +258,8 @@ pub trait StartRoute<'a, App: 'a, Code, S: Stream> {
     /// The collection of receivers for this run.
     type Outputs;
 
-    /// Prepare once now. Attach the source on the first poll of [`RouteOwner::wait`].
+    /// Prepare once now. Attach the source on the first poll of [`RouteOwner::wait`]
+    /// unless every output has already closed.
     fn start(
         app: &'a App,
         tag: PhantomData<Code>,
@@ -293,16 +302,27 @@ where
         });
 
         let driver = async move {
-            let input = lazy(move |_| plan.previous.attach(source)).flatten_stream();
-            Calls(plan.app, |app, item| {
+            // Closure is permanent. One listener at a time covers any close order.
+            let closed = pin!(async {
+                for (_, sender) in &senders {
+                    sender.closed().await;
+                }
+            });
+            let input = pin!(lazy(move |_| plan.previous.attach(source)).flatten_stream());
+            // Guard intake only. A yielded item still owns its selection and send.
+            let mut intake = input.take_until(closed);
+            let result = Calls(plan.app, |app, item| {
                 deliver::<Selector, _, _, _>(app, tag, item, &senders)
             })
-            .attach(input)
+            .attach(&mut intake)
             .then(identity)
             .try_collect::<()>()
-            .await
-            .err()
-            .unwrap_or(RouteOutcome::Exhausted)
+            .await;
+            match result {
+                Err(outcome) => outcome,
+                Ok(()) if intake.take_result().is_some() => RouteOutcome::OutputsClosed,
+                Ok(()) => RouteOutcome::Exhausted,
+            }
         };
         (
             RouteOwner {
@@ -374,6 +394,8 @@ where
 pub enum RouteOutcome<Item, Destination, Error> {
     /// The input ended and every item was accepted. Readers may still have queued items.
     Exhausted,
+    /// Every output closed or was dropped before the next input poll.
+    OutputsClosed,
     /// Selection failed before sending the item.
     SelectionFailed {
         /// The exact item borrowed by the selector.
