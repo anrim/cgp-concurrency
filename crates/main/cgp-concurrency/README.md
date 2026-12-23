@@ -28,6 +28,42 @@ Import `StreamPipeline` and call `Map::<Job>::stream(&app, tag, source)`
 for bounded, ready-order results. `Map::<Job>::map(&app, requests)` collects
 finite results in input order. Both use the same executor and admission limit.
 
+### Route files while the feed stays open
+
+In the [file example][route_files], a borrowed check chooses
+Markdown or plain text. Import `StartRoute` from the prelude and call
+`stream::Route::<Selector>::start(&app, tag, files)`. The selector is a
+`HandlerRef` returning a nonempty enum with unit or CGP `Nil` variants.
+Derive `HasFields` and `FromVariant` for the enum and `HasField` for the
+application with a `route_capacity: NonZeroUsize` field.
+
+Take each receiver once with `outputs.take(destination)`. Poll the pinned
+owner's `wait()` alongside the readers to drive the feed. A full queue
+pauses intake. If selection fails, `RouteOutcome::SelectionFailed` returns
+the original file and error. The readers can still drain accepted files.
+
+To resume, pin the feed once and pass `files.as_mut()` to each run.
+In the example, selection fails on the third file. Once the owner leaves
+scope, start the same route with fresh receivers. The fourth file arrives
+while the feed is still open. To retry the rejected file, submit it again.
+
+The second scenario closes the feed with Markdown files waiting. A queue
+can fill before you take its receiver. Read one file to free a slot. The waiting file
+keeps its destination even if the policy changes. If you close the receiver
+instead, the owner returns the unsent file and its destination in
+`RouteOutcome::DestinationClosed`. On normal completion, `Exhausted`
+means every file reached its queue. Each reader can still drain its
+remaining files in arrival order.
+
+When Build, Test and Publish all carry a revision, use
+[`MatchWithFieldHandlersRef` from `cgp-dispatch`][route_events].
+Each arm receives the variant name as a type tag and borrows the revision.
+The same `Route` delivers the whole event to the selected reader.
+For fallible async arms supplied by `H`, use
+`PromoteRef<TryPromote<MatchWithFieldHandlersRef<TryPromote<H>>>>` as
+the selector. Both adapters come from `cgp-handler`. A failed arm returns
+the event with its error and leaves the next input unread.
+
 ### Direct pipe or bounded queue?
 
 With `PipeHandlers<Product![Map<Decode>, Map<Report>]>`, the second map
@@ -1396,6 +1432,8 @@ A provider that submits its own tasks can wrap their join future with `HandlerTa
 [map]: examples/map.rs
 [map_limits]: examples/map_limits.rs
 [queue]: examples/queue.rs
+[route_files]: examples/route_files.rs
+[route_events]: examples/route_events.rs
 [connect_inline]: examples/connect_inline.rs
 [connect_owned]: examples/connect_owned.rs
 [connect_map]: examples/connect_map.rs

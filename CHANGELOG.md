@@ -21,6 +21,20 @@ skips preview during rollback and keeps the request available for retry on
 error. A [boolean policy](crates/tests/cgp-concurrency-tests/examples/eligible.rs)
 works unchanged in `Keep` and `BranchHandlers`. No executor binding is needed.
 
+### Route a live feed to bounded named outputs
+
+Use `stream::Route` with `StartRoute` to send each original item to the
+output chosen by a borrowed handler. Set `route_capacity` on the application
+and poll the owner alongside the readers. The [release events example](crates/main/cgp-concurrency/examples/route_events.rs)
+uses `cgp-dispatch` to distinguish variants with the same payload type.
+No executor binding is required.
+
+A full output pauses intake. Reading frees a slot for the waiting item.
+Closing that receiver returns the item and its destination. If selection
+fails, the caller gets the item and its error. The [file example](crates/main/cgp-concurrency/examples/route_files.rs)
+resumes the same pinned feed at the next unread file and shows how to
+drain accepted files after `Exhausted`.
+
 ## v0.12.0 — 2026-12-19
 
 ### Connect two stages with a bounded queue

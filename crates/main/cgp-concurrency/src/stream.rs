@@ -8,6 +8,7 @@
 //! async computer to return input-ordered results after the source closes.
 //! Use [`CooperativeReads`] with [`AttachStream`] to yield periodically in a custom stage.
 //! Use [`Queue`] to wire two stages and their capacity through the application.
+//! Use [`Route`] with [`StartRoute`] to send each original item to one named output.
 //! Use [`connect`] to supply a source, capacity and consumer directly.
 //! Use [`Map::owned`] to move a tagged map into either stage.
 //! Use [`connect_with`] to recover an unsent item or report an error from either stage.
@@ -37,6 +38,7 @@ use crate::{HasAsyncExecutor, Keep};
 
 mod connection;
 mod queue;
+mod route;
 
 pub use connection::{
     Connection, ConnectionBuilder, ConnectionItems, ConnectionOutcome, ProducerBuilder, StageInput,
@@ -47,6 +49,9 @@ pub use connection::{ConnectionStages, InlineConnection, OwnedConnection};
 pub use queue::{PreparedQueue, Queue};
 #[doc(hidden)]
 pub use queue::{QueueRun, StartQueue};
+pub use route::{
+    PreparedRoute, Route, RouteOutcome, RouteOutputs, RouteOwner, RouteReceiver, StartRoute,
+};
 
 /// Bounded [`crate::Map`] over a raw stream. Attach with [`crate::StreamPipeline`]
 /// for ready-order results or bind [`cgp_handler::AsyncComputer`] for input-order collection.

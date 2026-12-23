@@ -2122,12 +2122,12 @@ tell the consumer which positions to skip. Bound the pending positions
 and keep errors as report entries. Finish each report at a section
 boundary or another finite cutoff.
 
-**Router.** The [proposed router](TRACEABILITY.md#stream-routing) creates dedicated queues
+**Router.** The [router](TRACEABILITY.md#stream-routing) creates dedicated queues
 for Markdown and plain text. The caller takes the receivers. The router
 owns the only sending endpoints. Releasing them lets both readers reach
 the end without closing any unrelated writer's queue. A receiver can
-still refuse new sends. A [sequential handoff](#connection-admission-and-delivery)
-can select once and await that send before reading again. Readers retain
+still refuse new sends. The [sequential handoff](#connection-admission-and-delivery)
+selects once and awaits that send before reading again. Readers retain
 accepted revisions when routing stops. A full Markdown queue leaves one
 revision waiting while the plain-text consumer can drain its queue.
 For keyed routing, keep the same destination for each key. One send
@@ -2136,7 +2136,9 @@ at a time preserves arrival order within each output, even across keys.
 The router owns the revision during selection and until the selected queue accepts it.
 Successful enqueue transfers ownership to the destination.
 Even if the router stops before the caller observes success, the receiver
-can still read that revision exactly once.
+can still read that revision exactly once. In the
+[file example](../crates/main/cgp-concurrency/examples/route_files.rs),
+the owner reports `Exhausted` with the last file still in each queue.
 
 | What happens before acceptance | What the router does |
 | --- | --- |
@@ -2162,7 +2164,7 @@ carry the unsent revision so the caller can decide whether to retry.
 
 #### Match a borrowed item and route the original {#typed-route .design}
 
-Proposed for v0.13. A `ComputerRef` can use ordinary Rust `match`
+A `ComputerRef` can use ordinary Rust `match`
 to return a destination immediately. It borrows the request so the
 router keeps the original.
 
@@ -2256,6 +2258,10 @@ type CheckedVariant<H> =
 ```
 
 With `Computer` arms, `BorrowedVariant<C>` is a `ComputerRef` on the event.
+The [release events example](../crates/main/cgp-concurrency/examples/route_events.rs)
+uses `Route<PromoteAsync<Promote<BorrowedVariant<Pick>>>>` with the
+[borrowed adapters](#borrowed-promotions). The `Release` code tag stays the
+same while the field tag selects the builder, tester or registry.
 With fallible async `Handler` arms, `CheckedVariant<H>` is already a
 `HandlerRef` for `Route`. The two `TryPromote` adapters carry the result
 through dispatch. The outer `PromoteRef` adapts the call over `&Event`.
@@ -2269,9 +2275,16 @@ application's rollout threshold. For a blue-green switch, let the final
 arm read the active deployment. Configuration changes affect later
 decisions. A full or closed output never causes another evaluation.
 
-The proposed facade call reuses that policy on an open feed.
+The [facade](../crates/main/cgp-concurrency/src/stream/route.rs) reuses
+that policy on an open feed. The [file example](../crates/main/cgp-concurrency/examples/route_files.rs)
+drives the owner alongside both readers. It pins the feed outside the
+owner's scope and lends it with `files.as_mut()`. After the third file
+fails selection, the next run reads the fourth file on that same feed.
+The [recovery checks](TESTING.md#extend-the-file-workflow) exercise both
+guard and arm errors and an explicit retry after validation fails.
 
 ```rust
+use cgp_concurrency::stream::{self, StartRoute};
 use cgp_handler_extra::borrowed::{Promote, PromoteAsync};
 
 type Gateway = stream::Route<PromoteAsync<Promote<PickDeployment>>>;
@@ -2339,17 +2352,19 @@ or on an output when ready-order processing is appropriate.
 
 #### Start and finish a routed pipeline {#route-composition .design}
 
-Treat `Route` as a terminal `Computer<&App, Code, Previous>` in
-`PipeHandlers`. Return a public prepared type with private fields.
-Use a `StartRoute` extension trait for any such computer whose prepared
-output can start on the supplied stream. Both standalone and piped
+`Route` implements `Computer<&App, Code, Previous>` and returns
+`PreparedRoute` with private fields. The [`StartRoute` implementation](../crates/main/cgp-concurrency/src/stream/route.rs)
+also accepts a `PipeHandlers` chain that produces this type and whose
+predecessor can attach the supplied stream. Both standalone and piped
 `start` prepare once under the original tag and return an owner and
-receivers. Defer attachment until the first input poll. Use the same
+receivers. They defer attachment until the first input poll using the same
 `lazy(...).flatten_stream()` pattern as
-[`StreamPipeline::stream`](../crates/main/cgp-handler-extra/src/stream.rs)
-around the prepared predecessor. Check closure **outside** that lazy
-stream. If all readers have closed, finish without starting a spawned
-queue. Dropping or cancelling before polling also skips attachment.
+[`StreamPipeline::stream`](../crates/main/cgp-handler-extra/src/stream.rs).
+
+[Final output closure](ROADMAP.md#recover-send) still needs a check
+**outside** that lazy stream. If all readers have closed, finish without
+starting a spawned queue. Dropping the owner before polling already skips
+attachment. [Explicit cancellation](ROADMAP.md#cancel-route) must do the same.
 A tagged selector after `Map`, `Filter`, `FilterMap` or `Queue` sees
 the entire yielded item, including `Result<T, E>`. It can route an
 `Err` as data. If selection fails on that error, `SelectionFailed`
@@ -2405,7 +2420,9 @@ drop. [Reader checks](TESTING.md#route-search)
 
 #### Settle a routing run {#route-outcome .design}
 
-Both named and indexed outputs would use the same public outcome.
+The [named route](TESTING.md#route-baseline) already reports exhaustion,
+selection failure and send refusal. The proposed shared outcome for
+named and indexed outputs adds `OutputsClosed` and `Cancelled`.
 
 ```rust
 pub enum RouteOutcome<Item, Destination, Error> {

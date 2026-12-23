@@ -78,6 +78,7 @@ hypershell-macro = "0.1.0"
 pin-project-lite = "0.2"
 
 [dev-dependencies]
+cgp-dispatch = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread"] }
 futures-lite = "2.6"
 tempfile = { version = "3", default-features = false }

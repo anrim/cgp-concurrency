@@ -44,9 +44,7 @@ and pool admission all work with tracing and export disabled.
 | Target | Feature | Tasks | What the caller can do after this feature | Requirements and checks |
 | --- | --- | ---: | --- | --- |
 | v0.13 | [Choose the first matching handler](#choose-the-first-matching-handler) | 2 | Combine sync and async checks in one ordered policy. Keep the revision for the next step. | [Promotions](TRACEABILITY.md#borrowed-promotions) · [Matching](TRACEABILITY.md#ordered-match) |
-| v0.13 | [Route an open feed to bounded outputs](#route-an-open-feed-to-bounded-outputs) | 6 | Send drafts to review and approved revisions to publishing. Recover a refused revision. | [Delivery and recovery](TRACEABILITY.md#stream-routing) |
-| v0.13 | [Keep related items on one output](#keep-related-items-on-one-output) | 3 | Read each article’s revisions in arrival order from one partition. | [Partitioning](TRACEABILITY.md#stream-partition) |
-| v0.13 | [Compose a route with stream stages](#compose-a-route-with-stream-stages) | 2 | Route values and item errors from an existing pipeline. Feed each output into another stage. | [Terminal routes](TRACEABILITY.md#stream-routing) |
+| v0.13 | [Route an open feed to bounded outputs](#route-an-open-feed-to-bounded-outputs) | 5 | Send drafts to review and partition approved revisions by article. Recover a refused revision or cancel the feed. | [Delivery and recovery](TRACEABILITY.md#stream-routing) · [Partitioning](TRACEABILITY.md#stream-partition) · [Publishing](TESTING.md#routed-pipes) |
 | v0.14 | [Observe admission capacity](#observe-admission-capacity) | 3 | Tell a full output from a closed one and see where a send is waiting. | [Capacity](TRACEABILITY.md#destination-capacity) |
 | v0.14 | [Compare load across destinations](#compare-load-across-destinations) | 2 | Distinguish an idle consumer from a busy one even when both queues have room. | [Workload](TRACEABILITY.md#destination-load) |
 | v0.14 | [Explain stream backpressure with metrics](#explain-stream-backpressure-with-metrics) | 5 | Identify which limit stalled intake and account for every admitted item. | [Stage metrics](TRACEABILITY.md#stream-observation) |
@@ -99,38 +97,39 @@ Both commits include [caller-side checks](TESTING.md#borrowed-execution-checks).
 
 ### Route an open feed to bounded outputs
 
+The five stream routing tasks build one [publishing workflow](#route-pipe).
+Lend the named publishing receiver to a partitioner that keeps each
+article’s revisions together. Both stages stop when their last reader
+leaves or the caller cancels the run.
+
 Reuse the [ordered policy](#match-handlers) or a native match in
 `stream::Route`. Start with a caller-driven source and dedicated receivers.
 The same owner drives delivery, reports the outcome and closes its
 senders. Keep selection separate from bounded handoff, refusal and
 receiver disposal. [Partition](#route-by-key) uses those same paths
 and [output views](#measure-route) observe them.
-[Typed route checks](TESTING.md#typed-route-checks) · [Handoff checks](TESTING.md#router-shutdown)
+[Existing behavior and gaps](TESTING.md#route-baseline)
 
-- [ ] [**Route files before the feed closes.**]{#route-files .task} *M*
-  Adapt the [partition example](../crates/main/cgp-concurrency/examples/partition/main.rs).
-  Start a typed route. [Read capacity once](TESTING.md#typed-route-checks)
-  before polling and apply it to each output. Take each named receiver
-  once and deliver Markdown and plain text separately. Compare native `ComputerRef`
-  and `TryComputerRef` decisions with promoted calls. Return a rejected
-  item with its error. Expect one decision per file and zero reads on unpolled
-  drop. Reject empty or invalid destination sets and distinguish variants
-  even when application equality groups them.
-- [ ] [**Choose a named output by event variant.**]{#route-variants .task} *S*
-  [Reuse borrowed CGP dispatch](TESTING.md#variant-checks) for build,
-  test and publish events sharing a payload type. Deliver the original
-  once or recover it on arm failure. Reject a missing arm at compile time.
-- [ ] [**Wait for space and drain the selected output.**]{#wait-for-output .task} *M*
-  With A queued, hold B and leave C unread
-  while the peer drains. Take an initially untaken receiver and free
-  one slot. Deliver B once to its original destination even after a
-  policy change. If the receiver closes, return the unsent item.
-  Repeat with both selectors. Interleave runs of the same type at
-  capacities one and two and check independent progress.
-  [End input with B blocked]{#drain-routing} and C buffered. Free a
-  slot, send B, then route C. Collect `Exhausted` before reading the
-  last accepted item.
-  A second wait yields `None`. Both outputs drain in arrival order to EOF.
+- [x] [**Route a live feed to bounded named outputs.**]{#route-files .task} *M*
+  Read Markdown and plain text from separate receivers before EOF.
+  [Read capacity once](TESTING.md#typed-route-checks), take each receiver
+  once and borrow each item for one decision. [Route by event variant]{#route-variants}
+  with [borrowed dispatch](TESTING.md#variant-checks) even when the payload
+  types coincide. Reject invalid destination sets and missing arms at compile time.
+
+  [Wait for space]{#wait-for-output} with A queued, B held and C unread.
+  A peer can drain. Free a slot to deliver B to its original destination
+  or close the reader to recover B. Repeat with both selectors and check
+  independent runs at capacities one and two. [End input with B blocked]{#drain-routing}
+  and C buffered. Free space for B and C in order. Collect `Exhausted`
+  before [draining the last items](TESTING.md#route-handoff) to EOF.
+  A second wait returns `None`.
+
+  [Resume after failed selection]{#recover-selection} on the same pinned
+  feed. Recover the third file and its guard or arm error after three
+  decisions. Start at the fourth file. [Retry explicitly](TESTING.md#extend-the-file-workflow)
+  after validation fails. A panic unwinds through owner drop and releases
+  the held item once.
 
 #### Stop a route and recover unread input
 
@@ -139,28 +138,26 @@ and releases by ID. Retained readers drain accepted items once to EOF.
 Restart the borrowed source at its next unread item. An independent
 queue stays usable.
 
-- [ ] [**Resume a feed after a failed selection.**]{#recover-selection .task} *M*
-  Fail the third file's guard after two deliveries. Collect the original
-  file and error after three decisions. Restart at the fourth file.
-  Repeat with a selector error and [explicit validation and retry](TESTING.md#typed-route-checks).
-  On panic, unwind through owner drop and release the held item once.
-- [ ] [**Recover a refused send when receivers leave.**]{#recover-send .task} *M*
-  Close an unselected output and continue on its peer. For a selected
-  output already closed or closed while B waits, return B and its
-  original destination once. Dropping the collection closes only
-  untaken receivers. [Drop a reader](TESTING.md#route-disposal) and
-  see A released once before repolling the live sender. Close a
-  retained reader instead and drain A.
-  [Close the final output while idle]{#close-idle-route}. Mix close
-  and drop in [every order](TESTING.md#route-closure-probe). Require
-  `OutputsClosed` before another read. Also [close inside the source
+- [ ] [**Stop intake when the last output closes.**]{#recover-send .task} *M*
+  [Close the final output while idle]{#close-idle-route}. Wake the owner
+  and report `OutputsClosed` without another read. If all outputs closed
+  before the first poll, skip attachment and upstream starts. Check
+  standalone and piped inputs, including a long filter scan. Mix close
+  and drop in [every order](TESTING.md#route-closure-probe). [Close inside the source
   poll](TESTING.md#intake-boundary). Settle a yielded item once,
   count one selector invocation for it, preserve exhaustion on EOF
   and never poll again after closure.
   [Close during selection](TESTING.md#suspended-selection) and
   recover the held item with the selection error or refused destination.
-- [ ] [**Interrupt a wait or cancel a route.**]{#cancel-route .task} *M*
-  Resume an interrupted wait. Separately cancel or drop before first
+  Preserve [existing refusal and disposal](TESTING.md#route-baseline).
+  An open peer still works. If the destination closes before the send
+  or while B waits, return B and its original destination once. Dropping the collection
+  closes only untaken receivers. [Dropping a reader](TESTING.md#route-disposal)
+  releases A before the sender runs again. Closing it permits draining A.
+- [ ] [**Cancel a route and collect its outcome once.**]{#cancel-route .task} *M*
+  Dropping a pending wait already allows another wait. Add
+  `request_cancel` on the owner and return `Cancelled` once if it wins.
+  Preserve wait resumption. Separately cancel or drop before first
   poll, while idle, during selection and during a blocked send. Repeat
   with selection suspended after all receivers close. Require immediate
   local cleanup without another poll. Race cancellation with
@@ -168,11 +165,13 @@ queue stays usable.
   cause wins. Drop releases an uncollected return. After acceptance
   the receiver keeps B in either order. [Outcome rules](DESIGN.md#route-outcome)
 
-### Keep related items on one output
+#### Keep related items on one output
 
 Reuse [bounded handoff](#wait-for-output) and [router shutdown](#stop-a-route-and-recover-unread-input)
 for indexed outputs. Run the [partition workflow](TESTING.md#partition-checks)
 with the same [execution modes](TESTING.md#routed-pipes).
+The current route takes a fixed enum of destinations. A partitioner
+creates readers from a configured count and assigns each key to one of them.
 
 - [ ] [**Partition by a stable key.**]{#route-by-key .task} *M*
   Declare `Partition<Articles, ByKey<ArticleId, StableHash>>`. Read
@@ -188,37 +187,43 @@ with the same [execution modes](TESTING.md#routed-pipes).
   on its peer and resume in arrival order across colliding keys.
   Repeat shutdown on a full partition. [Close all readers during
   extraction](TESTING.md#suspended-selection) and recover the extraction error.
-- [ ] [**Borrow a key from the original item.**]{#borrow-partition-key .task} *S*
+
+  [Borrow a key from the original item]{#borrow-partition-key}.
   [Map a borrowed slice](TESTING.md#shared-assignment) before moving
   its item. Check one storage address and zero key allocations for
   synchronous and suspended extractors. Let the [assignment future](TESTING.md#assignment-transfer)
   retain just the borrowed field.
-- [ ] [**Recover an invalid custom assignment.**]{#custom-partition .task} *S*
+
+  [Recover an invalid custom assignment]{#custom-partition}.
   Supply a custom mapping that returns the configured count as an index.
   Return the revision with the attempted index and count, distinguish
   it from extraction failure and leave the next item unread.
 
-### Compose a route with stream stages
+#### Compose a route with stream stages
 
 Use both [named outputs](#route-an-open-feed-to-bounded-outputs) and
 [keyed partitions](#keep-related-items-on-one-output) in the
 [publishing workflow](TESTING.md#routed-pipes). Exercise pipeline
 composition inline and with upstream Tokio and Smol local and worker
-stages. Selection stays on the caller.
+stages. Selection stays on the caller. [Pipelines ending in a named route
+already work inline](TESTING.md#route-baseline). Reuse that path for the
+publisher and verify the remaining execution modes and failure paths.
 
-- [ ] [**End a stream pipe with a route.**]{#route-pipe .task} *M*
-  Use the same `StartRoute` call after `Map`, `Filter` and `FilterMap`
-  in `PipeHandlers`. Verify lazy attachment, skipped items and an item
-  error followed by success. Close all outputs before polling and
-  require zero attachments and zero upstream starts. [Close during
-  a long filter scan](TESTING.md#intake-boundary). Feed a receiver
+- [ ] [**Route a publishing feed through named and keyed outputs.**]{#route-pipe .task} *M*
+  Show the end-to-end workflow in a runnable example. Lend the publishing
+  receiver to a partition and verify each revision reaches one final
+  reader. Reuse `StartRoute` after `Map`, `Filter` and `FilterMap` in
+  `PipeHandlers`. Verify lazy attachment, skips and an item error followed
+  by success. Repeat the [closure checks](#recover-send) across bindings,
+  including [closure during a long filter scan](TESTING.md#intake-boundary). Feed a receiver
   into a downstream map. [Search a lent output](TESTING.md#route-search)
   and resume or close and drain after a match or predicate error.
   In the [file workflow](TESTING.md#case-grouping), pause warnings,
   resume in router arrival order and retain each failed file's index
   across reversed, identical errors. Fail selection on an upstream
   error and recover both errors separately.
-- [ ] [**Keep an upstream stage available after routing stops.**]{#route-upstream .task} *M*
+
+  [Keep upstream failure visible after routing stops]{#route-upstream}.
   Compare an embedded `stream::Queue` with a separately owned queue
   lent to the router. Vary map, queue and route limits independently.
   Observe an upstream task failure even when routing reports EOF.

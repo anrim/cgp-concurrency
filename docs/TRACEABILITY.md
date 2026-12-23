@@ -269,40 +269,47 @@ capacity, delivery, item errors and shutdown.
 
 ## Stream routing {.traceability}
 
-[Route an open feed to bounded outputs](REQUIREMENTS.md#need-stream-routing) · [Typed workflow](TESTING.md#typed-route-checks "Validates") · [Borrowed variants](TESTING.md#variant-checks "Validates") · [Shutdown workflow](TESTING.md#router-shutdown "Validates") · [Pipeline workflow](TESTING.md#routed-pipes "Validates") · [Search an output](TESTING.md#route-search "Validates")
+[Route an open feed to bounded outputs](REQUIREMENTS.md#need-stream-routing) · [File workflow](TESTING.md#typed-route-checks "Validates") · [Borrowed variants](TESTING.md#variant-checks "Validates") · [Bounded handoff](TESTING.md#route-handoff "Validates") · [Selection recovery](TESTING.md#extend-the-file-workflow "Validates") · [Shutdown workflow](TESTING.md#router-shutdown "Validates") · [Pipeline workflow](TESTING.md#routed-pipes "Validates") · [Search an output](TESTING.md#route-search "Validates")
+
+The file workflow resumes the open feed after a selection failure and drains
+accepted files after closure. The log collector retries a rejected entry explicitly.
+The event workflow covers borrowed dispatch by variant. A blocked send can
+resume or return the refused item. The [inline checks](TESTING.md#route-baseline "Verifies")
+cover selected restarts and named pipelines. Full closure and cancellation
+checks, partition composition and upstream execution modes remain open.
 
 | Requirement | Design | Task or implementation | Verification | Status |
 | --- | --- | --- | --- | --- |
-| [Declare a typed stream route](REQUIREMENTS.md#req-declare-stream-route) | [Typed route] | [Route files], [Wait for space], [Route pipe] | [Route checks], [Routed pipes] | Planned |
-| [Select a destination for one item](REQUIREMENTS.md#req-select-borrowed-route) | [Typed route], [Borrowed promotions] | [Route files] | [Route checks] | Planned |
-| [Require a complete routing decision](REQUIREMENTS.md#req-exhaustive-route) | [Typed route] | [Route files] | [Route checks] | Planned |
-| [Distinguish named destinations](REQUIREMENTS.md#req-route-identity) | [Typed route] | [Route files] | [Route checks] | Planned |
-| [Route by variant name](REQUIREMENTS.md#req-route-by-variant-name) | [Typed route], [Variant routing] | [Route variants] | [Variant checks] | Planned |
-| [Compose a terminal route](REQUIREMENTS.md#req-compose-stream-route) | [Stream reuse], [Route composition], [Typed queue] | [Route pipe], [Retain upstream] | [Routed pipes] | Planned |
-| [Configure bounded outputs](REQUIREMENTS.md#req-configure-route-capacity) | [Typed route], [Capacity rules] | [Route files], [Wait for space], [Retain upstream] | [Route checks], [Routed pipes] | Planned |
-| [Deliver while the feed stays open](REQUIREMENTS.md#req-live-route) | [Route composition] | [Route files], [Route variants] | [Route checks] | Planned |
-| [Start routing on demand](REQUIREMENTS.md#req-route-lazy-start) | [Route composition], [Route outcome] | [Route files], [Cancel route], [Route pipe], [Recover send] | [Route checks], [Routed pipes], [Intake boundary] | Planned |
-| [Take a named receiver once](REQUIREMENTS.md#req-take-route-output) | [Typed route] | [Route files] | [Route checks] | Planned |
-| [Resume after an output search](REQUIREMENTS.md#req-route-search) | [Route composition], [Typed route] | [Route pipe] | [Output search] | Planned |
-| [Hold an untaken receiver](REQUIREMENTS.md#req-untaken-output) | [Typed route] | [Wait for space] | [Route checks], [Router shutdown] | Planned |
-| [Release abandoned receivers](REQUIREMENTS.md#req-abandon-output) | [Typed route], [Stream reuse], [Publishing] | [Recover send] | [Route checks], [Router shutdown], [Receiver disposal] | Planned |
-| [Give the router dedicated outputs](REQUIREMENTS.md#req-give-the-router-dedicated-outputs) | [Publishing], [Typed route] | [Route files], [Wait for space], [Recover send], [Cancel route] | [Route checks], [Router shutdown] | Planned |
-| [Deliver each item to its selected output](REQUIREMENTS.md#req-deliver-each-item-to-its-selected-output) | [Typed route], [Publishing] | [Route files], [Route variants], [Wait for space], [Recover send], [Cancel route], [Route by key], [Route pipe] | [Route checks], [Routed pipes], [Partition checks], [Router shutdown] | Planned |
-| [Report a routing check failure](REQUIREMENTS.md#req-report-a-routing-check-failure) | [Publishing], [Typed route], [Route composition] | [Route files], [Recover selection], [Recover send], [Route pipe] | [Route checks], [Router shutdown], [Routed pipes], [Suspended selection] | Planned |
-| [Keep each output in arrival order](REQUIREMENTS.md#req-keep-each-output-in-arrival-order) | [Publishing], [Route composition] | [Wait for space], [Route pipe], [Route by key] | [Routed pipes], [Partition checks], [Router shutdown] | Planned |
-| [Drain routed outputs after input closes](REQUIREMENTS.md#req-drain-routed-outputs-after-input-closes) | [Publishing] | [Wait for space] | [Router shutdown] | Planned |
-| [Pause intake at a full output](REQUIREMENTS.md#req-pause-intake-at-a-full-output) | [Capacity rules], [Route composition] | [Wait for space], [Route by key] | [Routed pipes], [Router shutdown] | Planned |
-| [Account for a router item at shutdown](REQUIREMENTS.md#req-account-for-a-router-item-at-shutdown) | [Publishing], [Route outcome] | [Cancel route] | [Router shutdown], [Suspended selection] | Planned |
-| [Report destination closure](REQUIREMENTS.md#req-report-destination-closure) | [Publishing], [Route outcome] | [Wait for space], [Recover send] | [Router shutdown], [Suspended selection] | Planned |
-| [Finish when all outputs close](REQUIREMENTS.md#req-idle-outputs-closed) | [Route outcome], [Stream reuse] | [Recover send], [Cancel route], [Route by key] | [Router shutdown], [Output closure checks], [Intake boundary], [Suspended selection] | Planned |
-| [Settle a read racing the last output closure](REQUIREMENTS.md#req-route-poll-close) | [Route outcome] | [Recover send], [Route by key] | [Intake boundary], [Router shutdown] | Planned |
-| [Stop during a long filter scan](REQUIREMENTS.md#req-route-skip-yield) | [Route composition], [Shared processing] | [Route pipe] | [Intake boundary], [Routed pipes] | Planned |
-| [Release a panicking selection](REQUIREMENTS.md#req-route-unwind) | [Route outcome] | [Recover selection] | [Router shutdown] | Planned |
-| [Resolve a send during shutdown](REQUIREMENTS.md#req-resolve-a-send-during-shutdown) | [Route outcome] | [Recover send], [Cancel route] | [Router shutdown], [Output closure checks] | Planned |
-| [Drain outputs after the router stops](REQUIREMENTS.md#req-drain-outputs-after-the-router-stops) | [Publishing] | [Wait for space], [Recover selection], [Recover send], [Cancel route] | [Router shutdown] | Planned |
-| [Interrupt a routing wait](REQUIREMENTS.md#req-interrupt-route-wait) | [Route outcome] | [Cancel route] | [Router shutdown], [Output closure checks], [Suspended selection] | Planned |
-| [Collect the routing outcome](REQUIREMENTS.md#req-route-outcome) | [Route outcome], [Route composition] | [Wait for space], [Recover selection], [Recover send], [Cancel route], [Retain upstream] | [Router shutdown], [Output closure checks], [Routed pipes] | Planned |
-| [Resume a borrowed feed](REQUIREMENTS.md#req-resume-route) | [Route composition], [Stream reuse] | [Recover selection], [Recover send], [Cancel route], [Retain upstream], [Route pipe] | [Route checks], [Routed pipes], [Router shutdown] | Planned |
+| [Declare a typed stream route](REQUIREMENTS.md#req-declare-stream-route) | [Typed route] | [Named route], [Route pipe] | [Route checks], [Named handoff], [Routed pipes] | Partial — composition across executor bindings open |
+| [Select a destination for one item](REQUIREMENTS.md#req-select-borrowed-route) | [Typed route], [Borrowed promotions] | [Named route] | [Route checks] | Documented |
+| [Require a complete routing decision](REQUIREMENTS.md#req-exhaustive-route) | [Typed route] | [Named route] | [Route checks] | Documented |
+| [Distinguish named destinations](REQUIREMENTS.md#req-route-identity) | [Typed route] | [Named route] | [Route checks] | Documented |
+| [Route by variant name](REQUIREMENTS.md#req-route-by-variant-name) | [Typed route], [Variant routing] | [Route variants] | [Variant checks] | Documented |
+| [Compose a terminal route](REQUIREMENTS.md#req-compose-stream-route) | [Stream reuse], [Route composition], [Typed queue] | [Named route], [Queue provider], [Route pipe] | [Route baseline], [Routed pipes] | Partial — pipeline workflows across bindings open |
+| [Configure bounded outputs](REQUIREMENTS.md#req-configure-route-capacity) | [Typed route], [Capacity rules] | [Named route], [Route pipe] | [Route checks], [Named handoff], [Routed pipes] | Partial — independent stage limits open |
+| [Deliver while the feed stays open](REQUIREMENTS.md#req-live-route) | [Route composition] | [Named route], [Route variants] | [Route checks], [Variant checks] | Documented |
+| [Start routing on demand](REQUIREMENTS.md#req-route-lazy-start) | [Route composition], [Route outcome] | [Named route], [Cancel route], [Route pipe], [Close outputs] | [Route baseline], [Route checks], [Routed pipes], [Intake boundary] | Partial — closed outputs still allow a read, cancellation open |
+| [Take a named receiver once](REQUIREMENTS.md#req-take-route-output) | [Typed route] | [Named route] | [Route checks] | Documented |
+| [Resume after an output search](REQUIREMENTS.md#req-route-search) | [Route composition], [Typed route] | [Named route], [Search], [Route pipe] | [Route baseline], [Output search] | Partial — search failure and close after search open |
+| [Hold an untaken receiver](REQUIREMENTS.md#req-untaken-output) | [Typed route] | [Named route] | [Named handoff] | Documented |
+| [Release abandoned receivers](REQUIREMENTS.md#req-abandon-output) | [Typed route], [Stream reuse], [Publishing] | [Named route], [Close outputs] | [Route baseline], [Route checks], [Router shutdown], [Receiver disposal] | Partial — disposal races and reader lifetime checks open |
+| [Give the router dedicated outputs](REQUIREMENTS.md#req-give-the-router-dedicated-outputs) | [Publishing], [Typed route] | [Named route], [Close outputs], [Cancel route] | [Route checks], [Named handoff], [Selection recovery], [Router shutdown] | Partial — receiver disposal and cancellation open |
+| [Deliver each item to its selected output](REQUIREMENTS.md#req-deliver-each-item-to-its-selected-output) | [Typed route], [Publishing] | [Named route], [Route variants], [Close outputs], [Cancel route], [Route by key], [Route pipe] | [Route checks], [Variant checks], [Named handoff], [Selection recovery], [Routed pipes], [Partition checks], [Router shutdown] | Partial — cancellation, partitioning and composition open |
+| [Report a routing check failure](REQUIREMENTS.md#req-report-a-routing-check-failure) | [Publishing], [Typed route], [Route composition] | [Named route], [Route variants], [Close outputs], [Route pipe] | [Route baseline], [Route checks], [Variant checks], [Selection recovery], [Router shutdown], [Routed pipes], [Suspended selection] | Partial — closure races and upstream errors across bindings open |
+| [Keep each output in arrival order](REQUIREMENTS.md#req-keep-each-output-in-arrival-order) | [Publishing], [Route composition] | [Named route], [Route pipe], [Route by key] | [Named handoff], [Routed pipes], [Partition checks], [Router shutdown] | Partial — per-key and pipeline order open |
+| [Drain routed outputs after input closes](REQUIREMENTS.md#req-drain-routed-outputs-after-input-closes) | [Publishing] | [Named route] | [Named handoff] | Documented |
+| [Pause intake at a full output](REQUIREMENTS.md#req-pause-intake-at-a-full-output) | [Capacity rules], [Route composition] | [Named route], [Route by key] | [Named handoff], [Routed pipes], [Router shutdown] | Partial — keyed routing open |
+| [Account for a router item at shutdown](REQUIREMENTS.md#req-account-for-a-router-item-at-shutdown) | [Publishing], [Route outcome] | [Named route], [Cancel route] | [Route baseline], [Router shutdown], [Suspended selection] | Partial — explicit cancellation and other pending states open |
+| [Report destination closure](REQUIREMENTS.md#req-report-destination-closure) | [Publishing], [Route outcome] | [Named route], [Close outputs] | [Route baseline], [Named handoff], [Router shutdown], [Suspended selection] | Partial — closure during selection and restart coverage open |
+| [Finish when all outputs close](REQUIREMENTS.md#req-idle-outputs-closed) | [Route outcome], [Stream reuse] | [Close outputs], [Cancel route], [Route by key] | [Route baseline], [Router shutdown], [Output closure checks], [Intake boundary], [Suspended selection] | Planned — idle owner receives no wake on final closure |
+| [Settle a read racing the last output closure](REQUIREMENTS.md#req-route-poll-close) | [Route outcome] | [Close outputs], [Route by key] | [Intake boundary], [Router shutdown] | Planned |
+| [Stop during a long filter scan](REQUIREMENTS.md#req-route-skip-yield) | [Route composition], [Shared processing] | [Close outputs], [Route pipe] | [Intake boundary], [Routed pipes] | Planned |
+| [Release a panicking selection](REQUIREMENTS.md#req-route-unwind) | [Route outcome] | [Named route] | [Selection recovery] | Documented |
+| [Resolve a send during shutdown](REQUIREMENTS.md#req-resolve-a-send-during-shutdown) | [Route outcome] | [Close outputs], [Cancel route] | [Router shutdown], [Output closure checks] | Planned |
+| [Drain outputs after the router stops](REQUIREMENTS.md#req-drain-outputs-after-the-router-stops) | [Publishing] | [Named route], [Close outputs], [Cancel route] | [Named handoff], [Selection recovery], [Router shutdown] | Partial — cancellation and owner drop open |
+| [Interrupt a routing wait](REQUIREMENTS.md#req-interrupt-route-wait) | [Route outcome] | [Named route], [Cancel route] | [Route baseline], [Router shutdown], [Output closure checks], [Suspended selection] | Partial — cancellation and suspended selection open |
+| [Collect the routing outcome](REQUIREMENTS.md#req-route-outcome) | [Route outcome], [Route composition] | [Named route], [Close outputs], [Cancel route], [Route pipe] | [Named handoff], [Selection recovery], [Router shutdown], [Output closure checks], [Routed pipes] | Partial — interrupted waits, remaining exits and pipeline outcomes open |
+| [Resume a borrowed feed](REQUIREMENTS.md#req-resume-route) | [Route composition], [Stream reuse] | [Named route], [Close outputs], [Cancel route], [Route pipe] | [Route baseline], [Route checks], [Selection recovery], [Routed pipes], [Router shutdown] | Partial — shutdown paths and upstream prefetch coverage open |
 
 ## Stream partitioning {#stream-partition .traceability}
 
@@ -310,15 +317,15 @@ capacity, delivery, item errors and shutdown.
 
 | Requirement | Design | Task or implementation | Verification | Status |
 | --- | --- | --- | --- | --- |
-| [Declare a keyed partition](REQUIREMENTS.md#req-declare-partition) | [Typed partitions] | [Route by key], [Custom partition], [Route pipe] | [Partition checks], [Routed pipes] | Planned |
+| [Declare a keyed partition](REQUIREMENTS.md#req-declare-partition) | [Typed partitions] | [Route by key], [Route pipe] | [Partition checks], [Routed pipes] | Planned |
 | [Reuse a partition ID](REQUIREMENTS.md#req-partition-id-marker) | [Typed partitions] | [Route by key] | [Group ID checks], [Partition checks] | Planned |
-| [Partition without copying a key](REQUIREMENTS.md#req-partition-borrowed-key) | [Typed partitions] | [Borrow partition key] | [Partition checks], [Shared assignment], [Assignment transfer] | Planned |
-| [Configure a fixed partition set](REQUIREMENTS.md#req-partition-count) | [Typed partitions] | [Route by key], [Custom partition] | [Partition checks], [Layout setup], [Shared assignment] | Planned |
+| [Partition without copying a key](REQUIREMENTS.md#req-partition-borrowed-key) | [Typed partitions] | [Route by key] | [Partition checks], [Shared assignment], [Assignment transfer] | Planned |
+| [Configure a fixed partition set](REQUIREMENTS.md#req-partition-count) | [Typed partitions] | [Route by key] | [Partition checks], [Layout setup], [Shared assignment] | Planned |
 | [Take partition readers by ID](REQUIREMENTS.md#req-partition-readers) | [Typed partitions], [Typed route] | [Route by key] | [Partition checks] | Planned |
 | [Keep a key on one output](REQUIREMENTS.md#req-keep-a-key-on-one-output) | [Typed partitions] | [Route by key] | [Layout setup], [Partition checks], [Shared assignment] | Planned |
-| [Map equivalent byte keys consistently](REQUIREMENTS.md#req-partition-bytes) | [Typed partitions] | [Route by key], [Custom partition], [Serialize jobs] | [Shared assignment], [Partition checks] | Planned |
+| [Map equivalent byte keys consistently](REQUIREMENTS.md#req-partition-bytes) | [Typed partitions] | [Route by key], [Serialize jobs] | [Shared assignment], [Partition checks] | Planned |
 | [Wait for the assigned partition](REQUIREMENTS.md#req-partition-full) | [Typed partitions], [Capacity rules] | [Route by key], [Route pipe] | [Partition checks], [Router shutdown], [Routed pipes] | Planned |
-| [Settle a stopped partitioned feed](REQUIREMENTS.md#req-partition-stop) | [Typed partitions], [Stream reuse], [Route outcome], [Typed route] | [Route by key], [Custom partition], [Route pipe] | [Partition checks], [Router shutdown], [Output closure checks], [Receiver disposal], [Routed pipes], [Suspended selection] | Planned |
+| [Settle a stopped partitioned feed](REQUIREMENTS.md#req-partition-stop) | [Typed partitions], [Stream reuse], [Route outcome], [Typed route] | [Route by key], [Route pipe] | [Partition checks], [Router shutdown], [Output closure checks], [Receiver disposal], [Routed pipes], [Suspended selection] | Planned |
 
 ## Runtime choice {.traceability}
 
@@ -878,12 +885,8 @@ capacity, delivery, item errors and shutdown.
 [Worker transfers]: DESIGN.md#borrowing-errors-and-worker-boundaries "Realizes"
 [Workspace]: DESIGN.md#current-concurrency-workspace "Realizes"
 
-[Recover selection]: ROADMAP.md#recover-selection "Addresses"
 [Cancel route]: ROADMAP.md#cancel-route "Addresses"
 [Route pipe]: ROADMAP.md#route-pipe "Addresses"
-[Retain upstream]: ROADMAP.md#route-upstream "Addresses"
-[Borrow partition key]: ROADMAP.md#borrow-partition-key "Addresses"
-[Custom partition]: ROADMAP.md#custom-partition "Addresses"
 [Count exits]: ROADMAP.md#count-exits "Addresses"
 [Count skips]: ROADMAP.md#count-skips "Addresses"
 [Observation cost]: ROADMAP.md#observation-cost "Addresses"
@@ -920,7 +923,7 @@ capacity, delivery, item errors and shutdown.
 [Parent trace]: ROADMAP.md#parent-trace "Addresses"
 [Recover claim]: ROADMAP.md#queue-crash "Addresses"
 [Recover receipt]: ROADMAP.md#queue-receipt "Addresses"
-[Recover send]: ROADMAP.md#recover-send "Addresses"
+[Close outputs]: ROADMAP.md#recover-send "Addresses"
 [Registry formats]: ROADMAP.md#negotiate-registry-formats "Addresses"
 [Resume workflow]: ROADMAP.md#resume-checkpoint "Addresses"
 [Forward target]: ROADMAP.md#proxy-forward "Addresses"
@@ -937,8 +940,6 @@ capacity, delivery, item errors and shutdown.
 [Balance feed]: ROADMAP.md#balance-feed "Addresses"
 [Worker health]: ROADMAP.md#worker-health "Addresses"
 [Least loaded]: ROADMAP.md#least-loaded "Addresses"
-[Route files]: ROADMAP.md#route-files "Addresses"
-[Route variants]: ROADMAP.md#route-variants "Addresses"
 [Run events]: ROADMAP.md#read-run-history "Addresses"
 [Serialize jobs]: ROADMAP.md#serialize-jobs "Addresses"
 [Service failures]: ROADMAP.md#preserve-service-failures "Addresses"
@@ -947,7 +948,6 @@ capacity, delivery, item errors and shutdown.
 [Trace cleanup]: ROADMAP.md#trace-cleanup "Addresses"
 [Transfer key]: ROADMAP.md#partition-handoff "Addresses"
 [Typed build]: ROADMAP.md#select-build-profile "Addresses"
-[Wait for space]: ROADMAP.md#wait-for-output "Addresses"
 [Worker loss]: ROADMAP.md#remote-workers "Addresses"
 
 [Accumulator]: ../crates/main/cgp-handler-extra/src/accumulate.rs "Implements"
@@ -990,6 +990,8 @@ capacity, delivery, item errors and shutdown.
 [Macro exports]: ../crates/main/cgp-concurrency/src/lib.rs "Implements"
 [Mapped graphs]: ../crates/main/cgp-concurrency/examples/graph_checks.rs "Implements"
 [Match cases]: ../crates/main/cgp-handler-extra/src/match_handlers.rs "Implements"
+[Named route]: ../crates/main/cgp-concurrency/src/stream/route.rs "Implements"
+[Route variants]: ../crates/main/cgp-concurrency/examples/route_events.rs "Implements"
 [Offload]: ../crates/rtes/cgp-concurrency-runtime/src/offload.rs "Implements"
 [Owned predicate]: ../crates/main/cgp-handler-extra/src/keep.rs "Implements"
 [Owned stages]: ../crates/main/cgp-concurrency/src/stream/connection/owned.rs "Implements"
@@ -1169,8 +1171,11 @@ capacity, delivery, item errors and shutdown.
 [Match types]: TESTING.md#match-types "Verifies"
 [Match consumers]: TESTING.md#match-consumers "Verifies"
 [Match transfer]: TESTING.md#match-transfer "Verifies"
+[Route baseline]: TESTING.md#route-baseline "Verifies"
 [Route checks]: TESTING.md#typed-route-checks "Verifies"
 [Variant checks]: TESTING.md#variant-checks "Verifies"
+[Named handoff]: TESTING.md#route-handoff "Verifies"
+[Selection recovery]: TESTING.md#extend-the-file-workflow "Verifies"
 [Routed pipes]: TESTING.md#routed-pipes "Verifies"
 [Output search]: TESTING.md#route-search "Verifies"
 [Partition checks]: TESTING.md#partition-checks "Verifies"

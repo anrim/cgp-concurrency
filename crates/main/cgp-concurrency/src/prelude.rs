@@ -17,7 +17,7 @@ pub use crate::runtime::{
 };
 pub use crate::stream::{
     All, Any, AttachStream, CollectMap, Connection, ConnectionOutcome, Filter, FilterMap, Find,
-    Fold, Map, Queue, Reduce,
+    Fold, Map, Queue, Reduce, Route, RouteOutcome, StartRoute,
 };
 pub use crate::{
     AsyncExecutor, AsyncExecutorComponent, BranchExecutor, CanRunHandlerGraph,

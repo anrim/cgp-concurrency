@@ -95,7 +95,7 @@ for future work.
 | [Define a bounded stream pipeline once](TRACEABILITY.md#stream-queue){#case-stream-queue .verification .validation} | [One queue type](#queue-executors) runs in all five modes. The [pipe test](#queue-composition) checks attachment and delivery through adjacent stages. | The [log reader](#stream-queue) reports a bad line, reads a valid status on the open feed and then drains. |
 | [Reuse a check without giving up the input](TRACEABILITY.md#borrowed-promotions){#case-borrowed-promotions .verification .validation} | [Nine conversions](#promotion-checks), [compatibility](#promotion-compatibility) and [zero allocations](#borrowed-execution-checks) on the caller. | The [gateway](#promotion-workflow) propagates an error, inspects it on another call and selects a producer default. |
 | [Choose the first matching handler](TRACEABILITY.md#ordered-match){#case-ordered-match .verification .validation} | [Dispatch](#match-checks), [drop and reuse](#match-lifecycle) and [allocation](#borrowed-execution-checks) on the caller. Compile [public types](#match-types) and [transfer](#match-transfer). | Compare with native Rust `match`, then [reuse a boolean policy](#match-consumers) in two consumers. |
-| [Route an open feed](TRACEABILITY.md#stream-routing){#case-stream-routing .verification .validation} | Planned [typed selection](#typed-route-checks), [composition across bindings](#routed-pipes) and [shutdown](#router-shutdown). | Route two files before EOF, recover the third and restart at the fourth. |
+| [Route an open feed](TRACEABILITY.md#stream-routing){#case-stream-routing .verification .validation} | [Typed selection](#typed-route-checks), [variant dispatch](#variant-checks), [bounded handoff](#route-handoff) and [selection recovery](#extend-the-file-workflow) run on the caller. [Composition across bindings](#routed-pipes) and [further shutdown checks](#router-shutdown) remain open. | Read two files before EOF, recover a rejected third file and resume at the fourth. Retry a rejected log entry explicitly. Route one revision by event name. Drain both readers after exhaustion. |
 | [Keep keys together](TRACEABILITY.md#stream-partition){#case-stream-partition .verification .validation} | Planned [partition checks](#partition-checks) with the routing modes. | Pause and drain colliding keys on a live article feed. |
 | [Inspect admission capacity](TRACEABILITY.md#destination-capacity){#case-destination-capacity .verification .validation} | Planned [queue and output readings](#capacity-checks). | Locate a waiting send and account for each accepted item through drain or discard. |
 | [Compare unfinished work](TRACEABILITY.md#destination-load){#case-destination-load .verification .validation} | Planned [load samples](#load-checks). | Distinguish idle and busy consumers with equal free space. |
@@ -854,73 +854,177 @@ cargo test --locked -p cgp-handler-extra --doc MatchHandlers -- --show-output
 cargo +nightly-2026-10-17 test --locked -p cgp-handler-extra --doc -- --show-output
 ```
 
+### Typed routing on a live feed {#typed-route-checks .verification .validation}
+
+The [file example](../crates/main/cgp-concurrency/examples/route_files.rs)
+validates [stream routing](TRACEABILITY.md#stream-routing) on the caller.
+The facade doctest and [downstream acceptance test](../crates/tests/cgp-concurrency-tests/tests/acceptance/main.rs)
+lend a pinned feed to the owner under a non-unit tag with one slot per
+output. Compare a direct borrowed check with routing the same file.
+Take the text receiver first and try taking it again. Send the plain text
+file after reading the Markdown file. Once both arrive, buffer an unsupported
+file and `next.md`. Recover the third file and its error after exactly three
+decisions. Both readers reach EOF. Let the owner leave scope and lend the
+same stream to a fresh run. Read `next.md` before closing the feed.
+Expect four decisions in total and exhaustion on the second run.
+
+The [focused tests](../crates/tests/cgp-concurrency-tests/tests/routing.rs)
+exercise the facade without an executor binding.
+
+- Check native `ComputerRef` and `TryComputerRef`, their promotions and
+  `Computer` and `TryComputer` over `&Request` against expected variants
+  and errors. Application equality groups Blue, Green and Maintenance.
+  Compare discriminants and take the middle receiver first. Verify the
+  original path at each output. The file example needs no equality implementation.
+- Route to a single destination, then reject an empty path. Recover the
+  rejected request with its error and drain only the accepted request.
+- Gate the first of two overlapping guards. Record reads, selector calls
+  before polling and guard evaluations by path. Both readers stay pending
+  until releasing the gate wakes the owner. Preview takes the first
+  matching arm. An ordinary request takes the default.
+- Read capacity once at setup, including an unpolled run. Change it before
+  polling. Fill two queues in the same run and check each holds the original
+  limit of one or two items. The owner holds the next item. Dropping before
+  polling makes no reads and closes every output.
+  [Resume after backpressure](#route-handoff) on a standalone route.
+  [Independent pipeline limits](#routed-pipes) remain open.
+
+The [routing doctests](../crates/main/cgp-concurrency/src/stream/route.rs)
+accept unit variants and the downstream tests also use explicit `Nil`.
+The pinned nightly checks the error codes for missing `route_capacity`,
+a predicate returning `bool`, an empty enum, a non-`Nil` payload, an
+incomplete guarded match, the wrong enum, the wrong code tag and an
+incompatible input.
+
+The [reader test](../crates/tests/cgp-concurrency-tests/tests/routing.rs)
+forwards both variants of a `Result`. Read the error with `try_next`,
+then collect one item through a borrowed `take`. Repeat with an owning
+`take`. Its drop closes the reader. Expect the blocked item back from
+the owner and the next item still in the source.
+
+The [extended file workflow](#extend-the-file-workflow) checks guard and
+arm failures, panic cleanup and explicit retry.
+
+```sh
+cargo nextest run --locked -p cgp-concurrency-tests --no-default-features \
+  --test routing --test acceptance -E 'binary(=routing) | test(~route_files) | test(~route_events)'
+cargo +nightly-2026-10-17 test --locked -p cgp-concurrency --no-default-features --doc stream::route::
+```
+
+#### Route by a borrowed variant {#variant-checks .verification .validation}
+
+The [release events example](../crates/main/cgp-concurrency/examples/route_events.rs)
+runs as a [facade doctest](../crates/main/cgp-concurrency/src/stream/route.rs)
+and [downstream acceptance test](../crates/tests/cgp-concurrency-tests/tests/acceptance/main.rs).
+Under one `Release` tag, pass a single non-cloneable revision through
+Build, Test and Publish. Compare [borrowed dispatch](DESIGN.md#typed-route)
+with native `match`. Count one arm call for the direct check and one for
+routing each event. Use the revision from each reader to create the next
+event while the feed stays open. Check that publication returns the original
+string buffer and all three readers reach EOF without extra items.
+The pinned nightly checks that omitting the Publish arm rejects the route
+with `E0277` even for a Build-only feed.
+
+The [async tests](../crates/tests/cgp-concurrency-tests/tests/routing/variants.rs)
+declare the output variants in a different order and gate each arm once
+for success and once for failure. Check that only the expected arm starts
+and every reader stays pending. Releasing the gate must wake the owner.
+On success only the selected reader gets the event, exactly once. On error
+the caller gets the event and the arm's error, every reader reaches EOF
+without an item and the next input stays unread. Check the original variant,
+revision contents and buffer address in both cases. Both workflows run
+inline with no executor binding.
+[Stream routing](TRACEABILITY.md#stream-routing)
+
+#### Wait for space and drain named outputs {#route-handoff .verification .validation}
+
+In the second [file example](../crates/main/cgp-concurrency/examples/route_files.rs)
+scenario, close the feed while three Markdown files share one slot. Read the
+first text file and free space for the pending sends. Collect `Exhausted`
+once, then `None`, before reading the last file from each queue. The
+[downstream scenario](../crates/tests/cgp-concurrency-tests/tests/acceptance/main.rs)
+must finish without any external wake.
+
+The [handoff tests](../crates/tests/cgp-concurrency-tests/tests/routing/handoff.rs)
+run inline with both `MatchHandlers` and borrowed variant dispatch. Track
+input reads, selector calls, deliveries and releases by ID. Count a call
+as soon as the router requests a future, even if it never polls that future.
+With capacity one, queue P at the peer and A at the selected output.
+Block B and leave C unread. Require a wake when reading A or closing the
+selected output.
+
+- Drain P and reverse the policy. Take the previously untaken receiver.
+  After reading A, verify B is already readable there when the source
+  yields C. Only C follows the changed policy to the peer.
+- Close the feed with C and Q buffered. Draining P leaves B blocked.
+  Reading A admits B and leaves C waiting. Read B, collect exhaustion,
+  then drain Q and C. Expect ABC and PQ in order and EOF on both readers.
+- Reverse the policy and close the selected output. Recover B once with
+  its original destination, drain A and P, and read C from the lent source.
+  The caller controls when B is released. Repeat with each output as
+  the original destination.
+- Interleave two runs of the same type with opposite policies and capacities
+  one and two. Queue distinct items at the same named output in both runs.
+  Fill the two-slot peer before taking its receiver. Free one slot at a time.
+  Completing one run leaves the other blocked until its own reader frees
+  space. Check each run's IDs separately.
+
+[Stream routing](TRACEABILITY.md#stream-routing) · [Further shutdown checks](#router-shutdown)
+
+#### Resume a feed after a failed selection {#extend-the-file-workflow .verification .validation}
+
+The [recovery tests](../crates/tests/cgp-concurrency-tests/tests/routing/recovery.rs)
+repeat the [live file workflow](#typed-route-checks) with `MatchHandlers`
+on the caller. Lend a pinned input with four ready files. Track reads,
+policy calls, guard checks and selected arms by path. Use a separate queue
+for release notifications and check it still works after each exit.
+
+- Both guards match `intro.md`. Only the first runs. Both reject `notes.txt`
+  and the default sends it to Text. Leave both deliveries queued.
+- Suspend the guard for `review.md`. Check three reads and decisions.
+  Wake it with an error. Repeat with a successful guard and a failing arm.
+  Collect the original file and the precise error once, then `None`.
+  Drain both accepted files to EOF while the feed stays open. Only the
+  caller releases the rejected file.
+- In unwind builds, panic in the selected arm for the third file. Catch
+  the panic outside the owner's scope. Check the panic payload and one
+  release of the held file, then drain both accepted files to EOF.
+  Panic-abort builds cannot exercise unwinding.
+
+After each exit, lend the same feed to the same route type with fresh
+receivers. Read `next.md` once before closing the feed. Expect four reads
+and decisions across both runs, then exhaustion and EOF.
+
+The [explicit retry test](../crates/tests/cgp-concurrency-tests/tests/routing/retry.rs)
+repeats [log validation](#case-routing) with `Validate` on a borrowed entry.
+Only the routine entry reaches destination selection and storage. Recover
+the oversized entry with its size, raise the limit and resubmit it.
+Check that alerts receive the original string allocation once.
+
+[Stream routing](TRACEABILITY.md#stream-routing) · [Further shutdown checks](#router-shutdown)
+
+#### Named routing before final closure and cancellation {#route-baseline .verification}
+
+The [routing suite](../crates/tests/cgp-concurrency-tests/tests/routing.rs)
+covers typed selection, variant dispatch, bounded sends and recovery.
+Thirteen additional temporary checks used inline execution and controlled
+polls through the public API. The observations below identify existing
+behavior and gaps. The remaining cases still need coverage in the suite.
+
+| Caller action | Observed result | Remaining work |
+| --- | --- | --- |
+| Drop the output collection after taking one reader. Separately drop a reader with A queued and B blocked. | The taken reader worked. The untaken output refused a send and the feed resumed at the next item. Dropping the full reader released A before repolling and returned B on repoll. | [Disposal races](#route-disposal) and [closure during selection](#suspended-selection). |
+| Drop all outputs before polling or while waiting on empty input. | Both a standalone route and a route after `Map` read a ready item and returned `DestinationClosed`. An idle owner received no wake and stayed pending on repoll. | [Stop before attachment or another read](#intake-boundary) and [wake on final closure](#route-closure-probe). |
+| Interrupt a blocked wait or drop the owner. | A fresh wait completed the original send. Owner drop released B, preserved queued A and left C unread. | [Explicit cancellation and competing outcomes](#router-shutdown). |
+| End `PipeHandlers` with a named route after `Map`, `Filter`, `FilterMap` or `Queue`. | All four delivered. A failed selection on an upstream error kept both errors. After a successful `Find`, a downstream map read the tail. | [Search errors](#route-search), [partition composition and execution modes](#routed-pipes). |
+| Lend an upstream stream to a route. | A lent map resumed at C after B failed. A separately owned queue reported `Drained` after route exhaustion. | [Spawned failures, independent limits and prefetched items](#routed-pipes). |
+
+[Stream routing](TRACEABILITY.md#stream-routing)
+
 ### Checks for planned features {.verification .validation}
 
 Use independent observations to detect missed or duplicate work. Run each
 scenario in every supported execution mode and record any exclusions.
-
-#### Typed routing on a live feed {#typed-route-checks .verification .validation}
-
-Planned for [stream routing](TRACEABILITY.md#stream-routing). Run one
-facade example as a doctest and repeat the workflow downstream. Start
-with a borrowed, pinned feed and capacity one. Call the [same selector](DESIGN.md#typed-route)
-directly on a borrowed file and through the route under a non-unit tag.
-Check the direct decision leaves its input intact. Run the
-[native matches](DESIGN.md#typed-route) first as `ComputerRef` and
-`TryComputerRef`, then through their promoted providers. For `/preview`
-and an ordinary path compare the actual variants. For the empty path
-check the original `TryComputerRef` error and request. Compare existing
-`Computer` and `TryComputer` providers over `&Request`. Repeat with the
-ordered provider and an async policy. Count one selector invocation per
-item separately from guard evaluations. Start stream counters at zero.
-In fresh runs cancel or drop before first poll. Expect zero source
-attachments and reads, and EOF on both receivers.
-
-Count one application capacity lookup per standalone start, including
-an unpolled run. Change the setting before the first read. In the
-[backpressure cases](#router-shutdown), fill each output to its
-initial limit and hold one extra send. Only a fresh run uses the
-new setting. Check independent map and queue limits with [routed pipes](#routed-pipes).
-
-1. Make two guards match the Markdown file. The first wins and the
-   second has zero calls. Read the file while input stays open.
-2. Match neither guard for plain text. Check the catch-all and read the
-   original from the other receiver. Leave a fourth file buffered behind
-   a third whose guard fails after a controlled suspension.
-3. Observe three decisions. Recover the third file with its error and
-   no delivery. Drain both readers to EOF. Release the owner and start
-   the same type with fresh receivers. Its first file must be the fourth.
-   Repeat with a selector error after a successful guard.
-4. Repeat [validation and retry](#case-routing) with alerts and storage.
-   Reject the oversized entry before selecting an output. Raise the
-   limit, retry explicitly and check exactly one delivery to alerts.
-
-Take receivers out of declaration order, then take one again and
-expect `None`. Check one original event at the named receiver
-and zero at its peers. Drop the collection with one receiver taken.
-That receiver still works. Selecting an abandoned output returns the
-item. Route to Blue and Green using a destination enum whose custom
-equality groups them. Take Green first and compare distinct item IDs at
-both receivers. Verify a second enum without equality works. Accept unit
-variants and explicit `Nil`. Reject an empty enum, a non-`Nil` payload,
-an incomplete guarded match, the wrong enum, the wrong tag and an
-incompatible item type.
-
-##### Route by a borrowed variant {#variant-checks .verification .validation}
-
-A Rust 1.89 probe with CGP v0.8.0 used Build, Test and Publish carrying
-the same non-cloneable payload type. A value-only computer saw the same
-input type for all three. Both [tagged aliases](DESIGN.md#typed-route)
-distinguished them. Each async arm suspended, then returned its destination
-or an error, preserving the original in all six cases. Omitting Publish
-or using the matcher directly as a borrowed provider for these tagged
-arms failed to compile. The destination walk needed only `HasFields`
-and `FromVariant`.
-
-Repeat through the public route. Compare with native `match` under the
-same tag. Check one selected arm, one original event at its receiver
-and none at its peers. On failure check the error, original event,
-zero sends and the next event still unread.
 
 #### Compose a terminal route {#routed-pipes .verification .validation}
 
@@ -1131,8 +1235,9 @@ submitter. Require transfer only at the [worker boundary](#nested-submission).
 
 #### Router shutdown {.verification .validation}
 
-Validate [routing an open feed](TRACEABILITY.md#stream-routing)
-by predicate, variant and key. Start with two dedicated capacity-one
+Extend the [named handoff checks](#route-handoff) to validate
+[routing an open feed](TRACEABILITY.md#stream-routing) by predicate,
+variant and key. Start with two dedicated capacity-one
 outputs and take both receivers. The router owns the sole senders.
 Keep a third queue independent and verify it can send and receive after
 each router exit. Use a borrowed source. Route one item to the first output and leave
@@ -1158,9 +1263,12 @@ leave C unread and drain the first receiver normally.
 | Cancel the router, then repeat by dropping its owner | Observe one release of B without a return or delivery. Freeing space cannot restart the send. |
 | End the input feed with C buffered | The send stays pending until A is read. Receive B, then C. Drain the outputs at different rates and observe both end. Compare each ordered list of IDs with the expected assignments and the successful sends. |
 
-In a separate run, fail the predicate for B
-before dispatch. Check that the caller gets the original B and the predicate
-error. Count one decision for B and none for C.
+The [selection recovery checks](#extend-the-file-workflow) cover guard
+failure, selected arm failure and unwinding on a standalone route.
+Extend the same file workflow to cancellation before the first poll.
+Expect no attachment or reads and EOF on both receivers. Separately drop
+the collection with one receiver taken. Check that receiver still works
+and selecting the abandoned output returns the original item.
 
 In a separate run close an unselected output. Deliver an item to the
 open output, then select the closed output and recover the new item.
@@ -1178,11 +1286,6 @@ event, `OutputsClosed` and no extra input read. If an item is already being
 sent, close every output and expect `DestinationClosed` with that item.
 Change the live policy between selection and refusal. Check the outcome
 names the original destination and the selector ran once.
-
-Under panic unwinding, panic inside the selector for B after accepting
-A. Catch outside the owner's scope. Verify B is released once, C stays
-unread and the readers can drain A and reach EOF. Expect no recovered
-B. Exclude panic-abort builds from this unwind-only case.
 
 For either error, cancellation and owner drop, drain both outputs.
 Check that each queued item arrives once, B appears on neither output and
@@ -1228,7 +1331,8 @@ The 22 routing, [balancing](#balance-composition) and [proxy](#proxy-checks)
 checks passed with Rust 1.89, CGP v0.8.0, `async-channel` 2.5.0 and
 `futures-util` 0.3.34 with controlled polls and no runtime binding.
 They exercised the facade's `CooperativeReads` and reproduced the
-private `Calls` mapping step. Public runs remain planned.
+private `Calls` mapping step. The [public route](#route-baseline) still
+needs the full set of closure orders.
 
 The router model passed all 96 combinations of three receivers,
 six close orders, close or drop per receiver, and polling between

@@ -1,0 +1,366 @@
+//! A full destination pauses intake while other readers can still drain.
+use core::cell::{Cell, RefCell};
+use core::num::NonZeroUsize;
+use core::pin::{Pin, pin};
+use std::rc::Rc;
+
+use cgp::core::field::traits::FromVariant;
+use cgp::core::field::types::{Field, Nil};
+use cgp::prelude::*;
+use cgp_concurrency::prelude::*;
+use cgp_concurrency_tests::try_finish;
+use cgp_dispatch::MatchWithFieldHandlersRef;
+use cgp_handler::{
+    Handler, HandlerComponent, HandlerRef, HandlerRefComponent, PromoteRef, TryPromote,
+};
+use cgp_handler_extra::{Case, MatchHandlers};
+use futures_util::{FutureExt, Stream, StreamExt};
+
+use super::ready;
+
+struct Submit;
+const TAG: PhantomData<Submit> = PhantomData;
+
+#[derive(Debug)]
+struct Record {
+    id: char,
+    released: Rc<RefCell<String>>,
+}
+
+impl Drop for Record {
+    fn drop(&mut self) {
+        self.released.borrow_mut().push(self.id);
+    }
+}
+
+#[derive(Debug, CgpData)]
+enum Event {
+    Work(Record),
+    Notice(Record),
+}
+
+impl Event {
+    fn id(&self) -> char {
+        match self {
+            Self::Work(record) | Self::Notice(record) => record.id,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, HasFields, FromVariant)]
+pub enum Lane {
+    Work,
+    Notice,
+}
+
+impl Lane {
+    fn peer(self) -> Self {
+        match self {
+            Self::Work => Self::Notice,
+            Self::Notice => Self::Work,
+        }
+    }
+}
+
+#[derive(HasField)]
+struct App {
+    route_capacity: NonZeroUsize,
+    work_lane: Cell<Lane>,
+    reads: RefCell<String>,
+    calls: RefCell<String>,
+    released: Rc<RefCell<String>>,
+}
+
+impl App {
+    fn new(capacity: usize) -> Self {
+        Self {
+            route_capacity: NonZeroUsize::new(capacity).unwrap(),
+            work_lane: Cell::new(Lane::Work),
+            reads: RefCell::default(),
+            calls: RefCell::default(),
+            released: Rc::default(),
+        }
+    }
+
+    fn feed(&self, ids: &str) -> (async_channel::Sender<Event>, impl Stream<Item = Event> + '_) {
+        // P and Q are notices. Every other ID represents work.
+        let (sender, source) = async_channel::bounded(ids.len());
+        for id in ids.chars() {
+            let record = Record {
+                id,
+                released: self.released.clone(),
+            };
+            let event = match id {
+                'P' | 'Q' => Event::Notice(record),
+                _ => Event::Work(record),
+            };
+            sender.try_send(event).unwrap();
+        }
+        (
+            sender,
+            source.inspect(|item| self.reads.borrow_mut().push(item.id())),
+        )
+    }
+
+    fn destination(&self, is_work: bool) -> Lane {
+        let work = self.work_lane.get();
+        if is_work { work } else { work.peer() }
+    }
+
+    #[track_caller]
+    fn progress(&self, selected: &str, released: &str) {
+        assert_eq!(*self.reads.borrow(), selected, "input reads");
+        assert_eq!(*self.calls.borrow(), selected, "policy calls");
+        assert_eq!(*self.released.borrow(), released, "item releases");
+    }
+}
+
+impl HasErrorType for App {
+    type Error = ();
+}
+
+#[cgp_impl(new CountCalls<P>)]
+impl<P> HandlerRef<Submit, Event> for App
+where
+    P: HandlerRef<App, Submit, Event, Output = Lane>,
+{
+    type Output = Lane;
+
+    fn handle_ref(
+        &self,
+        tag: PhantomData<Submit>,
+        item: &Event,
+    ) -> impl Future<Output = Result<Lane, ()>> {
+        // Count calls even when the returned future is dropped before its first poll.
+        self.calls.borrow_mut().push(item.id());
+        P::handle_ref(self, tag, item)
+    }
+}
+
+type TracedRoute<P> = Route<CountCalls<P>>;
+
+#[cgp_impl(new IsWork)]
+impl HandlerRef<Submit, Event> for App {
+    type Output = bool;
+
+    async fn handle_ref(&self, _: PhantomData<Submit>, item: &Event) -> Result<bool, ()> {
+        Ok(self.destination(matches!(item, Event::Work(_))) == Lane::Work)
+    }
+}
+
+#[cgp_producer]
+fn work() -> Lane {
+    Lane::Work
+}
+
+#[cgp_producer]
+fn notice() -> Lane {
+    Lane::Notice
+}
+
+type ByPredicate = MatchHandlers<Product![Case<IsWork, Work>], Notice>;
+
+#[cgp_impl(new ByName)]
+impl<Name> Handler<Submit, Field<Name, &Record>> for App
+where
+    Lane: FromVariant<Name, Value = Nil>,
+{
+    type Output = Lane;
+
+    async fn handle(&self, _: PhantomData<Submit>, _: Field<Name, &Record>) -> Result<Lane, ()> {
+        let lane = Lane::from_variant(PhantomData::<Name>, Nil);
+        Ok(self.destination(lane == Lane::Work))
+    }
+}
+
+type ByVariant = PromoteRef<TryPromote<MatchWithFieldHandlersRef<TryPromote<ByName>>>>;
+type Outcome = RouteOutcome<Event, Lane, ()>;
+
+#[track_caller]
+fn read(reader: &mut (impl Stream<Item = Event> + Unpin), id: char) {
+    assert_eq!(ready(reader.next()).unwrap().id(), id);
+}
+
+#[track_caller]
+fn assert_exhausted(wait: Pin<&mut impl Future<Output = Option<Outcome>>>) {
+    let Ok(outcome) = try_finish(wait) else {
+        panic!("route stalled after the last send");
+    };
+    assert!(
+        matches!(outcome, Some(RouteOutcome::Exhausted)),
+        "got {outcome:?}"
+    );
+}
+
+#[test]
+fn taking_a_full_lane_resumes_the_original_send_after_a_policy_change() {
+    fn check<P: HandlerRef<App, Submit, Event, Output = Lane>>() {
+        let app = App::new(1);
+        let (feed, input) = app.feed("PABC");
+        // At the instant the source yields C, B must already be readable.
+        let selected = RefCell::new(None);
+        let input = pin!(input.inspect(|event| {
+            if event.id() == 'C' {
+                let mut reader = selected.borrow_mut();
+                read(reader.as_mut().expect("C read before A freed a slot"), 'B');
+            }
+        }));
+        let (owner, mut outputs) = TracedRoute::<P>::start(&app, TAG, input);
+        let mut peer = pin!(outputs.take(Lane::Notice).unwrap());
+        let mut owner = pin!(owner);
+        let mut wait = pin!(owner.as_mut().wait());
+        let blocked = try_finish(wait.as_mut()).expect_err("B is waiting behind A");
+        app.progress("PAB", "");
+        read(&mut peer, 'P');
+        assert!(peer.next().now_or_never().is_none());
+
+        app.work_lane.set(Lane::Notice);
+        let mut work = Box::pin(outputs.take(Lane::Work).unwrap());
+        app.progress("PAB", "P");
+        blocked.assert_triggered_by(|| read(&mut work, 'A'));
+        selected.replace(Some(work));
+        let idle = try_finish(wait.as_mut()).expect_err("feed is still open");
+        app.progress("PABC", "PAB");
+        idle.assert_triggered_by(|| drop(feed));
+        assert_exhausted(wait);
+        let mut work = selected.borrow_mut().take().unwrap();
+        read(&mut peer, 'C');
+        assert!(ready(work.next()).is_none());
+        assert!(ready(peer.next()).is_none());
+        app.progress("PABC", "PABC");
+    }
+    check::<ByPredicate>();
+    check::<ByVariant>();
+}
+
+#[test]
+fn closing_the_feed_drains_the_blocked_send_then_buffered_input_in_order() {
+    fn check<P: HandlerRef<App, Submit, Event, Output = Lane>>() {
+        let app = App::new(1);
+        let (feed, input) = app.feed("PABCQ");
+        let input = pin!(input);
+        let (owner, mut outputs) = TracedRoute::<P>::start(&app, TAG, input);
+        let mut work = pin!(outputs.take(Lane::Work).unwrap());
+        let mut peer = pin!(outputs.take(Lane::Notice).unwrap());
+        let mut owner = pin!(owner);
+        {
+            let mut wait = pin!(owner.as_mut().wait());
+            assert!(try_finish(wait.as_mut()).is_err());
+            app.progress("PAB", "");
+            drop(feed);
+            read(&mut peer, 'P');
+            let blocked = try_finish(wait.as_mut()).expect_err("EOF cannot free space for B");
+            app.progress("PAB", "P");
+            blocked.assert_triggered_by(|| read(&mut work, 'A'));
+            let blocked = try_finish(wait.as_mut()).expect_err("C now waits behind B");
+            app.progress("PABC", "PA");
+            blocked.assert_triggered_by(|| read(&mut work, 'B'));
+            assert_exhausted(wait);
+        }
+        assert!(ready(owner.as_mut().wait()).is_none());
+        app.progress("PABCQ", "PAB");
+        read(&mut peer, 'Q');
+        read(&mut work, 'C');
+        assert!(ready(work.next()).is_none());
+        assert!(ready(peer.next()).is_none());
+        app.progress("PABCQ", "PABQC");
+    }
+    check::<ByPredicate>();
+    check::<ByVariant>();
+}
+
+#[test]
+fn closing_the_selected_lane_returns_b_once_and_leaves_c_unread() {
+    fn check<P: HandlerRef<App, Submit, Event, Output = Lane>>(initial: Lane) {
+        let app = App::new(1);
+        app.work_lane.set(initial);
+        let (_feed, input) = app.feed("PABC");
+        let mut input = pin!(input);
+        {
+            let (owner, mut outputs) = TracedRoute::<P>::start(&app, TAG, input.as_mut());
+            let mut selected = pin!(outputs.take(initial).unwrap());
+            let mut peer = pin!(outputs.take(initial.peer()).unwrap());
+            let mut owner = pin!(owner);
+            let refused = {
+                let mut wait = pin!(owner.as_mut().wait());
+                let blocked = try_finish(wait.as_mut()).expect_err("B is waiting behind A");
+                app.progress("PAB", "");
+                app.work_lane.set(initial.peer());
+                blocked.assert_triggered_by(|| selected.close());
+                let Ok(Some(RouteOutcome::DestinationClosed { item, destination })) =
+                    try_finish(wait)
+                else {
+                    panic!("expected the original destination")
+                };
+                assert_eq!(destination, initial);
+                item
+            };
+            assert!(ready(owner.as_mut().wait()).is_none());
+            assert_eq!(refused.id(), 'B');
+            read(&mut selected, 'A');
+            read(&mut peer, 'P');
+            assert!(ready(selected.next()).is_none());
+            assert!(ready(peer.next()).is_none());
+            app.progress("PAB", "AP");
+            drop(refused);
+            app.progress("PAB", "APB");
+        }
+        read(&mut input, 'C');
+        assert_eq!(*app.released.borrow(), "APBC");
+    }
+    for lane in [Lane::Work, Lane::Notice] {
+        check::<ByPredicate>(lane);
+        check::<ByVariant>(lane);
+    }
+}
+
+#[test]
+fn simultaneous_runs_keep_their_own_policies_capacity_and_wakers() {
+    fn check<P: HandlerRef<App, Submit, Event, Output = Lane>>() {
+        let one = App::new(1);
+        let two = App::new(2);
+        two.work_lane.set(Lane::Notice);
+        let (first, input) = one.feed("ABC");
+        let (second, other) = two.feed("PXYZ");
+        let input = pin!(input);
+        let other = pin!(other);
+        let (left, mut left_outputs) = TracedRoute::<P>::start(&one, TAG, input);
+        let (right, mut right_outputs) = TracedRoute::<P>::start(&two, TAG, other);
+        drop((first, second));
+
+        let mut work = pin!(left_outputs.take(Lane::Work).unwrap());
+        let mut other_work = pin!(right_outputs.take(Lane::Work).unwrap());
+        let mut left = pin!(left);
+        let mut right = pin!(right);
+        let mut left_wait = pin!(left.as_mut().wait());
+        let mut right_wait = pin!(right.as_mut().wait());
+        let b = try_finish(left_wait.as_mut()).expect_err("B is waiting behind A");
+        let z = try_finish(right_wait.as_mut()).expect_err("Z is waiting behind X and Y");
+        one.progress("AB", "");
+        two.progress("PXYZ", "");
+
+        // P and A occupy identically named queues in different runs.
+        read(&mut other_work, 'P');
+        b.assert_triggered_by(|| read(&mut work, 'A'));
+        let c = try_finish(left_wait.as_mut()).expect_err("C is waiting behind B");
+        let mut notices = pin!(right_outputs.take(Lane::Notice).unwrap());
+        z.assert_triggered_by(|| read(&mut notices, 'X'));
+        assert_exhausted(right_wait);
+        one.progress("ABC", "A");
+        two.progress("PXYZ", "PX");
+
+        // Ending the second run must neither wake nor close the first.
+        c.assert_triggered_by(|| read(&mut work, 'B'));
+        assert_exhausted(left_wait);
+        read(&mut work, 'C');
+        read(&mut notices, 'Y');
+        read(&mut notices, 'Z');
+        assert!(ready(work.next()).is_none());
+        assert!(ready(other_work.next()).is_none());
+        assert!(ready(notices.next()).is_none());
+        one.progress("ABC", "ABC");
+        two.progress("PXYZ", "PXYZ");
+    }
+    check::<ByPredicate>();
+    check::<ByVariant>();
+}

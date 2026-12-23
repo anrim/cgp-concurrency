@@ -17,6 +17,10 @@ mod graph_checks;
 mod http_logs;
 #[path = "../../../../main/cgp-handler-extra/examples/match_handlers.rs"]
 mod match_handlers;
+#[path = "../../../../main/cgp-concurrency/examples/route_events.rs"]
+mod route_events;
+#[path = "../../../../main/cgp-concurrency/examples/route_files.rs"]
+mod route_files;
 mod stream_inputs;
 #[path = "../../examples/http_logs/workflow.rs"]
 mod workflow;
@@ -34,6 +38,31 @@ fn match_handlers_agree_with_native_rollout_and_allow_retry() {
 #[test]
 fn match_handlers_share_one_policy_between_keep_and_branch() {
     eligible::main();
+}
+
+#[test]
+fn route_files_delivers_both_formats_then_resumes_after_rejection_on_the_open_feed() {
+    // The scenario drives both sides. Waiting for any external wake is a stall.
+    let run = core::pin::pin!(route_files::route_files());
+    assert!(cgp_concurrency_tests::try_finish(run).is_ok());
+}
+
+#[test]
+fn route_files_drains_both_readers_after_the_owner_finishes() {
+    let run = core::pin::pin!(route_files::drain_files());
+    assert!(cgp_concurrency_tests::try_finish(run).is_ok());
+}
+
+#[test]
+fn route_events_distinguishes_three_steps_of_the_same_revision_on_an_open_feed() {
+    let revision = String::from("abc");
+    let original = revision.as_ptr();
+    let run = core::pin::pin!(route_events::route_events(revision));
+    let Ok(published) = cgp_concurrency_tests::try_finish(run) else {
+        panic!("routing stalled while the feed was open");
+    };
+    assert_eq!(published, "abc");
+    assert_eq!(published.as_ptr(), original);
 }
 
 #[test]
