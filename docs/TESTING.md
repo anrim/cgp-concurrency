@@ -813,7 +813,9 @@ reject a missing default. Assert the `HandlerRef` bound directly for
 three invalid policies. One guard returns a number, one arm disagrees
 with the default, and one disagrees with a later arm that matches the
 default. Stable rustdoc accepts any compilation error in a `compile_fail`
-example. Use the pinned nightly below to verify the annotated error codes.
+example. The [Documentation job](../.github/workflows/tests.yml) also runs
+all `cgp-handler-extra` doctests on the pinned nightly to check the
+annotated error codes for matching and borrowed promotions.
 
 ##### Reuse one boolean policy {#match-consumers .verification .validation}
 
@@ -849,7 +851,7 @@ cargo nextest run --locked -p cgp-concurrency-tests \
   --test borrowed --test borrowed_allocations --test acceptance \
   -E 'test(~match_handlers) | binary(=borrowed_allocations)'
 cargo test --locked -p cgp-handler-extra --doc MatchHandlers -- --show-output
-cargo +nightly-2026-10-17 test --locked -p cgp-handler-extra --doc MatchHandlers -- --show-output
+cargo +nightly-2026-10-17 test --locked -p cgp-handler-extra --doc -- --show-output
 ```
 
 ### Checks for planned features {.verification .validation}
