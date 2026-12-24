@@ -16,7 +16,7 @@ use cgp_handler::{
 use cgp_handler_extra::{Case, MatchHandlers};
 use futures_util::{FutureExt, Stream, StreamExt};
 
-use super::ready;
+use super::{Stop, ready};
 
 struct Submit;
 const TAG: PhantomData<Submit> = PhantomData;
@@ -82,19 +82,22 @@ impl App {
         }
     }
 
-    fn feed(&self, ids: &str) -> (async_channel::Sender<Event>, impl Stream<Item = Event> + '_) {
+    fn event(&self, id: char) -> Event {
         // P and Q are notices. Every other ID represents work.
+        let record = Record {
+            id,
+            released: self.released.clone(),
+        };
+        match id {
+            'P' | 'Q' => Event::Notice(record),
+            _ => Event::Work(record),
+        }
+    }
+
+    fn feed(&self, ids: &str) -> (async_channel::Sender<Event>, impl Stream<Item = Event> + '_) {
         let (sender, source) = async_channel::bounded(ids.len());
         for id in ids.chars() {
-            let record = Record {
-                id,
-                released: self.released.clone(),
-            };
-            let event = match id {
-                'P' | 'Q' => Event::Notice(record),
-                _ => Event::Work(record),
-            };
-            sender.try_send(event).unwrap();
+            sender.try_send(self.event(id)).unwrap();
         }
         (
             sender,
@@ -300,20 +303,23 @@ fn closing_the_selected_lane_returns_b_once_and_leaves_c_unread() {
             let mut selected = pin!(outputs.take(initial).unwrap());
             let mut peer = pin!(outputs.take(initial.peer()).unwrap());
             let mut owner = pin!(owner);
-            let refused = {
+            {
                 let mut wait = pin!(owner.as_mut().wait());
                 let blocked = try_finish(wait.as_mut()).expect_err("B is waiting behind A");
                 app.progress("PAB", "");
                 app.work_lane.set(initial.peer());
                 blocked.assert_triggered_by(|| selected.close());
-                let Ok(Some(RouteOutcome::DestinationClosed { item, destination })) =
-                    try_finish(wait)
-                else {
-                    panic!("expected the original destination")
-                };
-                assert_eq!(destination, initial);
-                item
+            }
+            // Interrupt after the wake. A new wait must finish the original send.
+            let Ok(Some(RouteOutcome::DestinationClosed {
+                item: refused,
+                destination,
+            })) = try_finish(pin!(owner.as_mut().wait()))
+            else {
+                panic!("expected the original destination")
             };
+            assert_eq!(destination, initial);
+            owner.as_mut().request_cancel();
             assert!(ready(owner.as_mut().wait()).is_none());
             assert_eq!(refused.id(), 'B');
             read(&mut selected, 'A');
@@ -330,6 +336,121 @@ fn closing_the_selected_lane_returns_b_once_and_leaves_c_unread() {
     for lane in [Lane::Work, Lane::Notice] {
         check::<ByPredicate>(lane);
         check::<ByVariant>(lane);
+    }
+}
+
+#[test]
+fn stopping_a_blocked_send_releases_b_even_if_the_receiver_just_closed() {
+    #[derive(Clone, Copy)]
+    enum Close {
+        BeforeStop,
+        AfterStop,
+        Never,
+    }
+
+    fn check<P: HandlerRef<App, Submit, Event, Output = Lane>>(stop: Stop, close: Close) {
+        let app = App::new(1);
+        let (feed, input) = app.feed("PABC");
+        let mut input = pin!(input);
+        let (owner, mut outputs) = TracedRoute::<P>::start(&app, TAG, input.as_mut());
+        let mut work = pin!(outputs.take(Lane::Work).unwrap());
+        let mut peer = pin!(outputs.take(Lane::Notice).unwrap());
+        let mut owner = Box::pin(owner);
+        assert!(try_finish(pin!(owner.as_mut().wait())).is_err());
+        app.progress("PAB", "");
+        if matches!(close, Close::BeforeStop) {
+            work.close(); // The owner has not observed the refusal yet.
+        }
+        stop.check(owner, || {
+            app.progress("PAB", "B");
+            if matches!(close, Close::AfterStop) {
+                work.close();
+            }
+            read(&mut work, 'A');
+            read(&mut peer, 'P');
+            assert!(ready(work.next()).is_none());
+            assert!(ready(peer.next()).is_none());
+            app.progress("PAB", "BAP");
+        });
+        resume::<P>(&app, feed, input.as_mut());
+        app.progress("PABC", "BAPC");
+    }
+    for (stop, close) in [
+        (Stop::DropOwner, Close::Never),
+        (Stop::Cancel, Close::Never),
+        (Stop::Cancel, Close::BeforeStop),
+        (Stop::Cancel, Close::AfterStop),
+    ] {
+        check::<ByPredicate>(stop, close);
+        check::<ByVariant>(stop, close);
+    }
+}
+
+#[test]
+fn cancellation_can_be_collected_before_taking_either_full_output() {
+    let app = App::new(1);
+    let (feed, input) = app.feed("PABC");
+    let mut input = pin!(input);
+    {
+        let (owner, mut outputs) = TracedRoute::<ByPredicate>::start(&app, TAG, input.as_mut());
+        let mut owner = pin!(owner);
+        assert!(try_finish(pin!(owner.as_mut().wait())).is_err());
+        app.progress("PAB", "");
+        owner.as_mut().request_cancel();
+        app.progress("PAB", "B");
+        assert!(matches!(
+            ready(owner.as_mut().wait()),
+            Some(RouteOutcome::Cancelled)
+        ));
+        assert!(ready(owner.as_mut().wait()).is_none());
+        for (lane, id) in [(Lane::Work, 'A'), (Lane::Notice, 'P')] {
+            let mut reader = pin!(outputs.take(lane).unwrap());
+            read(&mut reader, id);
+            assert!(ready(reader.next()).is_none());
+        }
+    }
+    resume::<ByPredicate>(&app, feed, input.as_mut());
+    app.progress("PABC", "BAPC");
+}
+
+#[test]
+fn freeing_a_slot_only_transfers_b_if_the_sender_runs_again_before_shutdown() {
+    fn check(stop: Stop, resume_send: bool) {
+        let app = App::new(1);
+        let (feed, input) = app.feed("PAB");
+        let mut input = pin!(input);
+        let (owner, mut outputs) = TracedRoute::<ByVariant>::start(&app, TAG, input.as_mut());
+        let mut work = pin!(outputs.take(Lane::Work).unwrap());
+        let mut peer = pin!(outputs.take(Lane::Notice).unwrap());
+        let mut owner = Box::pin(owner);
+        {
+            let mut wait = pin!(owner.as_mut().wait());
+            let blocked = try_finish(wait.as_mut()).expect_err("B is waiting behind A");
+            app.progress("PAB", "");
+            blocked.assert_triggered_by(|| read(&mut work, 'A'));
+        }
+        if resume_send {
+            // A fresh wait admits B and stalls on the open feed.
+            assert!(try_finish(pin!(owner.as_mut().wait())).is_err());
+        }
+        app.progress("PAB", "A");
+        feed.try_send(app.event('C')).unwrap();
+        stop.check(owner, || {
+            if resume_send {
+                app.progress("PAB", "A");
+                read(&mut work, 'B');
+            }
+            app.progress("PAB", "AB");
+            read(&mut peer, 'P');
+            assert!(ready(work.next()).is_none());
+            assert!(ready(peer.next()).is_none());
+        });
+        resume::<ByVariant>(&app, feed, input.as_mut());
+        app.progress("PABC", "ABPC");
+    }
+    for stop in [Stop::Cancel, Stop::DropOwner] {
+        check(stop, false);
+        check(stop, true);
     }
 }
 
@@ -488,11 +609,7 @@ fn final_close_preserves_accepted_items_and_wins_over_newly_ready_input() {
                 peer.close();
                 work.close();
             });
-            feed.try_send(Event::Work(Record {
-                id: 'C',
-                released: app.released.clone(),
-            }))
-            .unwrap();
+            feed.try_send(app.event('C')).unwrap();
             assert!(matches!(ready(wait), Some(RouteOutcome::OutputsClosed)));
         }
         app.progress("PA", "");

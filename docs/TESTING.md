@@ -95,7 +95,7 @@ for future work.
 | [Define a bounded stream pipeline once](TRACEABILITY.md#stream-queue){#case-stream-queue .verification .validation} | [One queue type](#queue-executors) runs in all five modes. The [pipe test](#queue-composition) checks attachment and delivery through adjacent stages. | The [log reader](#stream-queue) reports a bad line, reads a valid status on the open feed and then drains. |
 | [Reuse a check without giving up the input](TRACEABILITY.md#borrowed-promotions){#case-borrowed-promotions .verification .validation} | [Nine conversions](#promotion-checks), [compatibility](#promotion-compatibility) and [zero allocations](#borrowed-execution-checks) on the caller. | The [gateway](#promotion-workflow) propagates an error, inspects it on another call and selects a producer default. |
 | [Choose the first matching handler](TRACEABILITY.md#ordered-match){#case-ordered-match .verification .validation} | [Dispatch](#match-checks), [drop and reuse](#match-lifecycle) and [allocation](#borrowed-execution-checks) on the caller. Compile [public types](#match-types) and [transfer](#match-transfer). | Compare with native Rust `match`, then [reuse a boolean policy](#match-consumers) in two consumers. |
-| [Route an open feed](TRACEABILITY.md#stream-routing){#case-stream-routing .verification .validation} | [Typed selection](#typed-route-checks), [variant dispatch](#variant-checks), [bounded handoff](#route-handoff), [selection recovery](#extend-the-file-workflow) and [final closure](#named-closure) run on the caller. [Composition across bindings](#routed-pipes) and [further shutdown checks](#router-shutdown) remain open. | Read two files before EOF, recover a rejected third file and resume at the fourth. Retry a rejected log entry explicitly. Route one revision by event name and stop on the last reader close. Drain both file readers after exhaustion. |
+| [Route an open feed](TRACEABILITY.md#stream-routing){#case-stream-routing .verification .validation} | [Typed selection](#typed-route-checks), [variant dispatch](#variant-checks), [bounded handoff](#route-handoff), [selection recovery](#extend-the-file-workflow), [final closure](#named-closure) and [cancellation](#cancel-route-checks) run on the caller. [Composition across bindings](#routed-pipes) and [indexed shutdown](#router-shutdown) remain open. | Read two files before EOF, recover a rejected third file and resume at the fourth. Retry a rejected log entry explicitly. Route one revision by event name and stop on the last reader close. Drain both file readers after exhaustion. Cancel a blocked send, drain accepted files and restart at the next unread file. |
 | [Keep keys together](TRACEABILITY.md#stream-partition){#case-stream-partition .verification .validation} | Planned [partition checks](#partition-checks) with the routing modes. | Pause and drain colliding keys on a live article feed. |
 | [Inspect admission capacity](TRACEABILITY.md#destination-capacity){#case-destination-capacity .verification .validation} | Planned [queue and output readings](#capacity-checks). | Locate a waiting send and account for each accepted item through drain or discard. |
 | [Compare unfinished work](TRACEABILITY.md#destination-load){#case-destination-load .verification .validation} | Planned [load samples](#load-checks). | Distinguish idle and busy consumers with equal free space. |
@@ -971,7 +971,7 @@ selected output.
   Completing one run leaves the other blocked until its own reader frees
   space. Check each run's IDs separately.
 
-[Stream routing](TRACEABILITY.md#stream-routing) · [Further shutdown checks](#router-shutdown)
+[Stream routing](TRACEABILITY.md#stream-routing) · [Cancellation checks](#cancel-route-checks)
 
 #### Resume a feed after a failed selection {#extend-the-file-workflow .verification .validation}
 
@@ -1003,7 +1003,7 @@ Only the routine entry reaches destination selection and storage. Recover
 the oversized entry with its size, raise the limit and resubmit it.
 Check that alerts receive the original string allocation once.
 
-[Stream routing](TRACEABILITY.md#stream-routing) · [Further shutdown checks](#router-shutdown)
+[Stream routing](TRACEABILITY.md#stream-routing) · [Cancellation checks](#cancel-route-checks)
 
 #### Stop intake when the last output closes {#named-closure .verification .validation}
 
@@ -1038,7 +1038,52 @@ then recover it by starting a fresh route on the same input.
   route C once and drain both readers to EOF. Count reads, decisions and
   releases per ID. [Receiver disposal](#route-disposal)
 
-[Stream routing](TRACEABILITY.md#stream-routing) · [Further shutdown checks](#router-shutdown)
+[Stream routing](TRACEABILITY.md#stream-routing) · [Cancellation checks](#cancel-route-checks)
+
+#### Cancel a route and collect its outcome once {#cancel-route-checks .verification .validation}
+
+The [file example](../crates/main/cgp-concurrency/examples/route_files.rs)
+queues `notes.txt` and `a.md` before `b.md` blocks. Interrupt the wait,
+call `request_cancel` and drain both readers to EOF. Collect `Cancelled`
+once, then `None`. A fresh route on the same input delivers only `c.md`.
+The [acceptance test](../crates/tests/cgp-concurrency-tests/tests/acceptance/main.rs)
+requires the entire workflow to finish without an external wake.
+
+The [downstream tests](../crates/tests/cgp-concurrency-tests/tests/routing.rs)
+run inline. Separately cancel and drop the owner in each pending state.
+Observe releases and drain retained readers **before** another wait.
+Repeat the cancellation request before and after collection. Require
+exactly one outcome. Restart on the same borrowed input.
+
+- [Before attachment](../crates/tests/cgp-concurrency-tests/tests/routing/intake.rs),
+  prepare a queue pipe once. Require zero attachments, reads and starts
+  until a fresh run takes the first item.
+- [On a live feed](../crates/tests/cgp-concurrency-tests/tests/routing/recovery.rs),
+  stop before polling, while idle and during a suspended Markdown guard.
+  Repeat with both readers closed during the guard. Observe one release of
+  the held file, no arm call for it and no further intake. Count decisions
+  by path and releases on an independent queue.
+  Interrupt a wait while the guard is pending. Signal a guard error and
+  require it to wake the replacement wait. Cancel before the next poll.
+  The error stays unread, the file is released and the owner reports
+  `Cancelled` once. If the owner polls first, [selection fails](#extend-the-file-workflow).
+- [With a full output](../crates/tests/cgp-concurrency-tests/tests/routing/handoff.rs),
+  check both ordered predicates and variant dispatch. If the reader closes
+  just before or after cancellation, the owner releases B once. Resuming
+  the wait after close instead returns B and its original destination.
+  Also collect `Cancelled` with both full readers still untaken, then take
+  each reader and drain it to EOF.
+- **Between wake and acceptance**, read A to wake the blocked sender.
+  Cancel or drop before polling again and require B to be released.
+  Repeat after resuming the send. Only the reader can yield B then.
+  Check the peer, per-item releases and restart at C in both orders.
+- [Inside the owner](../crates/main/cgp-concurrency/src/stream/route.rs),
+  poll the driver through refusal and pause before collection. Cancel,
+  then collect the original B once or drop the owner and check the
+  uncollected allocation is released. Check that A drains and C stays
+  unread. The public wait combines recording and collection in one poll.
+
+[Stream routing](TRACEABILITY.md#stream-routing) · [Indexed shutdown](#router-shutdown)
 
 #### Remaining integration checks {#route-baseline .verification}
 
@@ -1047,7 +1092,6 @@ through the public API. The remaining cases still need coverage in the suite.
 
 | Caller action | Observed result | Remaining work |
 | --- | --- | --- |
-| Interrupt a blocked wait or drop the owner. | A fresh wait completed the original send. Owner drop released B, preserved queued A and left C unread. | [Explicit cancellation and competing outcomes](#router-shutdown). |
 | End `PipeHandlers` with a named route after `Map`, `Filter`, `FilterMap` or `Queue`. | All four delivered. A failed selection on an upstream error kept both errors. After a successful `Find`, a downstream map read the tail. | [Search errors](#route-search), [partition composition and execution modes](#routed-pipes). |
 | Lend an upstream stream to a route. | A lent map resumed at C after B failed. A separately owned queue reported `Drained` after route exhaustion. | [Spawned failures, independent limits and prefetched items](#routed-pipes). |
 
@@ -1267,9 +1311,10 @@ submitter. Require transfer only at the [worker boundary](#nested-submission).
 
 #### Router shutdown {.verification .validation}
 
-Extend the [named handoff checks](#route-handoff) to validate
-[routing an open feed](TRACEABILITY.md#stream-routing) by predicate,
-variant and key. Start with two dedicated capacity-one
+Repeat the [named handoff](#route-handoff), [closure](#named-closure)
+and [cancellation checks](#cancel-route-checks) with indexed outputs
+when [routing an open feed](TRACEABILITY.md#stream-routing) by key.
+Start with two dedicated capacity-one
 outputs and take both receivers. The router owns the sole senders.
 Keep a third queue independent and verify it can send and receive after
 each router exit. Use a borrowed source. Route one item to the first output and leave
@@ -1295,47 +1340,14 @@ leave C unread and drain the first receiver normally.
 | Cancel the router, then repeat by dropping its owner | Observe one release of B without a return or delivery. Freeing space cannot restart the send. |
 | End the input feed with C buffered | The send stays pending until A is read. Receive B, then C. Drain the outputs at different rates and observe both end. Compare each ordered list of IDs with the expected assignments and the successful sends. |
 
-The [selection recovery checks](#extend-the-file-workflow) cover guard
-failure, selected arm failure and unwinding on a standalone route.
-The [closure checks](#named-closure) cover an unselected output closing
-and the last reader leaving. Extend the file workflow to cancellation
-before the first poll. Expect no attachment or reads and EOF on both receivers.
-Cancel and independently drop while idle and during a suspended
-guard. Expect no further intake, no dispatch and one release for any
-held item. Interrupt and resume a wait. Collect the precise terminal
-cause once, then `None`. After normal EOF, leave the last accepted item
-unread until the owner reports exhaustion, then read it once.
-
-For each pending state, call `request_cancel` after dropping the wait.
-Keep the owner alive without polling it. Check releases and drain the
-receivers to EOF before collecting `Cancelled`. With an idle source
-close one output, then the last. Require progress without another
-event, `OutputsClosed` and no extra input read. If an item is already being
-sent, close every output and expect `DestinationClosed` with that item.
-Change the live policy between selection and refusal. Check the outcome
-names the original destination and the selector ran once.
-
-For either error, cancellation and owner drop, drain both outputs.
-Check that each queued item arrives once, B appears on neither output and
-both readers reach the end without any caller closing the remaining outputs.
-Resume the source at C.
-
-To cancel through the public API, first drop the pending wait to
-release its exclusive borrow. Close the receiver without polling the
-owner, then request cancellation. Expect cancellation and one release
-of B. Repeat with cancellation before close. In another run drop just
-the wait, resume it and observe closure returning B once.
-
-At the internal decision boundary, gate collection after recording
-closure. A later cancellation must preserve B for return. Drop the
-owner instead and observe one release. Repeat with cancellation
-recorded first. In every case C stays unread. Never attempt simultaneous
-mutable borrows of the owner.
-
-For a separate check just after enqueue,
-read A to free a slot. Pause the router after the destination accepts B
-and cancel before the caller observes success. Only the destination can
-yield B, exactly once.
+Repeat the [selection recovery checks](#extend-the-file-workflow)
+with a suspended key extraction. Interrupt the wait, then resume it,
+cancel or drop the owner. Repeat after all readers close. Preserve
+the same outcomes and release counts as for named outputs. Check
+shutdown before attachment, while idle and after acceptance as well.
+Observe both orders of cancellation and receiver closure, including a
+refusal recorded before collection. Use the same owner checks for
+the shared driver. Never attempt simultaneous mutable borrows.
 
 ##### Dispose of one routed output {#route-disposal .verification}
 
@@ -1386,7 +1398,8 @@ returned B with its error or the closed destination. Clearing the
 pinned driver released B immediately. Dropping only the pinned
 reference retained B until scope exit. C stayed unread.
 
-The [named route](#named-closure) covers both arm results. Repeat for
+The [named route](#named-closure) covers both arm results and
+[stopping during a guard](#cancel-route-checks). Repeat for
 [indexed outputs](DESIGN.md#route-reuse). Interrupt the owner's wait,
 close the last receiver and resume waiting.
 Require one decision in progress. Resolve it in both ways. Separately

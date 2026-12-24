@@ -11,7 +11,7 @@ use cgp::field::traits::{FieldGetter, FromVariant, HasFields};
 use cgp::field::types::{Either, Field, Nil, Void};
 use cgp::prelude::*;
 use cgp_handler::{Computer, ComputerComponent, HandlerRef};
-use futures_util::future::{FutureExt, lazy};
+use futures_util::future::{FusedFuture, FutureExt, MaybeDone, lazy, maybe_done};
 use futures_util::{Stream, StreamExt, TryStreamExt};
 use pin_project_lite::pin_project;
 
@@ -42,10 +42,12 @@ use super::{AttachStream, Calls};
 /// poll stands. EOF means [`RouteOutcome::Exhausted`]. A yielded item still
 /// gets one decision, even if the selector suspends. The owner returns the
 /// item with its selection error or the destination that refused it.
-/// Drop the owner to stop a suspended selection.
+/// To stop a suspended selection or blocked send, drop the pending wait
+/// and call [`RouteOwner::request_cancel`]. This releases the held item
+/// immediately. Readers keep every item their queues already accepted.
 ///
-/// To resume after [`RouteOutcome::SelectionFailed`], pin the input outside
-/// the run and pass `files.as_mut()` to [`StartRoute::start`]. Let the owner
+/// To resume after an early stop, pin the input outside the run and
+/// pass `files.as_mut()` to [`StartRoute::start`]. Let the owner
 /// go out of scope, then lend the same stream to a fresh run. It starts at
 /// the next unread item. Retrying the rejected item is up to the caller.
 /// An upstream adapter may already have read ahead from its own source.
@@ -326,7 +328,7 @@ where
         };
         (
             RouteOwner {
-                driver: Some(driver),
+                driver: maybe_done(driver),
             },
             RouteOutputs { receivers },
         )
@@ -410,24 +412,49 @@ pub enum RouteOutcome<Item, Destination, Error> {
         /// The selector's original decision.
         destination: Destination,
     },
+    /// The caller stopped the route before the driver recorded another outcome.
+    Cancelled,
 }
 
 pin_project! {
-    /// Drives selection and delivery. Dropping this owner closes the sending endpoints.
+    /// Drives selection and delivery. Dropping the owner releases the pending
+    /// item and any uncollected outcome, and closes all sending endpoints.
     #[must_use = "poll wait alongside the route receivers to drive delivery"]
-    pub struct RouteOwner<F> {
+    pub struct RouteOwner<F: Future> {
         #[pin]
-        driver: Option<F>,
+        driver: MaybeDone<F>,
     }
 }
 
 impl<F: Future> RouteOwner<F> {
     /// Drive the route to completion. Return its outcome once, then `None`.
+    /// Dropping a pending wait leaves the driver in place for another wait.
     pub async fn wait(self: Pin<&mut Self>) -> Option<F::Output> {
         let mut driver = self.project().driver;
-        let outcome = driver.as_mut().as_pin_mut()?.await;
-        driver.set(None);
-        Some(outcome)
+        if !driver.is_terminated() {
+            driver.as_mut().await;
+        }
+        driver.take_output()
+    }
+}
+
+impl<F, Item, Destination, Error> RouteOwner<F>
+where
+    F: Future<Output = RouteOutcome<Item, Destination, Error>>,
+{
+    /// Stop the route immediately, even before its first poll.
+    ///
+    /// Drop any pending [`wait`](Self::wait) first. Cancelling releases the
+    /// pending selection or send and closes all senders before returning.
+    /// Readers can drain accepted items before the next wait collects
+    /// [`RouteOutcome::Cancelled`]. If a receiver closed between polls, the
+    /// request wins until the driver observes the refusal. Later requests
+    /// leave any recorded outcome intact, even after collection.
+    pub fn request_cancel(self: Pin<&mut Self>) {
+        let mut driver = self.project().driver;
+        if !driver.is_terminated() {
+            driver.set(MaybeDone::Done(RouteOutcome::Cancelled));
+        }
     }
 }
 
@@ -483,5 +510,79 @@ impl<Item> Stream for RouteReceiver<Item> {
 
     fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Item>> {
         self.project().receiver.poll_next(cx)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use alloc::rc::Rc;
+
+    use cgp_handler::HandlerRefComponent;
+
+    use super::*;
+
+    #[track_caller]
+    fn ready<F: Future>(future: F) -> F::Output {
+        future.now_or_never().expect("expected an immediate result")
+    }
+
+    #[derive(HasField)]
+    struct App {
+        route_capacity: NonZeroUsize,
+    }
+
+    impl HasErrorType for App {
+        type Error = ();
+    }
+
+    #[derive(HasFields, FromVariant)]
+    enum Lane {
+        Work,
+    }
+
+    #[cgp_impl(new Pick)]
+    impl HandlerRef<(), Rc<char>> for App {
+        type Output = Lane;
+
+        async fn handle_ref(&self, _: PhantomData<()>, _: &Rc<char>) -> Result<Lane, ()> {
+            Ok(Lane::Work)
+        }
+    }
+
+    #[test]
+    fn a_recorded_refusal_survives_cancellation_until_collection_or_owner_drop() {
+        let app = App {
+            route_capacity: NonZeroUsize::MIN,
+        };
+        for collect in [false, true] {
+            let b = Rc::new('B');
+            let mut input = crate::stream::iter([Rc::new('A'), b.clone(), Rc::new('C')]);
+            {
+                let (owner, mut outputs) = Route::<Pick>::start(&app, PhantomData, &mut input);
+                let mut reader = pin!(outputs.take(Lane::Work).unwrap());
+                let mut owner = pin!(owner);
+                assert!(owner.as_mut().wait().now_or_never().is_none());
+                reader.close();
+                // Public wait records and collects in the same poll. Stop between them.
+                ready(owner.as_mut().project().driver);
+                owner.as_mut().request_cancel();
+                assert_eq!(Rc::strong_count(&b), 2);
+                if collect {
+                    let Some(RouteOutcome::DestinationClosed {
+                        item,
+                        destination: Lane::Work,
+                    }) = ready(owner.as_mut().wait())
+                    else {
+                        panic!("expected the recorded refusal")
+                    };
+                    assert!(Rc::ptr_eq(&item, &b));
+                    assert!(ready(owner.as_mut().wait()).is_none());
+                }
+                assert_eq!(*ready(reader.next()).unwrap(), 'A');
+                assert!(ready(reader.next()).is_none());
+            }
+            assert_eq!(Rc::strong_count(&b), 1);
+            assert_eq!(*ready(input.next()).unwrap(), 'C');
+        }
     }
 }

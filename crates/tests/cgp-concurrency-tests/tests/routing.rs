@@ -2,7 +2,7 @@
 use core::cell::{Cell, RefCell};
 use core::mem::discriminant;
 use core::num::NonZeroUsize;
-use core::pin::pin;
+use core::pin::{Pin, pin};
 
 use cgp::core::component::UseContext;
 use cgp::core::field::traits::HasField;
@@ -36,6 +36,41 @@ const TAG: PhantomData<Serve> = PhantomData;
 #[track_caller]
 fn ready<F: Future>(future: F) -> F::Output {
     future.now_or_never().expect("expected an immediate result")
+}
+
+#[derive(Clone, Copy)]
+enum Stop {
+    Cancel,
+    DropOwner,
+}
+
+impl Stop {
+    // Own the pinned box so drop destroys the driver, even while the test continues.
+    fn check<F, I, D, E>(
+        self,
+        mut owner: Pin<Box<stream::RouteOwner<F>>>,
+        before_wait: impl FnOnce(),
+    ) where
+        F: Future<Output = RouteOutcome<I, D, E>>,
+    {
+        match self {
+            Self::DropOwner => {
+                drop(owner);
+                before_wait();
+            }
+            Self::Cancel => {
+                owner.as_mut().request_cancel();
+                before_wait();
+                owner.as_mut().request_cancel();
+                assert!(matches!(
+                    ready(owner.as_mut().wait()),
+                    Some(RouteOutcome::Cancelled)
+                ));
+                owner.as_mut().request_cancel();
+                assert!(ready(owner.as_mut().wait()).is_none());
+            }
+        }
+    }
 }
 
 // All variants belong to the same deployment group but have distinct queues.

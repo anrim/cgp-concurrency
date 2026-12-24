@@ -55,6 +55,14 @@ instead, the owner returns the unsent file and its destination in
 means every file reached its queue. Each reader can still drain its
 remaining files in arrival order.
 
+The third scenario stops a send while `b.md` waits behind `a.md`.
+Dropping a pending wait lets you resume it or call
+`owner.as_mut().request_cancel()`. Cancellation releases `b.md` and
+closes the senders immediately. Drain `a.md` and the queued text file
+before collecting `Some(RouteOutcome::Cancelled)`. Further waits return
+`None`. Dropping the owner performs the same cleanup without returning
+an outcome. A fresh route on the borrowed feed starts at `c.md`.
+
 When Build, Test and Publish all carry a revision, use
 [`MatchWithFieldHandlersRef` from `cgp-dispatch`][route_events].
 Each arm receives the variant name as a type tag and borrows the revision.

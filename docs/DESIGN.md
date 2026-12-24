@@ -2364,8 +2364,8 @@ receivers. They defer attachment until the first input poll using the same
 The [closure check](TESTING.md#named-closure) runs **outside** that lazy
 stream. If all readers have closed before the first poll, the owner
 returns `OutputsClosed` without attaching the predecessor or starting
-upstream work. Dropping the owner before polling also skips attachment.
-[Explicit cancellation](ROADMAP.md#cancel-route) must do the same.
+upstream work. [Cancelling or dropping the owner](TESTING.md#cancel-route-checks)
+before polling also skips attachment.
 A tagged selector after `Map`, `Filter`, `FilterMap` or `Queue` sees
 the entire yielded item, including `Result<T, E>`. It can route an
 `Err` as data. If selection fails on that error, `SelectionFailed`
@@ -2422,8 +2422,8 @@ drop. [Reader checks](TESTING.md#route-search)
 #### Settle a routing run {#route-outcome .design}
 
 The [named route](TESTING.md#named-closure) reports exhaustion, final
-output closure, selection failure and send refusal. The proposed shared
-outcome below includes `Cancelled` for [explicit cancellation](ROADMAP.md#cancel-route).
+output closure, selection failure, send refusal and
+[explicit cancellation](TESTING.md#cancel-route-checks).
 
 ```rust
 pub enum RouteOutcome<Item, Destination, Error> {
@@ -2458,21 +2458,27 @@ can drain. [Input poll checks](TESTING.md#intake-boundary)
 
 Closing every receiver during selection does not interrupt the
 selector. It can still fail or select a closed destination. If it
-never resumes, dropping the owner releases the item.
+never resumes, cancelling or dropping the owner releases the item.
 [Suspended selection](TESTING.md#suspended-selection)
 
 Pin the owner. Its `wait` exclusively borrows it. Drop a pending wait
-to release that borrow, then resume waiting. The planned `request_cancel`
-operation on the owner records its cause immediately unless another
+to release that borrow, then resume waiting or call `request_cancel`.
+The owner records cancellation immediately unless another
 cause already won. A receiver closing between polls is only a signal
 until the driver observes the failed send. Cancellation in that interval
 wins. A recorded failure survives a later cancellation. No separate
 cancellation handle is required. When cancellation wins, release the
 pending local future and item and close all senders before
-`request_cancel` returns. Inside the owner, keep the driver in a pinned `Option` and
-use `driver.set(None)` to drop it in place. Dropping the reference
-returned by `pin!` leaves the driver alive until scope exit.
-Readers can drain without another owner poll.
+`request_cancel` returns. Readers can drain without another owner poll.
+
+The [owner](../crates/main/cgp-concurrency/src/stream/route.rs) stores
+the driver in a pinned `MaybeDone`. Cancellation replaces a running
+future with `Done(Cancelled)` in place. This drops the driver and its
+senders synchronously. A completed driver already holds its outcome.
+`wait` takes that outcome once, leaving `Gone`. Neither state accepts
+another cancellation. The public wait records and collects in the same
+poll. An [internal check](TESTING.md#cancel-route-checks) separates those
+steps to verify that an uncollected refusal survives cancellation.
 Spawned upstream cleanup follows its own [cancellation rules](#cancellation-and-owner-drop).
 
 A selector panic unwinds on the caller. Dropping the owner on unwind

@@ -9,7 +9,7 @@ use cgp::prelude::*;
 use cgp_concurrency::prelude::*;
 use cgp_handler::{TryComputerRef, TryComputerRefComponent};
 use cgp_handler_extra::borrowed::PromoteAsync;
-use futures_lite::future::zip;
+use futures_lite::future::{poll_once, zip};
 use futures_util::StreamExt;
 
 struct Ingest;
@@ -144,8 +144,50 @@ pub async fn drain_files() {
     assert!(markdown.next().await.is_none());
 }
 
+pub async fn cancel_files() {
+    let app = App::new();
+    let tag = PhantomData::<Ingest>;
+    let paths = ["notes.txt", "a.md", "b.md", "c.md"];
+    let mut files = pin!(stream::iter(paths.map(|path| File(path.into()))));
+    {
+        let (owner, mut outputs) = Files::start(&app, tag, files.as_mut());
+        let mut owner = pin!(owner);
+        let mut text = pin!(outputs.take(Format::Text).unwrap());
+        let mut markdown = pin!(outputs.take(Format::Markdown).unwrap());
+
+        // Both readers have a file. The pending wait leaves b.md blocked behind a.md.
+        assert!(poll_once(owner.as_mut().wait()).await.is_none());
+        assert_eq!(app.decisions.get(), 3);
+        owner.as_mut().request_cancel();
+
+        // Cancellation releases b.md. Drain the accepted files before collecting the outcome.
+        assert_eq!(text.next().await.unwrap().0, "notes.txt");
+        assert_eq!(markdown.next().await.unwrap().0, "a.md");
+        assert!(text.next().await.is_none());
+        assert!(markdown.next().await.is_none());
+        assert!(matches!(
+            owner.as_mut().wait().await,
+            Some(RouteOutcome::Cancelled)
+        ));
+        assert!(owner.as_mut().wait().await.is_none());
+    }
+
+    // The borrowed input still has c.md. Start a fresh route without replaying b.md.
+    let (owner, mut outputs) = Files::start(&app, tag, files);
+    let mut owner = pin!(owner);
+    let mut markdown = pin!(outputs.take(Format::Markdown).unwrap());
+    assert!(matches!(
+        owner.as_mut().wait().await,
+        Some(RouteOutcome::Exhausted)
+    ));
+    assert_eq!(markdown.next().await.unwrap().0, "c.md");
+    assert!(markdown.next().await.is_none());
+    assert_eq!(app.decisions.get(), 4);
+}
+
 #[cfg(not(test))]
 fn main() {
     futures_lite::future::block_on(route_files());
     futures_lite::future::block_on(drain_files());
+    futures_lite::future::block_on(cancel_files());
 }

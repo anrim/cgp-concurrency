@@ -43,6 +43,16 @@ in exhaustive matches. An item already being routed still returns with
 its selection error or refused destination. The [release events example](crates/main/cgp-concurrency/examples/route_events.rs)
 closes each reader in turn while the feed stays open. No new binding is required.
 
+### Cancel a route and collect its outcome once
+
+Drop any pending wait and call `owner.as_mut().request_cancel()` to
+release a held item and close the senders immediately. Readers keep
+accepted items. The [file example](crates/main/cgp-concurrency/examples/route_files.rs)
+drains them before collecting `RouteOutcome::Cancelled` and restarting
+at the next unread file. Handle the new variant in exhaustive matches.
+Generic wrappers that name `RouteOwner<F>` now require `F: Future`.
+No new provider binding is required.
+
 ## v0.12.0 — 2026-12-19
 
 ### Connect two stages with a bounded queue

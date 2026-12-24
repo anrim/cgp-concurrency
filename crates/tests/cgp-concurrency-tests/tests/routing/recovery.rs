@@ -11,7 +11,7 @@ use cgp_handler::{HandlerRef, HandlerRefComponent};
 use cgp_handler_extra::{Case, MatchHandlers};
 use futures_util::{Stream, StreamExt};
 
-use super::ready;
+use super::{Stop, ready};
 
 struct Ingest;
 const TAG: PhantomData<Ingest> = PhantomData;
@@ -64,17 +64,20 @@ impl App {
         (app, approve)
     }
 
+    fn file(&self, path: &'static str) -> File {
+        File {
+            path,
+            releases: self.releases.clone(),
+        }
+    }
+
     fn files<const N: usize>(
         &self,
         paths: [&'static str; N],
     ) -> (Sender<File>, impl Stream<Item = File> + '_) {
         let (feed, files) = async_channel::bounded(N);
         for path in paths {
-            feed.try_send(File {
-                path,
-                releases: self.releases.clone(),
-            })
-            .unwrap();
+            feed.try_send(self.file(path)).unwrap();
         }
         (
             feed,
@@ -182,6 +185,110 @@ fn resume(app: &App, feed: Sender<File>, files: impl Stream<Item = File>) {
     assert!(ready(markdown.next()).is_none());
     assert!(ready(text.next()).is_none());
     app.assert_releases(&["next.md"]);
+}
+
+#[test]
+fn stopping_an_unpolled_route_leaves_both_readers_empty_and_the_first_file_unread() {
+    for stop in [Stop::Cancel, Stop::DropOwner] {
+        let (app, _approve) = App::new();
+        let (feed, files) = app.files(["next.md"]);
+        let mut files = pin!(files);
+        let (owner, mut outputs) = Files::start(&app, TAG, files.as_mut());
+        stop.check(Box::pin(owner), || {
+            for format in [Format::Markdown, Format::Text] {
+                let mut reader = pin!(outputs.take(format).unwrap());
+                assert!(ready(reader.next()).is_none());
+            }
+            app.progress(&[]);
+            app.assert_releases(&[]);
+        });
+        resume(&app, feed, files.as_mut());
+        app.progress(&["next.md"]);
+    }
+}
+
+#[test]
+fn stopping_an_idle_route_closes_both_senders_before_collection() {
+    for stop in [Stop::Cancel, Stop::DropOwner] {
+        let (app, _approve) = App::new();
+        let paths = ["intro.md", "notes.txt"];
+        let (feed, files) = app.files(paths);
+        let mut files = pin!(files);
+        let (owner, mut outputs) = Files::start(&app, TAG, files.as_mut());
+        let markdown = outputs.take(Format::Markdown).unwrap();
+        let text = outputs.take(Format::Text).unwrap();
+        let mut owner = Box::pin(owner);
+        assert!(try_finish(pin!(owner.as_mut().wait())).is_err());
+        app.progress(&paths);
+        stop.check(owner, || {
+            feed.try_send(app.file("next.md")).unwrap();
+            app.assert_releases(&[]);
+            drain_accepted(markdown, text);
+            app.assert_releases(&paths);
+        });
+        app.progress(&paths);
+        resume(&app, feed, files.as_mut());
+        app.progress(&["intro.md", "notes.txt", "next.md"]);
+    }
+}
+
+#[test]
+fn stopping_a_suspended_guard_releases_its_file_even_after_both_readers_close() {
+    for stop in [Stop::Cancel, Stop::DropOwner] {
+        for close in [false, true] {
+            let (app, _approve) = App::new();
+            let paths = ["intro.md", "notes.txt", "review.md", "next.md"];
+            let (feed, files) = app.files(paths);
+            let mut files = pin!(files);
+            let (owner, mut outputs) = Files::start(&app, TAG, files.as_mut());
+            let markdown = outputs.take(Format::Markdown).unwrap();
+            let text = outputs.take(Format::Text).unwrap();
+            let mut owner = Box::pin(owner);
+            assert!(try_finish(pin!(owner.as_mut().wait())).is_err());
+            if close {
+                markdown.close();
+                text.close();
+                assert!(try_finish(pin!(owner.as_mut().wait())).is_err());
+            }
+            app.progress(&paths[..3]);
+            assert_eq!(app.guards.borrow().last(), Some(&"review.md"));
+            app.assert_releases(&[]);
+            stop.check(owner, || {
+                app.assert_releases(&["review.md"]);
+                drain_accepted(markdown, text);
+                app.assert_releases(&paths[..2]);
+            });
+            assert_eq!(*app.selections.borrow(), ["intro.md"]);
+            app.progress(&paths[..3]);
+            resume(&app, feed, files.as_mut());
+            app.progress(&paths);
+        }
+    }
+}
+
+#[test]
+fn cancellation_wins_before_the_resumed_wait_polls_a_ready_guard_error() {
+    let (app, approve) = App::new();
+    let (feed, files) = app.files(["review.md", "next.md"]);
+    let mut files = pin!(files);
+    let (owner, _outputs) = Files::start(&app, TAG, files.as_mut());
+    let mut owner = Box::pin(owner);
+    try_finish(pin!(owner.as_mut().wait())).expect_err("first wait must suspend");
+    {
+        // Replace the waiter before the guard wakes, then interrupt it before it polls again.
+        let mut wait = pin!(owner.as_mut().wait());
+        let wake = try_finish(wait.as_mut()).expect_err("guard still pending");
+        wake.assert_triggered_by(|| approve.try_send(Err("guard failed")).unwrap());
+    }
+    Stop::Cancel.check(owner, || {
+        assert_eq!(app.approval.try_recv(), Ok(Err("guard failed")));
+        app.progress(&["review.md"]);
+        assert_eq!(*app.guards.borrow(), ["review.md"]);
+        app.assert_releases(&["review.md"]);
+        assert!(app.selections.borrow().is_empty());
+    });
+    resume(&app, feed, files.as_mut());
+    app.progress(&["review.md", "next.md"]);
 }
 
 fn fail_selection(approval: Result<(), &'static str>, expected: &'static str) {

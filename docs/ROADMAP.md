@@ -133,7 +133,7 @@ and [output views](#measure-route) observe them.
 
 #### Stop a route and recover unread input
 
-For every [early stop](TESTING.md#router-shutdown), count reads, deliveries
+For every [early stop](TESTING.md#cancel-route-checks), count reads, deliveries
 and releases by ID. Retained readers drain accepted items once to EOF.
 Restart the borrowed source at its next unread item. An independent
 queue stays usable.
@@ -154,8 +154,8 @@ queue stays usable.
   or while B waits, return B and its original destination once. Dropping the collection
   closes only untaken receivers. [Dropping a reader](TESTING.md#route-disposal)
   releases A before the sender runs again. Closing it permits draining A.
-- [ ] [**Cancel a route and collect its outcome once.**]{#cancel-route .task} *M*
-  Dropping a pending wait already allows another wait. Add
+- [x] [**Cancel a route and collect its outcome once.**]{#cancel-route .task} *M*
+  [Request cancellation](TESTING.md#cancel-route-checks) with
   `request_cancel` on the owner and return `Cancelled` once if it wins.
   Preserve wait resumption. Separately cancel or drop before first
   poll, while idle, during selection and during a blocked send. Repeat

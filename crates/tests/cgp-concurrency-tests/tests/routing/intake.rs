@@ -12,7 +12,7 @@ use cgp_handler::{
 };
 use futures_util::stream::{Stream, StreamExt, poll_fn};
 
-use super::{Inbox, Serve, TAG, ready};
+use super::{Inbox, Serve, Stop, TAG, ready};
 
 type Item = Result<usize, &'static str>;
 
@@ -87,11 +87,39 @@ impl Handler<Serve, usize> for App<'_> {
     }
 }
 
+type Stage = Queue<Map<Read>, Map<TryPromote<ReturnInput>>>;
+type Pipeline = PipeHandlers<Product![Observe, Stage, Route<Select>]>;
+
+#[test]
+fn stopping_before_poll_skips_attachment_and_leaves_the_pipeline_input_unread() {
+    for stop in [Stop::Cancel, Stop::DropOwner] {
+        let steps = RefCell::default();
+        let app = App::new(&steps);
+        let mut source = pin!(stream::once(7).inspect(|_| steps.borrow_mut().push("read")));
+        let (owner, mut outputs) = Pipeline::start(&app, TAG, source.as_mut());
+        let mut reader = pin!(outputs.take(Inbox::Accepted).unwrap());
+        stop.check(Box::pin(owner), || {
+            assert!(ready(reader.next()).is_none());
+            assert_eq!(*steps.borrow(), ["setup"]);
+        });
+        let (owner, mut outputs) = Pipeline::start(&app, TAG, source.as_mut());
+        let mut reader = pin!(outputs.take(Inbox::Accepted).unwrap());
+        let mut owner = pin!(owner);
+        assert!(matches!(
+            try_finish(pin!(owner.as_mut().wait())),
+            Ok(Some(RouteOutcome::Exhausted))
+        ));
+        assert_eq!(ready(reader.next()), Some(Ok(7)));
+        assert!(ready(reader.next()).is_none());
+        assert_eq!(
+            *steps.borrow(),
+            ["setup", "setup", "attach", "read", "start", "select"]
+        );
+    }
+}
+
 #[test]
 fn closing_before_poll_skips_queue_attachment_reads_and_upstream_starts() {
-    type Stage = Queue<Map<Read>, Map<TryPromote<ReturnInput>>>;
-    type Pipeline = PipeHandlers<Product![Observe, Stage, Route<Select>]>;
-
     for closed in [true, false] {
         let steps = RefCell::default();
         let app = App::new(&steps);

@@ -54,6 +54,12 @@ fn route_files_drains_both_readers_after_the_owner_finishes() {
 }
 
 #[test]
+fn route_files_cancels_a_blocked_send_and_restarts_at_the_next_unread_file() {
+    let run = core::pin::pin!(route_files::cancel_files());
+    assert!(cgp_concurrency_tests::try_finish(run).is_ok());
+}
+
+#[test]
 fn route_events_stops_after_the_last_reader_of_the_same_revision_closes() {
     let revision = String::from("abc");
     let original = revision.as_ptr();
