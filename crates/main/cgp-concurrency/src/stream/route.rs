@@ -237,6 +237,10 @@ where
 /// Lend one named receiver to a partition. Drive both owners alongside the
 /// final readers so either stage can make progress when the other is full.
 ///
+/// HyperShell rewrites string literals. When adapting this policy, define
+/// aliases such as `type Review = SendTo<Symbol!("Review")>;` outside
+/// `hypershell!` and use the aliases in the arms.
+///
 /// ```rust
 #[doc = include_str!("../../examples/publish_revisions.rs")]
 /// ```

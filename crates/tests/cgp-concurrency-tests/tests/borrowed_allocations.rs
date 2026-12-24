@@ -8,7 +8,7 @@ use std::task::{Context, Waker};
 use cgp::prelude::*;
 use cgp_handler::{AsyncComputerRef, ComputerRef, HandlerRef, Producer, TryComputerRef};
 use cgp_handler_extra::borrowed::{Promote, PromoteAsync, TryPromote};
-use cgp_handler_extra::{Case, MatchHandlers};
+use cgp_handler_extra::{Case, MatchHandlers, Wildcard};
 use mod_alloc::ModAlloc;
 
 #[global_allocator]
@@ -58,7 +58,8 @@ fn assert_no_allocations<T>(calls: impl AsyncFnOnce() -> T) {
 
 #[test]
 fn borrowed_promotions_and_matches_do_not_allocate() {
-    type Policy = MatchHandlers<Product![Case<Fallback, Check>, Case<Accepted, Check>], Check>;
+    type Policy =
+        MatchHandlers<Product![Case<Fallback, Check>, Case<Accepted, Check>, Wildcard<Check>]>;
     let tag = PhantomData::<Rc<()>>;
     for accepted in [true, false] {
         let value = Rc::new(black_box(accepted));

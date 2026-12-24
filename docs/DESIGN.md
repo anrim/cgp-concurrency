@@ -1269,24 +1269,41 @@ supplies guards and arms that already implement
 ```rust
 use cgp_core::prelude::Product;
 use cgp_handler::HandlerRef;
-use cgp_handler_extra::{Case, MatchHandlers};
+use cgp_handler_extra::{Case, MatchHandlers, Wildcard};
 
-type OrderedRollout = MatchHandlers<
-    Product![
-        Case<Rollback, SelectRollback>,
-        Case<Preview, SelectGreen>,
-    ],
-    DefaultBlue,
->;
+type OrderedRollout = MatchHandlers<Product![
+    Case<Rollback, SelectRollback>,
+    Case<Preview, SelectGreen>,
+    Wildcard<DefaultBlue>,
+]>;
 
 let destination = OrderedRollout::handle_ref(&app, tag, &request).await?;
 ```
 
-`MatchHandlers<Cases, Default>` implements `HandlerRef<App, Code, Item>`.
-Each `Case<P, H>` pairs a boolean guard with an arm. All arms and the
-required default return the same output type. For a provider that
+`MatchHandlers<Arms>` implements `HandlerRef<App, Code, Item>`.
+Each `Case<P, H>` pairs a boolean guard with its handler. The final
+`Wildcard<H>` corresponds to Rust’s `_ => ...` arm. All arms return
+the same output type. For a provider that
 needs adaptation, use a [borrowed promotion](#borrowed-promotions)
 or `cgp_handler::PromoteRef` for a `Handler` over `&Item`.
+
+Choose `MatchHandlers` when predicates on a borrowed input can overlap.
+Each predicate is a `HandlerRef` returning `bool`. For [dispatch by
+variant](#dispatch-by-variant), `cgp_dispatch::MatchWithHandlers` checks
+that the handlers cover the enum's variants at compile time.
+
+The [publisher](../crates/main/cgp-concurrency/examples/publish_revisions.rs)
+uses the same policy directly and in `Route<Policy>`. HyperShell already
+converts string literals to symbols. For its bracket syntax, define
+`Publish` and `Review` as aliases for the two `SendTo` types outside
+`hypershell!` so the macro sees only their names.
+
+```rust
+type Policy = MatchHandlers<Product![
+    Case<Approved, SendTo<Symbol!("Publish")>>,
+    Wildcard<SendTo<Symbol!("Review")>>,
+]>;
+```
 
 A [boolean match](../crates/tests/cgp-concurrency-tests/examples/eligible.rs)
 such as `Eligible` can guard another match. Reuse it
@@ -1294,12 +1311,12 @@ in `Keep<Eligible>` and [`BranchHandlers<Eligible, Publish, Review>`](#choosing-
 The policy borrows the item. The [consumer](TESTING.md#match-consumers)
 decides what happens to it after the decision.
 
-Each invocation starts independently at the first case on its first
+Each invocation starts independently at the first arm on its first
 poll. Construct each provider future only when its turn arrives.
 Await one guard at a time. On true, return its arm's result.
-On false, visit the next case. An empty list (`Product![]`) calls the
-default. Return any error unchanged. Dropping the future drops the
-active call and releases the borrow. Earlier effects remain.
+On false, visit the next arm. With `Product![Wildcard<H>]`, call `H`
+immediately on first poll. Return any error unchanged. Dropping the
+future drops the active call and releases the borrow. Earlier effects remain.
 
 ##### Execution of borrowed calls {#borrowed-execution .design}
 
@@ -1310,9 +1327,10 @@ heap memory, spawn no tasks and add no `Clone`, `Send`, `Sync` or
 `'static` bounds.
 
 The [matching provider](../crates/main/cgp-handler-extra/src/match_handlers.rs)
-handles an empty list by awaiting the default. For a nonempty list,
-only a false guard enters the remaining list. Both implementations
-construct the tag at dispatch as in
+recurses on the tail of `Cons<Case<P, H>, Tail>` only after a false
+guard. The sole base case is `Cons<Wildcard<H>, Nil>`. An empty product,
+a missing wildcard or any arm after a wildcard fails the `HandlerRef`
+bound at compile time. Both implementations construct the tag at dispatch as in
 [`BranchHandlers`](../crates/main/cgp-handler-extra/src/branch.rs).
 This [preserves `Send`](TESTING.md#match-transfer) when the tag is
 the only non-`Send` value and the providers leave it behind.

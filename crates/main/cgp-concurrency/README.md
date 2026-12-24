@@ -102,9 +102,10 @@ when a custom mapper returns an out-of-range position.
 
 ### Publish approved revisions by article
 
-The [publisher][publish_revisions] uses one `MatchHandlers`
-policy directly and in `Route`. Drafts go to review. A second owner borrows
-the publishing receiver and partitions approved revisions by article.
+The [publisher][publish_revisions] uses one `MatchHandlers` policy directly
+and in `Route`. Its first case sends approved revisions to publishing.
+The wildcard sends drafts to review. A second owner borrows the
+publishing receiver and partitions approved revisions by article.
 Poll both owners alongside the readers. Otherwise a full output can leave
 the first owner waiting for a reader that never runs.
 

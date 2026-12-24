@@ -245,21 +245,24 @@ a `Result<T, E>` requires the application's error type `E`.
 
 **Acceptance.** Rollback and preview both apply. Select rollback without
 checking preview. Disable rollback, then try a preview and an ordinary
-request. The policy agrees with a native `match` in all three cases.
+request. Declare the policy in Rust and HyperShell. Both forms give
+the same type and agree with a native `match` in all three cases.
 If the preview guard or arm fails, return its error without running the
 default. The caller can reuse the request. For a boolean decision, use
 the same rules to keep an item or choose which handler receives it.
 
 | Requirement | Type | Expected behavior |
 | --- | --- | --- |
+| [End the policy with one wildcard]{#req-match-wildcard .requirement satisfies="need-ordered-match"} | FR | Accept a single product of zero or more cases followed by exactly one wildcard. Reject missing, repeated or misplaced wildcards at compile time. |
+| [Declare a match in HyperShell]{#req-match-hypershell .requirement satisfies="need-ordered-match"} | FR | HyperShell bracket syntax produces the same policy type as the Rust product, including for a wildcard alone. |
 | [Compose different predicate forms]{#req-match-predicates .requirement satisfies="need-ordered-match"} | FR | Combine [promoted providers](#need-borrowed-promotions) and direct handlers. Each predicate must yield `bool`. |
 | [Choose the result type]{#req-match-output .requirement satisfies="need-ordered-match"} | FR | The caller chooses one output type for all arms and the required default. A `bool` result can guard another match. |
 | [Reuse a match as a predicate]{#req-match-consumers .requirement satisfies="need-ordered-match"} | FR | One boolean policy works unchanged in `Keep` and `BranchHandlers`. Each consumer evaluates it once and preserves its own ownership rules. A policy error propagates unchanged and skips both branches. |
 | [Borrow throughout a match]{#req-match-borrow .requirement satisfies="need-ordered-match"} | FR | Every guard, arm and default receives the original context, code tag and input reference. The caller retains the item. |
-| [Start on first poll]{#req-match-lazy .requirement satisfies="need-ordered-match"} | FR | Before the first poll, the match constructs no provider future, even for an empty case list. |
+| [Start on first poll]{#req-match-lazy .requirement satisfies="need-ordered-match"} | FR | Before the first poll, the match constructs no provider future, even for a wildcard alone. |
 | [Match rules in order]{#req-ordered-route-guards .requirement satisfies="need-ordered-match"} | FR | Check each visited case once in declaration order. Run only the first matching arm. |
 | [Wait for the current guard]{#req-match-sequential .requirement satisfies="need-ordered-match"} | FR | Run one provider at a time. While a guard is pending, construct no other guard, arm or default future. Advance to the next case only on `Ok(false)`. |
-| [Run the default once]{#req-match-default .requirement satisfies="need-ordered-match"} | FR | If all guards return false or the case list is empty, invoke the default exactly once. |
+| [Run the default once]{#req-match-default .requirement satisfies="need-ordered-match"} | FR | If all guards return false or there are no guards, invoke the wildcard handler exactly once. |
 | [Stop on a matching error]{#req-match-error .requirement satisfies="need-ordered-match"} | FR | Return the original guard, arm or default error immediately. No further handler runs. |
 | [Stop a pending match]{#req-match-drop .requirement satisfies="need-ordered-match"} | FR | Dropping during a guard, selected arm or default drops the active future once and releases the borrow. No later case runs. |
 | [Reuse a policy independently]{#req-match-reuse .requirement satisfies="need-ordered-match"} | FR | Each invocation starts at the first case, even if another call is pending or was dropped. |

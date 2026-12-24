@@ -16,7 +16,7 @@ mod validate;
 pub use accumulate::{Fold, Reduce, StreamInput};
 pub use branch::BranchHandlers;
 pub use keep::Keep;
-pub use match_handlers::{Case, MatchHandlers};
+pub use match_handlers::{Case, MatchHandlers, Wildcard};
 pub use search::{All, Any, Find};
 pub use stream::StreamPipeline;
 pub use validate::Validate;

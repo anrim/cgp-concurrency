@@ -11,7 +11,7 @@ use cgp_handler::{
     TryComputerRef, TryComputerRefComponent,
 };
 use cgp_handler_extra::borrowed::{Promote, PromoteAsync};
-use cgp_handler_extra::{BranchHandlers, Case, MatchHandlers};
+use cgp_handler_extra::{BranchHandlers, Case, MatchHandlers, Wildcard};
 use futures_lite::future::block_on;
 
 struct Submit;
@@ -142,8 +142,8 @@ type Eligible = MatchHandlers<
         Case<PromoteAsync<Promote<IsDraft>>, DenyDraft>,
         Case<PromoteAsync<Approved>, Promote<Allow>>,
         Case<Promote<Featured>, PromoteRef<AllowFeature>>,
+        Wildcard<DefaultDecision>,
     ],
-    DefaultDecision,
 >;
 
 struct Deliver<const PUBLISH: bool>;
@@ -168,7 +168,8 @@ impl<const PUBLISH: bool> Handler<Submit, Article<'_>> for Site {
 
 pub fn main() {
     type Route = BranchHandlers<Eligible, Publish, Review>;
-    type Recheck = MatchHandlers<Product![Case<Eligible, Promote<Allow>>], DefaultDecision>;
+    type Recheck =
+        MatchHandlers<Product![Case<Eligible, Promote<Allow>>, Wildcard<DefaultDecision>]>;
 
     let site = Site::default();
     let tag = PhantomData::<Submit>;

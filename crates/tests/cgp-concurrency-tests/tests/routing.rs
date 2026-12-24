@@ -14,7 +14,7 @@ use cgp_handler::{
     Computer, ComputerRef, HandlerRef, HandlerRefComponent, PromoteRef, TryComputer, TryComputerRef,
 };
 use cgp_handler_extra::borrowed::{Promote, PromoteAsync};
-use cgp_handler_extra::{Case, MatchHandlers};
+use cgp_handler_extra::{Case, MatchHandlers, Wildcard};
 use futures_util::{FutureExt, StreamExt};
 
 #[path = "routing/closure.rs"]
@@ -330,7 +330,8 @@ impl HandlerRef<Serve, Request> for Gateway {
         // Count invocations even if the returned future is never polled.
         self.steps.borrow_mut().push(Step::Select(item.0));
         // Both guards match a preview. Only the first arm sends it to Green.
-        type Rules = MatchHandlers<Product![Case<Preview, Pick>, Case<Preview, Blue>], Blue>;
+        type Rules =
+            MatchHandlers<Product![Case<Preview, Pick>, Case<Preview, Blue>, Wildcard<Blue>]>;
         Rules::handle_ref(self, tag, item)
     }
 }

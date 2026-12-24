@@ -8,7 +8,7 @@ use cgp::prelude::*;
 use cgp_concurrency::prelude::*;
 use cgp_concurrency_tests::try_finish;
 use cgp_handler::{HandlerRef, HandlerRefComponent};
-use cgp_handler_extra::{Case, MatchHandlers};
+use cgp_handler_extra::{Case, MatchHandlers, Wildcard};
 use futures_util::{Stream, StreamExt};
 
 use super::{Stop, ready};
@@ -151,8 +151,9 @@ impl HandlerRef<Ingest, File> for App {
     ) -> impl Future<Output = Result<Format, &'static str>> {
         self.decisions.borrow_mut().push(file.path);
         // Both guards match Markdown but the second would send it to Text.
-        type Rules =
-            MatchHandlers<Product![Case<IsMarkdown, Select>, Case<IsMarkdown, Text>], Text>;
+        type Rules = MatchHandlers<
+            Product![Case<IsMarkdown, Select>, Case<IsMarkdown, Text>, Wildcard<Text>],
+        >;
         Rules::handle_ref(self, tag, file)
     }
 }
