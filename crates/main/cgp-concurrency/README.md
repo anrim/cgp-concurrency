@@ -28,6 +28,97 @@ Import `StreamPipeline` and call `Map::<Job>::stream(&app, tag, source)`
 for bounded, ready-order results. `Map::<Job>::map(&app, requests)` collects
 finite results in input order. Both use the same executor and admission limit.
 
+### Route files while the feed stays open
+
+In the [file example][route_files], a borrowed check chooses
+Markdown or plain text. Import `StartRoute` from the prelude and call
+`stream::Route::<Selector>::start(&app, tag, files)`. The selector is a
+`HandlerRef` returning a nonempty enum with unit or CGP `Nil` variants.
+Derive `HasFields` and `FromVariant` for the enum and `HasField` for the
+application with a `route_capacity: NonZeroUsize` field.
+
+Take each receiver once with `outputs.take(destination)`. Poll the pinned
+owner's `wait()` alongside the readers to drive the feed. A full queue
+pauses intake. If selection fails, `RouteOutcome::SelectionFailed` returns
+the original file and error. The readers can still drain accepted files.
+
+To resume, pin the feed once and pass `files.as_mut()` to each run.
+In the example, selection fails on the third file. Once the owner leaves
+scope, start the same route with fresh receivers. The fourth file arrives
+while the feed is still open. To retry the rejected file, submit it again.
+
+The second scenario closes the feed with Markdown files waiting. A queue
+can fill before you take its receiver. Read one file to free a slot. The waiting file
+keeps its destination even if the policy changes. If you close the receiver
+instead, the owner returns the unsent file and its destination in
+`RouteOutcome::DestinationClosed`. On normal completion, `Exhausted`
+means every file reached its queue. Each reader can still drain its
+remaining files in arrival order.
+
+The third scenario stops a send while `b.md` waits behind `a.md`.
+Dropping a pending wait lets you resume it or call
+`owner.as_mut().request_cancel()`. Cancellation releases `b.md` and
+closes the senders immediately. Drain `a.md` and the queued text file
+before collecting `Some(RouteOutcome::Cancelled)`. Further waits return
+`None`. Dropping the owner performs the same cleanup without returning
+an outcome. A fresh route on the borrowed feed starts at `c.md`.
+
+When Build, Test and Publish all carry a revision, use
+[`MatchWithFieldHandlersRef` from `cgp-dispatch`][route_events].
+Each arm receives the variant name as a type tag and borrows the revision.
+The same `Route` delivers the whole event to the selected reader.
+For fallible async arms supplied by `H`, use
+`PromoteRef<TryPromote<MatchWithFieldHandlersRef<TryPromote<H>>>>` as
+the selector. Both adapters come from `cgp-handler`. A failed arm returns
+the event with its error and leaves the next input unread.
+
+The example closes each reader after its event. When the last reader
+closes or drops, an idle owner wakes and reports `RouteOutcome::OutputsClosed`
+without waiting for another event or EOF. If every output closes before
+the first poll, the route skips upstream attachment. An item already
+read still gets one decision. The owner returns it with the selection
+error or the destination that refused it.
+
+### Keep revisions of an article together
+
+The [article example][partition_articles] uses
+`Partition<Articles, ByKey<ArticleId, StableHash>>` with the same
+`StartRoute` and owner as named routing. Provide a `layout: stream::Layout`
+with a positive `count` and a `u64` seed, plus a separate positive
+`route_capacity` per reader. Both settings are captured once per run.
+Use `partitions.ids()` to enumerate positions and `partitions.take(id)`
+to take each reader once. A smaller run rejects old positions outside its range.
+
+The extractor can borrow a string from the revision, even across an await.
+`StableHash` maps text and its UTF-8 bytes to the same index. Different
+keys can share a reader. A full reader pauses the feed, so keep driving
+the owner and draining the readers together. Revisions arrive in order
+at each reader. Changing the layout can move a key on the next run.
+
+A failed assignment returns the revision in `RouteOutcome::SelectionFailed`.
+`PartitionError::Extraction` carries the extractor error.
+`PartitionError::InvalidIndex` reports the attempted index and count
+when a custom mapper returns an out-of-range position.
+
+### Publish approved revisions by article
+
+The [publisher][publish_revisions] uses one `MatchHandlers`
+policy directly and in `Route`. Drafts go to review. A second owner borrows
+the publishing receiver and partitions approved revisions by article.
+Poll both owners alongside the readers. Otherwise a full output can leave
+the first owner waiting for a reader that never runs.
+
+Use `StartRoute::start` on a `PipeHandlers` chain ending in `Route` or
+`Partition`. After a map, the selector sees the full `Result`. If it
+rejects an error, `SelectionFailed` returns the input and the selection
+error separately. A concurrent map may already have read ahead. To resume
+at the next mapped item, keep the map alive and lend its pinned stream.
+
+If an upstream queue can fail, start it separately with `Queue::start`.
+Lend its stream and check its own `wait` after the route finishes. The
+route can report `Exhausted` when a spawned queue task failed. On early
+exit, cancel the queue if you no longer need its remaining work.
+
 ### Direct pipe or bounded queue?
 
 With `PipeHandlers<Product![Map<Decode>, Map<Report>]>`, the second map
@@ -1396,6 +1487,10 @@ A provider that submits its own tasks can wrap their join future with `HandlerTa
 [map]: examples/map.rs
 [map_limits]: examples/map_limits.rs
 [queue]: examples/queue.rs
+[route_files]: examples/route_files.rs
+[route_events]: examples/route_events.rs
+[partition_articles]: examples/partition_articles.rs
+[publish_revisions]: examples/publish_revisions.rs
 [connect_inline]: examples/connect_inline.rs
 [connect_owned]: examples/connect_owned.rs
 [connect_map]: examples/connect_map.rs

@@ -97,6 +97,15 @@ jobs:
         run: rustup toolchain install "$NIGHTLY_TOOLCHAIN" --profile minimal
       - name: Verify handler doctest error codes
         run: cargo +"$NIGHTLY_TOOLCHAIN" test --locked -p cgp-handler-extra --doc
+      - name: Verify routing doctest error codes
+        run: 'cargo +"$NIGHTLY_TOOLCHAIN" test --locked -p cgp-concurrency --no-default-features --doc -- stream::route:: stream::partition::'
       - run: cargo doc --locked --workspace --all-features --no-deps
         env:
           RUSTDOCFLAGS: -D warnings
+      - name: Check routing example links on the crate homepage
+        working-directory: target/doc/cgp_concurrency
+        run: |
+          grep -Fq 'href="stream/struct.Route.html"' index.html
+          grep -Fq 'href="stream/struct.Route.html#route-by-event-variant"' index.html
+          grep -Fq 'href="stream/struct.Partition.html"' index.html
+          grep -Fq 'href="stream/trait.StartRoute.html#route-approved-revisions-by-article"' index.html

@@ -21,6 +21,59 @@ skips preview during rollback and keeps the request available for retry on
 error. A [boolean policy](crates/tests/cgp-concurrency-tests/examples/eligible.rs)
 works unchanged in `Keep` and `BranchHandlers`. No executor binding is needed.
 
+### Route a live feed to bounded named outputs
+
+Use `stream::Route` with `StartRoute` to send each original item to the
+output chosen by a borrowed handler. Set `route_capacity` on the application
+and poll the owner alongside the readers. The [release events example](crates/main/cgp-concurrency/examples/route_events.rs)
+uses `cgp-dispatch` to distinguish variants with the same payload type.
+No executor binding is required.
+
+A full output pauses intake. Reading frees a slot for the waiting item.
+Closing that receiver returns the item and its destination. If selection
+fails, the caller gets the item and its error. The [file example](crates/main/cgp-concurrency/examples/route_files.rs)
+resumes the same pinned feed at the next unread file and shows how to
+drain accepted files after `Exhausted`.
+
+### Stop intake when the last output closes
+
+When all readers close or drop, an idle `Route` wakes and reports
+`RouteOutcome::OutputsClosed` before another read. Handle this variant
+in exhaustive matches. An item already being routed still returns with
+its selection error or refused destination. The [release events example](crates/main/cgp-concurrency/examples/route_events.rs)
+closes each reader in turn while the feed stays open. No new binding is required.
+
+### Cancel a route and collect its outcome once
+
+Drop any pending wait and call `owner.as_mut().request_cancel()` to
+release a held item and close the senders immediately. Readers keep
+accepted items. The [file example](crates/main/cgp-concurrency/examples/route_files.rs)
+drains them before collecting `RouteOutcome::Cancelled` and restarting
+at the next unread file. Handle the new variant in exhaustive matches.
+Generic wrappers that name `RouteOwner<F>` now require `F: Future`.
+No new provider binding is required.
+
+### Partition by a stable key
+
+Use `stream::Partition` with `ByKey` and `StableHash` to route equal keys
+to the same bounded reader for a run. Provide a `stream::Layout` with a
+positive count and a `u64` seed, plus a separate positive `route_capacity`.
+The [article example](crates/main/cgp-concurrency/examples/partition_articles.rs)
+borrows each key, preserves order when keys collide and changes the
+layout on the next run. Extraction errors and invalid custom indices
+return the original item. No executor binding or changes to named
+routes are required.
+
+### Publish revisions through named and keyed outputs
+
+The [publisher](crates/main/cgp-concurrency/examples/publish_revisions.rs)
+routes drafts to review and sends approved revisions to one reader per
+article partition. Use `StartRoute` with a terminal `Route` or `Partition`
+after a map, filter or queue. Selection stays on the caller with the
+existing upstream executor bindings. Lend a pinned output to `Find` to
+resume after a match or error. Keep a separate queue owner when you need
+to distinguish upstream failure from normal exhaustion.
+
 ## v0.12.0 — 2026-12-19
 
 ### Connect two stages with a bounded queue

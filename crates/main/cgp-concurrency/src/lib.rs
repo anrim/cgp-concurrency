@@ -8,6 +8,10 @@
 [map]: crate::Map
 [map_limits]: crate::Map#select-limits-per-stage
 [queue]: crate::stream::Queue
+[route_files]: crate::stream::Route
+[route_events]: crate::stream::Route#route-by-event-variant
+[partition_articles]: crate::stream::Partition
+[publish_revisions]: crate::stream::StartRoute#route-approved-revisions-by-article
 [connect_inline]: crate::stream::connect
 [connect_owned]: crate::stream::ConnectionBuilder::start
 [connect_map]: crate::Map::owned

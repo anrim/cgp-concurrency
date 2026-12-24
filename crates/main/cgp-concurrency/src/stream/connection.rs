@@ -496,7 +496,7 @@ impl<E> Report<E> {
     }
 }
 
-fn discard_queued<T>(queue: &Receiver<T>) {
+pub(super) fn discard_queued<T>(queue: &Receiver<T>) {
     queue.close();
     discard_buffered(queue);
 }

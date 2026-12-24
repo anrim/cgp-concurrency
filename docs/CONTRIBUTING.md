@@ -4,9 +4,13 @@
 
 1. In the [roadmap](ROADMAP.md#roadmap), name the workflow a release enables, the capability
    each feature adds and the smallest observable outcome each task delivers. Give a
-   condition and expected result for each task. Compare the proposed outcome with
-   what a caller can already do. Fold setup, failure handling and regression checks
-   into the change that needs them.
+   condition and expected result for each task. Compare it with the current public
+   API when planning and again after a prerequisite lands. Try the smallest caller
+   that could already succeed, including through generic composition. Name the
+   missing outcome in the task. Fold setup, failure handling and regression
+   checks into the change that needs them. If a prerequisite already delivers
+   the outcome, fold the checks into that task and keep its links working.
+   Keep a separate task only for a distinct outcome the caller still needs.
    In the [requirements](REQUIREMENTS.md#user-needs-and-requirements), use the caller’s need as the heading. Give one
    acceptance scenario with a condition and an observable outcome. Give each FR or NFR
    its own row with a unique name, type and expected behavior. Split outcomes that can fail

@@ -1782,7 +1782,7 @@ that will never be delivered. Each slot is released exactly once.
 | [Live map calls](#admission-errors-and-drop) | The map admits an item, even before its first poll. | The map yields the result or item error, observes a skip or discards the work. A finished result still waiting in the map counts. |
 | [Connection queue entries](#admit-individual-stream-items) | A send succeeds and the queue takes the item. | The consumer takes the item or shutdown discards it. |
 | [Unread connection output](#connection-admission-and-delivery) | The consumer yields a result for the reader. | The reader takes it or shutdown discards it. Interrupting a wait leaves the result in place. |
-| [Router output entries](#publish-into-a-stream-or-router) (planned) | The selected destination accepts the item. | Its reader takes the item. Stopping the router leaves accepted items available to drain. |
+| [Router output entries](#publish-into-a-stream-or-router) | The selected destination accepts the item. | Its reader takes the item. Stopping the router leaves accepted items available to drain. |
 | [Worker queue entries](#worker-pool-ownership) (planned) | A worker’s queue accepts a job from any submitter. | The worker takes the job or shutdown removes it. Running jobs count separately. |
 
 A pending send still belongs to the sender and uses no queue slot.
@@ -1838,8 +1838,8 @@ for each call. For separate applications or custom owned streams, use
 `stream::connect`. To recover a rejected send or report a stage failure,
 use [`stream::connect_with`](#stage-failure-and-early-exit).
 
-The v0.12 queue has one sender and one consumer. A future [router](#publish-into-a-stream-or-router)
-can reuse the send to a selected destination, but the destination keeps its
+The queue has one sender and one consumer. The [router](#publish-into-a-stream-or-router)
+uses a bounded send to one selected destination. Its reader keeps
 accepted records when routing stops. A [pool](#worker-pool-ownership)
 also needs to decide which waiting submitter gets the next free slot.
 [Requirements and evidence](TRACEABILITY.md#stream-queue)
@@ -2122,12 +2122,12 @@ tell the consumer which positions to skip. Bound the pending positions
 and keep errors as report entries. Finish each report at a section
 boundary or another finite cutoff.
 
-**Router.** The [proposed router](TRACEABILITY.md#stream-routing) creates dedicated queues
+**Router.** The [router](TRACEABILITY.md#stream-routing) creates dedicated queues
 for Markdown and plain text. The caller takes the receivers. The router
 owns the only sending endpoints. Releasing them lets both readers reach
 the end without closing any unrelated writer's queue. A receiver can
-still refuse new sends. A [sequential handoff](#connection-admission-and-delivery)
-can select once and await that send before reading again. Readers retain
+still refuse new sends. The [sequential handoff](#connection-admission-and-delivery)
+selects once and awaits that send before reading again. Readers retain
 accepted revisions when routing stops. A full Markdown queue leaves one
 revision waiting while the plain-text consumer can drain its queue.
 For keyed routing, keep the same destination for each key. One send
@@ -2136,7 +2136,9 @@ at a time preserves arrival order within each output, even across keys.
 The router owns the revision during selection and until the selected queue accepts it.
 Successful enqueue transfers ownership to the destination.
 Even if the router stops before the caller observes success, the receiver
-can still read that revision exactly once.
+can still read that revision exactly once. In the
+[file example](../crates/main/cgp-concurrency/examples/route_files.rs),
+the owner reports `Exhausted` with the last file still in each queue.
 
 | What happens before acceptance | What the router does |
 | --- | --- |
@@ -2162,7 +2164,7 @@ carry the unsent revision so the caller can decide whether to retry.
 
 #### Match a borrowed item and route the original {#typed-route .design}
 
-Proposed for v0.13. A `ComputerRef` can use ordinary Rust `match`
+A `ComputerRef` can use ordinary Rust `match`
 to return a destination immediately. It borrows the request so the
 router keeps the original.
 
@@ -2256,6 +2258,10 @@ type CheckedVariant<H> =
 ```
 
 With `Computer` arms, `BorrowedVariant<C>` is a `ComputerRef` on the event.
+The [release events example](../crates/main/cgp-concurrency/examples/route_events.rs)
+uses `Route<PromoteAsync<Promote<BorrowedVariant<Pick>>>>` with the
+[borrowed adapters](#borrowed-promotions). The `Release` code tag stays the
+same while the field tag selects the builder, tester or registry.
 With fallible async `Handler` arms, `CheckedVariant<H>` is already a
 `HandlerRef` for `Route`. The two `TryPromote` adapters carry the result
 through dispatch. The outer `PromoteRef` adapts the call over `&Event`.
@@ -2269,9 +2275,16 @@ application's rollout threshold. For a blue-green switch, let the final
 arm read the active deployment. Configuration changes affect later
 decisions. A full or closed output never causes another evaluation.
 
-The proposed facade call reuses that policy on an open feed.
+The [facade](../crates/main/cgp-concurrency/src/stream/route.rs) reuses
+that policy on an open feed. The [file example](../crates/main/cgp-concurrency/examples/route_files.rs)
+drives the owner alongside both readers. It pins the feed outside the
+owner's scope and lends it with `files.as_mut()`. After the third file
+fails selection, the next run reads the fourth file on that same feed.
+The [recovery checks](TESTING.md#extend-the-file-workflow) exercise both
+guard and arm errors and an explicit retry after validation fails.
 
 ```rust
+use cgp_concurrency::stream::{self, StartRoute};
 use cgp_handler_extra::borrowed::{Promote, PromoteAsync};
 
 type Gateway = stream::Route<PromoteAsync<Promote<PickDeployment>>>;
@@ -2332,24 +2345,37 @@ Keep the existing boundaries for both named routes and partitions.
 | Handoff | Existing bounded channels and first-cause handling | Retain accepted output for readers. Connection cleanup can discard its own buffered data. |
 
 Resolve an enum variant or a checked partition ID to a private slot.
-`Route` and `Partition` share one sequential driver, receiver storage
+`Route` and `Partition` share one sequential driver, receiver type
 and shutdown path. Keep the original destination for a refused send.
 A concurrent map could read C while B waits. Use it before the route
 or on an output when ready-order processing is appropriate.
 
 #### Start and finish a routed pipeline {#route-composition .design}
 
-Treat `Route` as a terminal `Computer<&App, Code, Previous>` in
-`PipeHandlers`. Return a public prepared type with private fields.
-Use a `StartRoute` extension trait for any such computer whose prepared
-output can start on the supplied stream. Both standalone and piped
-`start` prepare once under the original tag and return an owner and
-receivers. Defer attachment until the first input poll. Use the same
+`Route` and `Partition` implement `Computer<&App, Code, Previous>` and
+return `PreparedRoute` and `PreparedPartition` respectively. The
+[`StartRoute` implementation](../crates/main/cgp-concurrency/src/stream/route.rs)
+also accepts a `PipeHandlers` chain that produces either plan and whose
+predecessor can attach the supplied stream. Each plan opens its queues
+and supplies selection and lookup operations to the driver. Standalone
+and piped calls to `start` prepare once under the original tag and return an owner and
+receivers. They defer attachment until the first input poll using the same
 `lazy(...).flatten_stream()` pattern as
-[`StreamPipeline::stream`](../crates/main/cgp-handler-extra/src/stream.rs)
-around the prepared predecessor. Check closure **outside** that lazy
-stream. If all readers have closed, finish without starting a spawned
-queue. Dropping or cancelling before polling also skips attachment.
+[`StreamPipeline::stream`](../crates/main/cgp-handler-extra/src/stream.rs).
+
+The [publisher](../crates/main/cgp-concurrency/examples/publish_revisions.rs)
+lends the publishing receiver to a second `StartRoute` call. Poll both
+owners and the final readers together. The named route can accept a
+revision into the publishing queue while the partitioner waits for a slot.
+On refusal, collect the returned revision from the partition owner and
+restart on the same pinned receiver. The named owner retains its own
+outcome. [Publishing checks](TESTING.md#routed-pipes)
+
+The [closure check](TESTING.md#named-closure) runs **outside** that lazy
+stream. If all readers have closed before the first poll, the owner
+returns `OutputsClosed` without attaching the predecessor or starting
+upstream work. [Cancelling or dropping the owner](TESTING.md#cancel-route-checks)
+before polling also skips attachment.
 A tagged selector after `Map`, `Filter`, `FilterMap` or `Queue` sees
 the entire yielded item, including `Result<T, E>`. It can route an
 `Err` as data. If selection fails on that error, `SelectionFailed`
@@ -2405,7 +2431,9 @@ drop. [Reader checks](TESTING.md#route-search)
 
 #### Settle a routing run {#route-outcome .design}
 
-Both named and indexed outputs would use the same public outcome.
+The [named route](TESTING.md#named-closure) reports exhaustion, final
+output closure, selection failure, send refusal and
+[explicit cancellation](TESTING.md#cancel-route-checks).
 
 ```rust
 pub enum RouteOutcome<Item, Destination, Error> {
@@ -2423,12 +2451,13 @@ original decision, even if the policy has since changed. For partitions
 use `PartitionId<Group>` as destination and distinguish extraction errors
 from an invalid index with its attempted value and configured count.
 
-Keep one future that awaits each sender's `closed()` in sequence.
+The driver awaits each sender's `closed()` in sequence.
 Closure is permanent, so a later check immediately sees a receiver
 that closed out of order. This needs one active closure listener
-and no receiver counter. Apply `take_until` to the input **before**
-the sequential calls. Its `take_result()` distinguishes `OutputsClosed`
-from input exhaustion. Check closure before each immediate input poll.
+and no receiver counter. The driver applies `take_until` to the input
+**before** the sequential calls. Its `take_result()` distinguishes
+`OutputsClosed` from input exhaustion. Closure is checked before each
+immediate input poll.
 If the last output closes inside a poll, honor its return. A yielded
 item still needs one decision to recover its selection error or the
 refused destination. A [pool refusal](#worker-selection) can return
@@ -2439,21 +2468,27 @@ can drain. [Input poll checks](TESTING.md#intake-boundary)
 
 Closing every receiver during selection does not interrupt the
 selector. It can still fail or select a closed destination. If it
-never resumes, explicitly cancel to release the item.
+never resumes, cancelling or dropping the owner releases the item.
 [Suspended selection](TESTING.md#suspended-selection)
 
 Pin the owner. Its `wait` exclusively borrows it. Drop a pending wait
-to release that borrow, then resume waiting or call `request_cancel`
-on the owner. Cancellation records its cause immediately unless another
+to release that borrow, then resume waiting or call `request_cancel`.
+The owner records cancellation immediately unless another
 cause already won. A receiver closing between polls is only a signal
 until the driver observes the failed send. Cancellation in that interval
 wins. A recorded failure survives a later cancellation. No separate
 cancellation handle is required. When cancellation wins, release the
 pending local future and item and close all senders before
-`request_cancel` returns. Inside the owner, keep the driver in a pinned `Option` and
-use `driver.set(None)` to drop it in place. Dropping the reference
-returned by `pin!` leaves the driver alive until scope exit.
-Readers can drain without another owner poll.
+`request_cancel` returns. Readers can drain without another owner poll.
+
+The [owner](../crates/main/cgp-concurrency/src/stream/route.rs) stores
+the driver in a pinned `MaybeDone`. Cancellation replaces a running
+future with `Done(Cancelled)` in place. This drops the driver and its
+senders synchronously. A completed driver already holds its outcome.
+`wait` takes that outcome once, leaving `Gone`. Neither state accepts
+another cancellation. The public wait records and collects in the same
+poll. An [internal check](TESTING.md#cancel-route-checks) separates those
+steps to verify that an uncollected refusal survives cancellation.
 Spawned upstream cleanup follows its own [cancellation rules](#cancellation-and-owner-drop).
 
 A selector panic unwinds on the caller. Dropping the owner on unwind
@@ -2468,8 +2503,8 @@ cancel upstream on early exit and check the queue's own wait as well.
 
 #### Keep a key on a fixed partition {#typed-partitions .design}
 
-In v0.13, separate choosing an index from sending an item.
-`Partition` uses the same [bounded handoff](#route-reuse), refusal
+[`Partition`](../crates/main/cgp-concurrency/src/stream/partition.rs)
+uses the same [bounded handoff](#route-reuse), refusal
 and [receiver disposal](#typed-route) as named routes. In v0.15,
 [affinity](#worker-selection) reuses the assignment and index checks
 before entering [pool admission](#pool-admission).
@@ -2484,17 +2519,18 @@ for id in partitions.ids() {
 }
 ```
 
-The proposed `ids()` returns the fixed range of `PartitionId<Articles>`
+`PartitionOutputs::ids()` returns the fixed range of `PartitionId<Articles>`
 by value so the caller can take readers during iteration. As for
 [named outputs](#typed-route), `take` yields a `RouteReceiver<Item>`
 once. A taken or out-of-range slot returns `None`. Drive readers and
 the owner together.
 
-The proposed `ByKey<Extract, MapKey>` is a CGP
+`ByKey<Extract, MapKey>` is a CGP
 `Handler<App, Code, (&'a Item, Layout), Output = usize>`.
-Copy one `Layout` containing the positive count and seed at setup.
-Use a stage-keyed `FieldGetter`, for example `UseField<Symbol!("layout")>`.
-Reading the fields separately can mix two configurations. A partitioner
+Copy one `Layout` containing a positive count and a `u64` seed at setup.
+The stage-keyed getters default to `UseField<Symbol!("layout")>`
+and `UseField<Symbol!("route_capacity")>`.
+Reading count and seed separately can mix two configurations. A partitioner
 and a mapped pool that must agree can both read the same immutable
 layout. Each start takes its own snapshot. Queue capacity stays
 independent. Pass the snapshot by value and forward the original tag
@@ -2512,10 +2548,11 @@ to both calls. [Setup checks](TESTING.md#layout-setup)
    layout. Resolve once per item, including across admission retries.
 3. Check the index against `0..count` before constructing
    `PartitionId<Articles>` or `WorkerId<Rendering>`. On failure return
-   the original item and distinguish extraction error from invalid
-   index with its attempted value and count.
+   the original item. For partitions, `RouteOutcome::SelectionFailed`
+   carries `PartitionError::Extraction(error)` or
+   `PartitionError::InvalidIndex { index, count }`.
 
-**Proposed built-in mapping.** `StableHash` is a `Computer` over
+**Built-in mapping.** `StableHash` is a `Computer` over
 `Key: AsRef<[u8]>`. Run 64-bit FNV-1a over the eight little-endian
 bytes of the `u64` seed followed by the key bytes. Reduce modulo
 the positive count before converting to `usize`. Text uses its
@@ -2523,7 +2560,7 @@ UTF-8 bytes unchanged. For another encoding or mapping, supply a
 different `Computer` to `ByKey`. Routing and affinity share that
 provider without a new hashing interface.
 
-Group tags prevent cross-group use. IDs denote positions. Introduce
+Group tags prevent cross-group use. IDs denote positions. Use
 `PartitionId` with partitions and a distinct `WorkerId` with pools.
 For both types, use the [stream stage marker](../crates/main/cgp-concurrency/src/stream.rs)
 pattern `PhantomData<fn() -> Group>`. Copy and compare the index

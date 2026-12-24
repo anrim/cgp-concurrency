@@ -71,6 +71,7 @@ tokio = { workspace = true, optional = true, features = ["rt-multi-thread"] }
 cgp = "0.8.0"
 cgp-concurrency = { workspace = true }
 cgp-core = { workspace = true }
+cgp-dispatch = { workspace = true }
 cgp-handler = { workspace = true }
 cgp-handler-extra = { workspace = true }
 cpu-time = "1"
