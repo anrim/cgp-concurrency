@@ -1,11 +1,10 @@
 # Roadmap
 
-Follow a publisher’s live feed of article revisions through four planned releases.
-The [changelog](../CHANGELOG.md#changelog) covers released features.
+The [v0.13 publisher](#v0.13.0-route-stream-items-by-predicate-variant-or-key)
+routes a live feed by rule, variant or article ID. The next three releases
+build on that workflow. See the [changelog](../CHANGELOG.md#changelog)
+for released features.
 
-- **v0.13 · Route a live feed.** Route by rule, variant or article ID.
-  Each bounded output preserves arrival order. Recover a refused revision
-  and resume the borrowed feed at the next unread item.
 - **v0.14 · Observe capacity and workload.** Estimate live load,
   explain stalls and account for every admitted item after cleanup.
 - **v0.15 · Balance work across workers.** Rank workers by estimated
@@ -31,8 +30,7 @@ or an integration that needs several cases.
 
 | Release | Builds on | Establish in this order |
 | --- | --- | --- |
-| v0.13 | [v0.12 streams and connections](#v0.12.0-connect-stream-stages-and-merge-their-outputs) | [Borrowed selection](#match-handlers), [bounded handoff](#wait-for-output), [fixed key assignment](#route-by-key), then [one product for all arms](#match-wildcard) |
-| v0.14 | Existing queues and v0.13 receivers | [Queue views and recorder binding](#read-capacity), [route views](#measure-route), [load estimates](#measure-load), [completion counts](#count-exits), then [reader delivery](#identify-limits) |
+| v0.14 | [Queues](#type-level-stream-queue) and [v0.13 receivers](#route-an-open-feed-to-bounded-outputs) | [Queue views and recorder binding](#read-capacity), [route views](#measure-route), [load estimates](#measure-load), [completion counts](#count-exits), then [reader delivery](#identify-limits) |
 | v0.15 | v0.13 assignment, v0.14 estimates and outcome distinctions | [Direct admission](#pool-capacity), [job outcomes](#pool-closure) and [group lifecycle](#pool-failure) before [rotation](#rotate-workers), [feeds](#balance-feed) and further policies |
 | v0.16 | v0.14 [observation](#read-capacity) and [failure classification](#count-exits), v0.15 workers | [Local failure reports](#diagnose-report), [per-job tracing](#parent-trace), then [optional export](#export-diagnostics) |
 
@@ -43,9 +41,6 @@ and pool admission all work with tracing and export disabled.
 
 | Target | Feature | Tasks | What the caller can do after this feature | Requirements and checks |
 | --- | --- | ---: | --- | --- |
-| v0.13 | [Choose the first matching handler](#choose-the-first-matching-handler) | 2 | Combine sync and async checks in one ordered policy. Keep the revision for the next step. | [Promotions](TRACEABILITY.md#borrowed-promotions) · [Matching](TRACEABILITY.md#ordered-match) |
-| v0.13 | [Route an open feed to bounded outputs](#route-an-open-feed-to-bounded-outputs) | 5 | Send drafts to review and partition approved revisions by article. Recover a refused revision or cancel the feed. | [Delivery and recovery](TRACEABILITY.md#stream-routing) · [Partitioning](TRACEABILITY.md#stream-partition) · [Publishing](TESTING.md#routed-pipes) |
-| v0.13 | [Write a match as one product](#write-a-match-as-one-product) | 1 | Declare all arms, including the default, in one list in Rust or HyperShell. | [Matching](TRACEABILITY.md#ordered-match) · [Policy types](TESTING.md#match-types) |
 | v0.14 | [Observe admission capacity](#observe-admission-capacity) | 3 | Tell a full output from a closed one and see where a send is waiting. | [Capacity](TRACEABILITY.md#destination-capacity) |
 | v0.14 | [Compare load across destinations](#compare-load-across-destinations) | 2 | Distinguish an idle consumer from a busy one even when both queues have room. | [Workload](TRACEABILITY.md#destination-load) |
 | v0.14 | [Explain stream backpressure with metrics](#explain-stream-backpressure-with-metrics) | 5 | Identify which limit stalled intake and account for every admitted item. | [Stage metrics](TRACEABILITY.md#stream-observation) |
@@ -57,186 +52,6 @@ and pool admission all work with tracing and export disabled.
 | v0.16 | [Diagnose a failed stream](#diagnose-a-failed-stream) | 2 | Locate a failed read or worker panic and keep the original application error. | [Failure reports](TRACEABILITY.md#diagnostics) |
 | v0.16 | [Trace failures and cancellation across tasks](#trace-failures-and-cancellation-across-tasks) | 2 | Connect a failure or cancellation to its submission and see when cleanup finishes. | [Tracing](TRACEABILITY.md#diagnostics) |
 | v0.16 | [Configure diagnostics per application](#configure-diagnostics-per-application) | 2 | Choose which logs and traces leave each application without changing scheduling. | [Export](TRACEABILITY.md#diagnostics) |
-
-## v0.13.0 — Route stream items by predicate, variant, or key
-
-The [publisher](../crates/tests/cgp-concurrency-tests/tests/dispatch/input_combinators/publishing.rs)
-already chooses an inbox for one document. Reuse that decision on a
-live feed, then partition approved revisions by article ID. When a
-partition fills, intake pauses. Free a slot and verify the waiting
-revision arrives once, in order. If the receiver closes instead, recover
-the unsent revision. After acceptance the reader keeps the revision even
-if the caller cancels. Both stages share the
-[handoff and shutdown rules](DESIGN.md#route-outcome).
-
-**Release preparation.** The planning commit includes the test-build
-settings from `f085fd1`. Only `profile.test.package.cgp-concurrency-tests`
-uses `debug = 0` and `incremental = false`. The existing test binary
-stays intact. All 409 dispatch tests passed on `chore/test-build-footprint`.
-
-### Choose the first matching handler
-
-With `cgp-handler-extra` alone, a gateway can give rollback priority
-over preview and skip the preview check when rollback applies. The same
-policy can later select a [stream route](#route-an-open-feed-to-bounded-outputs).
-Both commits include [caller-side checks](TESTING.md#borrowed-execution-checks).
-
-- [x] [**Reuse borrowed checks and defaults in one policy.**]{#promote-borrowed-computers .task} *S*
-  [Compose borrowed computations]{#compose-borrowed-computations} through
-  [nine delegated conversions](DESIGN.md#borrowed-promotions).
-  Await a check in either promotion order, [propagate or inspect its result]{#convert-borrowed-results}
-  and [supply a producer default]{#promote-borrowed-producer}. Verify the
-  [gateway workflow](TESTING.md#promotion-workflow) and [CGP compatibility](TESTING.md#promotion-compatibility).
-- [x] [**Compose ordered conditional handlers.**]{#match-handlers .task} *M*
-  Combine promoted and direct providers in [`MatchHandlers`](DESIGN.md#ordered-match).
-  Match Rust's guard order, chosen arm and default on the same input.
-  Check [calls and errors](TESTING.md#match-checks) and [when each future
-  is created and dropped](TESTING.md#match-lifecycle). Reuse one boolean
-  policy in [`Keep` and `BranchHandlers`](TESTING.md#match-consumers).
-  Check [public types](TESTING.md#match-types) and [transfer with a
-  non-`Send` tag](TESTING.md#match-transfer).
-
-### Route an open feed to bounded outputs
-
-The five stream routing tasks build one [publishing workflow](#route-pipe).
-Lend the named publishing receiver to a partitioner that keeps each
-article’s revisions together. Both stages stop when their last reader
-leaves or the caller cancels the run.
-
-Reuse the [ordered policy](#match-handlers) or a native match in
-`stream::Route`. Start with a caller-driven source and dedicated receivers.
-The same owner drives delivery, reports the outcome and closes its
-senders. Keep selection separate from bounded handoff, refusal and
-receiver disposal. [Partition](#route-by-key) uses those same paths
-and [output views](#measure-route) observe them.
-[Pipeline coverage](TESTING.md#route-baseline)
-
-- [x] [**Route a live feed to bounded named outputs.**]{#route-files .task} *M*
-  Read Markdown and plain text from separate receivers before EOF.
-  [Read capacity once](TESTING.md#typed-route-checks), take each receiver
-  once and borrow each item for one decision. [Route by event variant]{#route-variants}
-  with [borrowed dispatch](TESTING.md#variant-checks) even when the payload
-  types coincide. Reject invalid destination sets and missing arms at compile time.
-
-  [Wait for space]{#wait-for-output} with A queued, B held and C unread.
-  A peer can drain. Free a slot to deliver B to its original destination
-  or close the reader to recover B. Repeat with both selectors and check
-  independent runs at capacities one and two. [End input with B blocked]{#drain-routing}
-  and C buffered. Free space for B and C in order. Collect `Exhausted`
-  before [draining the last items](TESTING.md#route-handoff) to EOF.
-  A second wait returns `None`.
-
-  [Resume after failed selection]{#recover-selection} on the same pinned
-  feed. Recover the third file and its guard or arm error after three
-  decisions. Start at the fourth file. [Retry explicitly](TESTING.md#extend-the-file-workflow)
-  after validation fails. A panic unwinds through owner drop and releases
-  the held item once.
-
-#### Stop a route and recover unread input
-
-For every [early stop](TESTING.md#cancel-route-checks), count reads, deliveries
-and releases by ID. Retained readers drain accepted items once to EOF.
-Restart the borrowed source at its next unread item. An independent
-queue stays usable.
-
-- [x] [**Stop intake when the last output closes.**]{#recover-send .task} *M*
-  [Close the final output while idle]{#close-idle-route}. Wake the owner
-  and report `OutputsClosed` without another read. If all outputs closed
-  before the first poll, skip attachment and upstream starts. Check
-  standalone and piped inputs, including a long filter scan. Mix close
-  and drop in [every order](TESTING.md#route-closure-probe). [Close inside the source
-  poll](TESTING.md#intake-boundary). Settle a yielded item once,
-  count one selector invocation for it, preserve exhaustion on EOF
-  and never poll again after closure.
-  [Close during selection](TESTING.md#suspended-selection) and
-  recover the held item with the selection error or refused destination.
-  Preserve [refusal and disposal](TESTING.md#named-closure).
-  An open peer still works. If the destination closes before the send
-  or while B waits, return B and its original destination once. Dropping the collection
-  closes only untaken receivers. [Dropping a reader](TESTING.md#route-disposal)
-  releases A before the sender runs again. Closing it permits draining A.
-- [x] [**Cancel a route and collect its outcome once.**]{#cancel-route .task} *M*
-  [Request cancellation](TESTING.md#cancel-route-checks) with
-  `request_cancel` on the owner and return `Cancelled` once if it wins.
-  Preserve wait resumption. Separately cancel or drop before first
-  poll, while idle, during selection and during a blocked send. Repeat
-  with selection suspended after all receivers close. Require immediate
-  local cleanup without another poll. Race cancellation with
-  both a recorded refusal and an unobserved close. The first recorded
-  cause wins. Drop releases an uncollected return. After acceptance
-  the receiver keeps B in either order. [Outcome rules](DESIGN.md#route-outcome)
-
-#### Keep related items on one output
-
-Reuse [bounded handoff](#wait-for-output) and [router shutdown](#stop-a-route-and-recover-unread-input)
-for indexed outputs. Run the [partition workflow](TESTING.md#partition-checks)
-with the same [execution modes](TESTING.md#routed-pipes).
-A named route takes a fixed enum of destinations. A partitioner
-creates readers from a configured count and assigns each key to one of them.
-
-- [x] [**Partition by a stable key.**]{#route-by-key .task} *M*
-  Declare `Partition<Articles, ByKey<ArticleId, StableHash>>`. Read
-  [one layout](TESTING.md#layout-setup) and a separate capacity.
-  Resolve one checked index before constructing the
-  [partition ID](TESTING.md#group-id-checks). Check [text and byte
-  keys](TESTING.md#shared-assignment) against the same expected
-  indices. Reuse those fixtures for [affinity](#serialize-jobs).
-  Enumerate `partitions.ids()` and take each reader once in reverse
-  order. Reject a foreign group at compile
-  time and an out-of-range ID from an earlier run at lookup.
-  Interleave three articles on two partitions. Block one with room
-  on its peer and resume in arrival order across colliding keys.
-  Repeat shutdown on a full partition. [Close all readers during
-  extraction](TESTING.md#suspended-selection) and recover the extraction error.
-
-  [Borrow a key from the original item]{#borrow-partition-key}.
-  [Map a borrowed slice](TESTING.md#shared-assignment) before moving
-  its item. Check one storage address and zero key allocations for
-  synchronous and suspended extractors. Let the [assignment future](TESTING.md#assignment-transfer)
-  retain just the borrowed field.
-
-  [Recover an invalid custom assignment]{#custom-partition}.
-  Supply a custom mapping that returns the configured count as an index.
-  Return the revision with the attempted index and count, distinguish
-  it from extraction failure and leave the next item unread.
-
-#### Compose a route with stream stages
-
-Use both [named outputs](#route-an-open-feed-to-bounded-outputs) and
-[keyed partitions](#keep-related-items-on-one-output) in the
-[publishing workflow](TESTING.md#routed-pipes). Exercise pipeline
-composition inline and with upstream Tokio and Smol local and worker
-stages. Selection stays on the caller. The [publisher](../crates/main/cgp-concurrency/examples/publish_revisions.rs)
-reuses the [terminal route](TESTING.md#route-baseline) at both stages.
-
-- [x] [**Route a publishing feed through named and keyed outputs.**]{#route-pipe .task} *M*
-  Show the end-to-end workflow in a runnable example. Lend the publishing
-  receiver to a partition and verify each revision reaches one final
-  reader. Reuse `StartRoute` after `Map`, `Filter` and `FilterMap` in
-  `PipeHandlers`. Verify lazy attachment, skips and an item error followed
-  by success. Repeat the [closure checks](#recover-send) across bindings,
-  including [closure during a long filter scan](TESTING.md#intake-boundary). Feed a receiver
-  into a downstream map. [Search a lent output](TESTING.md#route-search)
-  and resume or close and drain after a match or predicate error.
-  In the [file workflow](TESTING.md#case-grouping), pause warnings,
-  resume in router arrival order and retain each failed file's index
-  across reversed, identical errors. Fail selection on an upstream
-  error and recover both errors separately.
-
-  [Keep upstream failure visible after routing stops]{#route-upstream}.
-  Compare an embedded `stream::Queue` with a separately owned queue
-  lent to the router. Vary map, queue and route limits independently.
-  Observe an upstream task failure even when routing reports EOF.
-  Resume a lent map at C after B fails. Account separately for items
-  the embedded map prefetched before the pipe was dropped.
-
-### Write a match as one product
-
-- [x] [**End a policy with one wildcard.**]{#match-wildcard .task} *S*
-  Put zero or more `Case<P, H>` arms and one final `Wildcard<H>` in
-  [one product](DESIGN.md#ordered-match). Use the same policy in Rust
-  and HyperShell. Check [invalid arm lists](TESTING.md#match-types) at
-  compile time and [dispatch without guards](TESTING.md#match-lifecycle).
 
 ## v0.14.0 — Observe admission capacity and workload
 
@@ -923,6 +738,59 @@ Keep domain decisions and storage bindings in the application.
   A’s invocation count stays at one. Separately interrupt B after its external
   effect but before its checkpoint. Record whether B is replayed under the
   documented policy and demonstrate how the caller avoids a duplicate effect.
+
+## Released in v0.13.0 {#v0.13.0-route-stream-items-by-predicate-variant-or-key}
+
+### Choose the first matching handler
+
+[Release notes](../CHANGELOG.md#choose-the-first-matching-handler) ·
+[Borrowed promotions](TRACEABILITY.md#borrowed-promotions) ·
+[Ordered matching](TRACEABILITY.md#ordered-match) ·
+[Original checklist](https://github.com/anrim/cgp-concurrency/blob/9797abda36b9e865d5a8307daef2fdc77309b1af/docs/ROADMAP.md#L76-L96)
+
+[Reuse borrowed checks](TESTING.md#promotion-workflow){#promote-borrowed-computers} ·
+[Compose checks](TESTING.md#promotion-checks){#compose-borrowed-computations} ·
+[Handle results](TESTING.md#promotion-result-checks){#convert-borrowed-results} ·
+[Supply a default](TESTING.md#promotion-producer-checks){#promote-borrowed-producer} ·
+[Match in order](TESTING.md#match-checks){#match-handlers}
+
+### Route an open feed to bounded outputs
+
+[Release notes](../CHANGELOG.md#route-a-live-feed-to-bounded-named-outputs) ·
+[Stream routing](TRACEABILITY.md#stream-routing) ·
+[Partitioning](TRACEABILITY.md#stream-partition) ·
+[Original checklist](https://github.com/anrim/cgp-concurrency/blob/9797abda36b9e865d5a8307daef2fdc77309b1af/docs/ROADMAP.md#L98-L230)
+
+[Route files](TESTING.md#typed-route-checks){#route-files} ·
+[Select by variant](TESTING.md#variant-checks){#route-variants} ·
+[Wait for space](TESTING.md#route-handoff){#wait-for-output} ·
+[Drain accepted items](TESTING.md#route-handoff){#drain-routing}
+
+#### Stop a route and recover unread input
+
+[Resume after a failed selection](TESTING.md#extend-the-file-workflow){#recover-selection} ·
+[Recover a refused send](TESTING.md#named-closure){#recover-send} ·
+[Close the last reader](TESTING.md#route-closure-probe){#close-idle-route} ·
+[Cancel and collect the outcome](TESTING.md#cancel-route-checks){#cancel-route}
+
+#### Keep related items on one output
+
+[Partition by key](TESTING.md#partition-checks){#route-by-key} ·
+[Borrow a key](TESTING.md#shared-assignment){#borrow-partition-key} ·
+[Check a custom assignment](TESTING.md#partition-checks){#custom-partition}
+
+#### Compose a route with stream stages
+
+[Publish revisions](../crates/main/cgp-concurrency/examples/publish_revisions.rs){#route-pipe} ·
+[Check upstream failures](TESTING.md#routed-pipes){#route-upstream}
+
+### Write a match as one product
+
+[Release notes](../CHANGELOG.md#choose-the-first-matching-handler) ·
+[Ordered matching](TRACEABILITY.md#ordered-match) ·
+[Original checklist](https://github.com/anrim/cgp-concurrency/blob/dca44c3439a7f30520a351b01ee2a72895a91efb/docs/ROADMAP.md?plain=1#L233-L239)
+
+[End a policy with one wildcard](TESTING.md#match-types){#match-wildcard}
 
 ## Released in v0.12.0 {#v0.12.0-connect-stream-stages-and-merge-their-outputs}
 

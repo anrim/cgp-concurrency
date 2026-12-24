@@ -2,8 +2,16 @@
 
 ## Features and fixes
 
-1. In the [roadmap](ROADMAP.md#roadmap), name the workflow a release enables, the capability
-   each feature adds and the smallest observable outcome each task delivers. Give a
+**One feature, one branch, one PR. One commit per task.**
+
+Settle feature boundaries during grooming, before implementation starts.
+In the [roadmap](ROADMAP.md#feature-outcomes), name the workflow the release
+enables, what each feature lets the caller do and which tasks belong to it.
+Keep separate branches and PRs for distinct features even when they share a
+workflow or depend on each other. If a boundary needs to change, revisit it
+during grooming and update the roadmap before implementing the change.
+
+1. Define the smallest observable outcome each task delivers. Give a
    condition and expected result for each task. Compare it with the current public
    API when planning and again after a prerequisite lands. Try the smallest caller
    that could already succeed, including through generic composition. Name the
@@ -38,16 +46,33 @@
    any migration steps or required provider bindings. Keep requirement IDs and links
    in the [matrix](TRACEABILITY.md#requirements-traceability). Reserve version bumps
    and dated notes for the release PR.
-4. Finish [verification and validation](#verification-and-validation). Then run the
+4. Check that the branch covers only the agreed feature and that each
+   task maps to exactly one commit.
+   Finish [verification and validation](#verification-and-validation). Then run the
    [final independent review](#final-independent-review) on the complete branch
    before pushing or opening a PR.
 5. Push with `git push -u origin HEAD` and open a PR against `main`. Keep the description
    short. Explain what changed and why it matters in plain language. Include a small example
-   when it helps readers see the change in use. Link the task, report check results, and
-   identify risks. If you rebase, compare the series with `git range-diff` and push with
-   `--force-with-lease`.
-6. Resolve review comments and wait for CI on the reviewed commit to pass. Use a merge
-   commit to preserve the task history, then delete the branch.
+   when it helps readers see the change in use. Link the feature and its tasks,
+   report check results and identify risks. If you rebase, compare the series
+   with `git range-diff` and push with `--force-with-lease`.
+6. Resolve review comments and fold fixes into the affected task commits.
+   Obtain [merge approval](#merge-approval). Use a merge commit to preserve
+   the task history, then delete the branch.
+
+## Merge approval
+
+For every PR, wait for CI to pass on the final commit. Then present the
+following to [`@anrim`](https://github.com/anrim) for review.
+
+- The exact PR title and full description.
+- The code review findings and how each was addressed. Say explicitly
+  if the review found no issues.
+- The reviewed commit SHA and CI results, including any skipped checks.
+
+**Wait for `@anrim` to review these details and explicitly approve the merge.**
+If the title, description or PR head changes, present the updates and
+obtain fresh approval before merging.
 
 ## Linking requirements
 
@@ -204,8 +229,8 @@ the [matrix](TRACEABILITY.md#requirements-traceability).
    and check that each version opens the correct entry in both renders.
 3. Push the release branch and open a draft PR against `main`. Build each publishable crate
    from its archive and check the generated docs. Include the
-   [handler package](TESTING.md#handler-extension-checks). Mark the PR ready for review and merge
-   after approval and passing CI on the final PR head.
+   [handler package](TESTING.md#handler-extension-checks). Mark the PR ready for review
+   and obtain [merge approval](#merge-approval) before merging.
 4. Wait for CI to pass on the release PR’s **merge commit** on `main`. Set `pr` to that PR’s
    number and `tag` to its `vX.Y.Z` version. Create and verify the signed tag on that SHA.
 

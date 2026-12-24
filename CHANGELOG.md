@@ -2,7 +2,11 @@
 
 [Task records through v0.10](https://github.com/anrim/cgp-concurrency/blob/v0.10.0/TASKS.md) · [Roadmap](docs/ROADMAP.md)
 
-## Unreleased
+## v0.13.0 — 2026-12-25
+
+Choose the first matching handler and reuse the same policy on a live
+stream. Route each item to one bounded output by predicate, event variant
+or key. Existing applications can keep their runtime bindings.
 
 ### Reuse borrowed checks and defaults
 
@@ -14,10 +18,10 @@ or changes to existing providers are required.
 
 ### Choose the first matching handler
 
-`cgp_handler_extra::MatchHandlers` checks each `Case` in order and runs
-only the first matching arm. Move the separate default argument into the
-product as its last arm, as in `MatchHandlers<Product![Case<P, H>, Wildcard<D>]>`.
-HyperShell can express the same policy with its existing bracket syntax.
+`cgp_handler_extra::MatchHandlers` runs the first matching `Case`.
+End the list with one `Wildcard` for inputs that match no case, as in
+`MatchHandlers<Product![Case<P, H>, Wildcard<D>]>`. HyperShell can
+express the same policy with its existing bracket syntax.
 The [rollout example](crates/main/cgp-handler-extra/examples/match_handlers.rs)
 skips preview during rollback and keeps the request available for retry on
 error. A [boolean policy](crates/tests/cgp-concurrency-tests/examples/eligible.rs)
@@ -40,10 +44,10 @@ drain accepted files after `Exhausted`.
 ### Stop intake when the last output closes
 
 When all readers close or drop, an idle `Route` wakes and reports
-`RouteOutcome::OutputsClosed` before another read. Handle this variant
-in exhaustive matches. An item already being routed still returns with
-its selection error or refused destination. The [release events example](crates/main/cgp-concurrency/examples/route_events.rs)
-closes each reader in turn while the feed stays open. No new binding is required.
+`RouteOutcome::OutputsClosed` before another read. An item already being
+routed still returns with its selection error or refused destination.
+The [release events example](crates/main/cgp-concurrency/examples/route_events.rs)
+closes each reader in turn while the feed stays open.
 
 ### Cancel a route and collect its outcome once
 
@@ -51,9 +55,8 @@ Drop any pending wait and call `owner.as_mut().request_cancel()` to
 release a held item and close the senders immediately. Readers keep
 accepted items. The [file example](crates/main/cgp-concurrency/examples/route_files.rs)
 drains them before collecting `RouteOutcome::Cancelled` and restarting
-at the next unread file. Handle the new variant in exhaustive matches.
-Generic wrappers that name `RouteOwner<F>` now require `F: Future`.
-No new provider binding is required.
+at the next unread file. The first completed wait returns the outcome.
+Later waits return `None`.
 
 ### Partition by a stable key
 
