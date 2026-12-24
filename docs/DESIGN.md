@@ -1782,7 +1782,7 @@ that will never be delivered. Each slot is released exactly once.
 | [Live map calls](#admission-errors-and-drop) | The map admits an item, even before its first poll. | The map yields the result or item error, observes a skip or discards the work. A finished result still waiting in the map counts. |
 | [Connection queue entries](#admit-individual-stream-items) | A send succeeds and the queue takes the item. | The consumer takes the item or shutdown discards it. |
 | [Unread connection output](#connection-admission-and-delivery) | The consumer yields a result for the reader. | The reader takes it or shutdown discards it. Interrupting a wait leaves the result in place. |
-| [Router output entries](#publish-into-a-stream-or-router) (planned) | The selected destination accepts the item. | Its reader takes the item. Stopping the router leaves accepted items available to drain. |
+| [Router output entries](#publish-into-a-stream-or-router) | The selected destination accepts the item. | Its reader takes the item. Stopping the router leaves accepted items available to drain. |
 | [Worker queue entries](#worker-pool-ownership) (planned) | A worker’s queue accepts a job from any submitter. | The worker takes the job or shutdown removes it. Running jobs count separately. |
 
 A pending send still belongs to the sender and uses no queue slot.
@@ -1838,8 +1838,8 @@ for each call. For separate applications or custom owned streams, use
 `stream::connect`. To recover a rejected send or report a stage failure,
 use [`stream::connect_with`](#stage-failure-and-early-exit).
 
-The v0.12 queue has one sender and one consumer. A future [router](#publish-into-a-stream-or-router)
-can reuse the send to a selected destination, but the destination keeps its
+The queue has one sender and one consumer. The [router](#publish-into-a-stream-or-router)
+uses a bounded send to one selected destination. Its reader keeps
 accepted records when routing stops. A [pool](#worker-pool-ownership)
 also needs to decide which waiting submitter gets the next free slot.
 [Requirements and evidence](TRACEABILITY.md#stream-queue)
@@ -2362,6 +2362,14 @@ and piped calls to `start` prepare once under the original tag and return an own
 receivers. They defer attachment until the first input poll using the same
 `lazy(...).flatten_stream()` pattern as
 [`StreamPipeline::stream`](../crates/main/cgp-handler-extra/src/stream.rs).
+
+The [publisher](../crates/main/cgp-concurrency/examples/publish_revisions.rs)
+lends the publishing receiver to a second `StartRoute` call. Poll both
+owners and the final readers together. The named route can accept a
+revision into the publishing queue while the partitioner waits for a slot.
+On refusal, collect the returned revision from the partition owner and
+restart on the same pinned receiver. The named owner retains its own
+outcome. [Publishing checks](TESTING.md#routed-pipes)
 
 The [closure check](TESTING.md#named-closure) runs **outside** that lazy
 stream. If all readers have closed before the first poll, the owner

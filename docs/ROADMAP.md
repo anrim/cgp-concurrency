@@ -108,7 +108,7 @@ The same owner drives delivery, reports the outcome and closes its
 senders. Keep selection separate from bounded handoff, refusal and
 receiver disposal. [Partition](#route-by-key) uses those same paths
 and [output views](#measure-route) observe them.
-[Existing behavior and gaps](TESTING.md#route-baseline)
+[Pipeline coverage](TESTING.md#route-baseline)
 
 - [x] [**Route a live feed to bounded named outputs.**]{#route-files .task} *M*
   Read Markdown and plain text from separate receivers before EOF.
@@ -170,7 +170,7 @@ queue stays usable.
 Reuse [bounded handoff](#wait-for-output) and [router shutdown](#stop-a-route-and-recover-unread-input)
 for indexed outputs. Run the [partition workflow](TESTING.md#partition-checks)
 with the same [execution modes](TESTING.md#routed-pipes).
-The current route takes a fixed enum of destinations. A partitioner
+A named route takes a fixed enum of destinations. A partitioner
 creates readers from a configured count and assigns each key to one of them.
 
 - [x] [**Partition by a stable key.**]{#route-by-key .task} *M*
@@ -205,11 +205,10 @@ Use both [named outputs](#route-an-open-feed-to-bounded-outputs) and
 [keyed partitions](#keep-related-items-on-one-output) in the
 [publishing workflow](TESTING.md#routed-pipes). Exercise pipeline
 composition inline and with upstream Tokio and Smol local and worker
-stages. Selection stays on the caller. [Pipelines ending in a named route
-already work inline](TESTING.md#route-baseline). Reuse that path for the
-publisher and verify the remaining execution modes and failure paths.
+stages. Selection stays on the caller. The [publisher](../crates/main/cgp-concurrency/examples/publish_revisions.rs)
+reuses the [terminal route](TESTING.md#route-baseline) at both stages.
 
-- [ ] [**Route a publishing feed through named and keyed outputs.**]{#route-pipe .task} *M*
+- [x] [**Route a publishing feed through named and keyed outputs.**]{#route-pipe .task} *M*
   Show the end-to-end workflow in a runnable example. Lend the publishing
   receiver to a partition and verify each revision reaches one final
   reader. Reuse `StartRoute` after `Map`, `Filter` and `FilterMap` in

@@ -1,68 +1,15 @@
 //! Closing the last output stops the next read. An in-progress read still settles.
 use core::cell::Cell;
 use core::pin::pin;
-use core::task::Poll;
 
 use cgp::core::field::types::Nil;
 use cgp_concurrency::prelude::*;
-use cgp_concurrency_tests::join_notification;
+
+#[path = "../support/route_closure.rs"]
+mod orders;
+use orders::{check_orders, idle};
 
 use super::{App, Deployment, Plain, Request, TAG, ready};
-
-fn idle<T>(polls: &Cell<usize>) -> impl stream::Stream<Item = T> {
-    futures_util::stream::poll_fn(move |_| {
-        polls.set(polls.get() + 1);
-        Poll::Pending
-    })
-}
-
-fn check_orders<I, D, E, F>(
-    polls: &Cell<usize>,
-    start: impl Fn() -> (stream::RouteOwner<F>, [Option<stream::RouteReceiver<I>>; 3]),
-) where
-    F: Future<Output = RouteOutcome<I, D, E>>,
-{
-    for order in [
-        [0, 1, 2],
-        [0, 2, 1],
-        [1, 0, 2],
-        [1, 2, 0],
-        [2, 0, 1],
-        [2, 1, 0],
-    ] {
-        for drops in 0..8 {
-            for poll_between in [false, true] {
-                polls.set(0);
-                let (owner, mut readers) = start();
-                let mut owner = pin!(owner);
-                let mut wait = pin!(owner.as_mut().wait());
-                let mut wakes = join_notification(&mut wait);
-                assert!(wakes.is_empty());
-                assert_eq!(polls.get(), 1);
-                for (step, index) in order.into_iter().enumerate() {
-                    if drops & (1 << index) == 0 {
-                        readers[index].as_ref().unwrap().close();
-                    } else {
-                        drop(readers[index].take().unwrap());
-                    }
-                    if poll_between && step < 2 {
-                        // Only a wake of the latest waiter counts after a repoll.
-                        wakes = join_notification(&mut wait);
-                        assert!(wakes.is_empty());
-                    }
-                }
-                let before = polls.get();
-                assert_eq!(
-                    wakes.try_recv(),
-                    Ok(()),
-                    "{order:?}, drops={drops}, poll_between={poll_between}"
-                );
-                assert!(matches!(ready(wait), Some(RouteOutcome::OutputsClosed)));
-                assert_eq!(polls.get(), before);
-            }
-        }
-    }
-}
 
 #[test]
 fn every_close_and_drop_order_wakes_idle_intake_without_another_source_poll() {

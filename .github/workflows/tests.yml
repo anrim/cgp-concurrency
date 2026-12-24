@@ -108,3 +108,4 @@ jobs:
           grep -Fq 'href="stream/struct.Route.html"' index.html
           grep -Fq 'href="stream/struct.Route.html#route-by-event-variant"' index.html
           grep -Fq 'href="stream/struct.Partition.html"' index.html
+          grep -Fq 'href="stream/trait.StartRoute.html#route-approved-revisions-by-article"' index.html

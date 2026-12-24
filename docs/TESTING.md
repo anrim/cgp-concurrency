@@ -95,8 +95,8 @@ for future work.
 | [Define a bounded stream pipeline once](TRACEABILITY.md#stream-queue){#case-stream-queue .verification .validation} | [One queue type](#queue-executors) runs in all five modes. The [pipe test](#queue-composition) checks attachment and delivery through adjacent stages. | The [log reader](#stream-queue) reports a bad line, reads a valid status on the open feed and then drains. |
 | [Reuse a check without giving up the input](TRACEABILITY.md#borrowed-promotions){#case-borrowed-promotions .verification .validation} | [Nine conversions](#promotion-checks), [compatibility](#promotion-compatibility) and [zero allocations](#borrowed-execution-checks) on the caller. | The [gateway](#promotion-workflow) propagates an error, inspects it on another call and selects a producer default. |
 | [Choose the first matching handler](TRACEABILITY.md#ordered-match){#case-ordered-match .verification .validation} | [Dispatch](#match-checks), [drop and reuse](#match-lifecycle) and [allocation](#borrowed-execution-checks) on the caller. Compile [public types](#match-types) and [transfer](#match-transfer). | Compare with native Rust `match`, then [reuse a boolean policy](#match-consumers) in two consumers. |
-| [Route an open feed](TRACEABILITY.md#stream-routing){#case-stream-routing .verification .validation} | [Typed selection](#typed-route-checks), [variant dispatch](#variant-checks), [bounded handoff](#route-handoff), [selection recovery](#extend-the-file-workflow), [final closure](#named-closure) and [cancellation](#cancel-route-checks) run on the caller. [Indexed shutdown](#router-shutdown) runs inline. [Composition across bindings](#routed-pipes) remains open. | Read two files before EOF, recover a rejected third file and resume at the fourth. Retry a rejected log entry explicitly. Route one revision by event name and stop on the last reader close. Drain both file readers after exhaustion. Cancel a blocked send, drain accepted files and restart at the next unread file. |
-| [Keep keys together](TRACEABILITY.md#stream-partition){#case-stream-partition .verification .validation} | [Article feed](#partition-checks), [key assignment](#shared-assignment) and [shutdown](#router-shutdown) run on the caller. [Upstream stages across bindings](#routed-pipes) remain open. | Pause a partition with room on its peer, change the layout and drain colliding keys in order. Reject a stale ID on a smaller run. |
+| [Route an open feed](TRACEABILITY.md#stream-routing){#case-stream-routing .verification .validation} | [Typed selection](#typed-route-checks), [variant dispatch](#variant-checks), [bounded handoff](#route-handoff), [selection recovery](#extend-the-file-workflow), [final closure](#named-closure) and [cancellation](#cancel-route-checks) run on the caller. [Indexed shutdown](#router-shutdown) runs inline. [Publishing](#routed-pipes) runs with all five upstream bindings. | Read two files before EOF, recover a rejected third file and resume at the fourth. Retry a rejected log entry explicitly. Route one revision by event name and stop on the last reader close. Drain both file readers after exhaustion. Cancel a blocked send, drain accepted files and restart at the next unread file. Send drafts to review and partition approved revisions by article. |
+| [Keep keys together](TRACEABILITY.md#stream-partition){#case-stream-partition .verification .validation} | [Article feed](#partition-checks), [key assignment](#shared-assignment) and [shutdown](#router-shutdown) run on the caller. [Publishing](#routed-pipes) exercises all five upstream bindings. | Pause a partition with room on its peer, change the layout and drain colliding keys in order. Reject a stale ID on a smaller run. |
 | [Inspect admission capacity](TRACEABILITY.md#destination-capacity){#case-destination-capacity .verification .validation} | Planned [queue and output readings](#capacity-checks). | Locate a waiting send and account for each accepted item through drain or discard. |
 | [Compare unfinished work](TRACEABILITY.md#destination-load){#case-destination-load .verification .validation} | Planned [load samples](#load-checks). | Distinguish idle and busy consumers with equal free space. |
 | [Explain a stall](TRACEABILITY.md#stream-observation){#case-stream-observation .verification .validation} | Planned [stage accounting](#stream-observation) across bindings. | Release one result, see intake resume and distinguish a stage yield from a reader delivery. |
@@ -887,7 +887,7 @@ exercise the facade without an executor binding.
   limit of one or two items. The owner holds the next item. Dropping before
   polling makes no reads and closes every output.
   [Resume after backpressure](#route-handoff) on a standalone route.
-  [Independent pipeline limits](#routed-pipes) remain open.
+  Vary the [map, queue and route limits](#route-baseline) independently.
 
 The [routing doctests](../crates/main/cgp-concurrency/src/stream/route.rs)
 accept unit variants and the downstream tests also use explicit `Nil`.
@@ -1011,8 +1011,8 @@ The [release events example](#variant-checks) finishes on reader closure
 without another input. The [downstream tests](../crates/tests/cgp-concurrency-tests/tests/routing/closure.rs)
 exercise the public route inline. Use three receivers in six orders, close
 or drop each and poll between closures or just after the last. Register
-a fresh waker on each poll. Across all 96 cases require a wake of the
-latest waiter and no further input poll. One wake may cover several
+a fresh waker on each poll. Across all [96 cases](../crates/tests/cgp-concurrency-tests/tests/support/route_closure.rs)
+require a wake of the latest waiter and no further input poll. One wake may cover several
 closures before the next poll. Drop all outputs before polling with a ready item,
 then recover it by starting a fresh route on the same input.
 
@@ -1085,17 +1085,34 @@ exactly one outcome. Restart on the same borrowed input.
 
 [Stream routing](TRACEABILITY.md#stream-routing) · [Indexed shutdown](#router-shutdown)
 
-#### Remaining integration checks {#route-baseline .verification}
+#### Check terminal stages and independent limits {#route-baseline .verification}
 
-Temporary caller checks used inline execution and controlled polls
-through the public API. The remaining cases still need coverage in the suite.
+A standalone route and a `PipeHandlers` chain use the same `StartRoute`
+call. The [intake tests](../crates/tests/cgp-concurrency-tests/tests/routing/intake.rs)
+count one setup, one attachment and no upstream work before the first
+poll. Close every reader, cancel or drop the unpolled owner and require
+zero attachments. With 4,096 ready inputs and space for all of them,
+check that the route yields and wakes its caller before exhaustion.
+Drain all IDs in order.
 
-| Caller action | Observed result | Remaining work |
-| --- | --- | --- |
-| End `PipeHandlers` with a named route after `Map`, `Filter`, `FilterMap` or `Queue`. | All four delivered. A failed selection on an upstream error kept both errors. After a successful `Find`, a downstream map read the tail. | [Search errors](#route-search), [publishing workflow and execution modes](#routed-pipes). |
-| Lend an upstream stream to a route. | A lent map resumed at C after B failed. A separately owned queue reported `Drained` after route exhaustion. | [Spawned failures, independent limits and prefetched items](#routed-pipes). |
+The [limit test](../crates/tests/cgp-concurrency-tests/tests/routing/limits.rs)
+sets the producer map, intermediate queue and route to (3, 2, 1),
+(2, 3, 1), (2, 3, 2) and (2, 1, 2) with one downstream consumer. The last
+two changes isolate the route and queue capacities. Require one lookup
+per setting. Hold the producer calls and count raw reads and starts
+up to the map limit. Release them and hold the consumer. Count one item
+in the consumer, one blocked send and exactly the configured queue depth.
+Release the consumer. The router selects one more item than its capacity.
+Taking one item wakes the owner and permits one more selection.
+Account for all 16 input IDs after draining.
 
-[Stream routing](TRACEABILITY.md#stream-routing)
+The [handoff tests](../crates/tests/cgp-concurrency-tests/tests/routing/handoff.rs)
+change the policy during a blocked send and interleave two runs with
+opposite settings and one or two slots. Cancel the first while the second
+is blocked. Only freeing a slot on the second wakes its send. Repeat with
+both runs draining normally.
+
+[Stream routing](TRACEABILITY.md#stream-routing) · [Publishing](#routed-pipes)
 
 #### Partition an article feed {#partition-checks .verification .validation}
 
@@ -1304,7 +1321,7 @@ the item. This used the existing queue and a model closure guard.
 Ten controlled cases exercised the same guard for routing and
 balancing. The [intake tests](../crates/tests/cgp-concurrency-tests/tests/routing/intake.rs)
 cover the poll results below inline with named and indexed outputs.
-Repeat with spawned pipelines and the public pool. Count attachments, starts, source polls and returned items.
+The [pipeline checks](#routed-pipes) also exercise spawned stages. Repeat with the public pool. Count attachments, starts, source polls and returned items.
 
 | Last receiver or inbox closes | Expected outcome |
 | --- | --- |
@@ -1332,113 +1349,99 @@ Expect `OutputsClosed` and zero selections on the yielding paths.
 For the native control, settle the yielded item under the rule above.
 The exact budget is private.
 
+#### Compose a terminal route {#routed-pipes .verification .validation}
+
+The [publishing example](../crates/main/cgp-concurrency/examples/publish_revisions.rs)
+and [acceptance test](../crates/tests/cgp-concurrency-tests/tests/acceptance/main.rs)
+exercise [named routing](TRACEABILITY.md#stream-routing) and
+[keyed partitions](TRACEABILITY.md#stream-partition) together. Use the
+same ordered policy directly and in `Route`. Read draft 0 before sending
+the next revision. Lend the publishing receiver to `Partition`. With
+one slot per reader, wait for draft 5 while beta 3 waits behind alpha 2.
+Count exactly three partition reads. Gamma 4 must still be at the desk.
+Drain gamma 1 before closing the input. Expect exactly 0 and 5 at review,
+2 and 3 at the shared reader and 1 and 4 at its peer. Drain all three
+to EOF and collect `Exhausted` from both owners.
+
+The [wiring test](../crates/tests/cgp-concurrency-tests/tests/routing/contracts.rs)
+delegates a borrowed selector through `UseContext`. Check both setup
+providers and the tagged `ByKey` assignment with CGP. Require the exact
+`StartRoute` output and outcome types for an async `then` stream and
+its named reader. Use `zip`, `map` and `collect` on the two final readers
+and check the pairs and both owners' outcomes.
+
+The [refusal test](../crates/tests/cgp-concurrency-tests/tests/routing/partition.rs)
+counts raw reads P, A, B, C separately from assignments P, A, B.
+Close the selected partition with B blocked, keeping its peer open.
+Recover B with index 0, drain A and P, then restart at C on the same
+lent receiver. Check both outcomes and one release per revision.
+
+##### Run upstream stages across executor bindings {.verification}
+
+The [executor suite](../crates/tests/cgp-concurrency-tests/tests/dispatch/routing.rs)
+runs inline and with Tokio and Smol local and worker tasks. Run the
+publisher with a map limit of one to keep input order. Check the handler
+thread against the caller. Run owned queues with `Rc` payloads inline and
+locally, and `Arc` on workers. Verify the reader receives the same
+allocation. The [worker doctest](../crates/main/cgp-concurrency/src/stream/route.rs)
+rejects `Rc` at a worker map before a route.
+
+| Boundary | Expected evidence |
+| --- | --- |
+| `Filter` then `Route` | Skip zero. Feed the receiver through a Rust adapter to another tagged map and get 8 from 7. |
+| `FilterMap` then `Route` | Skip `None`, deliver an item error and then a success. Closing all outputs on the first of 4,096 skips wakes the caller and prevents a second scan. |
+| Embedded `Queue` | Dropping the owner or closing every reader before the first poll releases the source with zero reads. Drain the same values as the separately owned queue. |
+| Lent `Queue` | Collect `Drained` after EOF. After the last reader closes on an open feed, cancel the queue and collect `Cancelled`. On all four spawned bindings, deliver one item before a source panic. Observe EOF at the route and one `TaskFailed` outcome on the queue. |
+
+The [mapped closure tests](../crates/tests/cgp-concurrency-tests/tests/dispatch/routing/closure.rs)
+repeat all 96 idle schedules on each binding. Close during the immediate
+input poll that yields a mapped item or EOF. Recover the item after one
+selection or preserve exhaustion. With a one-slot map, keep peers open
+and check that closing or dropping the full reader wakes the blocked send.
+Require release of A, return of B and zero reads of C. Separately, close
+all outputs while selection of B is suspended. Poll the owner again before
+resuming selection. Require a wake from the decision gate and recover
+either the original refusal or the selection error.
+
+The [file tests](../crates/tests/cgp-concurrency-tests/tests/dispatch/routing/files.rs)
+gate three concurrent reads on all five bindings. One poll starts all inline
+handlers. Local tasks start on the caller thread after yielding to the
+runtime. Workers run on a different thread. Check that selection stays
+on the caller. Fail files 1 and 0 in that order with identical read errors.
+Keep the warning reader full while file 2 becomes eligible. Poll the owner
+again and require it to stay blocked until reading the first warning wakes it.
+Require warning indices 1 and 0 in arrival order, then the successful file.
+Separately reject an outer map error for B. Return the read error and
+the guard error separately and deliver only A. A lent map has three raw
+reads and two router reads. Restart at C without another raw read.
+Dropping an embedded map releases C instead. Wait for spawned cleanup
+before checking that no handler retains the file.
+
+Run the [facade configurations](#local-checks-and-ci) on Rust 1.89.
+Run the five execution modes with both runtime features enabled.
+
+```sh
+cargo run --locked -p cgp-concurrency --no-default-features --example publish_revisions
+cargo nextest run --locked -p cgp-concurrency-tests --all-features \
+  --test routing --test dispatch --test acceptance \
+  -E 'binary(=routing) | test(/^routing::/) | test(~publish_revisions)'
+```
+
+##### Stop a search on a routed output {#route-search .verification .validation}
+
+The [search tests](../crates/tests/cgp-concurrency-tests/tests/routing/search.rs)
+lend named and indexed receivers to `Find::find_stream`. Pause the
+predicate on A, queue B and block the send of C. Resolve the predicate
+with a match or error. Either result leaves B queued, C blocked and D
+unread. Resuming delivers B, C and D and exhausts the route. Closing
+before taking B returns C in `DestinationClosed` and leaves B drainable.
+Check the routing outcome independently of the search result.
+[Stream routing](TRACEABILITY.md#stream-routing)
+
 ### Checks for planned features {.verification .validation}
 
 Use independent observations to detect missed or duplicate work. Run each
 scenario in every supported execution mode and record any exclusions.
-
-#### Compose a terminal route {#routed-pipes .verification .validation}
-
-For the [publisher](TRACEABILITY.md#stream-routing), use the same
-ordered policy directly and in `Route`. Send drafts to review and
-approved revisions to publishing. Lend the publishing receiver to
-[`Partition`](#partition-checks) and drive both owners alongside
-the readers. With capacity one, read a revision before closing input.
-Pause one partition, resume it and drain. Compare the revision IDs
-from review and both partitions with the input IDs. Each revision must
-reach exactly one final reader in that output's arrival order. In a
-separate run, close the selected partition while its peer stays open.
-Recover the refused revision from the partition owner and restart on
-the lent receiver at its next unread revision. Count upstream reads
-separately.
-
-Import `StartRoute` and compile the same `start` call on a standalone
-route and a terminal pipe. Drop an unpolled pipe and check zero source
-attachments. Also [close all readers before first poll](#intake-boundary).
-Run the same declaration after `Map`, `Filter`, `FilterMap` and
-`stream::Queue` in `PipeHandlers`. Pass a `RouteReceiver` through a
-native Rust stream adapter into `Map::stream` under the application tag.
-Also [stop an output search early](#route-search).
-Check the [shared intake path](DESIGN.md#route-reuse) with an always-ready
-source. Require a cooperative yield and a wake without losing an item.
-Check skips, a routed item error followed by success, and a selector
-failure separately. Observe one setup and one attachment. Start with
-map, queue and route limits of 3, 2 and 1. Swap the first two, then
-change only route capacity. Count getter calls, reads at the router,
-upstream starts, queued items and refills independently. Gate a send,
-change the policy setting and confirm the original decision stands.
-Interleave two runs of the same type with opposite policy settings
-and capacities one and two. Fill one, deliver two on the other and
-cancel the first. Verify the second still routes independently.
-Repeat [file grouping](#case-grouping) with a paused warning receiver
-and the failed file at index 1. Compare order with the router's input.
-Then fail files 1 and 0 in that order with identical read errors.
-Route both indexed errors and verify the indices at the reader.
-In a separate run, fail selection on an outer `Err(e)` from the map.
-Require `SelectionFailed { item: Err(e), error: guard_error }` and
-leave the next mapped item unread. The [map probe](#reply-correlation)
-checked the borrowed item shape. Repeat through the public route.
-
-An embedded queue yields items. In a separate run retain the queue
-owner and lend its pinned stream. Check both outcomes after draining,
-cancel upstream after early router exit and inject a spawned stage
-failure. Require `TaskFailed` from the queue even if routing saw EOF.
-
-Keep a prepared map stream alive outside the route. Gate its results
-in the order A, B, C while it has already read all three inputs. Lend
-the pinned stream, fail routing B and restart on the same stream at C.
-Compare raw reads with router reads. Repeat with an embedded map,
-drop the pipe and account for prefetched items during cleanup. Never
-expect C to reappear at the original source.
-
-Use the [facade configurations](#local-checks-and-ci) on Rust 1.89.
-Run the routing and [partition](#partition-checks) workflows inline and
-with upstream handlers on Tokio and Smol local and worker executors.
-Record where calls execute. The selector stays on the caller. Exercise
-borrowed input directly and owned sources for spawned queues. Include
-non-transferable inline and local values and reject worker submissions
-that cannot transfer. Only spawned stages can report task failure.
-
-**Feasibility evidence only.** Five isolated Rust 1.89 binaries against
-CGP 0.8.0 and the facade at `c3ec55f` with neither runtime passed.
-Each ran with `cargo +1.89.0 run --offline --locked --bin <probe>`.
-The negative builds used `cargo +1.89.0 check --offline --locked --bin <probe> --features negative`.
-
-| Probe | Observed result | Negative build |
-| --- | --- | --- |
-| `outputs` | Walked a three-variant `CgpData` sum to construct tagged receiver slots. Took Green, Blue and Maintenance, with an empty second take of Green. | Another enum failed with E0308. |
-| `guards` | A native match in `HandlerRef` short-circuited an adapted computer and an async guard. Checked fallback and error with the item retained. | Omitting the catch-all failed with E0004. |
-| `matcher` | Recursive `Case` providers agreed with the native match on overlap, preview, fallback and guard failure. All five predicate forms ran. A selected arm error propagated. | A boolean default paired with deployment arms failed with E0599. |
-| `terminal` | A terminal computer read a live item after a map and queue. A separately retained queue passed an item error, reported drain and in another run reported cancellation. Its prepared output type needed public visibility. | Calling `request_cancel` on the opaque attached stream failed with E0599. |
-| `start` | One `StartRoute` extension prepared a direct policy and a map/queue pipe without reading until polled. It used a one-item future and placeholder receiver types. | Passing `u32` where a result was required failed with E0271. |
-
-These scratch programs tested type boundaries only. Keep the matrix
-planned until the public workflows and mode checks pass.
-
-Additional Rust 1.89 checks found that the original receiver probe
-took Blue for Green under custom equality. Comparing discriminants
-selected Green correctly. The recursive base accepted an empty enum,
-and explicit `Nil` had the same shape as a unit variant. The planned
-nonempty check belongs at the outer boundary. Direct and promoted
-native matches agreed for both `Computer` and `TryComputer`, including
-the latter's error. A key tied to the input borrow compiled with
-`Computer` and `Handler` over `&'a Item`. Binding that lifetime only
-in a `HandlerRef` output failed with E0207.
-
-##### Stop a search on a routed output {#route-search .verification .validation}
-
-Six inline Rust 1.89 checks used the facade's `Find::find_stream`
-and a one-slot channel standing in for a routed output. Lend the
-pinned reader. Pause the predicate on A, queue B and block the send
-of C. A match and a predicate error both left C blocked after the
-search returned. Resuming delivered B then C. Closing before taking
-B returned C unsent and preserved B. D stayed unread in both cases.
-Moving the sole reader into the search closed the channel on return.
-
-Repeat with [named and indexed outputs](DESIGN.md#route-reuse).
-Drive the owner alongside the readers. Check the search result
-separately from the routing outcome. Expect `DestinationClosed` for
-the refused C. After resuming instead, let D through and drain to EOF.
 
 #### Observation and selection experiments {#observation-experiments}
 

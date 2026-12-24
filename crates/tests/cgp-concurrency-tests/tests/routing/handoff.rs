@@ -456,7 +456,7 @@ fn freeing_a_slot_only_transfers_b_if_the_sender_runs_again_before_shutdown() {
 
 #[test]
 fn simultaneous_runs_keep_their_own_policies_capacity_and_wakers() {
-    fn check<P: HandlerRef<App, Submit, Event, Output = Lane>>() {
+    fn check<P: HandlerRef<App, Submit, Event, Output = Lane>>(cancel: bool) {
         let one = App::new(1);
         let two = App::new(2);
         two.work_lane.set(Lane::Notice);
@@ -472,9 +472,8 @@ fn simultaneous_runs_keep_their_own_policies_capacity_and_wakers() {
         let mut other_work = pin!(right_outputs.take(Lane::Work).unwrap());
         let mut left = pin!(left);
         let mut right = pin!(right);
-        let mut left_wait = pin!(left.as_mut().wait());
         let mut right_wait = pin!(right.as_mut().wait());
-        let b = try_finish(left_wait.as_mut()).expect_err("B is waiting behind A");
+        let b = try_finish(pin!(left.as_mut().wait())).expect_err("B is waiting behind A");
         let z = try_finish(right_wait.as_mut()).expect_err("Z is waiting behind X and Y");
         one.progress("AB", "");
         two.progress("PXYZ", "");
@@ -482,27 +481,42 @@ fn simultaneous_runs_keep_their_own_policies_capacity_and_wakers() {
         // P and A occupy identically named queues in different runs.
         read(&mut other_work, 'P');
         b.assert_triggered_by(|| read(&mut work, 'A'));
-        let c = try_finish(left_wait.as_mut()).expect_err("C is waiting behind B");
+        let c = try_finish(pin!(left.as_mut().wait())).expect_err("C is waiting behind B");
+        if cancel {
+            left.as_mut().request_cancel();
+            one.progress("ABC", "AC");
+        }
         let mut notices = pin!(right_outputs.take(Lane::Notice).unwrap());
         z.assert_triggered_by(|| read(&mut notices, 'X'));
         assert_exhausted(right_wait);
-        one.progress("ABC", "A");
         two.progress("PXYZ", "PX");
 
-        // Ending the second run must neither wake nor close the first.
-        c.assert_triggered_by(|| read(&mut work, 'B'));
-        assert_exhausted(left_wait);
-        read(&mut work, 'C');
+        if cancel {
+            assert!(matches!(
+                ready(left.as_mut().wait()),
+                Some(RouteOutcome::Cancelled)
+            ));
+            read(&mut work, 'B');
+            one.progress("ABC", "ACB");
+        } else {
+            // Ending the second run must neither wake nor close the first.
+            one.progress("ABC", "A");
+            c.assert_triggered_by(|| read(&mut work, 'B'));
+            assert_exhausted(pin!(left.as_mut().wait()));
+            read(&mut work, 'C');
+            one.progress("ABC", "ABC");
+        }
         read(&mut notices, 'Y');
         read(&mut notices, 'Z');
         assert!(ready(work.next()).is_none());
         assert!(ready(other_work.next()).is_none());
         assert!(ready(notices.next()).is_none());
-        one.progress("ABC", "ABC");
         two.progress("PXYZ", "PXYZ");
     }
-    check::<ByPredicate>();
-    check::<ByVariant>();
+    for cancel in [false, true] {
+        check::<ByPredicate>(cancel);
+        check::<ByVariant>(cancel);
+    }
 }
 
 #[test]

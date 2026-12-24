@@ -356,3 +356,25 @@ fn a_native_filter_needs_a_yield_inside_the_scan_to_stop_before_the_first_match(
         }
     }
 }
+
+#[test]
+fn a_ready_route_yields_and_wakes_before_exhaustion_without_losing_items() {
+    let steps = RefCell::default();
+    let mut app = App::new(&steps);
+    app.route_capacity = NonZeroUsize::new(SKIPS).unwrap();
+    let (owner, mut outputs) = Route::<Select>::start(&app, TAG, stream::iter((0..SKIPS).map(Ok)));
+    let mut owner = pin!(owner);
+    let mut wait = pin!(owner.as_mut().wait());
+    let wakes = join_notification(&mut wait);
+    assert_eq!(wakes.try_recv(), Ok(()));
+    assert!((1..SKIPS).contains(&steps.borrow().len()));
+    assert!(matches!(
+        try_finish(wait),
+        Ok(Some(RouteOutcome::Exhausted))
+    ));
+    let mut reader = pin!(outputs.take(Inbox::Accepted).unwrap());
+    for id in 0..SKIPS {
+        assert_eq!(ready(reader.next()), Some(Ok(id)));
+    }
+    assert!(ready(reader.next()).is_none());
+}

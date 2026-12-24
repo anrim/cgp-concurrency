@@ -64,6 +64,16 @@ layout on the next run. Extraction errors and invalid custom indices
 return the original item. No executor binding or changes to named
 routes are required.
 
+### Publish revisions through named and keyed outputs
+
+The [publisher](crates/main/cgp-concurrency/examples/publish_revisions.rs)
+routes drafts to review and sends approved revisions to one reader per
+article partition. Use `StartRoute` with a terminal `Route` or `Partition`
+after a map, filter or queue. Selection stays on the caller with the
+existing upstream executor bindings. Lend a pinned output to `Find` to
+resume after a match or error. Keep a separate queue owner when you need
+to distinguish upstream failure from normal exhaustion.
+
 ## v0.12.0 — 2026-12-19
 
 ### Connect two stages with a bounded queue

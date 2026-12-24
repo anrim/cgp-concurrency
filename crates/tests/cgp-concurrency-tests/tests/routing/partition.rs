@@ -15,10 +15,10 @@ use cgp::prelude::*;
 use cgp_concurrency::prelude::*;
 use cgp_concurrency::stream::{Layout, RouteReceiver};
 use cgp_concurrency_tests::try_finish;
-use cgp_handler::{Computer, ComputerComponent};
+use cgp_handler::{Computer, ComputerComponent, HandlerRef, HandlerRefComponent};
 use futures_util::{Stream, StreamExt};
 
-use super::{Stop, ready};
+use super::{Inbox, Stop, ready};
 
 #[path = "../support/assignment.rs"]
 mod assignment;
@@ -529,4 +529,62 @@ fn stopping_before_the_first_poll_leaves_the_first_revision_for_restart() {
         restart(&app, feed, input.as_mut());
         app.progress("C", "C");
     }
+}
+
+#[cgp_impl(new PublishAll)]
+impl HandlerRef<Publish, Revision> for App {
+    type Output = Inbox;
+
+    async fn handle_ref(
+        &self,
+        _: PhantomData<Publish>,
+        _: &Revision,
+    ) -> Result<Inbox, &'static str> {
+        Ok(Inbox::Accepted)
+    }
+}
+
+#[test]
+fn refusal_leaves_the_next_published_revision_with_the_lent_receiver() {
+    use futures_lite::future::zip;
+
+    let (app, _resume) = App::new();
+    let (feed, input) = app.feed("PABC");
+    let (route, mut desks) = Route::<PublishAll>::start(&app, TAG, input);
+    let mut route = pin!(route);
+    let mut published = pin!(desks.take(Inbox::Accepted).unwrap());
+    {
+        let (owner, mut outputs) = Revisions::start(&app, TAG, published.as_mut());
+        let mut ids = outputs.ids();
+        let zero = ids.next().unwrap();
+        let full = outputs.take(zero).unwrap();
+        let peer = outputs.take(ids.next().unwrap()).unwrap();
+        let mut owner = pin!(owner);
+        let blocked = try_finish(pin!(zip(route.as_mut().wait(), owner.as_mut().wait())))
+            .expect_err("open publisher, B waiting behind A");
+        assert_eq!(*app.reads.borrow(), "PABC");
+        assert_eq!(*app.calls.borrow(), "PAB");
+        blocked.assert_triggered_by(|| full.close());
+        let Some(RouteOutcome::DestinationClosed { item, destination }) =
+            ready(owner.as_mut().wait())
+        else {
+            panic!("expected B back");
+        };
+        assert_eq!((item.id, destination), ('B', zero));
+        drain(full, "A");
+        drain(peer, "P");
+        drop(item);
+    }
+    drop(feed);
+    let (owner, mut outputs) = Revisions::start(&app, TAG, published.as_mut());
+    let mut owner = pin!(owner);
+    let both = zip(route.as_mut().wait(), owner.as_mut().wait());
+    assert!(matches!(
+        try_finish(pin!(both)),
+        Ok((Some(RouteOutcome::Exhausted), Some(RouteOutcome::Exhausted)))
+    ));
+    let mut ids = outputs.ids();
+    drain(outputs.take(ids.next().unwrap()).unwrap(), "C");
+    drain(outputs.take(ids.next().unwrap()).unwrap(), "");
+    app.progress("PABC", "APBC");
 }

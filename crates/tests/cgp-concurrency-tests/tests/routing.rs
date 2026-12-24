@@ -19,16 +19,22 @@ use futures_util::{FutureExt, StreamExt};
 
 #[path = "routing/closure.rs"]
 mod closure;
+#[path = "routing/contracts.rs"]
+mod contracts;
 #[path = "routing/handoff.rs"]
 mod handoff;
 #[path = "routing/intake.rs"]
 mod intake;
+#[path = "routing/limits.rs"]
+mod limits;
 #[path = "routing/partition.rs"]
 mod partition;
 #[path = "routing/recovery.rs"]
 mod recovery;
 #[path = "routing/retry.rs"]
 mod retry;
+#[path = "routing/search.rs"]
+mod search;
 #[path = "routing/variants.rs"]
 mod variants;
 
@@ -203,7 +209,7 @@ fn variant_identity_survives_custom_equality_and_out_of_order_takes() {
     check_delivery::<PromoteAsync<PromoteRef<Check>>>(&app);
 }
 
-#[derive(HasFields, FromVariant)]
+#[derive(Debug, HasFields, FromVariant)]
 enum Inbox {
     Accepted,
 }

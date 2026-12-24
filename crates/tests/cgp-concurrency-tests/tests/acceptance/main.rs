@@ -19,6 +19,8 @@ mod http_logs;
 mod match_handlers;
 #[path = "../../../../main/cgp-concurrency/examples/partition_articles.rs"]
 mod partition_articles;
+#[path = "../../../../main/cgp-concurrency/examples/publish_revisions.rs"]
+mod publish_revisions;
 #[path = "../../../../main/cgp-concurrency/examples/route_events.rs"]
 mod route_events;
 #[path = "../../../../main/cgp-concurrency/examples/route_files.rs"]
@@ -40,6 +42,13 @@ fn match_handlers_agree_with_native_rollout_and_allow_retry() {
 #[test]
 fn match_handlers_share_one_policy_between_keep_and_branch() {
     eligible::main();
+}
+
+#[test]
+fn publish_revisions_delivers_every_revision_once_to_review_or_an_article_reader() {
+    let (feed, input) = async_channel::bounded(1);
+    let run = core::pin::pin!(publish_revisions::publish_revisions(feed, input));
+    assert!(cgp_concurrency_tests::try_finish(run).is_ok());
 }
 
 #[test]

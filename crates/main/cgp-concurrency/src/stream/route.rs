@@ -225,6 +225,24 @@ where
 
 /// Prepare a [`Route`] or [`super::Partition`] and allocate dedicated output queues.
 ///
+/// Call `start` on a standalone stage or a `PipeHandlers` chain ending in one.
+/// The selector borrows the complete item yielded by its predecessor, including
+/// either variant of a map's `Result`. To resume after an early exit, lend the
+/// prepared stream. Dropping an embedded map can discard prefetched items.
+/// To observe an upstream task failure, start the [`super::Queue`] separately,
+/// lend its stream and check its own [`wait`](super::Connection::wait).
+///
+/// # Route approved revisions by article
+///
+/// Lend one named receiver to a partition. Drive both owners alongside the
+/// final readers so either stage can make progress when the other is full.
+///
+/// ```rust
+#[doc = include_str!("../../examples/publish_revisions.rs")]
+/// ```
+///
+/// # Selector requirements
+///
 /// Use the selector's code tag and input type.
 ///
 /// ```compile_fail,E0308
@@ -252,6 +270,36 @@ where
 /// # #[derive(HasFields, FromVariant)] enum Format { Markdown, Text }
 /// fn wrong_item<P: HandlerRef<App, (), String, Output = Format>>(app: &App) {
 ///     let _ = Route::<P>::start(app, PhantomData::<()>, stream::once(42u32));
+/// }
+/// ```
+///
+/// Selection runs on the caller. A preceding worker map still needs a
+/// transferable input. This pipeline accepts an `Arc<String>` on a worker.
+/// Keep `Rc<String>` on an inline or local executor.
+///
+/// ```compile_fail,E0277
+/// # extern crate cgp_core as cgp;
+/// # use std::rc::Rc;
+/// # use core::num::NonZeroUsize;
+/// # use cgp::field::traits::HasField;
+/// # use cgp::prelude::*;
+/// # use cgp_concurrency::prelude::*;
+/// # use cgp_handler::{HandlerRef, PipeHandlers};
+///
+/// # #[derive(HasFields, FromVariant)]
+/// # enum Desk { Review }
+///
+/// fn run<App, Select>(app: &App, revision: Rc<String>)
+/// where
+///     App: HasAsyncExecutor<Executor = WorkerExecution> + HasErrorType<Error = ()>
+///         + CanSpawnTask + CanRaiseError<TaskFailure> + Clone + Send + Sync + 'static
+///         + HasField<Symbol!("map_limit"), Value = NonZeroUsize>
+///         + HasField<Symbol!("route_capacity"), Value = NonZeroUsize>,
+///     Select: HandlerRef<App, (), Result<Rc<String>, ()>, Output = Desk>,
+/// {
+///     type Pipeline<P> = PipeHandlers<Product![Map<ReturnInput>, Route<P>]>;
+///     let _ = <Pipeline<Select> as StartRoute<'_, App, (), _>>::start(
+///         app, PhantomData::<()>, stream::once(revision));
 /// }
 /// ```
 pub trait StartRoute<'a, App: 'a, Code, S: Stream> {

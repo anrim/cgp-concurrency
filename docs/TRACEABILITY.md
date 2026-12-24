@@ -277,62 +277,62 @@ The event workflow routes by variant and finishes on final reader closure
 with input still open. A blocked send can resume or return the refused item.
 Cancelling a blocked send releases that item immediately. The file
 workflow drains accepted files before collecting the outcome and
-resumes at the next unread file. The [inline checks](TESTING.md#route-baseline "Verifies")
-cover named pipelines. The [intake checks](TESTING.md#intake-boundary "Verifies")
-also cover indexed outputs after inline queues and filter maps.
-The publishing workflow and spawned upstream stages remain open.
+resumes at the next unread file. The [pipeline checks](TESTING.md#route-baseline "Verifies")
+count each limit independently. Publishing and file recovery run inline
+and with Tokio and Smol local and worker stages. A separately retained
+queue reports its own outcome even after routing sees EOF.
 
 | Requirement | Design | Task or implementation | Verification | Status |
 | --- | --- | --- | --- | --- |
-| [Declare a typed stream route](REQUIREMENTS.md#req-declare-stream-route) | [Typed route] | [Named route], [Route pipe] | [Route checks], [Named handoff], [Routed pipes] | Partial — composition across executor bindings open |
+| [Declare a typed stream route](REQUIREMENTS.md#req-declare-stream-route) | [Typed route] | [Named route], [Revision publisher] | [Route checks], [Named handoff], [Routed pipes] | Documented |
 | [Select a destination for one item](REQUIREMENTS.md#req-select-borrowed-route) | [Typed route], [Borrowed promotions] | [Named route] | [Route checks] | Documented |
 | [Require a complete routing decision](REQUIREMENTS.md#req-exhaustive-route) | [Typed route] | [Named route] | [Route checks] | Documented |
 | [Distinguish named destinations](REQUIREMENTS.md#req-route-identity) | [Typed route] | [Named route] | [Route checks] | Documented |
 | [Route by variant name](REQUIREMENTS.md#req-route-by-variant-name) | [Typed route], [Variant routing] | [Route variants] | [Variant checks] | Documented |
-| [Compose a terminal route](REQUIREMENTS.md#req-compose-stream-route) | [Stream reuse], [Route composition], [Typed queue] | [Named route], [Queue provider], [Route pipe] | [Route baseline], [Routed pipes] | Partial — pipeline workflows across bindings open |
-| [Configure bounded outputs](REQUIREMENTS.md#req-configure-route-capacity) | [Typed route], [Capacity rules] | [Named route], [Route pipe] | [Route checks], [Named handoff], [Routed pipes] | Partial — independent stage limits open |
+| [Compose a terminal route](REQUIREMENTS.md#req-compose-stream-route) | [Stream reuse], [Route composition], [Typed queue] | [Named route], [Queue provider], [Revision publisher] | [Route baseline], [Routed pipes] | Documented |
+| [Configure bounded outputs](REQUIREMENTS.md#req-configure-route-capacity) | [Typed route], [Capacity rules] | [Named route], [Queue provider] | [Route baseline], [Route checks], [Named handoff], [Routed pipes] | Documented |
 | [Deliver while the feed stays open](REQUIREMENTS.md#req-live-route) | [Route composition] | [Named route], [Route variants] | [Route checks], [Variant checks] | Documented |
-| [Start routing on demand](REQUIREMENTS.md#req-route-lazy-start) | [Route composition], [Route outcome] | [Named route], [Route pipe] | [Route cancellation], [Named closure], [Route checks], [Routed pipes], [Intake boundary] | Partial — spawned pipelines open |
+| [Start routing on demand](REQUIREMENTS.md#req-route-lazy-start) | [Route composition], [Route outcome] | [Named route], [Queue provider] | [Route cancellation], [Named closure], [Route checks], [Routed pipes], [Intake boundary] | Documented |
 | [Take a named receiver once](REQUIREMENTS.md#req-take-route-output) | [Typed route] | [Named route] | [Route checks] | Documented |
-| [Resume after an output search](REQUIREMENTS.md#req-route-search) | [Route composition], [Typed route] | [Named route], [Search], [Route pipe] | [Route baseline], [Output search] | Partial — search failure and close after search open |
+| [Resume after an output search](REQUIREMENTS.md#req-route-search) | [Route composition], [Typed route] | [Named route], [Keyed partition], [Search] | [Route baseline], [Output search] | Documented |
 | [Hold an untaken receiver](REQUIREMENTS.md#req-untaken-output) | [Typed route] | [Named route] | [Named handoff] | Documented |
 | [Release abandoned receivers](REQUIREMENTS.md#req-abandon-output) | [Typed route], [Stream reuse], [Publishing] | [Named route] | [Named closure], [Route checks], [Receiver disposal] | Documented |
 | [Give the router dedicated outputs](REQUIREMENTS.md#req-give-the-router-dedicated-outputs) | [Publishing], [Typed route] | [Named route] | [Route cancellation], [Named closure], [Route checks], [Named handoff], [Selection recovery] | Documented |
-| [Deliver each item to its selected output](REQUIREMENTS.md#req-deliver-each-item-to-its-selected-output) | [Typed route], [Publishing] | [Named route], [Route variants], [Keyed partition], [Route pipe] | [Route cancellation], [Named closure], [Route checks], [Variant checks], [Named handoff], [Selection recovery], [Routed pipes], [Partition checks] | Partial — composition across executor bindings open |
-| [Report a routing check failure](REQUIREMENTS.md#req-report-a-routing-check-failure) | [Publishing], [Typed route], [Route composition] | [Named route], [Route variants], [Route pipe] | [Named closure], [Route baseline], [Route checks], [Variant checks], [Selection recovery], [Router shutdown], [Routed pipes], [Suspended selection] | Partial — upstream errors across bindings open |
-| [Keep each output in arrival order](REQUIREMENTS.md#req-keep-each-output-in-arrival-order) | [Publishing], [Route composition] | [Named route], [Route pipe], [Keyed partition] | [Named handoff], [Routed pipes], [Partition checks], [Router shutdown] | Partial — pipeline order open |
+| [Deliver each item to its selected output](REQUIREMENTS.md#req-deliver-each-item-to-its-selected-output) | [Typed route], [Publishing] | [Named route], [Route variants], [Keyed partition], [Revision publisher] | [Route cancellation], [Named closure], [Route checks], [Variant checks], [Named handoff], [Selection recovery], [Routed pipes], [Partition checks] | Documented |
+| [Report a routing check failure](REQUIREMENTS.md#req-report-a-routing-check-failure) | [Publishing], [Typed route], [Route composition] | [Named route], [Route variants] | [Named closure], [Route baseline], [Route checks], [Variant checks], [Selection recovery], [Router shutdown], [Routed pipes], [Suspended selection] | Documented |
+| [Keep each output in arrival order](REQUIREMENTS.md#req-keep-each-output-in-arrival-order) | [Publishing], [Route composition] | [Named route], [Revision publisher], [Keyed partition] | [Named handoff], [Routed pipes], [Partition checks], [Router shutdown] | Documented |
 | [Drain routed outputs after input closes](REQUIREMENTS.md#req-drain-routed-outputs-after-input-closes) | [Publishing] | [Named route] | [Named handoff] | Documented |
 | [Pause intake at a full output](REQUIREMENTS.md#req-pause-intake-at-a-full-output) | [Capacity rules], [Route composition] | [Named route], [Keyed partition] | [Named handoff], [Routed pipes], [Router shutdown] | Documented |
 | [Account for a router item at shutdown](REQUIREMENTS.md#req-account-for-a-router-item-at-shutdown) | [Publishing], [Route outcome] | [Named route] | [Route cancellation], [Suspended selection] | Documented |
 | [Report destination closure](REQUIREMENTS.md#req-report-destination-closure) | [Publishing], [Route outcome] | [Named route] | [Named closure], [Named handoff], [Suspended selection] | Documented |
 | [Finish when all outputs close](REQUIREMENTS.md#req-idle-outputs-closed) | [Route outcome], [Stream reuse] | [Named route], [Keyed partition] | [Route cancellation], [Named closure], [Output closure checks], [Intake boundary], [Suspended selection] | Documented |
 | [Settle a read racing the last output closure](REQUIREMENTS.md#req-route-poll-close) | [Route outcome] | [Named route], [Keyed partition] | [Named closure], [Intake boundary] | Documented |
-| [Stop during a long filter scan](REQUIREMENTS.md#req-route-skip-yield) | [Route composition], [Shared processing] | [Named route], [Route pipe] | [Named closure], [Intake boundary], [Routed pipes] | Documented |
+| [Stop during a long filter scan](REQUIREMENTS.md#req-route-skip-yield) | [Route composition], [Shared processing] | [Named route] | [Named closure], [Intake boundary], [Routed pipes] | Documented |
 | [Release a panicking selection](REQUIREMENTS.md#req-route-unwind) | [Route outcome] | [Named route] | [Selection recovery] | Documented |
 | [Resolve a send during shutdown](REQUIREMENTS.md#req-resolve-a-send-during-shutdown) | [Route outcome] | [Named route] | [Route cancellation], [Named closure], [Output closure checks] | Documented |
 | [Drain outputs after the router stops](REQUIREMENTS.md#req-drain-outputs-after-the-router-stops) | [Publishing] | [Named route] | [Route cancellation], [Named closure], [Named handoff], [Selection recovery] | Documented |
 | [Interrupt a routing wait](REQUIREMENTS.md#req-interrupt-route-wait) | [Route outcome] | [Named route] | [Route cancellation], [Named closure], [Output closure checks], [Suspended selection] | Documented |
-| [Collect the routing outcome](REQUIREMENTS.md#req-route-outcome) | [Route outcome], [Route composition] | [Named route], [Route pipe] | [Route cancellation], [Named closure], [Named handoff], [Selection recovery], [Output closure checks], [Routed pipes] | Partial — pipeline outcomes open |
-| [Resume a borrowed feed](REQUIREMENTS.md#req-resume-route) | [Route composition], [Stream reuse] | [Named route], [Route pipe] | [Route cancellation], [Named closure], [Route baseline], [Route checks], [Selection recovery], [Routed pipes] | Partial — upstream prefetch open |
+| [Collect the routing outcome](REQUIREMENTS.md#req-route-outcome) | [Route outcome], [Route composition] | [Named route], [Queue provider] | [Route cancellation], [Named closure], [Named handoff], [Selection recovery], [Output closure checks], [Routed pipes] | Documented |
+| [Resume a borrowed feed](REQUIREMENTS.md#req-resume-route) | [Route composition], [Stream reuse] | [Named route], [Queue provider] | [Route cancellation], [Named closure], [Route baseline], [Route checks], [Selection recovery], [Routed pipes] | Documented |
 
 ## Stream partitioning {#stream-partition .traceability}
 
 [Keep related items on one partition](REQUIREMENTS.md#need-stream-partition) · [Article workflow](TESTING.md#partition-checks "Validates") · [Partition shutdown](TESTING.md#router-shutdown "Validates") · [Publishing workflow](TESTING.md#routed-pipes "Validates")
 
 The article workflow covers inline assignment, backpressure and shutdown.
-The publishing workflow will exercise composition across executor bindings.
+The publisher lends a named receiver to a partition with all five upstream bindings.
 
 | Requirement | Design | Task or implementation | Verification | Status |
 | --- | --- | --- | --- | --- |
-| [Declare a keyed partition](REQUIREMENTS.md#req-declare-partition) | [Typed partitions] | [Keyed partition], [Route pipe] | [Partition checks], [Routed pipes] | Partial — composition across executor bindings open |
+| [Declare a keyed partition](REQUIREMENTS.md#req-declare-partition) | [Typed partitions] | [Keyed partition], [Revision publisher] | [Partition checks], [Routed pipes] | Documented |
 | [Reuse a partition ID](REQUIREMENTS.md#req-partition-id-marker) | [Typed partitions] | [Keyed partition] | [Group ID checks], [Partition checks] | Documented |
 | [Partition without copying a key](REQUIREMENTS.md#req-partition-borrowed-key) | [Typed partitions] | [Keyed partition] | [Partition checks], [Shared assignment], [Assignment transfer] | Documented |
 | [Configure a fixed partition set](REQUIREMENTS.md#req-partition-count) | [Typed partitions] | [Keyed partition] | [Partition checks], [Layout setup], [Shared assignment] | Documented |
 | [Take partition readers by ID](REQUIREMENTS.md#req-partition-readers) | [Typed partitions], [Typed route] | [Keyed partition] | [Partition checks] | Documented |
 | [Keep a key on one output](REQUIREMENTS.md#req-keep-a-key-on-one-output) | [Typed partitions] | [Keyed partition] | [Layout setup], [Partition checks], [Shared assignment] | Documented |
 | [Map equivalent byte keys consistently](REQUIREMENTS.md#req-partition-bytes) | [Typed partitions] | [Keyed partition] | [Shared assignment], [Partition checks] | Documented |
-| [Wait for the assigned partition](REQUIREMENTS.md#req-partition-full) | [Typed partitions], [Capacity rules] | [Keyed partition], [Route pipe] | [Partition checks], [Router shutdown], [Routed pipes] | Partial — composition across executor bindings open |
-| [Settle a stopped partitioned feed](REQUIREMENTS.md#req-partition-stop) | [Typed partitions], [Stream reuse], [Route outcome], [Typed route] | [Keyed partition], [Route pipe] | [Partition checks], [Router shutdown], [Output closure checks], [Receiver disposal], [Routed pipes], [Suspended selection] | Partial — composition across executor bindings open |
+| [Wait for the assigned partition](REQUIREMENTS.md#req-partition-full) | [Typed partitions], [Capacity rules] | [Keyed partition], [Revision publisher] | [Partition checks], [Router shutdown], [Routed pipes] | Documented |
+| [Settle a stopped partitioned feed](REQUIREMENTS.md#req-partition-stop) | [Typed partitions], [Stream reuse], [Route outcome], [Typed route] | [Keyed partition], [Revision publisher] | [Partition checks], [Router shutdown], [Output closure checks], [Receiver disposal], [Routed pipes], [Suspended selection] | Documented |
 
 ## Runtime choice {.traceability}
 
@@ -892,7 +892,6 @@ The publishing workflow will exercise composition across executor bindings.
 [Worker transfers]: DESIGN.md#borrowing-errors-and-worker-boundaries "Realizes"
 [Workspace]: DESIGN.md#current-concurrency-workspace "Realizes"
 
-[Route pipe]: ROADMAP.md#route-pipe "Addresses"
 [Count exits]: ROADMAP.md#count-exits "Addresses"
 [Count skips]: ROADMAP.md#count-skips "Addresses"
 [Observation cost]: ROADMAP.md#observation-cost "Addresses"
@@ -995,6 +994,7 @@ The publishing workflow will exercise composition across executor bindings.
 [Mapped graphs]: ../crates/main/cgp-concurrency/examples/graph_checks.rs "Implements"
 [Match cases]: ../crates/main/cgp-handler-extra/src/match_handlers.rs "Implements"
 [Keyed partition]: ../crates/main/cgp-concurrency/src/stream/partition.rs "Implements"
+[Revision publisher]: ../crates/main/cgp-concurrency/examples/publish_revisions.rs "Implements"
 [Named route]: ../crates/main/cgp-concurrency/src/stream/route.rs "Implements"
 [Route variants]: ../crates/main/cgp-concurrency/examples/route_events.rs "Implements"
 [Offload]: ../crates/rtes/cgp-concurrency-runtime/src/offload.rs "Implements"

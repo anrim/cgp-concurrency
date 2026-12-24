@@ -100,6 +100,25 @@ A failed assignment returns the revision in `RouteOutcome::SelectionFailed`.
 `PartitionError::InvalidIndex` reports the attempted index and count
 when a custom mapper returns an out-of-range position.
 
+### Publish approved revisions by article
+
+The [publisher][publish_revisions] uses one `MatchHandlers`
+policy directly and in `Route`. Drafts go to review. A second owner borrows
+the publishing receiver and partitions approved revisions by article.
+Poll both owners alongside the readers. Otherwise a full output can leave
+the first owner waiting for a reader that never runs.
+
+Use `StartRoute::start` on a `PipeHandlers` chain ending in `Route` or
+`Partition`. After a map, the selector sees the full `Result`. If it
+rejects an error, `SelectionFailed` returns the input and the selection
+error separately. A concurrent map may already have read ahead. To resume
+at the next mapped item, keep the map alive and lend its pinned stream.
+
+If an upstream queue can fail, start it separately with `Queue::start`.
+Lend its stream and check its own `wait` after the route finishes. The
+route can report `Exhausted` when a spawned queue task failed. On early
+exit, cancel the queue if you no longer need its remaining work.
+
 ### Direct pipe or bounded queue?
 
 With `PipeHandlers<Product![Map<Decode>, Map<Report>]>`, the second map
@@ -1471,6 +1490,7 @@ A provider that submits its own tasks can wrap their join future with `HandlerTa
 [route_files]: examples/route_files.rs
 [route_events]: examples/route_events.rs
 [partition_articles]: examples/partition_articles.rs
+[publish_revisions]: examples/publish_revisions.rs
 [connect_inline]: examples/connect_inline.rs
 [connect_owned]: examples/connect_owned.rs
 [connect_map]: examples/connect_map.rs

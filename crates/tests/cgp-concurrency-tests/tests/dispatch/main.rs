@@ -12,5 +12,6 @@ mod graph_executors;
 mod graph_runs;
 mod input_combinators;
 mod mapped_graphs;
+mod routing;
 mod stream_map;
 mod workflows;
