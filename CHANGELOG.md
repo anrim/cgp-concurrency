@@ -53,6 +53,17 @@ at the next unread file. Handle the new variant in exhaustive matches.
 Generic wrappers that name `RouteOwner<F>` now require `F: Future`.
 No new provider binding is required.
 
+### Partition by a stable key
+
+Use `stream::Partition` with `ByKey` and `StableHash` to route equal keys
+to the same bounded reader for a run. Provide a `stream::Layout` with a
+positive count and a `u64` seed, plus a separate positive `route_capacity`.
+The [article example](crates/main/cgp-concurrency/examples/partition_articles.rs)
+borrows each key, preserves order when keys collide and changes the
+layout on the next run. Extraction errors and invalid custom indices
+return the original item. No executor binding or changes to named
+routes are required.
+
 ## v0.12.0 — 2026-12-19
 
 ### Connect two stages with a bounded queue

@@ -95,8 +95,8 @@ for future work.
 | [Define a bounded stream pipeline once](TRACEABILITY.md#stream-queue){#case-stream-queue .verification .validation} | [One queue type](#queue-executors) runs in all five modes. The [pipe test](#queue-composition) checks attachment and delivery through adjacent stages. | The [log reader](#stream-queue) reports a bad line, reads a valid status on the open feed and then drains. |
 | [Reuse a check without giving up the input](TRACEABILITY.md#borrowed-promotions){#case-borrowed-promotions .verification .validation} | [Nine conversions](#promotion-checks), [compatibility](#promotion-compatibility) and [zero allocations](#borrowed-execution-checks) on the caller. | The [gateway](#promotion-workflow) propagates an error, inspects it on another call and selects a producer default. |
 | [Choose the first matching handler](TRACEABILITY.md#ordered-match){#case-ordered-match .verification .validation} | [Dispatch](#match-checks), [drop and reuse](#match-lifecycle) and [allocation](#borrowed-execution-checks) on the caller. Compile [public types](#match-types) and [transfer](#match-transfer). | Compare with native Rust `match`, then [reuse a boolean policy](#match-consumers) in two consumers. |
-| [Route an open feed](TRACEABILITY.md#stream-routing){#case-stream-routing .verification .validation} | [Typed selection](#typed-route-checks), [variant dispatch](#variant-checks), [bounded handoff](#route-handoff), [selection recovery](#extend-the-file-workflow), [final closure](#named-closure) and [cancellation](#cancel-route-checks) run on the caller. [Composition across bindings](#routed-pipes) and [indexed shutdown](#router-shutdown) remain open. | Read two files before EOF, recover a rejected third file and resume at the fourth. Retry a rejected log entry explicitly. Route one revision by event name and stop on the last reader close. Drain both file readers after exhaustion. Cancel a blocked send, drain accepted files and restart at the next unread file. |
-| [Keep keys together](TRACEABILITY.md#stream-partition){#case-stream-partition .verification .validation} | Planned [partition checks](#partition-checks) with the routing modes. | Pause and drain colliding keys on a live article feed. |
+| [Route an open feed](TRACEABILITY.md#stream-routing){#case-stream-routing .verification .validation} | [Typed selection](#typed-route-checks), [variant dispatch](#variant-checks), [bounded handoff](#route-handoff), [selection recovery](#extend-the-file-workflow), [final closure](#named-closure) and [cancellation](#cancel-route-checks) run on the caller. [Indexed shutdown](#router-shutdown) runs inline. [Composition across bindings](#routed-pipes) remains open. | Read two files before EOF, recover a rejected third file and resume at the fourth. Retry a rejected log entry explicitly. Route one revision by event name and stop on the last reader close. Drain both file readers after exhaustion. Cancel a blocked send, drain accepted files and restart at the next unread file. |
+| [Keep keys together](TRACEABILITY.md#stream-partition){#case-stream-partition .verification .validation} | [Article feed](#partition-checks), [key assignment](#shared-assignment) and [shutdown](#router-shutdown) run on the caller. [Upstream stages across bindings](#routed-pipes) remain open. | Pause a partition with room on its peer, change the layout and drain colliding keys in order. Reject a stale ID on a smaller run. |
 | [Inspect admission capacity](TRACEABILITY.md#destination-capacity){#case-destination-capacity .verification .validation} | Planned [queue and output readings](#capacity-checks). | Locate a waiting send and account for each accepted item through drain or discard. |
 | [Compare unfinished work](TRACEABILITY.md#destination-load){#case-destination-load .verification .validation} | Planned [load samples](#load-checks). | Distinguish idle and busy consumers with equal free space. |
 | [Explain a stall](TRACEABILITY.md#stream-observation){#case-stream-observation .verification .validation} | Planned [stage accounting](#stream-observation) across bindings. | Release one result, see intake resume and distinguish a stage yield from a reader delivery. |
@@ -908,7 +908,7 @@ arm failures, panic cleanup and explicit retry.
 ```sh
 cargo nextest run --locked -p cgp-concurrency-tests --no-default-features \
   --test routing --test acceptance -E 'binary(=routing) | test(~route_files) | test(~route_events)'
-cargo +nightly-2026-10-17 test --locked -p cgp-concurrency --no-default-features --doc stream::route::
+cargo +nightly-2026-10-17 test --locked -p cgp-concurrency --no-default-features --doc -- stream::route:: stream::partition::
 ```
 
 #### Route by a borrowed variant {#variant-checks .verification .validation}
@@ -1092,10 +1092,245 @@ through the public API. The remaining cases still need coverage in the suite.
 
 | Caller action | Observed result | Remaining work |
 | --- | --- | --- |
-| End `PipeHandlers` with a named route after `Map`, `Filter`, `FilterMap` or `Queue`. | All four delivered. A failed selection on an upstream error kept both errors. After a successful `Find`, a downstream map read the tail. | [Search errors](#route-search), [partition composition and execution modes](#routed-pipes). |
+| End `PipeHandlers` with a named route after `Map`, `Filter`, `FilterMap` or `Queue`. | All four delivered. A failed selection on an upstream error kept both errors. After a successful `Find`, a downstream map read the tail. | [Search errors](#route-search), [publishing workflow and execution modes](#routed-pipes). |
 | Lend an upstream stream to a route. | A lent map resumed at C after B failed. A separately owned queue reported `Drained` after route exhaustion. | [Spawned failures, independent limits and prefetched items](#routed-pipes). |
 
 [Stream routing](TRACEABILITY.md#stream-routing)
+
+#### Partition an article feed {#partition-checks .verification .validation}
+
+The [article example](../crates/main/cgp-concurrency/examples/partition_articles.rs)
+and [acceptance test](../crates/tests/cgp-concurrency-tests/tests/acceptance/main.rs)
+exercise [stream partitioning](TRACEABILITY.md#stream-partition) inline. With
+two one-slot partitions and seed 11, expect alpha and beta at index 0
+and gamma at index 1. Read gamma before EOF. Leave beta waiting behind
+alpha with space on the peer. Expect three decisions until alpha drains.
+Change the count and seed mid-run and close the feed. Check the full order
+alpha 1, beta 1, alpha 2 and gamma 1, gamma 2. A fresh one-slot run
+rejects the old ID for index 1 and delivers gamma 3 at index 0.
+
+The [facade tests](../crates/tests/cgp-concurrency-tests/tests/routing/partition.rs)
+also send alpha to a different valid index with a custom mapper.
+Reject both the first invalid index (beta) and `usize::MAX` (gamma).
+Recover the original buffer with the exact attempted index and the
+configured count. A failed key extraction carries
+the application error instead. In both cases restart at the next
+unread revision. [Shutdown checks](#router-shutdown) · [Pipeline checks](#routed-pipes)
+
+##### Read one layout at setup {#layout-setup .verification}
+
+A Rust 1.89 probe with CGP v0.8.0 alternated settings on each read.
+For count and seed pairs (2, 11) and (3, 22), separate getters
+produced (2, 22) and (3, 11). One `ChainGetters` lookup of the
+nested layout preserved the pair. Partition and pool fixtures
+using identical snapshots agreed on 48 sample indices.
+
+The [stage getters](../crates/tests/cgp-concurrency-tests/tests/routing/partition.rs)
+count one layout read and one separate capacity read per run. Both
+count and capacity use `NonZeroUsize`, which excludes zero. Change the
+settings with one send pending and before the next run's first poll.
+The original run still blocks at capacity one and maps the next article
+to index 0. The second takes two at index 1 with no further getter calls.
+A direct `UseField` lookup works with a borrowed group and input.
+The probe's nested `ChainGetters` required a `'static` key, so keep that
+bound off the stage. Repeat the snapshot check for mapped workers in v0.15.
+
+##### Check typed IDs independently of their markers {#group-id-checks .verification}
+
+Use a group containing `Rc` with no derives. Require `Copy + Eq + Send + Sync`
+on the [ID](DESIGN.md#typed-partitions). In the probe, deriving copy
+and equality added group bounds. `PhantomData<Group>` prevented transfer.
+Index-only implementations and `PhantomData<fn() -> Group>` passed.
+The [partition tests](../crates/tests/cgp-concurrency-tests/tests/routing/partition.rs)
+require those traits on `PartitionId`. Enumerate 0 and 1, take both in
+reverse order while iterating and reject repeat takes. After shrinking
+to one partition, reject the old ID for 1 and reuse the old ID for 0
+exactly once. The
+[lookup doctest](../crates/main/cgp-concurrency/src/stream/partition.rs)
+rejects a foreign group's ID. The [nightly routing check](#typed-route-checks)
+requires the type mismatch diagnostic `E0308`. It also rejects a missing
+`layout` at setup and a `ByKey` mapper that returns a string instead of
+a `usize` index.
+In v0.15 repeat for `WorkerId`. Reject interchanging the two types
+even with the same group marker.
+
+##### Share one key assignment {#shared-assignment .verification}
+
+A Rust 1.89 probe used CGP v0.8.0 and a deterministic fixture hash
+with the [`ByKey` contract](DESIGN.md#typed-partitions).
+Across 24 assignments, a promoted `Computer` and a suspended `Handler`
+passed the original string slice to the mapper. The partition and
+affinity models agreed for a fixed layout. Changing the seed affected
+only the new layout. Peak heap usage stayed flat during assignment.
+An owned key via `PromoteRef`, extraction failure, invalid index and
+an out-of-range ID from a larger run also behaved as expected.
+
+Rust rejected a foreign partition ID, affinity on a submitter without
+an assignment and a borrowed output forced through `HandlerRef`.
+An independent integer calculation and a Rust 1.89 CGP `Computer`
+agreed on eight [seeded assignments](DESIGN.md#typed-partitions)
+for both `&str` and `&[u8]`. The public `StableHash` test runs both forms
+of each [fixed case](../crates/tests/cgp-concurrency-tests/tests/support/assignment.rs),
+including a ninth case that changes only the seed's highest bit.
+Keep the two forms of å distinct at the byte level.
+
+| Rust string | Count | Seed | Index |
+| --- | ---: | ---: | ---: |
+| `""` | 7 | 0 | 5 |
+| `"article"` | 7 | 0 | 3 |
+| `"article"` | 7 | 11 | 0 |
+| `"article"` | 7 | `0x8000_0000_0000_000b` | 4 |
+| `"å"` | 7 | 11 | 6 |
+| `"a\u{30a}"` | 7 | 11 | 3 |
+| `"article"` | 1 | 22 | 0 |
+| `"article"` | 3 | 11 | 2 |
+| `"article"` | 3 | 22 | 1 |
+
+The [isolated allocation test](../crates/tests/cgp-concurrency-tests/tests/partition_allocations.rs)
+uses `mod-alloc` in a single-test binary. Measure the public `ByKey` call
+including future creation and all polls, outside channel setup. A promoted
+computer and a handler that yields once must each allocate zero times.
+Compare the original nonempty string's address and contents with the
+mapper input and the delivered revision. Count one extraction per delivery.
+In v0.15 replay those fixtures through direct and feed affinity.
+Require the same index on both paths. Change health and space
+between retries and require one extraction, one mapping and zero
+rotating turns. On either assignment error recover the job before
+any worker starts it.
+
+##### Transfer the key without sharing the job {#assignment-transfer .verification}
+
+Rust 1.89 and CGP v0.8.0 ran a model `ByKey` and `Affinity` through
+real `Map` handlers on Tokio and Smol local and worker bindings. Each
+revision had a `String` and a `Cell<u8>`. The tag was non-`Send`.
+Returning a ready key or suspending with just `&str` gave the same
+index as direct assignment and preserved the string's storage.
+
+Four worker builds failed as expected. The extractor, `ByKey` or
+`Affinity` captured the whole revision by reference in three cases.
+The fourth retained the tag for the mapper. The [direct check](../crates/tests/cgp-concurrency-tests/tests/partition_allocations.rs)
+requires the suspended `ByKey` future to be `Send` with a `Cell` in
+the item and an `Rc` tag. Construct the mapper tag after awaiting the
+key. Repeat the complete call with the v0.15 submitter at the
+[worker boundary](#nested-submission).
+
+#### Router shutdown {.verification .validation}
+
+The [indexed tests](../crates/tests/cgp-concurrency-tests/tests/routing/partition.rs)
+apply the [named handoff](#route-handoff), [closure](#named-closure)
+and [cancellation rules](#cancel-route-checks) on the caller. Queue P
+on the peer, fill the other partition with A and hold B while C stays
+unread. Count reads and assignments by ID. Count releases on a separate
+queue. After early exit, drain the peer to EOF and restart at C.
+
+| Action | Expected result |
+| --- | --- |
+| Close the full reader | Return B once with index 0. Drain A after closure. |
+| Drop the reader or its untaken slot | Release A before polling the sender. Return B and keep P. |
+| Cancel or drop before polling, during extraction or while B waits | Close the senders and release only the held item immediately. Repeat during extraction with both readers closed. |
+| Take the full reader and free A's slot | Wake the waiting send. After acceptance, cancellation and owner drop both leave B with its reader. |
+| Close the feed with ready input buffered | The [article workflow](#partition-checks) drains all assigned items in arrival order. |
+
+Both stages use the same [owner](#cancel-route-checks) for recorded
+refusals, cancellation and one-time collection.
+
+##### Dispose of one routed output {#route-disposal .verification}
+
+In a Rust 1.89 probe, dropping the last `async-channel` 2.5.0 receiver
+resolved `Sender::closed()` but left A queued while the sender lived.
+Closing first and calling `try_recv` until empty released A immediately.
+The pending send returned the original B and a peer stayed usable.
+Closing and reading A instead counted no discard. Separate runtime
+`discard` calls released both queued values even when the first
+destructor panicked under unwinding.
+
+Across 64 two-thread races with `try_send`, the discard count equalled
+the number accepted and each value was released once. The [shared disposal test](../crates/tests/cgp-concurrency-tests/tests/routing/closure.rs)
+forces reader drop on a second thread before and after acceptance for
+both output types. Check the returned allocation on refusal and its
+immediate release on discard while the sender is live.
+In v0.14 retain a view and check closed, empty and
+`accepted = taken + discarded` after settlement. Refusal adds nothing.
+
+##### Observe all outputs closing {#route-closure-probe .verification}
+
+The 22 routing, [balancing](#balance-composition) and [proxy](#proxy-checks)
+checks passed with Rust 1.89, CGP v0.8.0, `async-channel` 2.5.0 and
+`futures-util` 0.3.34 with controlled polls and no runtime binding.
+They exercised the facade's `CooperativeReads` and reproduced the
+private `Calls` mapping step. The [shared checks](../crates/tests/cgp-concurrency-tests/tests/routing/closure.rs) run
+the full set of closure orders on both public output types.
+
+The router model passed all 96 combinations of three receivers,
+six close orders, close or drop per receiver, and polling between
+closures or only at the end.
+Arm a counting waker before closing. A prior wake can cover several
+closures. Require a wake and no further source poll once all close.
+With a ready input, check closure wins before a read. With a held
+item, finish the suspended selector or blocked send instead.
+
+The probe pinned the input and sequential closure future separately.
+Borrowing their `take_until` stream through the forwarding loop left
+`take_result()` available to distinguish closure from normal EOF.
+Interrupting a wait preserved the call. Cancellation released a
+blocked item immediately unless refusal was already recorded.
+
+##### Close during a suspended selection {#suspended-selection .verification}
+
+Eight caller-driven cases used a real `HandlerRef`, `take_until`,
+`then` and a bounded channel. Closing the last receiver during
+selection left B pending across another poll. Resuming the selector
+returned B with its error or the closed destination. Clearing the
+pinned driver released B immediately. Dropping only the pinned
+reference retained B until scope exit. C stayed unread.
+
+The [named route](#named-closure) covers both arm results and
+[stopping during a guard](#cancel-route-checks). For indexed outputs,
+[suspend extraction](#router-shutdown). Interrupt the owner's wait,
+close the last receiver and resume waiting.
+Require one decision in progress. Resolve it in both ways. Separately
+leave it suspended and cancel without another poll. Verify one release,
+no return or send and one `Cancelled` outcome. Repeat with owner drop
+and check the release alone.
+
+##### Close before or during a read {#intake-boundary .verification}
+
+Attaching a prepared `Queue` before checking an already closed
+destination allowed a raw read on all four spawned bindings. Both
+`Queue::stream` and lazy attachment of the already prepared queue
+skipped that read under `take_until`. An open destination received
+the item. This used the existing queue and a model closure guard.
+
+Ten controlled cases exercised the same guard for routing and
+balancing. The [intake tests](../crates/tests/cgp-concurrency-tests/tests/routing/intake.rs)
+cover the poll results below inline with named and indexed outputs.
+Repeat with spawned pipelines and the public pool. Count attachments, starts, source polls and returned items.
+
+| Last receiver or inbox closes | Expected outcome |
+| --- | --- |
+| Before first poll | One setup, zero attachments, starts or reads. Report idle closure. |
+| Inside a poll returning `Pending` | Wake and report closure without a second source poll. |
+| Inside a poll returning EOF | Report exhaustion. |
+| Inside a poll returning an item | Route or partition once and recover the item with its error or destination. A closed pool refuses the job with its position before calling a policy. |
+
+Count provider invocations **before** they return a future. In a
+`take_until` and `then` probe, closing before the read skipped both calls.
+Closing inside it gave one `HandlerRef` call on the route path and
+zero key calls in the [submission model](#submission-start).
+Count at the immediate input. A separately started connection may
+already have read ahead.
+
+**Close during a scan.** A Rust 1.89 probe closed the destination
+on the first of 4,096 ready skips followed by one value. A native
+`filter_map` read all 4,097 inputs in one poll despite the outer
+budget. Both `CooperativeReads` before the filter and inline
+`FilterMap<TryPromote<ReturnInput>>` yielded after 64 reads and
+woke the caller. The next poll observed closure with no further read.
+The [named route](#named-closure) checks all three paths at map limit one.
+The partitioner shares the inline filter-map check and the same driver.
+Expect `OutputsClosed` and zero selections on the yielding paths.
+For the native control, settle the yielded item under the rule above.
+The exact budget is private.
 
 ### Checks for planned features {.verification .validation}
 
@@ -1204,247 +1439,6 @@ Repeat with [named and indexed outputs](DESIGN.md#route-reuse).
 Drive the owner alongside the readers. Check the search result
 separately from the routing outcome. Expect `DestinationClosed` for
 the refused C. After resuming instead, let D through and drain to EOF.
-
-#### Partition an article feed {#partition-checks .verification .validation}
-
-Validate [stream partitioning](TRACEABILITY.md#stream-partition) using
-three interleaved keys and two partitions with one slot each. Compare
-assignments with an independent fixture that includes a collision and
-uses both partitions. Read before EOF. Block one partition with space
-on its peer. Resume and compare whole per-partition sequences. Repeat
-with a different count on a new run. Change count and seed mid-run and
-verify that only the next run sees the changes. Check one [layout
-read](#layout-setup) and one capacity read. Reject zero count or
-capacity. Compile a loop over
-`partitions.ids()` taking readers from the same collection. Expect
-indices 0 and 1. Take them in reverse order, then expect `None` on
-repeat. Compile-fail a different group's ID.
-Pass index 1 from an earlier two-slot run to a one-slot
-run of the same type. Reject it and keep slot 0 available.
-Fail extraction and separately return the count as a custom
-index. Recover the exact item with the relevant cause and leave the
-next item buffered. Repeat [shutdown](#router-shutdown) on a full partition.
-
-Use an owned, non-cloneable item with a nonempty string key. Compare
-the key slice's address and length at extraction and hashing with the
-original storage. Check the same storage at delivery. Repeat with a
-fallible handler suspended before returning the slice. Isolate key
-extraction and assignment from channel setup in an allocation check
-and expect zero key allocations.
-
-##### Read one layout at setup {#layout-setup .verification}
-
-A Rust 1.89 probe with CGP v0.8.0 alternated settings on each read.
-For count and seed pairs (2, 11) and (3, 22), separate getters
-produced (2, 22) and (3, 11). One `ChainGetters` lookup of the
-nested layout preserved the pair. Partition and pool fixtures
-using identical snapshots agreed on 48 sample indices.
-
-Repeat with [public assignment](DESIGN.md#typed-partitions). Match
-the number of readers or workers to the captured count. Change
-settings before the first item. Require zero further layout reads.
-An unmapped pool starts without a seed. Also compile a direct
-`UseField` lookup with a borrowed stage key. The probe's nested
-`ChainGetters` required a `'static` key, so keep that bound off the stage.
-
-##### Check typed IDs independently of their markers {#group-id-checks .verification}
-
-Use a group containing `Rc` with no derives. Require `Copy + Eq + Send + Sync`
-on the [ID](DESIGN.md#typed-partitions). In the probe, deriving copy
-and equality added group bounds. `PhantomData<Group>` prevented transfer.
-Index-only implementations and `PhantomData<fn() -> Group>` passed.
-In v0.13 check `PartitionId` and reject a foreign group at lookup.
-In v0.15 repeat for `WorkerId`. Reject interchanging the two types
-even with the same group marker.
-
-##### Share one key assignment {#shared-assignment .verification}
-
-A Rust 1.89 probe used CGP v0.8.0 and a deterministic fixture hash
-with the proposed [`ByKey` contract](DESIGN.md#typed-partitions).
-Across 24 assignments, a promoted `Computer` and a suspended `Handler`
-passed the original string slice to the mapper. The partition and
-affinity models agreed for a fixed layout. Changing the seed affected
-only the new layout. Peak heap usage stayed flat during assignment.
-An owned key via `PromoteRef`, extraction failure, invalid index and
-an out-of-range ID from a larger run also behaved as expected.
-
-Rust rejected a foreign partition ID, affinity on a submitter without
-an assignment and a borrowed output forced through `HandlerRef`.
-An independent integer calculation and a Rust 1.89 CGP `Computer`
-agreed on eight [seeded assignments](DESIGN.md#typed-partitions)
-for both `&str` and `&[u8]`. In v0.13 replay these 16 checks through
-the public provider. Keep the two forms of å distinct at the byte level.
-
-| Rust string | Count | Seed | Index |
-| --- | ---: | ---: | ---: |
-| `""` | 7 | 0 | 5 |
-| `"article"` | 7 | 0 | 3 |
-| `"article"` | 7 | 11 | 0 |
-| `"å"` | 7 | 11 | 6 |
-| `"a\u{30a}"` | 7 | 11 | 3 |
-| `"article"` | 1 | 22 | 0 |
-| `"article"` | 3 | 11 | 2 |
-| `"article"` | 3 | 22 | 1 |
-
-Supply a custom mapper with a known different valid index. Preserve
-the original key borrow and item. Run the same [refusal and disposal
-checks](#route-disposal) on named and indexed outputs.
-In v0.15 replay those fixtures through direct and feed affinity.
-Require the same index on both paths. Change health and space
-between retries and require one extraction, one mapping and zero
-rotating turns. On either assignment error recover the job before
-any worker starts it.
-
-##### Transfer the key without sharing the job {#assignment-transfer .verification}
-
-Rust 1.89 and CGP v0.8.0 ran a model `ByKey` and `Affinity` through
-real `Map` handlers on Tokio and Smol local and worker bindings. Each
-revision had a `String` and a `Cell<u8>`. The tag was non-`Send`.
-Returning a ready key or suspending with just `&str` gave the same
-index as direct assignment and preserved the string's storage.
-
-Four worker builds failed as expected. The extractor, `ByKey` or
-`Affinity` captured the whole revision by reference in three cases.
-The fourth retained the tag for the mapper. Repeat the direct check
-with the v0.13 partitioner and the complete call with the v0.15
-submitter. Require transfer only at the [worker boundary](#nested-submission).
-
-#### Router shutdown {.verification .validation}
-
-Repeat the [named handoff](#route-handoff), [closure](#named-closure)
-and [cancellation checks](#cancel-route-checks) with indexed outputs
-when [routing an open feed](TRACEABILITY.md#stream-routing) by key.
-Start with two dedicated capacity-one
-outputs and take both receivers. The router owns the sole senders.
-Keep a third queue independent and verify it can send and receive after
-each router exit. Use a borrowed source. Route one item to the first output and leave
-it there. Feed the router A, B and C, all destined for the second output.
-Wait until A is queued, B is blocked and C is still unread. Keep both
-receivers alive. Track reads, successful sends and releases by item ID.
-
-First free a slot without stopping. Check that
-B is accepted once before another input is taken. Interleave two keys that share
-an output, pause it and resume. Compare each key's destination
-and each output's order with the input.
-Start each shutdown case from the original blocked send.
-
-In another run keep the second receiver in its slot. Fill the queue
-with A and block B. Take the receiver and drain A to release B. Repeat
-by [dropping the collection or the taken receiver](#route-disposal).
-See A released before repolling the sender. Recover B with closure,
-leave C unread and drain the first receiver normally.
-
-| Action while B waits | Expected result |
-| --- | --- |
-| Close the destination to new sends | The closure error returns the original B once. Check that B is still live until the caller drops it. |
-| Cancel the router, then repeat by dropping its owner | Observe one release of B without a return or delivery. Freeing space cannot restart the send. |
-| End the input feed with C buffered | The send stays pending until A is read. Receive B, then C. Drain the outputs at different rates and observe both end. Compare each ordered list of IDs with the expected assignments and the successful sends. |
-
-Repeat the [selection recovery checks](#extend-the-file-workflow)
-with a suspended key extraction. Interrupt the wait, then resume it,
-cancel or drop the owner. Repeat after all readers close. Preserve
-the same outcomes and release counts as for named outputs. Check
-shutdown before attachment, while idle and after acceptance as well.
-Observe both orders of cancellation and receiver closure, including a
-refusal recorded before collection. Use the same owner checks for
-the shared driver. Never attempt simultaneous mutable borrows.
-
-##### Dispose of one routed output {#route-disposal .verification}
-
-In a Rust 1.89 probe, dropping the last `async-channel` 2.5.0 receiver
-resolved `Sender::closed()` but left A queued while the sender lived.
-Closing first and calling `try_recv` until empty released A immediately.
-The pending send returned the original B and a peer stayed usable.
-Closing and reading A instead counted no discard. Separate runtime
-`discard` calls released both queued values even when the first
-destructor panicked under unwinding.
-
-Across 64 two-thread races with `try_send`, the discard count equalled
-the number accepted and each value was released once. The [named route](#named-closure)
-forces reader drop on a second thread before and after acceptance.
-Check the returned allocation on refusal and its immediate release on
-discard while the sender is live. Repeat for indexed outputs. In v0.14 retain a view and check closed, empty and
-`accepted = taken + discarded` after settlement. Refusal adds nothing.
-
-##### Observe all outputs closing {#route-closure-probe .verification}
-
-The 22 routing, [balancing](#balance-composition) and [proxy](#proxy-checks)
-checks passed with Rust 1.89, CGP v0.8.0, `async-channel` 2.5.0 and
-`futures-util` 0.3.34 with controlled polls and no runtime binding.
-They exercised the facade's `CooperativeReads` and reproduced the
-private `Calls` mapping step. The [named route](#named-closure) now runs
-the full set of closure orders through the public API.
-
-The router model passed all 96 combinations of three receivers,
-six close orders, close or drop per receiver, and polling between
-closures or only at the end. Repeat for indexed outputs.
-Arm a counting waker before closing. A prior wake can cover several
-closures. Require a wake and no further source poll once all close.
-With a ready input, check closure wins before a read. With a held
-item, finish the suspended selector or blocked send instead.
-
-The probe pinned the input and sequential closure future separately.
-Borrowing their `take_until` stream through the forwarding loop left
-`take_result()` available to distinguish closure from normal EOF.
-Interrupting a wait preserved the call. Cancellation released a
-blocked item immediately unless refusal was already recorded.
-
-##### Close during a suspended selection {#suspended-selection .verification}
-
-Eight caller-driven cases used a real `HandlerRef`, `take_until`,
-`then` and a bounded channel. Closing the last receiver during
-selection left B pending across another poll. Resuming the selector
-returned B with its error or the closed destination. Clearing the
-pinned driver released B immediately. Dropping only the pinned
-reference retained B until scope exit. C stayed unread.
-
-The [named route](#named-closure) covers both arm results and
-[stopping during a guard](#cancel-route-checks). Repeat for
-[indexed outputs](DESIGN.md#route-reuse). Interrupt the owner's wait,
-close the last receiver and resume waiting.
-Require one decision in progress. Resolve it in both ways. Separately
-leave it suspended and cancel without another poll. Verify one release,
-no return or send and one `Cancelled` outcome. Repeat with owner drop
-and check the release alone.
-
-##### Close before or during a read {#intake-boundary .verification}
-
-Attaching a prepared `Queue` before checking an already closed
-destination allowed a raw read on all four spawned bindings. Both
-`Queue::stream` and lazy attachment of the already prepared queue
-skipped that read under `take_until`. An open destination received
-the item. This used the existing queue and a model closure guard.
-
-Ten controlled cases exercised the same guard for routing and
-balancing. The [named route](#named-closure) covers the four results
-below inline. Repeat with spawned pipelines, partitions and the public
-pool. Count attachments, starts, source polls and returned items.
-
-| Last receiver or inbox closes | Expected outcome |
-| --- | --- |
-| Before first poll | One setup, zero attachments, starts or reads. Report idle closure. |
-| Inside a poll returning `Pending` | Wake and report closure without a second source poll. |
-| Inside a poll returning EOF | Report exhaustion. |
-| Inside a poll returning an item | Route or partition once and recover the item with its error or destination. A closed pool refuses the job with its position before calling a policy. |
-
-Count provider invocations **before** they return a future. In a
-`take_until` and `then` probe, closing before the read skipped both calls.
-Closing inside it gave one `HandlerRef` call on the route path and
-zero key calls in the [submission model](#submission-start).
-Count at the immediate input. A separately started connection may
-already have read ahead.
-
-**Close during a scan.** A Rust 1.89 probe closed the destination
-on the first of 4,096 ready skips followed by one value. A native
-`filter_map` read all 4,097 inputs in one poll despite the outer
-budget. Both `CooperativeReads` before the filter and inline
-`FilterMap<TryPromote<ReturnInput>>` yielded after 64 reads and
-woke the caller. The next poll observed closure with no further read.
-The [named route](#named-closure) checks all three paths at map limit one.
-Repeat with the partitioner.
-Expect `OutputsClosed` and zero selections on the yielding paths.
-For the native control, settle the yielded item under the rule above.
-The exact budget is private.
 
 #### Observation and selection experiments {#observation-experiments}
 

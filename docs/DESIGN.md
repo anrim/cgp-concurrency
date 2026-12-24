@@ -2345,18 +2345,20 @@ Keep the existing boundaries for both named routes and partitions.
 | Handoff | Existing bounded channels and first-cause handling | Retain accepted output for readers. Connection cleanup can discard its own buffered data. |
 
 Resolve an enum variant or a checked partition ID to a private slot.
-`Route` and `Partition` share one sequential driver, receiver storage
+`Route` and `Partition` share one sequential driver, receiver type
 and shutdown path. Keep the original destination for a refused send.
 A concurrent map could read C while B waits. Use it before the route
 or on an output when ready-order processing is appropriate.
 
 #### Start and finish a routed pipeline {#route-composition .design}
 
-`Route` implements `Computer<&App, Code, Previous>` and returns
-`PreparedRoute` with private fields. The [`StartRoute` implementation](../crates/main/cgp-concurrency/src/stream/route.rs)
-also accepts a `PipeHandlers` chain that produces this type and whose
-predecessor can attach the supplied stream. Both standalone and piped
-`start` prepare once under the original tag and return an owner and
+`Route` and `Partition` implement `Computer<&App, Code, Previous>` and
+return `PreparedRoute` and `PreparedPartition` respectively. The
+[`StartRoute` implementation](../crates/main/cgp-concurrency/src/stream/route.rs)
+also accepts a `PipeHandlers` chain that produces either plan and whose
+predecessor can attach the supplied stream. Each plan opens its queues
+and supplies selection and lookup operations to the driver. Standalone
+and piped calls to `start` prepare once under the original tag and return an owner and
 receivers. They defer attachment until the first input poll using the same
 `lazy(...).flatten_stream()` pattern as
 [`StreamPipeline::stream`](../crates/main/cgp-handler-extra/src/stream.rs).
@@ -2493,8 +2495,8 @@ cancel upstream on early exit and check the queue's own wait as well.
 
 #### Keep a key on a fixed partition {#typed-partitions .design}
 
-In v0.13, separate choosing an index from sending an item.
-`Partition` uses the same [bounded handoff](#route-reuse), refusal
+[`Partition`](../crates/main/cgp-concurrency/src/stream/partition.rs)
+uses the same [bounded handoff](#route-reuse), refusal
 and [receiver disposal](#typed-route) as named routes. In v0.15,
 [affinity](#worker-selection) reuses the assignment and index checks
 before entering [pool admission](#pool-admission).
@@ -2509,17 +2511,18 @@ for id in partitions.ids() {
 }
 ```
 
-The proposed `ids()` returns the fixed range of `PartitionId<Articles>`
+`PartitionOutputs::ids()` returns the fixed range of `PartitionId<Articles>`
 by value so the caller can take readers during iteration. As for
 [named outputs](#typed-route), `take` yields a `RouteReceiver<Item>`
 once. A taken or out-of-range slot returns `None`. Drive readers and
 the owner together.
 
-The proposed `ByKey<Extract, MapKey>` is a CGP
+`ByKey<Extract, MapKey>` is a CGP
 `Handler<App, Code, (&'a Item, Layout), Output = usize>`.
-Copy one `Layout` containing the positive count and seed at setup.
-Use a stage-keyed `FieldGetter`, for example `UseField<Symbol!("layout")>`.
-Reading the fields separately can mix two configurations. A partitioner
+Copy one `Layout` containing a positive count and a `u64` seed at setup.
+The stage-keyed getters default to `UseField<Symbol!("layout")>`
+and `UseField<Symbol!("route_capacity")>`.
+Reading count and seed separately can mix two configurations. A partitioner
 and a mapped pool that must agree can both read the same immutable
 layout. Each start takes its own snapshot. Queue capacity stays
 independent. Pass the snapshot by value and forward the original tag
@@ -2537,10 +2540,11 @@ to both calls. [Setup checks](TESTING.md#layout-setup)
    layout. Resolve once per item, including across admission retries.
 3. Check the index against `0..count` before constructing
    `PartitionId<Articles>` or `WorkerId<Rendering>`. On failure return
-   the original item and distinguish extraction error from invalid
-   index with its attempted value and count.
+   the original item. For partitions, `RouteOutcome::SelectionFailed`
+   carries `PartitionError::Extraction(error)` or
+   `PartitionError::InvalidIndex { index, count }`.
 
-**Proposed built-in mapping.** `StableHash` is a `Computer` over
+**Built-in mapping.** `StableHash` is a `Computer` over
 `Key: AsRef<[u8]>`. Run 64-bit FNV-1a over the eight little-endian
 bytes of the `u64` seed followed by the key bytes. Reduce modulo
 the positive count before converting to `usize`. Text uses its
@@ -2548,7 +2552,7 @@ UTF-8 bytes unchanged. For another encoding or mapping, supply a
 different `Computer` to `ByKey`. Routing and affinity share that
 provider without a new hashing interface.
 
-Group tags prevent cross-group use. IDs denote positions. Introduce
+Group tags prevent cross-group use. IDs denote positions. Use
 `PartitionId` with partitions and a distinct `WorkerId` with pools.
 For both types, use the [stream stage marker](../crates/main/cgp-concurrency/src/stream.rs)
 pattern `PhantomData<fn() -> Group>`. Copy and compare the index

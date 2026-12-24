@@ -79,6 +79,27 @@ the first poll, the route skips upstream attachment. An item already
 read still gets one decision. The owner returns it with the selection
 error or the destination that refused it.
 
+### Keep revisions of an article together
+
+The [article example][partition_articles] uses
+`Partition<Articles, ByKey<ArticleId, StableHash>>` with the same
+`StartRoute` and owner as named routing. Provide a `layout: stream::Layout`
+with a positive `count` and a `u64` seed, plus a separate positive
+`route_capacity` per reader. Both settings are captured once per run.
+Use `partitions.ids()` to enumerate positions and `partitions.take(id)`
+to take each reader once. A smaller run rejects old positions outside its range.
+
+The extractor can borrow a string from the revision, even across an await.
+`StableHash` maps text and its UTF-8 bytes to the same index. Different
+keys can share a reader. A full reader pauses the feed, so keep driving
+the owner and draining the readers together. Revisions arrive in order
+at each reader. Changing the layout can move a key on the next run.
+
+A failed assignment returns the revision in `RouteOutcome::SelectionFailed`.
+`PartitionError::Extraction` carries the extractor error.
+`PartitionError::InvalidIndex` reports the attempted index and count
+when a custom mapper returns an out-of-range position.
+
 ### Direct pipe or bounded queue?
 
 With `PipeHandlers<Product![Map<Decode>, Map<Report>]>`, the second map
@@ -1449,6 +1470,7 @@ A provider that submits its own tasks can wrap their join future with `HandlerTa
 [queue]: examples/queue.rs
 [route_files]: examples/route_files.rs
 [route_events]: examples/route_events.rs
+[partition_articles]: examples/partition_articles.rs
 [connect_inline]: examples/connect_inline.rs
 [connect_owned]: examples/connect_owned.rs
 [connect_map]: examples/connect_map.rs

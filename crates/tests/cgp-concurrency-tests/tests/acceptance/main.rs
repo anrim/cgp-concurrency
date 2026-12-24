@@ -17,6 +17,8 @@ mod graph_checks;
 mod http_logs;
 #[path = "../../../../main/cgp-handler-extra/examples/match_handlers.rs"]
 mod match_handlers;
+#[path = "../../../../main/cgp-concurrency/examples/partition_articles.rs"]
+mod partition_articles;
 #[path = "../../../../main/cgp-concurrency/examples/route_events.rs"]
 mod route_events;
 #[path = "../../../../main/cgp-concurrency/examples/route_files.rs"]
@@ -38,6 +40,12 @@ fn match_handlers_agree_with_native_rollout_and_allow_retry() {
 #[test]
 fn match_handlers_share_one_policy_between_keep_and_branch() {
     eligible::main();
+}
+
+#[test]
+fn partition_articles_preserves_arrival_order_across_colliding_keys() {
+    let run = core::pin::pin!(partition_articles::partition_articles());
+    assert!(cgp_concurrency_tests::try_finish(run).is_ok());
 }
 
 #[test]

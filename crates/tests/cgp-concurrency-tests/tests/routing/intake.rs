@@ -8,7 +8,8 @@ use cgp::prelude::*;
 use cgp_concurrency::prelude::*;
 use cgp_concurrency_tests::{join_notification, try_finish};
 use cgp_handler::{
-    Computer, ComputerComponent, HandlerRef, HandlerRefComponent, PipeHandlers, TryPromote,
+    Computer, ComputerComponent, HandlerRef, HandlerRefComponent, PipeHandlers, PromoteRef,
+    TryPromote,
 };
 use futures_util::stream::{Stream, StreamExt, poll_fn};
 
@@ -18,6 +19,7 @@ type Item = Result<usize, &'static str>;
 
 #[derive(HasField)]
 struct App<'a> {
+    layout: stream::Layout,
     route_capacity: NonZeroUsize,
     queue_capacity: NonZeroUsize,
     map_limit: NonZeroUsize,
@@ -27,6 +29,10 @@ struct App<'a> {
 impl<'a> App<'a> {
     fn new(steps: &'a RefCell<Vec<&'static str>>) -> Self {
         Self {
+            layout: stream::Layout {
+                count: NonZeroUsize::MIN,
+                seed: 11,
+            },
             route_capacity: NonZeroUsize::MIN,
             queue_capacity: NonZeroUsize::MIN,
             map_limit: NonZeroUsize::MIN,
@@ -55,6 +61,18 @@ impl HandlerRef<Serve, Item> for App<'_> {
         core::future::ready(item.map(|_| Inbox::Accepted).map_err(|_| "rejected"))
     }
 }
+
+// Reuse the borrowed selector as an extractor returning an owned key.
+#[cgp_impl(new OnlyIndex)]
+impl Computer<Serve, Inbox> for stream::Layout {
+    type Output = usize;
+
+    fn compute(&self, _: PhantomData<Serve>, _: Inbox) -> usize {
+        0
+    }
+}
+
+type Indexed = Partition<(), ByKey<PromoteRef<Select>, OnlyIndex>>;
 
 struct Prepared<'a>(&'a RefCell<Vec<&'static str>>);
 
@@ -120,12 +138,13 @@ fn stopping_before_poll_skips_attachment_and_leaves_the_pipeline_input_unread() 
 
 #[test]
 fn closing_before_poll_skips_queue_attachment_reads_and_upstream_starts() {
-    for closed in [true, false] {
-        let steps = RefCell::default();
-        let app = App::new(&steps);
-        let source = stream::once(7).inspect(|_| steps.borrow_mut().push("read"));
-        let (owner, mut outputs) = Pipeline::start(&app, TAG, source);
-        let mut reader = pin!(outputs.take(Inbox::Accepted).unwrap());
+    fn check<D, E>(
+        steps: &RefCell<Vec<&'static str>>,
+        closed: bool,
+        owner: stream::RouteOwner<impl Future<Output = RouteOutcome<Item, D, E>>>,
+        reader: stream::RouteReceiver<Item>,
+    ) {
+        let mut reader = pin!(reader);
         assert_eq!(*steps.borrow(), ["setup"]);
         if closed {
             reader.close();
@@ -145,6 +164,71 @@ fn closing_before_poll_skips_queue_attachment_reads_and_upstream_starts() {
         }
         assert!(ready(reader.next()).is_none());
     }
+
+    type Partitioned = PipeHandlers<Product![Observe, Stage, Indexed]>;
+    for closed in [true, false] {
+        let steps = RefCell::default();
+        let app = App::new(&steps);
+        let source = || stream::once(7).inspect(|_| steps.borrow_mut().push("read"));
+        let (owner, mut outputs) = Pipeline::start(&app, TAG, source());
+        check(
+            &steps,
+            closed,
+            owner,
+            outputs.take(Inbox::Accepted).unwrap(),
+        );
+
+        steps.borrow_mut().clear();
+        let (owner, mut outputs) = Partitioned::start(&app, TAG, source());
+        let id = outputs.ids().next().unwrap();
+        check(&steps, closed, owner, outputs.take(id).unwrap());
+    }
+}
+
+fn closing_input<O>(
+    last: &Cell<Option<O>>,
+    result: Poll<Option<Item>>,
+) -> impl Stream<Item = Item> {
+    poll_fn(move |_| {
+        drop(last.take().expect("repolled after closure"));
+        result
+    })
+}
+
+fn check_poll<F, O, D, E>(
+    result: Poll<Option<Item>>,
+    last: &Cell<Option<O>>,
+    (owner, outputs): (stream::RouteOwner<F>, O),
+    check_destination: impl FnOnce(D),
+    check_error: impl FnOnce(E),
+) where
+    F: Future<Output = RouteOutcome<Item, D, E>>,
+{
+    last.set(Some(outputs));
+    let mut owner = pin!(owner);
+    let mut wait = pin!(owner.as_mut().wait());
+    if result.is_pending() {
+        join_notification(&mut wait)
+            .try_recv()
+            .expect("closure must wake idle intake");
+    }
+    match (result, ready(wait)) {
+        (Poll::Pending, Some(RouteOutcome::OutputsClosed))
+        | (Poll::Ready(None), Some(RouteOutcome::Exhausted)) => {}
+        (
+            Poll::Ready(Some(Ok(value))),
+            Some(RouteOutcome::DestinationClosed { item, destination }),
+        ) => {
+            assert_eq!(item, Ok(value));
+            check_destination(destination);
+        }
+        (Poll::Ready(Some(Err(reason))), Some(RouteOutcome::SelectionFailed { item, error })) => {
+            assert_eq!(item, Err(reason));
+            check_error(error);
+        }
+        _ => panic!("closure changed the result of the input poll"),
+    }
+    assert!(last.take().is_none());
 }
 
 #[test]
@@ -159,54 +243,39 @@ fn closure_inside_a_poll_honors_its_result_without_polling_the_input_again() {
     ] {
         let steps = RefCell::default();
         let app = App::new(&steps);
-        let last = Cell::new(None);
-        let input = poll_fn(|_| {
-            drop(last.take().expect("repolled after closure"));
-            result
-        });
-        let (owner, outputs) = Route::<Select>::start(&app, TAG, input);
-        last.set(Some(outputs));
-        let mut owner = pin!(owner);
-        let mut wait = pin!(owner.as_mut().wait());
-        if result.is_pending() {
-            join_notification(&mut wait)
-                .try_recv()
-                .expect("closure must wake idle intake");
-        }
-        let outcome = ready(wait);
-        match result {
-            Pending => assert!(matches!(outcome, Some(RouteOutcome::OutputsClosed))),
-            Ready(None) => assert!(matches!(outcome, Some(RouteOutcome::Exhausted))),
-            Ready(Some(Ok(_))) => assert!(matches!(
-                outcome,
-                Some(RouteOutcome::DestinationClosed {
-                    item: Ok(7),
-                    destination: Inbox::Accepted
-                })
-            )),
-            Ready(Some(Err(_))) => assert!(matches!(
-                outcome,
-                Some(RouteOutcome::SelectionFailed {
-                    item: Err("decode"),
-                    error: "rejected"
-                })
-            )),
-        }
-        assert!(last.take().is_none());
         let expected = if matches!(result, Ready(Some(_))) {
             &["select"][..]
         } else {
             &[]
         };
-        assert_eq!(*steps.borrow(), expected);
+
+        let last = Cell::new(None);
+        check_poll(
+            result,
+            &last,
+            Route::<Select>::start(&app, TAG, closing_input(&last, result)),
+            |Inbox::Accepted| (),
+            |error| assert_eq!(error, "rejected"),
+        );
+        assert_eq!(steps.take(), expected);
+
+        let last = Cell::new(None);
+        check_poll(
+            result,
+            &last,
+            Indexed::start(&app, TAG, closing_input(&last, result)),
+            |id| assert_eq!(id.index(), 0),
+            |error| assert_eq!(error, PartitionError::Extraction("rejected")),
+        );
+        assert_eq!(steps.take(), expected);
     }
 }
 
 const SKIPS: usize = 4096;
 
-fn skipping_source(
+fn skipping_source<O>(
     reads: &Cell<usize>,
-    last: &Cell<Option<stream::RouteOutputs<Item, Inbox>>>,
+    last: &Cell<Option<O>>,
 ) -> impl Stream<Item = Option<usize>> {
     stream::iter(0..=SKIPS).map(|id| {
         reads.set(reads.get() + 1);
@@ -218,8 +287,8 @@ fn skipping_source(
 }
 
 #[track_caller]
-fn stops_at_next_yield(
-    wait: impl Future<Output = Option<RouteOutcome<Item, Inbox, &'static str>>>,
+fn stops_at_next_yield<D, E>(
+    wait: impl Future<Output = Option<RouteOutcome<Item, D, E>>>,
     reads: &Cell<usize>,
 ) {
     let mut wait = pin!(wait);
@@ -240,6 +309,14 @@ fn closing_on_the_first_skip_stops_at_the_inline_filter_maps_next_yield() {
     let last = Cell::new(None);
     let reads = Cell::new(0);
     let (owner, outputs) = Pipeline::start(&app, TAG, skipping_source(&reads, &last));
+    last.set(Some(outputs));
+    stops_at_next_yield(pin!(owner).as_mut().wait(), &reads);
+    assert!(steps.borrow().is_empty());
+
+    type Partitioned = PipeHandlers<Product![FilterMap<ReturnInput>, Indexed]>;
+    let last = Cell::new(None);
+    let reads = Cell::new(0);
+    let (owner, outputs) = Partitioned::start(&app, TAG, skipping_source(&reads, &last));
     last.set(Some(outputs));
     stops_at_next_yield(pin!(owner).as_mut().wait(), &reads);
     assert!(steps.borrow().is_empty());

@@ -9,6 +9,7 @@
 //! Use [`CooperativeReads`] with [`AttachStream`] to yield periodically in a custom stage.
 //! Use [`Queue`] to wire two stages and their capacity through the application.
 //! Use [`Route`] with [`StartRoute`] to send each original item to one named output.
+//! Use [`Partition`] to keep items with the same key on one bounded output.
 //! Use [`connect`] to supply a source, capacity and consumer directly.
 //! Use [`Map::owned`] to move a tagged map into either stage.
 //! Use [`connect_with`] to recover an unsent item or report an error from either stage.
@@ -37,6 +38,7 @@ use crate::executor::{BindBranches, BranchContext, StartBranch};
 use crate::{HasAsyncExecutor, Keep};
 
 mod connection;
+mod partition;
 mod queue;
 mod route;
 
@@ -46,6 +48,10 @@ pub use connection::{
 };
 #[doc(hidden)]
 pub use connection::{ConnectionStages, InlineConnection, OwnedConnection};
+pub use partition::{
+    ByKey, Layout, Partition, PartitionError, PartitionId, PartitionOutputs, PreparedPartition,
+    StableHash,
+};
 pub use queue::{PreparedQueue, Queue};
 #[doc(hidden)]
 pub use queue::{QueueRun, StartQueue};

@@ -16,8 +16,9 @@ pub use crate::runtime::{
     TaskSpawnerComponent, Unblock, UnblockComponent, UseTaskControl,
 };
 pub use crate::stream::{
-    All, Any, AttachStream, CollectMap, Connection, ConnectionOutcome, Filter, FilterMap, Find,
-    Fold, Map, Queue, Reduce, Route, RouteOutcome, StartRoute,
+    All, Any, AttachStream, ByKey, CollectMap, Connection, ConnectionOutcome, Filter, FilterMap,
+    Find, Fold, Map, Partition, PartitionError, PartitionId, Queue, Reduce, Route, RouteOutcome,
+    StableHash, StartRoute,
 };
 pub use crate::{
     AsyncExecutor, AsyncExecutorComponent, BranchExecutor, CanRunHandlerGraph,

@@ -223,7 +223,7 @@ where
     }
 }
 
-/// Prepare a [`Route`] and allocate a dedicated set of output queues.
+/// Prepare a [`Route`] or [`super::Partition`] and allocate dedicated output queues.
 ///
 /// Use the selector's code tag and input type.
 ///
@@ -272,12 +272,45 @@ pub trait StartRoute<'a, App: 'a, Code, S: Stream> {
     );
 }
 
-impl<'a, App, Code, S, Pipeline, Previous, Selector, Head, Tail> StartRoute<'a, App, Code, S>
+impl<'a, App: 'a, Code, S, Pipeline, Plan, Outcome, Outputs> StartRoute<'a, App, Code, S>
     for Pipeline
 where
-    App: HasErrorType + 'a,
     S: Stream,
-    Pipeline: Computer<&'a App, Code, (), Output = PreparedRoute<'a, App, Previous, Selector>>,
+    Pipeline: Computer<&'a App, Code, (), Output = Plan>,
+    Plan: StartPrepared<Code, S, Outcome = Outcome, Outputs = Outputs>,
+{
+    type Outcome = Outcome;
+    type Outputs = Outputs;
+
+    fn start(
+        app: &'a App,
+        tag: PhantomData<Code>,
+        source: S,
+    ) -> (RouteOwner<impl Future<Output = Outcome>>, Outputs) {
+        Self::compute(&app, tag, ()).start_prepared(tag, source)
+    }
+}
+
+// Dispatch on the terminal plan, including when a pipe produced it.
+pub(super) trait StartPrepared<Code, S> {
+    type Outcome;
+    type Outputs;
+
+    fn start_prepared(
+        self,
+        tag: PhantomData<Code>,
+        source: S,
+    ) -> (
+        RouteOwner<impl Future<Output = Self::Outcome>>,
+        Self::Outputs,
+    );
+}
+
+impl<App, Code, S, Previous, Selector, Head, Tail> StartPrepared<Code, S>
+    for PreparedRoute<'_, App, Previous, Selector>
+where
+    App: HasErrorType,
+    S: Stream,
     Previous: AttachStream<S>,
     Selector: HandlerRef<App, Code, Previous::Item, Output: HasFields<Fields = Either<Head, Tail>>>,
     Either<Head, Tail>: Variants<Selector::Output>,
@@ -285,53 +318,68 @@ where
     type Outcome = RouteOutcome<Previous::Item, Selector::Output, App::Error>;
     type Outputs = RouteOutputs<Previous::Item, Selector::Output>;
 
-    fn start(
-        app: &'a App,
+    fn start_prepared(
+        self,
         tag: PhantomData<Code>,
         source: S,
     ) -> (
         RouteOwner<impl Future<Output = Self::Outcome>>,
         Self::Outputs,
     ) {
-        let plan = Self::compute(&app, tag, ());
         let mut senders = Vec::new();
         let mut receivers = Vec::new();
         Either::<Head, Tail>::visit(&mut |destination| {
             let key = discriminant(&destination);
-            let (sender, receiver) = bounded(plan.capacity.get());
+            let (sender, receiver) = output(self.capacity);
             senders.push((key, sender));
-            receivers.push((key, RouteReceiver { receiver }));
+            receivers.push((key, receiver));
         });
+        let owner = drive(
+            move || self.previous.attach(source),
+            senders,
+            async move |item| Selector::handle_ref(self.app, tag, item).await,
+            variant_index,
+        );
+        (owner, RouteOutputs { receivers })
+    }
+}
 
-        let driver = async move {
-            // Closure is permanent. One listener at a time covers any close order.
-            let closed = pin!(async {
-                for (_, sender) in &senders {
-                    sender.closed().await;
-                }
-            });
-            let input = pin!(lazy(move |_| plan.previous.attach(source)).flatten_stream());
-            // Guard intake only. A yielded item still owns its selection and send.
-            let mut intake = input.take_until(closed);
-            let result = Calls(plan.app, |app, item| {
-                deliver::<Selector, _, _, _>(app, tag, item, &senders)
-            })
-            .attach(&mut intake)
-            .then(identity)
-            .try_collect::<()>()
-            .await;
-            match result {
-                Err(outcome) => outcome,
-                Ok(()) if intake.take_result().is_some() => RouteOutcome::OutputsClosed,
-                Ok(()) => RouteOutcome::Exhausted,
+pub(super) fn output<Item>(capacity: NonZeroUsize) -> (Sender<Item>, RouteReceiver<Item>) {
+    let (sender, receiver) = bounded(capacity.get());
+    (sender, RouteReceiver { receiver })
+}
+
+pub(super) fn drive<S: Stream, Key, Destination, Error>(
+    attach: impl FnOnce() -> S,
+    senders: Vec<(Key, Sender<S::Item>)>,
+    select: impl AsyncFn(&S::Item) -> Result<Destination, Error>,
+    index: impl Fn(&[(Key, Sender<S::Item>)], &Destination) -> Option<usize>,
+) -> RouteOwner<impl Future<Output = RouteOutcome<S::Item, Destination, Error>>> {
+    let driver = async move {
+        // Closure is permanent. One listener at a time covers any close order.
+        let closed = pin!(async {
+            for (_, sender) in &senders {
+                sender.closed().await;
             }
-        };
-        (
-            RouteOwner {
-                driver: maybe_done(driver),
-            },
-            RouteOutputs { receivers },
-        )
+        });
+        let input = pin!(lazy(move |_| attach()).flatten_stream());
+        // Guard intake only. A yielded item still owns its selection and send.
+        let mut intake = input.take_until(closed);
+        let result = Calls(&select, |select, item| {
+            deliver(select, item, &senders, &index)
+        })
+        .attach(&mut intake)
+        .then(identity)
+        .try_collect::<()>()
+        .await;
+        match result {
+            Err(outcome) => outcome,
+            Ok(()) if intake.take_result().is_some() => RouteOutcome::OutputsClosed,
+            Ok(()) => RouteOutcome::Exhausted,
+        }
+    };
+    RouteOwner {
+        driver: maybe_done(driver),
     }
 }
 
@@ -364,21 +412,17 @@ fn variant_index<D, T>(slots: &[Slot<D, T>], destination: &D) -> Option<usize> {
     slots.iter().position(|(variant, _)| *variant == key)
 }
 
-async fn deliver<Selector, App, Code, Item>(
-    app: &App,
-    tag: PhantomData<Code>,
+async fn deliver<Item, Key, Destination, Error>(
+    select: &impl AsyncFn(&Item) -> Result<Destination, Error>,
     item: Item,
-    senders: &[Slot<Selector::Output, Sender<Item>>],
-) -> Result<(), RouteOutcome<Item, Selector::Output, App::Error>>
-where
-    App: HasErrorType,
-    Selector: HandlerRef<App, Code, Item>,
-{
-    let destination = match Selector::handle_ref(app, tag, &item).await {
+    senders: &[(Key, Sender<Item>)],
+    index: &impl Fn(&[(Key, Sender<Item>)], &Destination) -> Option<usize>,
+) -> Result<(), RouteOutcome<Item, Destination, Error>> {
+    let destination = match select(&item).await {
         Ok(destination) => destination,
         Err(error) => return Err(RouteOutcome::SelectionFailed { item, error }),
     };
-    let Some(index) = variant_index(senders, &destination) else {
+    let Some(index) = index(senders, &destination) else {
         return Err(RouteOutcome::DestinationClosed { item, destination });
     };
     let (_, sender) = &senders[index];
@@ -391,7 +435,8 @@ where
         })
 }
 
-/// The reason a [`Route`] stopped. Already delivered items remain with their readers.
+/// The reason a [`Route`] or [`super::Partition`] stopped.
+/// Already delivered items remain with their readers.
 #[derive(Debug)]
 pub enum RouteOutcome<Item, Destination, Error> {
     /// The input ended and every item was accepted. Readers may still have queued items.
@@ -402,14 +447,14 @@ pub enum RouteOutcome<Item, Destination, Error> {
     SelectionFailed {
         /// The exact item borrowed by the selector.
         item: Item,
-        /// The application's selection error.
+        /// The application's selection error or a [`super::PartitionError`].
         error: Error,
     },
     /// The selected receiver refused the item.
     DestinationClosed {
         /// The unsent item.
         item: Item,
-        /// The selector's original decision.
+        /// The selected variant or checked [`super::PartitionId`].
         destination: Destination,
     },
     /// The caller stopped the route before the driver recorded another outcome.

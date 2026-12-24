@@ -173,7 +173,7 @@ with the same [execution modes](TESTING.md#routed-pipes).
 The current route takes a fixed enum of destinations. A partitioner
 creates readers from a configured count and assigns each key to one of them.
 
-- [ ] [**Partition by a stable key.**]{#route-by-key .task} *M*
+- [x] [**Partition by a stable key.**]{#route-by-key .task} *M*
   Declare `Partition<Articles, ByKey<ArticleId, StableHash>>`. Read
   [one layout](TESTING.md#layout-setup) and a separate capacity.
   Resolve one checked index before constructing the

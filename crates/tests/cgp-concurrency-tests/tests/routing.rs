@@ -23,6 +23,8 @@ mod closure;
 mod handoff;
 #[path = "routing/intake.rs"]
 mod intake;
+#[path = "routing/partition.rs"]
+mod partition;
 #[path = "routing/recovery.rs"]
 mod recovery;
 #[path = "routing/retry.rs"]
@@ -92,6 +94,7 @@ struct Request(&'static str);
 
 #[derive(HasField)]
 struct App {
+    layout: stream::Layout,
     route_capacity: NonZeroUsize,
     lookups: Cell<usize>,
     use_two: Cell<bool>,
@@ -100,6 +103,10 @@ struct App {
 impl App {
     fn new() -> Self {
         Self {
+            layout: stream::Layout {
+                count: NonZeroUsize::new(3).unwrap(),
+                seed: 11,
+            },
             route_capacity: NonZeroUsize::MIN,
             lookups: Cell::new(0),
             use_two: Cell::new(false),
