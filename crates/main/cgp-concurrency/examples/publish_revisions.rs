@@ -10,7 +10,7 @@ use cgp::field::types::Nil;
 use cgp::prelude::*;
 use cgp_concurrency::prelude::*;
 use cgp_handler::{HandlerRef, HandlerRefComponent};
-use cgp_handler_extra::{Case, MatchHandlers};
+use cgp_handler_extra::{Case, MatchHandlers, Wildcard};
 use futures_lite::future::zip;
 use futures_util::{Stream, StreamExt};
 
@@ -67,8 +67,13 @@ where
     }
 }
 
-type Policy =
-    MatchHandlers<Product![Case<Approved, SendTo<Symbol!("Publish")>>], SendTo<Symbol!("Review")>>;
+type Policy = MatchHandlers<
+    Product![
+        Case<Approved, SendTo<Symbol!("Publish")>>,
+        Wildcard<SendTo<Symbol!("Review")>>,
+    ],
+>;
+
 struct Articles;
 type Editions = Partition<Articles, ByKey<ReturnInput, StableHash>>;
 

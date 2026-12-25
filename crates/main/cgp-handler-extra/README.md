@@ -26,23 +26,29 @@ only after inspecting the error, then retries the original request.
 
 ## Choose the first matching handler
 
-Use [`MatchHandlers`] to check a `Product!` of [`Case`]s in order. The
+Use [`MatchHandlers`] to check [`Case`] arms in order. End the
+`Product!` with exactly one [`Wildcard`] for the default. The
 [rollout example](examples/match_handlers.rs) gives rollback priority
 over preview. Both guards can match, but rollback skips the preview check.
+Each guard is a `HandlerRef` returning `bool`. If an enum variant
+determines the handler, use `cgp_dispatch::MatchWithHandlers` to check
+variant coverage at compile time.
 
 ```rust
 extern crate cgp_core as cgp;
 use cgp::prelude::Product;
-use cgp_handler_extra::{Case, MatchHandlers};
+use cgp_handler_extra::{Case, MatchHandlers, Wildcard};
 
-type Rollout<Rollback, Preview, Blue, Green> = MatchHandlers<
-    Product![Case<Rollback, Blue>, Case<Preview, Green>],
-    Blue,
->;
+type Rollout<Rollback, Preview, Blue, Green> = MatchHandlers<Product![
+    Case<Rollback, Blue>,
+    Case<Preview, Green>,
+    Wildcard<Blue>,
+]>;
 ```
 
 Call `Rollout::handle_ref` on a borrowed request. Only a false guard
-advances to the next case. If none match, the required default runs.
+advances to the next arm. If none match, the default runs once.
+For an unconditional policy use `MatchHandlers<Product![Wildcard<Blue>]>`.
 An error ends the call immediately. Dropping a pending call releases
 the borrow and drops the active provider future. A policy returning
 `bool` can itself guard another match, [`Keep`] or [`BranchHandlers`].

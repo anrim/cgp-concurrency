@@ -6,7 +6,7 @@ use std::task::{Poll, Waker};
 use cgp::prelude::*;
 use cgp_concurrency_tests::try_finish;
 use cgp_handler::{HandlerRef, HandlerRefComponent};
-use cgp_handler_extra::{Case, MatchHandlers};
+use cgp_handler_extra::{Case, MatchHandlers, Wildcard};
 use futures_lite::future::block_on;
 
 struct Deploy;
@@ -131,20 +131,43 @@ provider!(SelectGreen, &'static str, request => "Green");
 provider!(DefaultBlue, &'static str, request => "Blue");
 
 type Rollout = MatchHandlers<
-    Product![Case<Rollback, SelectRollback>, Case<Preview, SelectGreen>],
-    DefaultBlue,
+    Product![
+        Case<Rollback, SelectRollback>,
+        Case<Preview, SelectGreen>,
+        Wildcard<DefaultBlue>,
+    ],
 >;
-type Empty = MatchHandlers<Product![], DefaultBlue>;
+type WildcardOnly = MatchHandlers<Product![Wildcard<DefaultBlue>]>;
 
 #[test]
-fn construction_is_lazy_even_for_an_empty_policy() {
+fn hypershell_and_rust_build_the_same_match() {
+    use cgp_concurrency::hypershell::hypershell;
+
+    type FromShell = hypershell! {
+        MatchHandlers[
+            Case<Rollback, SelectRollback>,
+            Case<Preview, SelectGreen>,
+            Wildcard<DefaultBlue>,
+        ]
+    };
+    type OnlyFromShell = hypershell! { MatchHandlers[Wildcard<DefaultBlue>] };
+
+    let _: PhantomData<Rollout> = PhantomData::<FromShell>;
+    let _: PhantomData<WildcardOnly> = PhantomData::<OnlyFromShell>;
+}
+
+#[test]
+fn construction_is_lazy_even_for_a_wildcard_only_policy() {
     let app = Gateway::default();
     let request = Request::default();
     drop(Rollout::handle_ref(&app, TAG, &request));
-    drop(Empty::handle_ref(&app, TAG, &request));
+    drop(WildcardOnly::handle_ref(&app, TAG, &request));
     app.assert_calls(&request, &[]);
 
-    assert_eq!(block_on(Empty::handle_ref(&app, TAG, &request)), Ok("Blue"));
+    assert_eq!(
+        block_on(WildcardOnly::handle_ref(&app, TAG, &request)),
+        Ok("Blue")
+    );
     app.assert_calls(&request, &[Step::DefaultBlue]);
 }
 
@@ -289,7 +312,7 @@ mod transfer {
 
     use cgp::prelude::*;
     use cgp_handler::{HandlerRef, HandlerRefComponent};
-    use cgp_handler_extra::{Case, MatchHandlers};
+    use cgp_handler_extra::{Case, MatchHandlers, Wildcard};
     use futures_lite::future::{block_on, yield_now};
 
     type LocalTag = Rc<()>;
@@ -327,7 +350,7 @@ mod transfer {
             block_on(future)
         }
 
-        type Policy = MatchHandlers<Product![Case<Suspend, Suspend>], Suspend>;
+        type Policy = MatchHandlers<Product![Case<Suspend, Suspend>, Wildcard<Suspend>]>;
         for value in [true, false] {
             assert_eq!(run(Policy::handle_ref(&App, TAG, &value)), Ok(value));
         }
@@ -346,7 +369,7 @@ mod transfer {
 
     #[test]
     fn a_provider_retaining_the_tag_still_runs_inline() {
-        type Policy = MatchHandlers<Product![Case<Suspend, Retain>], Suspend>;
+        type Policy = MatchHandlers<Product![Case<Suspend, Retain>, Wildcard<Suspend>]>;
         assert_eq!(block_on(Policy::handle_ref(&App, TAG, &true)), Ok(true));
     }
 }

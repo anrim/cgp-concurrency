@@ -13,7 +13,7 @@ use cgp_dispatch::MatchWithFieldHandlersRef;
 use cgp_handler::{
     Handler, HandlerComponent, HandlerRef, HandlerRefComponent, PromoteRef, TryPromote,
 };
-use cgp_handler_extra::{Case, MatchHandlers};
+use cgp_handler_extra::{Case, MatchHandlers, Wildcard};
 use futures_util::{FutureExt, Stream, StreamExt};
 
 use super::{Stop, ready};
@@ -161,7 +161,7 @@ fn notice() -> Lane {
     Lane::Notice
 }
 
-type ByPredicate = MatchHandlers<Product![Case<IsWork, Work>], Notice>;
+type ByPredicate = MatchHandlers<Product![Case<IsWork, Work>, Wildcard<Notice>]>;
 
 #[cgp_impl(new ByName)]
 impl<Name> Handler<Submit, Field<Name, &Record>> for App

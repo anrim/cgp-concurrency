@@ -19,7 +19,6 @@ mod http_logs;
 mod match_handlers;
 #[path = "../../../../main/cgp-concurrency/examples/partition_articles.rs"]
 mod partition_articles;
-#[path = "../../../../main/cgp-concurrency/examples/publish_revisions.rs"]
 mod publish_revisions;
 #[path = "../../../../main/cgp-concurrency/examples/route_events.rs"]
 mod route_events;

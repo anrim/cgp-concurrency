@@ -251,6 +251,8 @@ capacity, delivery, item errors and shutdown.
 
 | Requirement | Design | Task or implementation | Verification | Status |
 | --- | --- | --- | --- | --- |
+| [End the policy with one wildcard](REQUIREMENTS.md#req-match-wildcard) | [Ordered match] | [Match cases] | [Match types], [Match lifecycle] | Documented |
+| [Declare a match in HyperShell](REQUIREMENTS.md#req-match-hypershell) | [Ordered match] | [Match cases] | [Match types] | Documented |
 | [Compose different predicate forms](REQUIREMENTS.md#req-match-predicates) | [Ordered match], [Borrowed promotions] | [Borrowed adapters], [Match cases] | [Match types] | Documented |
 | [Choose the result type](REQUIREMENTS.md#req-match-output) | [Ordered match] | [Match cases] | [Match types] | Documented |
 | [Reuse a match as a predicate](REQUIREMENTS.md#req-match-consumers) | [Ordered match], [Branch selection] | [Match cases] | [Match consumers] | Documented |

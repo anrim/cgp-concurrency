@@ -31,7 +31,7 @@ or an integration that needs several cases.
 
 | Release | Builds on | Establish in this order |
 | --- | --- | --- |
-| v0.13 | [v0.12 streams and connections](#v0.12.0-connect-stream-stages-and-merge-their-outputs) | [Borrowed selection](#match-handlers), [bounded handoff](#wait-for-output), then [fixed key assignment](#route-by-key) |
+| v0.13 | [v0.12 streams and connections](#v0.12.0-connect-stream-stages-and-merge-their-outputs) | [Borrowed selection](#match-handlers), [bounded handoff](#wait-for-output), [fixed key assignment](#route-by-key), then [one product for all arms](#match-wildcard) |
 | v0.14 | Existing queues and v0.13 receivers | [Queue views and recorder binding](#read-capacity), [route views](#measure-route), [load estimates](#measure-load), [completion counts](#count-exits), then [reader delivery](#identify-limits) |
 | v0.15 | v0.13 assignment, v0.14 estimates and outcome distinctions | [Direct admission](#pool-capacity), [job outcomes](#pool-closure) and [group lifecycle](#pool-failure) before [rotation](#rotate-workers), [feeds](#balance-feed) and further policies |
 | v0.16 | v0.14 [observation](#read-capacity) and [failure classification](#count-exits), v0.15 workers | [Local failure reports](#diagnose-report), [per-job tracing](#parent-trace), then [optional export](#export-diagnostics) |
@@ -45,6 +45,7 @@ and pool admission all work with tracing and export disabled.
 | --- | --- | ---: | --- | --- |
 | v0.13 | [Choose the first matching handler](#choose-the-first-matching-handler) | 2 | Combine sync and async checks in one ordered policy. Keep the revision for the next step. | [Promotions](TRACEABILITY.md#borrowed-promotions) · [Matching](TRACEABILITY.md#ordered-match) |
 | v0.13 | [Route an open feed to bounded outputs](#route-an-open-feed-to-bounded-outputs) | 5 | Send drafts to review and partition approved revisions by article. Recover a refused revision or cancel the feed. | [Delivery and recovery](TRACEABILITY.md#stream-routing) · [Partitioning](TRACEABILITY.md#stream-partition) · [Publishing](TESTING.md#routed-pipes) |
+| v0.13 | [Write a match as one product](#write-a-match-as-one-product) | 1 | Declare all arms, including the default, in one list in Rust or HyperShell. | [Matching](TRACEABILITY.md#ordered-match) · [Policy types](TESTING.md#match-types) |
 | v0.14 | [Observe admission capacity](#observe-admission-capacity) | 3 | Tell a full output from a closed one and see where a send is waiting. | [Capacity](TRACEABILITY.md#destination-capacity) |
 | v0.14 | [Compare load across destinations](#compare-load-across-destinations) | 2 | Distinguish an idle consumer from a busy one even when both queues have room. | [Workload](TRACEABILITY.md#destination-load) |
 | v0.14 | [Explain stream backpressure with metrics](#explain-stream-backpressure-with-metrics) | 5 | Identify which limit stalled intake and account for every admitted item. | [Stage metrics](TRACEABILITY.md#stream-observation) |
@@ -228,6 +229,14 @@ reuses the [terminal route](TESTING.md#route-baseline) at both stages.
   Observe an upstream task failure even when routing reports EOF.
   Resume a lent map at C after B fails. Account separately for items
   the embedded map prefetched before the pipe was dropped.
+
+### Write a match as one product
+
+- [x] [**End a policy with one wildcard.**]{#match-wildcard .task} *S*
+  Put zero or more `Case<P, H>` arms and one final `Wildcard<H>` in
+  [one product](DESIGN.md#ordered-match). Use the same policy in Rust
+  and HyperShell. Check [invalid arm lists](TESTING.md#match-types) at
+  compile time and [dispatch without guards](TESTING.md#match-lifecycle).
 
 ## v0.14.0 — Observe admission capacity and workload
 

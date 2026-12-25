@@ -15,7 +15,9 @@ or changes to existing providers are required.
 ### Choose the first matching handler
 
 `cgp_handler_extra::MatchHandlers` checks each `Case` in order and runs
-only the first matching arm. Supply a default for when no guard matches.
+only the first matching arm. Move the separate default argument into the
+product as its last arm, as in `MatchHandlers<Product![Case<P, H>, Wildcard<D>]>`.
+HyperShell can express the same policy with its existing bracket syntax.
 The [rollout example](crates/main/cgp-handler-extra/examples/match_handlers.rs)
 skips preview during rollback and keeps the request available for retry on
 error. A [boolean policy](crates/tests/cgp-concurrency-tests/examples/eligible.rs)

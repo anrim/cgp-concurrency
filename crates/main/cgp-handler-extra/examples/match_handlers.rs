@@ -4,7 +4,7 @@ use std::cell::Cell;
 
 use cgp::prelude::*;
 use cgp_handler::{CanHandleRef, HandlerRef, HandlerRefComponent};
-use cgp_handler_extra::{Case, MatchHandlers};
+use cgp_handler_extra::{Case, MatchHandlers, Wildcard};
 use futures_lite::future::block_on;
 
 struct Deploy;
@@ -86,8 +86,11 @@ impl HandlerRef<Deploy, Request> for Gateway {
 type SelectRollback = Blue<false>;
 type DefaultBlue = Blue<true>;
 type OrderedRollout = MatchHandlers<
-    Product![Case<Rollback, SelectRollback>, Case<Preview, SelectGreen>],
-    DefaultBlue,
+    Product![
+        Case<Rollback, SelectRollback>,
+        Case<Preview, SelectGreen>,
+        Wildcard<DefaultBlue>,
+    ],
 >;
 
 delegate_and_check_components! {

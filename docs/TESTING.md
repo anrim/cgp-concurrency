@@ -94,7 +94,7 @@ for future work.
 | [Finish or stop connected stages together](TRACEABILITY.md#connected-stages){#case-connected-stages .verification .validation} | [Executor selection](#connection-execution) and [map limits](#map-limits-and-delivery) cover all five modes. Check [inline reads](#inline-connection), [shutdown waits](#inline-shutdown) and [owned stages](#queue-capacity-and-reads) for backpressure and recovery. | Drain left and read a fresh right record [inline](#two-live-feeds) and [on both runtimes](#owned-stage-progress). Keep it after [consumer exit](#consumer-exit) or [producer failure](#failure-on-a-live-feed). [Cancellation](#connected-stages) preserves delivered records. |
 | [Define a bounded stream pipeline once](TRACEABILITY.md#stream-queue){#case-stream-queue .verification .validation} | [One queue type](#queue-executors) runs in all five modes. The [pipe test](#queue-composition) checks attachment and delivery through adjacent stages. | The [log reader](#stream-queue) reports a bad line, reads a valid status on the open feed and then drains. |
 | [Reuse a check without giving up the input](TRACEABILITY.md#borrowed-promotions){#case-borrowed-promotions .verification .validation} | [Nine conversions](#promotion-checks), [compatibility](#promotion-compatibility) and [zero allocations](#borrowed-execution-checks) on the caller. | The [gateway](#promotion-workflow) propagates an error, inspects it on another call and selects a producer default. |
-| [Choose the first matching handler](TRACEABILITY.md#ordered-match){#case-ordered-match .verification .validation} | [Dispatch](#match-checks), [drop and reuse](#match-lifecycle) and [allocation](#borrowed-execution-checks) on the caller. Compile [public types](#match-types) and [transfer](#match-transfer). | Compare with native Rust `match`, then [reuse a boolean policy](#match-consumers) in two consumers. |
+| [Choose the first matching handler](TRACEABILITY.md#ordered-match){#case-ordered-match .verification .validation} | [Dispatch](#match-checks), [drop and reuse](#match-lifecycle) and [allocation](#borrowed-execution-checks) on the caller. Compile [Rust and HyperShell policies](#match-types) and check [transfer](#match-transfer). | Compare with native Rust `match`, then [reuse a boolean policy](#match-consumers) in two consumers. |
 | [Route an open feed](TRACEABILITY.md#stream-routing){#case-stream-routing .verification .validation} | [Typed selection](#typed-route-checks), [variant dispatch](#variant-checks), [bounded handoff](#route-handoff), [selection recovery](#extend-the-file-workflow), [final closure](#named-closure) and [cancellation](#cancel-route-checks) run on the caller. [Indexed shutdown](#router-shutdown) runs inline. [Publishing](#routed-pipes) runs with all five upstream bindings. | Read two files before EOF, recover a rejected third file and resume at the fourth. Retry a rejected log entry explicitly. Route one revision by event name and stop on the last reader close. Drain both file readers after exhaustion. Cancel a blocked send, drain accepted files and restart at the next unread file. Send drafts to review and partition approved revisions by article. |
 | [Keep keys together](TRACEABILITY.md#stream-partition){#case-stream-partition .verification .validation} | [Article feed](#partition-checks), [key assignment](#shared-assignment) and [shutdown](#router-shutdown) run on the caller. [Publishing](#routed-pipes) exercises all five upstream bindings. | Pause a partition with room on its peer, change the layout and drain colliding keys in order. Reject a stale ID on a smaller run. |
 | [Inspect admission capacity](TRACEABILITY.md#destination-capacity){#case-destination-capacity .verification .validation} | Planned [queue and output readings](#capacity-checks). | Locate a waiting send and account for each accepted item through drain or discard. |
@@ -775,7 +775,7 @@ Distinguish rollback from default even when both return Blue.
 | Both guards match | Rollback → rollback arm | Blue |
 | Only preview matches | Rollback → preview → preview arm | Green |
 | Neither matches | Rollback → preview → default | Blue |
-| Empty `Product![]` | Default | Blue |
+| `Product![Wildcard<DefaultBlue>]` | Default | Blue |
 | Rollback guard fails | Rollback | Original guard error |
 | Rollback arm fails | Rollback → rollback arm | Original arm error |
 | Rollback is false and preview guard fails | Rollback → preview | Original preview guard error |
@@ -784,7 +784,7 @@ Distinguish rollback from default even when both return Blue.
 
 ##### Suspend, drop and repeat a match {#match-lifecycle .verification}
 
-Drop before polling with both a populated list and `Product![]`.
+Drop before polling with guarded arms and with a wildcard alone.
 Expect zero provider calls, including the default. Hold the first guard
 pending across repeated polls. Count one guard invocation, multiple
 polls and zero other calls. Wake it with false, true or an error in
@@ -808,12 +808,26 @@ combines promoted `ComputerRef`, `TryComputerRef` and
 `AsyncComputerRef` guards with a direct `HandlerRef`, a promoted arm
 and a producer default. Adapt a `Handler` over `&Request` with
 `PromoteRef`. Use a boolean match as another match's guard.
+
+In the [downstream match tests](../crates/tests/cgp-concurrency-tests/tests/borrowed/match_handlers.rs),
+require exact type equality between HyperShell and the native CGP
+product for both the rollout and a wildcard alone. In the
+[named destination check](../crates/tests/cgp-concurrency-tests/tests/acceptance/publish_revisions.rs),
+define both `SendTo` aliases outside `hypershell!` and require the exact
+policy type from the [publisher](../crates/main/cgp-concurrency/examples/publish_revisions.rs).
+Run it directly and through `Route`. Approved revisions reach publishing
+and drafts reach review.
+
+In the generated `cgp_handler_extra` docs, search for `MatchWithPredicates`
+and `predicate`. Both aliases should lead to the `MatchHandlers` struct.
+
 The [rustdoc tests](../crates/main/cgp-handler-extra/src/match_handlers.rs)
-reject a missing default. Assert the `HandlerRef` bound directly for
-three invalid policies. One guard returns a number, one arm disagrees
-with the default, and one disagrees with a later arm that matches the
-default. Stable rustdoc accepts any compilation error in a `compile_fail`
-example. The [Documentation job](../.github/workflows/tests.yml) also runs
+require `HandlerRef` for each invalid policy separately. Expect `E0277`
+for an empty product, a case without a wildcard, a case after a wildcard
+and two wildcards. Expect `E0271` for a numeric guard, an arm that disagrees
+with the wildcard and an arm that disagrees with a later matching pair.
+Stable rustdoc accepts any compilation error in a `compile_fail` example.
+The [Documentation job](../.github/workflows/tests.yml) also runs
 all `cgp-handler-extra` doctests on the pinned nightly to check the
 annotated error codes for matching and borrowed promotions.
 
@@ -849,7 +863,7 @@ the diagnostic for the retained `Rc` tag because it has no error code.
 ```sh
 cargo nextest run --locked -p cgp-concurrency-tests \
   --test borrowed --test borrowed_allocations --test acceptance \
-  -E 'test(~match_handlers) | binary(=borrowed_allocations)'
+  -E 'test(~match_handlers) | test(~publish_revisions) | binary(=borrowed_allocations)'
 cargo test --locked -p cgp-handler-extra --doc MatchHandlers -- --show-output
 cargo +nightly-2026-10-17 test --locked -p cgp-handler-extra --doc -- --show-output
 ```
