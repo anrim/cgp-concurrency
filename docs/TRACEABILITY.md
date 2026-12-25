@@ -224,54 +224,54 @@ capacity, delivery, item errors and shutdown.
 
 ## Borrowed promotions {.traceability}
 
-[Reuse a check without giving up the input](REQUIREMENTS.md#need-borrowed-promotions) · [Gateway workflow](TESTING.md#promotion-workflow "Validates")
+[Reuse a check without giving up the input](REQUIREMENTS.md#need-borrowed-promotions) · [Gateway workflow](TESTING.md#promotion-workflow "Validates") · [v0.13.0](../CHANGELOG.md#reuse-borrowed-checks-and-defaults "Addresses")
 
 | Requirement | Design | Task or implementation | Verification | Status |
 | --- | --- | --- | --- | --- |
-| [Make a borrowed check fallible](REQUIREMENTS.md#req-promote-computer-ref) | [Borrowed promotions] | [Borrowed adapters] | [Promotion checks] | Documented |
-| [Await a synchronous check](REQUIREMENTS.md#req-await-computer-ref) | [Borrowed promotions] | [Borrowed adapters] | [Promotion checks] | Documented |
-| [Await a fallible check](REQUIREMENTS.md#req-await-try-computer-ref) | [Borrowed promotions] | [Borrowed adapters] | [Promotion checks] | Documented |
-| [Make an async check fallible](REQUIREMENTS.md#req-promote-async-computer-ref) | [Borrowed promotions] | [Borrowed adapters] | [Promotion checks] | Documented |
-| [Propagate a synchronous result](REQUIREMENTS.md#req-propagate-sync-result) | [Borrowed promotions] | [Borrowed adapters] | [Borrowed result checks] | Documented |
-| [Inspect a synchronous error](REQUIREMENTS.md#req-capture-sync-result) | [Borrowed promotions] | [Borrowed adapters] | [Borrowed result checks] | Documented |
-| [Propagate an asynchronous result](REQUIREMENTS.md#req-propagate-async-result) | [Borrowed promotions] | [Borrowed adapters] | [Borrowed result checks] | Documented |
-| [Inspect an asynchronous error](REQUIREMENTS.md#req-capture-async-result) | [Borrowed promotions] | [Borrowed adapters] | [Borrowed result checks] | Documented |
-| [Supply a default independent of the item](REQUIREMENTS.md#req-promote-producer-ref) | [Borrowed promotions] | [Borrowed adapters] | [Borrowed producer checks] | Documented |
-| [Preserve the borrowed call](REQUIREMENTS.md#req-promotion-call) | [Borrowed promotions] | [Borrowed adapters] | [Promotion checks] | Documented |
-| [Release a suspended borrow](REQUIREMENTS.md#req-promotion-drop) | [Borrowed promotions] | [Borrowed adapters] | [Promotion checks], [Borrowed result checks] | Documented |
-| [Use promotions on the caller](REQUIREMENTS.md#req-promotion-local) | [Borrowed execution] | [Borrowed adapters] | [Borrowed execution checks] | Documented |
-| [Promote without allocating](REQUIREMENTS.md#req-promotion-allocation) | [Borrowed execution] | [Borrowed adapters] | [Borrowed execution checks] | Documented |
-| [Promote local inputs](REQUIREMENTS.md#req-promotion-bounds) | [Borrowed execution] | [Borrowed adapters] | [Borrowed execution checks] | Documented |
-| [Use an infallible context](REQUIREMENTS.md#req-promotion-infallible) | [Borrowed promotions] | [Borrowed adapters] | [Promotion compatibility] | Documented |
-| [Keep existing provider choices](REQUIREMENTS.md#req-promotion-interop) | [Borrowed promotions] | [Borrowed adapters] | [Promotion compatibility] | Documented |
+| [Make a borrowed check fallible](REQUIREMENTS.md#req-promote-computer-ref) | [Borrowed promotions] | [Borrowed adapters] · [v0.13.0][Promotion release] | [Promotion checks] | Documented |
+| [Await a synchronous check](REQUIREMENTS.md#req-await-computer-ref) | [Borrowed promotions] | [Borrowed adapters] · [v0.13.0][Promotion release] | [Promotion checks] | Documented |
+| [Await a fallible check](REQUIREMENTS.md#req-await-try-computer-ref) | [Borrowed promotions] | [Borrowed adapters] · [v0.13.0][Promotion release] | [Promotion checks] | Documented |
+| [Make an async check fallible](REQUIREMENTS.md#req-promote-async-computer-ref) | [Borrowed promotions] | [Borrowed adapters] · [v0.13.0][Promotion release] | [Promotion checks] | Documented |
+| [Propagate a synchronous result](REQUIREMENTS.md#req-propagate-sync-result) | [Borrowed promotions] | [Borrowed adapters] · [v0.13.0][Promotion release] | [Borrowed result checks] | Documented |
+| [Inspect a synchronous error](REQUIREMENTS.md#req-capture-sync-result) | [Borrowed promotions] | [Borrowed adapters] · [v0.13.0][Promotion release] | [Borrowed result checks] | Documented |
+| [Propagate an asynchronous result](REQUIREMENTS.md#req-propagate-async-result) | [Borrowed promotions] | [Borrowed adapters] · [v0.13.0][Promotion release] | [Borrowed result checks] | Documented |
+| [Inspect an asynchronous error](REQUIREMENTS.md#req-capture-async-result) | [Borrowed promotions] | [Borrowed adapters] · [v0.13.0][Promotion release] | [Borrowed result checks] | Documented |
+| [Supply a default independent of the item](REQUIREMENTS.md#req-promote-producer-ref) | [Borrowed promotions] | [Borrowed adapters] · [v0.13.0][Promotion release] | [Borrowed producer checks] | Documented |
+| [Preserve the borrowed call](REQUIREMENTS.md#req-promotion-call) | [Borrowed promotions] | [Borrowed adapters] · [v0.13.0][Promotion release] | [Promotion checks] | Documented |
+| [Release a suspended borrow](REQUIREMENTS.md#req-promotion-drop) | [Borrowed promotions] | [Borrowed adapters] · [v0.13.0][Promotion release] | [Promotion checks], [Borrowed result checks] | Documented |
+| [Use promotions on the caller](REQUIREMENTS.md#req-promotion-local) | [Borrowed execution] | [Borrowed adapters] · [v0.13.0][Promotion release] | [Borrowed execution checks] | Documented |
+| [Promote without allocating](REQUIREMENTS.md#req-promotion-allocation) | [Borrowed execution] | [Borrowed adapters] · [v0.13.0][Promotion release] | [Borrowed execution checks] | Documented |
+| [Promote local inputs](REQUIREMENTS.md#req-promotion-bounds) | [Borrowed execution] | [Borrowed adapters] · [v0.13.0][Promotion release] | [Borrowed execution checks] | Documented |
+| [Use an infallible context](REQUIREMENTS.md#req-promotion-infallible) | [Borrowed promotions] | [Borrowed adapters] · [v0.13.0][Promotion release] | [Promotion compatibility] | Documented |
+| [Keep existing provider choices](REQUIREMENTS.md#req-promotion-interop) | [Borrowed promotions] | [Borrowed adapters] · [v0.13.0][Promotion release] | [Promotion compatibility] | Documented |
 
 ## Ordered matching {#ordered-match .traceability}
 
-[Choose the first matching handler](REQUIREMENTS.md#need-ordered-match) · [Gateway decisions](TESTING.md#match-checks "Validates") · [Reuse a boolean policy](TESTING.md#match-consumers "Validates")
+[Choose the first matching handler](REQUIREMENTS.md#need-ordered-match) · [Gateway decisions](TESTING.md#match-checks "Validates") · [Reuse a boolean policy](TESTING.md#match-consumers "Validates") · [v0.13.0](../CHANGELOG.md#choose-the-first-matching-handler "Addresses")
 
 | Requirement | Design | Task or implementation | Verification | Status |
 | --- | --- | --- | --- | --- |
-| [End the policy with one wildcard](REQUIREMENTS.md#req-match-wildcard) | [Ordered match] | [Match cases] | [Match types], [Match lifecycle] | Documented |
-| [Declare a match in HyperShell](REQUIREMENTS.md#req-match-hypershell) | [Ordered match] | [Match cases] | [Match types] | Documented |
-| [Compose different predicate forms](REQUIREMENTS.md#req-match-predicates) | [Ordered match], [Borrowed promotions] | [Borrowed adapters], [Match cases] | [Match types] | Documented |
-| [Choose the result type](REQUIREMENTS.md#req-match-output) | [Ordered match] | [Match cases] | [Match types] | Documented |
-| [Reuse a match as a predicate](REQUIREMENTS.md#req-match-consumers) | [Ordered match], [Branch selection] | [Match cases] | [Match consumers] | Documented |
-| [Borrow throughout a match](REQUIREMENTS.md#req-match-borrow) | [Ordered match] | [Match cases] | [Match checks] | Documented |
-| [Start on first poll](REQUIREMENTS.md#req-match-lazy) | [Ordered match] | [Match cases] | [Match lifecycle] | Documented |
-| [Match rules in order](REQUIREMENTS.md#req-ordered-route-guards) | [Ordered match] | [Match cases] | [Match checks] | Documented |
-| [Wait for the current guard](REQUIREMENTS.md#req-match-sequential) | [Ordered match] | [Match cases] | [Match lifecycle] | Documented |
-| [Run the default once](REQUIREMENTS.md#req-match-default) | [Ordered match] | [Match cases] | [Match checks], [Match lifecycle] | Documented |
-| [Stop on a matching error](REQUIREMENTS.md#req-match-error) | [Ordered match] | [Match cases] | [Match checks] | Documented |
-| [Stop a pending match](REQUIREMENTS.md#req-match-drop) | [Ordered match] | [Match cases] | [Match lifecycle] | Documented |
-| [Reuse a policy independently](REQUIREMENTS.md#req-match-reuse) | [Ordered match] | [Match cases] | [Match lifecycle] | Documented |
-| [Match on the caller](REQUIREMENTS.md#req-match-local) | [Borrowed execution] | [Match cases] | [Borrowed execution checks] | Documented |
-| [Avoid heap allocation during matching](REQUIREMENTS.md#req-match-allocation) | [Borrowed execution] | [Match cases] | [Borrowed execution checks] | Documented |
-| [Match local inputs](REQUIREMENTS.md#req-match-bounds) | [Borrowed execution] | [Match cases] | [Borrowed execution checks] | Documented |
-| [Preserve a transferable match](REQUIREMENTS.md#req-match-transfer) | [Borrowed execution] | [Match cases] | [Match transfer] | Documented |
+| [End the policy with one wildcard](REQUIREMENTS.md#req-match-wildcard) | [Ordered match] | [Match cases] · [v0.13.0][Ordered match release] | [Match types], [Match lifecycle] | Documented |
+| [Declare a match in HyperShell](REQUIREMENTS.md#req-match-hypershell) | [Ordered match] | [Match cases] · [v0.13.0][Ordered match release] | [Match types] | Documented |
+| [Compose different predicate forms](REQUIREMENTS.md#req-match-predicates) | [Ordered match], [Borrowed promotions] | [Borrowed adapters], [Match cases] · [v0.13.0][Ordered match release] | [Match types] | Documented |
+| [Choose the result type](REQUIREMENTS.md#req-match-output) | [Ordered match] | [Match cases] · [v0.13.0][Ordered match release] | [Match types] | Documented |
+| [Reuse a match as a predicate](REQUIREMENTS.md#req-match-consumers) | [Ordered match], [Branch selection] | [Match cases] · [v0.13.0][Ordered match release] | [Match consumers] | Documented |
+| [Borrow throughout a match](REQUIREMENTS.md#req-match-borrow) | [Ordered match] | [Match cases] · [v0.13.0][Ordered match release] | [Match checks] | Documented |
+| [Start on first poll](REQUIREMENTS.md#req-match-lazy) | [Ordered match] | [Match cases] · [v0.13.0][Ordered match release] | [Match lifecycle] | Documented |
+| [Match rules in order](REQUIREMENTS.md#req-ordered-route-guards) | [Ordered match] | [Match cases] · [v0.13.0][Ordered match release] | [Match checks] | Documented |
+| [Wait for the current guard](REQUIREMENTS.md#req-match-sequential) | [Ordered match] | [Match cases] · [v0.13.0][Ordered match release] | [Match lifecycle] | Documented |
+| [Run the default once](REQUIREMENTS.md#req-match-default) | [Ordered match] | [Match cases] · [v0.13.0][Ordered match release] | [Match checks], [Match lifecycle] | Documented |
+| [Stop on a matching error](REQUIREMENTS.md#req-match-error) | [Ordered match] | [Match cases] · [v0.13.0][Ordered match release] | [Match checks] | Documented |
+| [Stop a pending match](REQUIREMENTS.md#req-match-drop) | [Ordered match] | [Match cases] · [v0.13.0][Ordered match release] | [Match lifecycle] | Documented |
+| [Reuse a policy independently](REQUIREMENTS.md#req-match-reuse) | [Ordered match] | [Match cases] · [v0.13.0][Ordered match release] | [Match lifecycle] | Documented |
+| [Match on the caller](REQUIREMENTS.md#req-match-local) | [Borrowed execution] | [Match cases] · [v0.13.0][Ordered match release] | [Borrowed execution checks] | Documented |
+| [Avoid heap allocation during matching](REQUIREMENTS.md#req-match-allocation) | [Borrowed execution] | [Match cases] · [v0.13.0][Ordered match release] | [Borrowed execution checks] | Documented |
+| [Match local inputs](REQUIREMENTS.md#req-match-bounds) | [Borrowed execution] | [Match cases] · [v0.13.0][Ordered match release] | [Borrowed execution checks] | Documented |
+| [Preserve a transferable match](REQUIREMENTS.md#req-match-transfer) | [Borrowed execution] | [Match cases] · [v0.13.0][Ordered match release] | [Match transfer] | Documented |
 
 ## Stream routing {.traceability}
 
-[Route an open feed to bounded outputs](REQUIREMENTS.md#need-stream-routing) · [File workflow](TESTING.md#typed-route-checks "Validates") · [Borrowed variants](TESTING.md#variant-checks "Validates") · [Bounded handoff](TESTING.md#route-handoff "Validates") · [Selection recovery](TESTING.md#extend-the-file-workflow "Validates") · [Final output closure](TESTING.md#named-closure "Validates") · [Cancel a route](TESTING.md#cancel-route-checks "Validates") · [Indexed shutdown](TESTING.md#router-shutdown "Validates") · [Pipeline workflow](TESTING.md#routed-pipes "Validates") · [Search an output](TESTING.md#route-search "Validates")
+[Route an open feed to bounded outputs](REQUIREMENTS.md#need-stream-routing) · [File workflow](TESTING.md#typed-route-checks "Validates") · [Borrowed variants](TESTING.md#variant-checks "Validates") · [Bounded handoff](TESTING.md#route-handoff "Validates") · [Selection recovery](TESTING.md#extend-the-file-workflow "Validates") · [Final output closure](TESTING.md#named-closure "Validates") · [Cancel a route](TESTING.md#cancel-route-checks "Validates") · [Indexed shutdown](TESTING.md#router-shutdown "Validates") · [Pipeline workflow](TESTING.md#routed-pipes "Validates") · [Search an output](TESTING.md#route-search "Validates") · [v0.13.0](../CHANGELOG.md#route-a-live-feed-to-bounded-named-outputs "Addresses")
 
 The file workflow resumes the open feed after a selection failure and drains
 accepted files after closure. The log collector retries a rejected entry explicitly.
@@ -286,55 +286,55 @@ queue reports its own outcome even after routing sees EOF.
 
 | Requirement | Design | Task or implementation | Verification | Status |
 | --- | --- | --- | --- | --- |
-| [Declare a typed stream route](REQUIREMENTS.md#req-declare-stream-route) | [Typed route] | [Named route], [Revision publisher] | [Route checks], [Named handoff], [Routed pipes] | Documented |
-| [Select a destination for one item](REQUIREMENTS.md#req-select-borrowed-route) | [Typed route], [Borrowed promotions] | [Named route] | [Route checks] | Documented |
-| [Require a complete routing decision](REQUIREMENTS.md#req-exhaustive-route) | [Typed route] | [Named route] | [Route checks] | Documented |
-| [Distinguish named destinations](REQUIREMENTS.md#req-route-identity) | [Typed route] | [Named route] | [Route checks] | Documented |
-| [Route by variant name](REQUIREMENTS.md#req-route-by-variant-name) | [Typed route], [Variant routing] | [Route variants] | [Variant checks] | Documented |
-| [Compose a terminal route](REQUIREMENTS.md#req-compose-stream-route) | [Stream reuse], [Route composition], [Typed queue] | [Named route], [Queue provider], [Revision publisher] | [Route baseline], [Routed pipes] | Documented |
-| [Configure bounded outputs](REQUIREMENTS.md#req-configure-route-capacity) | [Typed route], [Capacity rules] | [Named route], [Queue provider] | [Route baseline], [Route checks], [Named handoff], [Routed pipes] | Documented |
-| [Deliver while the feed stays open](REQUIREMENTS.md#req-live-route) | [Route composition] | [Named route], [Route variants] | [Route checks], [Variant checks] | Documented |
-| [Start routing on demand](REQUIREMENTS.md#req-route-lazy-start) | [Route composition], [Route outcome] | [Named route], [Queue provider] | [Route cancellation], [Named closure], [Route checks], [Routed pipes], [Intake boundary] | Documented |
-| [Take a named receiver once](REQUIREMENTS.md#req-take-route-output) | [Typed route] | [Named route] | [Route checks] | Documented |
-| [Resume after an output search](REQUIREMENTS.md#req-route-search) | [Route composition], [Typed route] | [Named route], [Keyed partition], [Search] | [Route baseline], [Output search] | Documented |
-| [Hold an untaken receiver](REQUIREMENTS.md#req-untaken-output) | [Typed route] | [Named route] | [Named handoff] | Documented |
-| [Release abandoned receivers](REQUIREMENTS.md#req-abandon-output) | [Typed route], [Stream reuse], [Publishing] | [Named route] | [Named closure], [Route checks], [Receiver disposal] | Documented |
-| [Give the router dedicated outputs](REQUIREMENTS.md#req-give-the-router-dedicated-outputs) | [Publishing], [Typed route] | [Named route] | [Route cancellation], [Named closure], [Route checks], [Named handoff], [Selection recovery] | Documented |
-| [Deliver each item to its selected output](REQUIREMENTS.md#req-deliver-each-item-to-its-selected-output) | [Typed route], [Publishing] | [Named route], [Route variants], [Keyed partition], [Revision publisher] | [Route cancellation], [Named closure], [Route checks], [Variant checks], [Named handoff], [Selection recovery], [Routed pipes], [Partition checks] | Documented |
-| [Report a routing check failure](REQUIREMENTS.md#req-report-a-routing-check-failure) | [Publishing], [Typed route], [Route composition] | [Named route], [Route variants] | [Named closure], [Route baseline], [Route checks], [Variant checks], [Selection recovery], [Router shutdown], [Routed pipes], [Suspended selection] | Documented |
-| [Keep each output in arrival order](REQUIREMENTS.md#req-keep-each-output-in-arrival-order) | [Publishing], [Route composition] | [Named route], [Revision publisher], [Keyed partition] | [Named handoff], [Routed pipes], [Partition checks], [Router shutdown] | Documented |
-| [Drain routed outputs after input closes](REQUIREMENTS.md#req-drain-routed-outputs-after-input-closes) | [Publishing] | [Named route] | [Named handoff] | Documented |
-| [Pause intake at a full output](REQUIREMENTS.md#req-pause-intake-at-a-full-output) | [Capacity rules], [Route composition] | [Named route], [Keyed partition] | [Named handoff], [Routed pipes], [Router shutdown] | Documented |
-| [Account for a router item at shutdown](REQUIREMENTS.md#req-account-for-a-router-item-at-shutdown) | [Publishing], [Route outcome] | [Named route] | [Route cancellation], [Suspended selection] | Documented |
-| [Report destination closure](REQUIREMENTS.md#req-report-destination-closure) | [Publishing], [Route outcome] | [Named route] | [Named closure], [Named handoff], [Suspended selection] | Documented |
-| [Finish when all outputs close](REQUIREMENTS.md#req-idle-outputs-closed) | [Route outcome], [Stream reuse] | [Named route], [Keyed partition] | [Route cancellation], [Named closure], [Output closure checks], [Intake boundary], [Suspended selection] | Documented |
-| [Settle a read racing the last output closure](REQUIREMENTS.md#req-route-poll-close) | [Route outcome] | [Named route], [Keyed partition] | [Named closure], [Intake boundary] | Documented |
-| [Stop during a long filter scan](REQUIREMENTS.md#req-route-skip-yield) | [Route composition], [Shared processing] | [Named route] | [Named closure], [Intake boundary], [Routed pipes] | Documented |
-| [Release a panicking selection](REQUIREMENTS.md#req-route-unwind) | [Route outcome] | [Named route] | [Selection recovery] | Documented |
-| [Resolve a send during shutdown](REQUIREMENTS.md#req-resolve-a-send-during-shutdown) | [Route outcome] | [Named route] | [Route cancellation], [Named closure], [Output closure checks] | Documented |
-| [Drain outputs after the router stops](REQUIREMENTS.md#req-drain-outputs-after-the-router-stops) | [Publishing] | [Named route] | [Route cancellation], [Named closure], [Named handoff], [Selection recovery] | Documented |
-| [Interrupt a routing wait](REQUIREMENTS.md#req-interrupt-route-wait) | [Route outcome] | [Named route] | [Route cancellation], [Named closure], [Output closure checks], [Suspended selection] | Documented |
-| [Collect the routing outcome](REQUIREMENTS.md#req-route-outcome) | [Route outcome], [Route composition] | [Named route], [Queue provider] | [Route cancellation], [Named closure], [Named handoff], [Selection recovery], [Output closure checks], [Routed pipes] | Documented |
-| [Resume a borrowed feed](REQUIREMENTS.md#req-resume-route) | [Route composition], [Stream reuse] | [Named route], [Queue provider] | [Route cancellation], [Named closure], [Route baseline], [Route checks], [Selection recovery], [Routed pipes] | Documented |
+| [Declare a typed stream route](REQUIREMENTS.md#req-declare-stream-route) | [Typed route] | [Named route], [Revision publisher] · [v0.13.0][Named route release] | [Route checks], [Named handoff], [Routed pipes] | Documented |
+| [Select a destination for one item](REQUIREMENTS.md#req-select-borrowed-route) | [Typed route], [Borrowed promotions] | [Named route] · [v0.13.0][Named route release] | [Route checks] | Documented |
+| [Require a complete routing decision](REQUIREMENTS.md#req-exhaustive-route) | [Typed route] | [Named route] · [v0.13.0][Named route release] | [Route checks] | Documented |
+| [Distinguish named destinations](REQUIREMENTS.md#req-route-identity) | [Typed route] | [Named route] · [v0.13.0][Named route release] | [Route checks] | Documented |
+| [Route by variant name](REQUIREMENTS.md#req-route-by-variant-name) | [Typed route], [Variant routing] | [Route variants] · [v0.13.0][Named route release] | [Variant checks] | Documented |
+| [Compose a terminal route](REQUIREMENTS.md#req-compose-stream-route) | [Stream reuse], [Route composition], [Typed queue] | [Named route], [Queue provider], [Revision publisher] · [v0.13.0][Publishing release] | [Route baseline], [Routed pipes] | Documented |
+| [Configure bounded outputs](REQUIREMENTS.md#req-configure-route-capacity) | [Typed route], [Capacity rules] | [Named route], [Queue provider] · [v0.13.0][Named route release] | [Route baseline], [Route checks], [Named handoff], [Routed pipes] | Documented |
+| [Deliver while the feed stays open](REQUIREMENTS.md#req-live-route) | [Route composition] | [Named route], [Route variants] · [v0.13.0][Named route release] | [Route checks], [Variant checks] | Documented |
+| [Start routing on demand](REQUIREMENTS.md#req-route-lazy-start) | [Route composition], [Route outcome] | [Named route], [Queue provider] · [v0.13.0][Named route release] | [Route cancellation], [Named closure], [Route checks], [Routed pipes], [Intake boundary] | Documented |
+| [Take a named receiver once](REQUIREMENTS.md#req-take-route-output) | [Typed route] | [Named route] · [v0.13.0][Named route release] | [Route checks] | Documented |
+| [Resume after an output search](REQUIREMENTS.md#req-route-search) | [Route composition], [Typed route] | [Named route], [Keyed partition], [Search] · [v0.13.0][Publishing release] | [Route baseline], [Output search] | Documented |
+| [Hold an untaken receiver](REQUIREMENTS.md#req-untaken-output) | [Typed route] | [Named route] · [v0.13.0][Named route release] | [Named handoff] | Documented |
+| [Release abandoned receivers](REQUIREMENTS.md#req-abandon-output) | [Typed route], [Stream reuse], [Publishing] | [Named route] · [v0.13.0][Named route release] | [Named closure], [Route checks], [Receiver disposal] | Documented |
+| [Give the router dedicated outputs](REQUIREMENTS.md#req-give-the-router-dedicated-outputs) | [Publishing], [Typed route] | [Named route] · [v0.13.0][Named route release] | [Route cancellation], [Named closure], [Route checks], [Named handoff], [Selection recovery] | Documented |
+| [Deliver each item to its selected output](REQUIREMENTS.md#req-deliver-each-item-to-its-selected-output) | [Typed route], [Publishing] | [Named route], [Route variants], [Keyed partition], [Revision publisher] · [v0.13.0][Named route release] | [Route cancellation], [Named closure], [Route checks], [Variant checks], [Named handoff], [Selection recovery], [Routed pipes], [Partition checks] | Documented |
+| [Report a routing check failure](REQUIREMENTS.md#req-report-a-routing-check-failure) | [Publishing], [Typed route], [Route composition] | [Named route], [Route variants] · [v0.13.0][Named route release] | [Named closure], [Route baseline], [Route checks], [Variant checks], [Selection recovery], [Router shutdown], [Routed pipes], [Suspended selection] | Documented |
+| [Keep each output in arrival order](REQUIREMENTS.md#req-keep-each-output-in-arrival-order) | [Publishing], [Route composition] | [Named route], [Revision publisher], [Keyed partition] · [v0.13.0][Named route release] | [Named handoff], [Routed pipes], [Partition checks], [Router shutdown] | Documented |
+| [Drain routed outputs after input closes](REQUIREMENTS.md#req-drain-routed-outputs-after-input-closes) | [Publishing] | [Named route] · [v0.13.0][Named route release] | [Named handoff] | Documented |
+| [Pause intake at a full output](REQUIREMENTS.md#req-pause-intake-at-a-full-output) | [Capacity rules], [Route composition] | [Named route], [Keyed partition] · [v0.13.0][Named route release] | [Named handoff], [Routed pipes], [Router shutdown] | Documented |
+| [Account for a router item at shutdown](REQUIREMENTS.md#req-account-for-a-router-item-at-shutdown) | [Publishing], [Route outcome] | [Named route] · [v0.13.0][Route cancellation release] | [Route cancellation], [Suspended selection] | Documented |
+| [Report destination closure](REQUIREMENTS.md#req-report-destination-closure) | [Publishing], [Route outcome] | [Named route] · [v0.13.0][Named route release] | [Named closure], [Named handoff], [Suspended selection] | Documented |
+| [Finish when all outputs close](REQUIREMENTS.md#req-idle-outputs-closed) | [Route outcome], [Stream reuse] | [Named route], [Keyed partition] · [v0.13.0][Final closure release] | [Route cancellation], [Named closure], [Output closure checks], [Intake boundary], [Suspended selection] | Documented |
+| [Settle a read racing the last output closure](REQUIREMENTS.md#req-route-poll-close) | [Route outcome] | [Named route], [Keyed partition] · [v0.13.0][Final closure release] | [Named closure], [Intake boundary] | Documented |
+| [Stop during a long filter scan](REQUIREMENTS.md#req-route-skip-yield) | [Route composition], [Shared processing] | [Named route] · [v0.13.0][Final closure release] | [Named closure], [Intake boundary], [Routed pipes] | Documented |
+| [Release a panicking selection](REQUIREMENTS.md#req-route-unwind) | [Route outcome] | [Named route] · [v0.13.0][Named route release] | [Selection recovery] | Documented |
+| [Resolve a send during shutdown](REQUIREMENTS.md#req-resolve-a-send-during-shutdown) | [Route outcome] | [Named route] · [v0.13.0][Route cancellation release] | [Route cancellation], [Named closure], [Output closure checks] | Documented |
+| [Drain outputs after the router stops](REQUIREMENTS.md#req-drain-outputs-after-the-router-stops) | [Publishing] | [Named route] · [v0.13.0][Route cancellation release] | [Route cancellation], [Named closure], [Named handoff], [Selection recovery] | Documented |
+| [Interrupt a routing wait](REQUIREMENTS.md#req-interrupt-route-wait) | [Route outcome] | [Named route] · [v0.13.0][Route cancellation release] | [Route cancellation], [Named closure], [Output closure checks], [Suspended selection] | Documented |
+| [Collect the routing outcome](REQUIREMENTS.md#req-route-outcome) | [Route outcome], [Route composition] | [Named route], [Queue provider] · [v0.13.0][Route cancellation release] | [Route cancellation], [Named closure], [Named handoff], [Selection recovery], [Output closure checks], [Routed pipes] | Documented |
+| [Resume a borrowed feed](REQUIREMENTS.md#req-resume-route) | [Route composition], [Stream reuse] | [Named route], [Queue provider] · [v0.13.0][Named route release] | [Route cancellation], [Named closure], [Route baseline], [Route checks], [Selection recovery], [Routed pipes] | Documented |
 
 ## Stream partitioning {#stream-partition .traceability}
 
-[Keep related items on one partition](REQUIREMENTS.md#need-stream-partition) · [Article workflow](TESTING.md#partition-checks "Validates") · [Partition shutdown](TESTING.md#router-shutdown "Validates") · [Publishing workflow](TESTING.md#routed-pipes "Validates")
+[Keep related items on one partition](REQUIREMENTS.md#need-stream-partition) · [Article workflow](TESTING.md#partition-checks "Validates") · [Partition shutdown](TESTING.md#router-shutdown "Validates") · [Publishing workflow](TESTING.md#routed-pipes "Validates") · [v0.13.0](../CHANGELOG.md#partition-by-a-stable-key "Addresses")
 
 The article workflow covers inline assignment, backpressure and shutdown.
 The publisher lends a named receiver to a partition with all five upstream bindings.
 
 | Requirement | Design | Task or implementation | Verification | Status |
 | --- | --- | --- | --- | --- |
-| [Declare a keyed partition](REQUIREMENTS.md#req-declare-partition) | [Typed partitions] | [Keyed partition], [Revision publisher] | [Partition checks], [Routed pipes] | Documented |
-| [Reuse a partition ID](REQUIREMENTS.md#req-partition-id-marker) | [Typed partitions] | [Keyed partition] | [Group ID checks], [Partition checks] | Documented |
-| [Partition without copying a key](REQUIREMENTS.md#req-partition-borrowed-key) | [Typed partitions] | [Keyed partition] | [Partition checks], [Shared assignment], [Assignment transfer] | Documented |
-| [Configure a fixed partition set](REQUIREMENTS.md#req-partition-count) | [Typed partitions] | [Keyed partition] | [Partition checks], [Layout setup], [Shared assignment] | Documented |
-| [Take partition readers by ID](REQUIREMENTS.md#req-partition-readers) | [Typed partitions], [Typed route] | [Keyed partition] | [Partition checks] | Documented |
-| [Keep a key on one output](REQUIREMENTS.md#req-keep-a-key-on-one-output) | [Typed partitions] | [Keyed partition] | [Layout setup], [Partition checks], [Shared assignment] | Documented |
-| [Map equivalent byte keys consistently](REQUIREMENTS.md#req-partition-bytes) | [Typed partitions] | [Keyed partition] | [Shared assignment], [Partition checks] | Documented |
-| [Wait for the assigned partition](REQUIREMENTS.md#req-partition-full) | [Typed partitions], [Capacity rules] | [Keyed partition], [Revision publisher] | [Partition checks], [Router shutdown], [Routed pipes] | Documented |
-| [Settle a stopped partitioned feed](REQUIREMENTS.md#req-partition-stop) | [Typed partitions], [Stream reuse], [Route outcome], [Typed route] | [Keyed partition], [Revision publisher] | [Partition checks], [Router shutdown], [Output closure checks], [Receiver disposal], [Routed pipes], [Suspended selection] | Documented |
+| [Declare a keyed partition](REQUIREMENTS.md#req-declare-partition) | [Typed partitions] | [Keyed partition], [Revision publisher] · [v0.13.0][Partition release] | [Partition checks], [Routed pipes] | Documented |
+| [Reuse a partition ID](REQUIREMENTS.md#req-partition-id-marker) | [Typed partitions] | [Keyed partition] · [v0.13.0][Partition release] | [Group ID checks], [Partition checks] | Documented |
+| [Partition without copying a key](REQUIREMENTS.md#req-partition-borrowed-key) | [Typed partitions] | [Keyed partition] · [v0.13.0][Partition release] | [Partition checks], [Shared assignment], [Assignment transfer] | Documented |
+| [Configure a fixed partition set](REQUIREMENTS.md#req-partition-count) | [Typed partitions] | [Keyed partition] · [v0.13.0][Partition release] | [Partition checks], [Layout setup], [Shared assignment] | Documented |
+| [Take partition readers by ID](REQUIREMENTS.md#req-partition-readers) | [Typed partitions], [Typed route] | [Keyed partition] · [v0.13.0][Partition release] | [Partition checks] | Documented |
+| [Keep a key on one output](REQUIREMENTS.md#req-keep-a-key-on-one-output) | [Typed partitions] | [Keyed partition] · [v0.13.0][Partition release] | [Layout setup], [Partition checks], [Shared assignment] | Documented |
+| [Map equivalent byte keys consistently](REQUIREMENTS.md#req-partition-bytes) | [Typed partitions] | [Keyed partition] · [v0.13.0][Partition release] | [Shared assignment], [Partition checks] | Documented |
+| [Wait for the assigned partition](REQUIREMENTS.md#req-partition-full) | [Typed partitions], [Capacity rules] | [Keyed partition], [Revision publisher] · [v0.13.0][Partition release] | [Partition checks], [Router shutdown], [Routed pipes] | Documented |
+| [Settle a stopped partitioned feed](REQUIREMENTS.md#req-partition-stop) | [Typed partitions], [Stream reuse], [Route outcome], [Typed route] | [Keyed partition], [Revision publisher] · [v0.13.0][Partition release] | [Partition checks], [Router shutdown], [Output closure checks], [Receiver disposal], [Routed pipes], [Suspended selection] | Documented |
 
 ## Runtime choice {.traceability}
 
@@ -801,6 +801,13 @@ The publisher lends a named receiver to a partition with all five upstream bindi
 | [Resume from the last saved step](REQUIREMENTS.md#req-resume-saved-step) | [Checkpoint policy] | [Resume workflow] | [Replay checks] | Planned |
 | [Avoid duplicate effects during recovery](REQUIREMENTS.md#req-account-for-unconfirmed-effect) | [Checkpoint policy] | [Resume workflow] | [Replay checks] | Planned |
 
+[Promotion release]: ../CHANGELOG.md#reuse-borrowed-checks-and-defaults "Delivers"
+[Ordered match release]: ../CHANGELOG.md#choose-the-first-matching-handler "Delivers"
+[Named route release]: ../CHANGELOG.md#route-a-live-feed-to-bounded-named-outputs "Delivers"
+[Final closure release]: ../CHANGELOG.md#stop-intake-when-the-last-output-closes "Delivers"
+[Route cancellation release]: ../CHANGELOG.md#cancel-a-route-and-collect-its-outcome-once "Delivers"
+[Partition release]: ../CHANGELOG.md#partition-by-a-stable-key "Delivers"
+[Publishing release]: ../CHANGELOG.md#publish-revisions-through-named-and-keyed-outputs "Delivers"
 [v0.12.0]: ../CHANGELOG.md#connect-two-stages-with-a-bounded-queue "Delivers"
 [v0.11.0]: ../CHANGELOG.md#run-more-than-one-request-at-once "Delivers"
 [v0.10.0]: ../CHANGELOG.md#stream-native-combinators-and-pipelines "Delivers"
