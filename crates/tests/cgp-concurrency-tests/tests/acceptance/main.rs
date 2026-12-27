@@ -9,11 +9,6 @@ mod borrowed;
 mod drain_feeds;
 #[path = "../../examples/eligible.rs"]
 mod eligible;
-#[expect(
-    dead_code,
-    reason = "the acceptance suite calls the example scenarios individually"
-)]
-mod graph_checks;
 mod http_logs;
 #[path = "../../../../main/cgp-handler-extra/examples/match_handlers.rs"]
 mod match_handlers;

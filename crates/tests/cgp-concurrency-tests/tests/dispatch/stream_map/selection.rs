@@ -115,7 +115,7 @@ mod runtime {
         };
     }
 
-    crate::graph_executors::spawned_executors!(cases);
+    crate::bindings::spawned_executors!(cases);
 }
 
 #[cgp_impl(new SelectLast)]

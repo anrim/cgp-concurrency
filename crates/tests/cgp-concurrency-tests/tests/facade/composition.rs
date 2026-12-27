@@ -3,7 +3,6 @@
 mod validation;
 
 use core::num::NonZeroUsize;
-use std::cell::Cell;
 
 use cgp::prelude::*;
 use cgp_concurrency::prelude::*;
@@ -13,14 +12,12 @@ use futures_lite::future::block_on;
 #[derive(Clone, HasField)]
 struct App {
     map_limit: NonZeroUsize,
-    published: Cell<Option<u16>>,
 }
 
 impl Default for App {
     fn default() -> Self {
         Self {
             map_limit: NonZeroUsize::new(2).unwrap(),
-            published: Cell::new(None),
         }
     }
 }
@@ -29,7 +26,7 @@ impl HasErrorType for App {
     type Error = &'static str;
 }
 
-delegate_components! { App { AsyncExecutorComponent: InlineExecution, HandlerGraphRunnerComponent: RunDependencyGraph } }
+delegate_components! { App { AsyncExecutorComponent: InlineExecution } }
 
 // Keep the original spelling alongside the parsed value, even for borrowed input.
 type ReadPort = PipeHandlers<Product![ParallelHandlers<Product![ReturnInput, ParsePort]>, Pair]>;
@@ -56,22 +53,8 @@ impl<T> Handler<(), Product![T, u16]> for App {
     }
 }
 
-#[cgp_impl(new Publish)]
-impl<T> Handler<(), (T, u16)> for App {
-    type Output = (T, u16);
-
-    async fn handle(
-        &self,
-        _: PhantomData<()>,
-        input: (T, u16),
-    ) -> Result<Self::Output, &'static str> {
-        self.published.set(Some(input.1));
-        Ok(input)
-    }
-}
-
 #[test]
-fn a_batch_keeps_each_result_while_a_graph_skips_dependents_on_error() {
+fn a_batch_keeps_borrowed_inputs_and_errors_in_source_order() {
     let config = String::from("0443 invalid 8080");
     let results = block_on(CollectMap::<ReadPort>::compute_async(
         &App::default(),
@@ -82,20 +65,6 @@ fn a_batch_keeps_each_result_while_a_graph_skips_dependents_on_error() {
         results,
         [Ok(("0443", 443)), Err("invalid port"), Ok(("8080", 8080))]
     );
-
-    let requests = cgp_concurrency::stream::iter(config.split_whitespace().zip(results));
-    block_on(futures_util::StreamExt::for_each(
-        requests,
-        |(text, expected)| async move {
-            let app = App::default();
-            let mut graph = HandlerGraph::new();
-            let parsed = graph.root::<ReadPort, _>(text);
-            let published = graph.then::<Publish, _>(parsed);
-            let actual = graph.run(&app, 1, published).await;
-            assert_eq!(app.published.get(), expected.ok().map(|(_, port)| port));
-            assert_eq!(actual, expected.map_err(GraphRunError::Handler));
-        },
-    ));
 }
 
 #[cfg(any(feature = "tokio", feature = "smol"))]

@@ -1,19 +1,21 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Check the dependencies a consumer builds, including transitive ones.
+# Check the consumer tree and the same feature selection with tests and examples.
 check() {
     local expected=$1
     shift
     local package=(--locked -p cgp-concurrency)
-    local actual
-    actual=$(cargo tree "${package[@]}" "$@" --edges normal,build --prefix none --format '{p}' |
-        awk '$1 ~ /^(cgp-concurrency-)?(smol|tokio)$/ {print $1}' |
-        LC_ALL=C sort -u | paste -sd ' ' -)
-    if [[ "$actual" != "$expected" ]]; then
-        echo "Facade ${*:-defaults}: expected [${expected}], found [${actual}]" >&2
-        return 1
-    fi
+    local edges actual
+    for edges in normal,build normal,build,dev; do
+        actual=$(cargo tree "${package[@]}" "$@" --edges "$edges" --prefix none --format '{p}' |
+            awk '$1 ~ /^((cgp-concurrency-)?(smol|tokio)|cgp-graph|cgp-concurrency-macros)$/ {print $1}' |
+            LC_ALL=C sort -u | paste -sd ' ' -)
+        if [[ "$actual" != "$expected" ]]; then
+            echo "Facade ${*:-defaults} ($edges): expected [${expected}], found [${actual}]" >&2
+            return 1
+        fi
+    done
     cargo check "${package[@]}" "$@"
 }
 
@@ -48,13 +50,41 @@ edition = "2024"
 [dependencies]
 async = { package = "cgp-concurrency", path = "$PWD/crates/main/cgp-concurrency" }
 cgp-core = "0.8"
-cgp-handler = "0.8"
-futures-lite = "2.6"
 EOF
 mkdir "$consumer/src"
-sed 's/^use cgp_concurrency::/use r#async::/' \
-    crates/main/cgp-concurrency/examples/hypershell.rs > "$consumer/src/main.rs"
-# Check the prelude macro and its generated paths under the same alias.
-echo 'impl_send_handler!((App, ReadHost, ()) for ReadConfiguredHost);' >> "$consumer/src/main.rs"
-cargo check --offline --manifest-path "$consumer/Cargo.toml" \
-    --target-dir "${CARGO_TARGET_DIR:-target}"
+cat > "$consumer/src/main.rs" <<'RS'
+extern crate cgp_core as cgp;
+
+use cgp::prelude::*;
+use r#async::prelude::*;
+
+struct App;
+impl HasErrorType for App {
+    type Error = ();
+}
+
+#[cgp_impl(new Echo)]
+impl Handler<(), u32> for App {
+    type Output = u32;
+
+    async fn handle(&self, _: PhantomData<()>, value: u32) -> Result<u32, ()> {
+        Ok(value)
+    }
+}
+
+impl_send_handler!((App, (), u32) for Echo);
+
+fn main() {
+    fn require_send(_: impl Future<Output = Result<u32, ()>> + Send) {}
+    require_send(Echo::handle_send(&App, PhantomData, 42));
+}
+RS
+
+check_consumer() {
+    cargo check --offline --manifest-path "$consumer/Cargo.toml" \
+        --target-dir "${CARGO_TARGET_DIR:-target}" "$@"
+}
+check_consumer
+check_consumer --features async/tokio
+check_consumer --features async/smol
+check_consumer --features async/tokio,async/smol

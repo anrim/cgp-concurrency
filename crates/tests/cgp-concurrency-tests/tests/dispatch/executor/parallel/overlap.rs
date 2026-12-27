@@ -1,4 +1,4 @@
-// Verify overlapping polls on two worker threads. For examples and tests only.
+// Verify that two worker threads are polling at the same time.
 use std::sync::mpsc;
 use std::thread::{self, ThreadId};
 use std::time::Duration;
@@ -6,7 +6,7 @@ use std::time::Duration;
 use async_channel::{Sender, bounded};
 
 // Only the observer uses timeouts, to bound a stalled check.
-pub(crate) const WATCHDOG: Duration = Duration::from_secs(10);
+const WATCHDOG: Duration = Duration::from_secs(10);
 
 #[derive(Clone)]
 pub(crate) struct Peer(mpsc::Sender<Arrival>);
@@ -71,4 +71,24 @@ pub(crate) fn check<T>(run: impl FnOnce(Peer) -> T) -> T {
         });
         run(Peer(arrivals))
     })
+}
+
+#[test]
+fn one_thread_can_start_both_siblings() {
+    use core::pin::pin;
+
+    use futures_lite::future::{block_on, poll_once};
+
+    check(|peer| {
+        let mut first = pin!(peer.meet());
+        let mut second = pin!(peer.meet());
+        // Neither first poll may block the thread that must start the other.
+        assert!(block_on(poll_once(first.as_mut())).is_none());
+        assert!(block_on(poll_once(second.as_mut())).is_none());
+        thread::scope(|scope| {
+            let a = scope.spawn(|| block_on(first));
+            let b = scope.spawn(|| block_on(second));
+            assert_ne!(a.join().unwrap(), b.join().unwrap());
+        });
+    });
 }

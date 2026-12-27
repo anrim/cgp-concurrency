@@ -17,9 +17,8 @@ Run one request or a live feed. Use a graph for explicit dependencies and a para
 
 [`feat/graph-streams`]{#how-to-deliver-v0.14} · [Explicit dependencies](TRACEABILITY.md#graph-topology){#explicit-dag} · [Node index](TRACEABILITY.md#graph-generics){#generic-dag} · [Stream behavior](TRACEABILITY.md#graph-stage) · [Owned inputs](TRACEABILITY.md#graph-signatures) · [Package](TRACEABILITY.md#graph-boundary)
 
-- [ ] [**0. Retire dynamic graphs and their scheduler.**]{#extract-graph-package .task} *M*
-  [Record the v0.13 baseline](TESTING.md#graph-retirement-checks){#graph-package}. Remove registration, runners and the graph macro crate.
-  Keep the facade buildable.
+- [x] [**0. Retire dynamic graphs and their scheduler.**]{#extract-graph-package .task} *M*
+  [Recorded the v0.13 controls and verified the standalone facade](TESTING.md#graph-retirement-checks){#graph-package}.
 - [ ] [**1.1 Resolve inputs at compile time.**]{#plan-graph-package .task} *M*
   [`cgp-graph`]{#check-and-run-owned-inputs} rejects missing, ambiguous or forward dependencies without an executor.
 - [ ] [**1.2 Attach a single handler to a stream.**]{#attach-graph .task} *M*

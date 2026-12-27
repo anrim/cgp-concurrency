@@ -48,7 +48,7 @@ release the gate, and require a wake before polling again.
 | Facade integration | Exercise public wiring, types, and lifecycle behavior in the feature’s integration target in `cgp-concurrency-tests`. Use `async-channel` gates to control progress. |
 | Release acceptance | Put caller-visible release scenarios in the downstream crate’s `tests/acceptance/` directory and register them in its `main.rs`. [Acceptance suite](../crates/tests/cgp-concurrency-tests/tests/acceptance) |
 | Provider contract | Run shared assertions on the supported Tokio and Smol executors. Exercise a replacement provider when the requirement promises custom wiring. [Shared scenarios](../crates/tests/cgp-concurrency-tests/tests/task_ownership/scenarios.rs) |
-| Property | Compare outcomes with an independent rule. Enumerate small case sets. The downstream test crate uses [Proptest](https://github.com/proptest-rs/proptest) to generate graphs and shrink failures. |
+| Property | Compare outcomes with an independent rule. Enumerate small case sets or generate inputs and shrink failures. |
 | Doctest | Use rustdoc to compile and run public examples. Pair a `compile_fail` example with a supported use to check a type restriction. |
 | Benchmark | Use Criterion for elapsed time and throughput, `cpu-time` for process CPU, and `mod-alloc` for allocations. Compare revisions on the same workload and executor, measuring time and heap use separately. [Benchmark guide](../crates/tests/cgp-concurrency-tests/benches/README.md) |
 
@@ -105,23 +105,18 @@ for future work.
 | [Proxy independent requests](TRACEABILITY.md#proxy-requests){#case-proxy .verification .validation} | Unscheduled [application transport checks](#proxy-checks). | Deny before lookup, isolate a stalled service and stop intake while active calls drain. |
 | [Investigate a failure](TRACEABILITY.md#diagnostics){#case-diagnostics .verification .validation} | Planned [diagnoses](#diagnostic-checks), [cleanup](#trace-checks) and [export](#export-checks). | Trace one failed report and its cancelled peer under independent settings. |
 | [Build with the runtimes the application uses](TRACEABILITY.md#runtime-choice){#case-runtime-choice .verification .validation} | The [consumer build checks](../scripts/check-facade-features.sh) inspect the dependency tree, build the runtime combinations and compile a consumer using a Cargo alias. [CI](../.github/workflows/tests.yml) checks the minimum Rust version. | The handler extensions build alone. Each service can select one runtime without depending on the other. |
-| [Choose where work runs](TRACEABILITY.md#execution-placement){#case-execution-placement .verification .validation} | Borrowing and transfer rules have [type checks](../crates/main/cgp-concurrency/src/executor/mod.rs). Both [local executors](../crates/tests/cgp-concurrency-tests/tests/dispatch/executor/local.rs) retain owned local values. Both [worker pools](../crates/tests/cgp-concurrency-tests/tests/dispatch/executor/parallel.rs) run two branches simultaneously on distinct threads. | The [same report](../crates/tests/cgp-concurrency-tests/examples/http_logs/tests/executors.rs) keeps its borrowed input on the caller and reports one 40 ms request in all five modes. |
+| [Choose where work runs](TRACEABILITY.md#execution-placement){#case-execution-placement .verification .validation} | Borrowing and transfer rules have [type checks](../crates/main/cgp-concurrency/src/executor/mod.rs). Both [local executors](../crates/tests/cgp-concurrency-tests/tests/dispatch/executor/local.rs) retain owned local values. Both [worker pools](../crates/tests/cgp-concurrency-tests/tests/dispatch/executor/combinators.rs) run two branches simultaneously on distinct threads. | The [same report](../crates/tests/cgp-concurrency-tests/examples/http_logs/tests/executors.rs) keeps its borrowed input on the caller and reports one 40 ms request in all five modes. |
 | [Change how an application runs the same pipeline](TRACEABILITY.md#execution-policy){#case-execution-policy .verification .validation} | [Admission](../crates/tests/cgp-concurrency-tests/tests/fork_handlers/admission.rs) covers refusals on all four spawned configurations. A [custom owner](../crates/tests/cgp-concurrency-tests/tests/task_ownership/native_control.rs) checks cooperative and forced shutdown. [Tagged calls](#tagged-calls-and-group-shutdown) check the input and result types at compile time. | The [same report](../crates/main/cgp-concurrency/examples/parallel.rs) returns two words with either execution choice. The counting version records one group. |
 | [Run blocking work without tying up the executor](TRACEABILITY.md#blocking-work){#case-blocking-work .verification .validation} | [Configuration](../crates/tests/cgp-concurrency-tests/tests/blocking/configuration.rs) covers both runtimes’ local and worker adapters. [Admission tests](../crates/rtes/cgp-concurrency-runtime/src/offload.rs) cancel before admission and after taking a slot. [Pool lifecycle](../crates/tests/cgp-concurrency-tests/tests/blocking/lifecycle.rs) checks cancellation, slot release and task failure on both runtimes. | [File service](../crates/tests/cgp-concurrency-tests/examples/file_service.rs) completes a health request during a blocked read, then returns the fixture byte count and preserves `NotFound` on a missing file. Both runtimes pass with local and worker executors. |
-| [Own a task and await its outcome](TRACEABILITY.md#owned-task){#case-owned-task .verification .validation} | [Owner scenarios](../crates/tests/cgp-concurrency-tests/tests/task_ownership/scenarios.rs) cover cancellation and interrupted drain on all four spawned configurations, with separate [executor-loss cases](../crates/tests/cgp-concurrency-tests/tests/task_ownership/executor_loss.rs). [Inline graph panic cleanup](#graph-panic-cleanup) checks release on drop. | The [custom Tokio owner](../crates/tests/cgp-concurrency-tests/tests/task_ownership/native_control.rs) interrupts its wait after signalling cancellation, resumes it and receives the result. The [Smol worker](../crates/main/cgp-concurrency/examples/spawn.rs) acknowledges shutdown. |
+| [Own a task and await its outcome](TRACEABILITY.md#owned-task){#case-owned-task .verification .validation} | [Owner scenarios](../crates/tests/cgp-concurrency-tests/tests/task_ownership/scenarios.rs) cover cancellation and interrupted drain on all four spawned configurations, with separate [executor-loss cases](../crates/tests/cgp-concurrency-tests/tests/task_ownership/executor_loss.rs). | The [custom Tokio owner](../crates/tests/cgp-concurrency-tests/tests/task_ownership/native_control.rs) interrupts its wait after signalling cancellation, resumes it and receives the result. The [Smol worker](../crates/main/cgp-concurrency/examples/spawn.rs) acknowledges shutdown. |
 | [Account for every job in a group at shutdown](TRACEABILITY.md#job-group){#case-job-group .verification .validation} | [Fork](../crates/tests/cgp-concurrency-tests/tests/fork_handlers.rs), [partial admission](../crates/tests/cgp-concurrency-tests/tests/fork_handlers/admission.rs) and [shared cancellation](../crates/tests/cgp-concurrency-tests/tests/fork_handlers/cancellation.rs) exercise all four spawned configurations. [Pre-cancelled submissions](#tagged-calls-and-group-shutdown) start one job or refuse it, depending on the operation. | One signal [stops two groups](../crates/tests/cgp-concurrency-tests/tests/fork_handlers/cancellation.rs). One finishes while the other waits. The [pipeline example](../crates/main/cgp-concurrency/examples/fork_pipeline.rs) runs on all four spawned configurations. |
-| [Catch invalid dependencies before work starts](TRACEABILITY.md#graph-validation){#case-graph-validation .verification .validation} | The [graph builder doctests](../crates/main/cgp-concurrency/src/graph/mod.rs) reject mismatched inputs and repeated moves. [Direct runs](../crates/tests/cgp-concurrency-tests/tests/dispatch/graph_runs.rs) check validation errors and zero starts in all five, including pre-cancelled runs. [Generated graphs](../crates/tests/cgp-concurrency-tests/tests/graphs/graph/properties.rs) exercise additional shapes inline. | A [cycle in a separate part of the graph](../crates/tests/cgp-concurrency-tests/tests/graphs/graph.rs) prevents even a valid root from starting. |
-| [Run steps when their dependencies are ready](TRACEABILITY.md#graph-execution){#case-graph-execution .verification .validation} | [Direct runs](../crates/tests/cgp-concurrency-tests/tests/dispatch/graph_runs.rs) check ownership, last-reader release and unrequested work in all five. [Graph scheduling](../crates/tests/cgp-concurrency-tests/tests/graphs/graph.rs) and the [executor cases](../crates/tests/cgp-concurrency-tests/tests/dispatch/executor.rs) check prerequisites and requested results. | [Log report](../crates/tests/cgp-concurrency-tests/examples/graph_workflows.rs) parses once and shares the same record. The counter finishes while the alert waits. The requested alert appears first in all five modes. |
-| [Reuse a graph in a pipeline or another graph](TRACEABILITY.md#graph-reuse){#case-graph-reuse .verification .validation} | [Hypershell and Rust](../crates/tests/cgp-concurrency-tests/tests/graphs/hypershell.rs) agree across all five. Direct runs cover incomplete runners. The [parent and child limit test](../crates/tests/cgp-concurrency-tests/tests/graphs/graph_stage.rs) runs inline. [Request-specific steps and outputs](#mapped-graph-requests) run in all five modes. | [Endpoint lookup](../crates/tests/cgp-concurrency-tests/examples/graph_workflows.rs) returns `example.org:443` in a pipeline and a one-slot parent graph. The queued sibling starts after the last child step exits in all five modes. |
-| [Run the same graph for several requests at once](TRACEABILITY.md#concurrent-graphs){#case-concurrent-graphs .verification .validation} | [Nine mapped graph cases](../crates/tests/cgp-concurrency-tests/tests/dispatch/mapped_graphs/configurations.rs) exercise all five, including peer failure, resumed reads, independent limits, owner drop and caller-owned cancellation. | The inline [approval workflow](../crates/tests/cgp-concurrency-tests/tests/acceptance/graph_checks.rs) lets B finish while A waits or after A fails. The spawned cases use a separate application context. |
-| [Stop a graph and keep the original error](TRACEABILITY.md#graph-shutdown){#case-graph-shutdown .verification .validation} | [Direct lifecycle](../crates/tests/cgp-concurrency-tests/tests/dispatch/graph_runs/lifecycle.rs) and [nested scopes](../crates/tests/cgp-concurrency-tests/tests/dispatch/graph_runs/nested.rs) exercise all five. Drop releases inline work immediately. Spawned cleanup is observed by awaiting release. [Panic cases](#graph-panic-cleanup) cover inline unwinding and draining an active sibling on spawned executors. | The [caller](../crates/main/cgp-concurrency/examples/cancel_graph.rs) asks the waiting step to stop and gets the first failure after cleanup. |
 | [Attach one graph to one request or a feed](TRACEABILITY.md#graph-stage){#case-graph-stage .verification .validation} | Planned [checks](#graph-stage-checks) for v0.14. |
 | [Connect handlers by explicit dependencies](TRACEABILITY.md#graph-topology){#case-graph-topology .verification .validation} | [Product and provider checks](#graph-edge-checks) are planned without execution and in all five execution modes. | Pending direct delegation, reversed inputs and a feed through the same provider. |
 | [Reuse indexed nodes across graphs](TRACEABILITY.md#graph-generics){#case-graph-generics .verification .validation} | [Product lookup](#graph-index-checks), [index selection](#graph-indexed-edge-checks) and [open aliases](#graph-generic-checks) are planned on stable Rust. | Pending downstream delegation and composition with two provider choices. |
 | [Supply inputs to graph handlers](TRACEABILITY.md#graph-signatures){#case-graph-signatures .verification .validation} | Planned [checks](#graph-type-checks) for v0.14. |
 | [Reuse checks in nested branches](TRACEABILITY.md#graph-branches){#case-graph-branches .verification .validation} | [Budget and early result checks](#graph-branch-checks) are pending in all five modes. | Hold a license job after its verdict is ready. Log the verdict early and publish only after the whole request succeeds. |
-| [Choose graph planning and execution independently](TRACEABILITY.md#graph-boundary){#case-graph-boundary .verification .validation} | Planned [checks](#graph-package-checks) for v0.14. |
-| [Measure the cost of concurrency](TRACEABILITY.md#performance){#case-performance .verification .validation} | The [benchmark report](../crates/tests/cgp-concurrency-tests/benches/README.md) records workload, settings, expected outputs and measurements. Graph approval timings use inline execution. The spawn and fork workloads also exercise runtime configurations. | The HTTP comparison records first delivery, throughput and peak heap for one and two stages in all five modes. A downstream budget needs measurements on that caller’s workload. |
+| [Choose graph planning and execution independently](TRACEABILITY.md#graph-boundary){#case-graph-boundary .verification .validation} | [Facade isolation](#graph-retirement-checks) covers all runtime combinations. [Planner and execution checks](#graph-package-checks) remain open. |
+| [Measure the cost of concurrency](TRACEABILITY.md#performance){#case-performance .verification .validation} | The [benchmark report](../crates/tests/cgp-concurrency-tests/benches/README.md) records workload, settings, expected outputs and measurements. The spawn and fork workloads also exercise runtime configurations. | The HTTP comparison records first delivery, throughput and peak heap for one and two stages in all five modes. A downstream budget needs measurements on that caller’s workload. |
 
 The validation evidence comes from workflows maintained in this repository.
 Independent caller feedback is still open.
@@ -1463,28 +1458,38 @@ Check the routing outcome independently of the search result.
 Use independent observations to detect missed or duplicate work. Run each
 scenario in every supported execution mode and record any exclusions.
 
-#### Retire the v0.13 graph implementation {#graph-retirement-checks .verification}
+#### Graph retirement and v0.13 controls {#graph-retirement-checks .verification .validation}
 
-[Task 0](ROADMAP.md#extract-graph-package) belongs to the first feature.
-It must pass on its own before any replacement code exists.
+[Task 0](ROADMAP.md#extract-graph-package) removes the registered API before
+the [static DAG](TRACEABILITY.md#graph-boundary) is available. Run
+`bash scripts/check-facade-features.sh` to check the facade's dependency
+tree first as a consumer sees it and then with test and example dependencies.
+Both trees must include only the selected runtimes. The script also compiles
+`impl_send_handler!` through a renamed facade.
+The workspace and consumer built with no runtime, Tokio, Smol and both.
+Inspection of dependencies, exports and the facade package found no
+registration API, runner bindings, graph scheduler or graph attribute crate.
+The [new stage checks](#graph-stage-checks) remain open.
 
-1. From the pinned `v0.13.0` tag, record the [singleton baseline](#graph-singleton-checks)
-   and the controls for two-root readiness and mapped requests. Capture
-   the commit, commands, configurations and observed results. Keep the
-   tagged example paths in the record so the comparison can be repeated
-   without legacy code in the workspace.
-2. Remove the registered API, scheduler, graph attribute, dedicated
-   fixtures and their manifest entries together. Update references in CI,
-   examples, docs, package lists and release instructions. Replace the
-   retired example in [facade checks](../scripts/check-facade-features.sh)
-   with a graph-free consumer that still exercises `impl_send_handler!`
-   through a renamed dependency. Preserve unrelated executor and task
-   lifecycle tests. Record the breaking removal in the changelog.
-3. Build the workspace and a facade-only consumer with neither runtime,
-   each alone and both. Inspect normal and build dependencies, exports
-   and package contents. No feature may restore registration, a custom
-   runner, the scheduler or the macro crate. Check the rendered links.
-   Keep the replacement checks open for their owning tasks.
+```sh
+cargo check --locked --workspace --no-default-features --all-targets
+cargo check --locked --workspace --no-default-features --features cgp-concurrency-tests/tokio --all-targets
+cargo check --locked --workspace --no-default-features --features cgp-concurrency-tests/smol --all-targets
+cargo check --locked --workspace --all-features --all-targets
+cargo package --locked --allow-dirty -p cgp-concurrency --list
+```
+
+##### Baseline for the replacement {#graph-baseline .verification}
+
+[Archived measurements and reproduction recipe](https://github.com/anrim/cgp-concurrency/blob/ac103a89c0790ff1aa2d9a2457dd3b6fd7b1da19/docs/TESTING.md#graph-baseline)
+cover [v0.13.0](https://github.com/anrim/cgp-concurrency/tree/v0.13.0)
+on Rust 1.100.1 for `aarch64-apple-darwin`. All 45 mapped request checks
+passed across the five execution modes.
+
+After warm-up, 1,024 inline identity calls returned the expected values
+with **19,456 allocations** in the default test profile. The calls created
+2,048 deques and 1,024 internal ready queues, with zero task submissions
+or channel queues.
 
 #### Compare one direct call with v0.13 {#graph-singleton-checks .verification}
 
@@ -1497,8 +1502,7 @@ values. Keep harness setup and reporting outside the measured interval.
 Record queue creation and task submissions separately by instrumentation
 or inspection of both call paths.
 
-- **Task 0** records the v0.13.0 direct `GraphHandlers` counts and
-  reproduction recipe. A mapped batch measures a different workload.
+- [Task 0](#graph-baseline) records the v0.13.0 counts and reproduction recipe.
 - **Task 1.2** repeats the measurement with a direct call to the graph.
   Each count must stay at or below baseline. Verify the same attached
   stage handles `once` and an open source. If a counter increases,
@@ -3943,14 +3947,11 @@ the baseline's zero-allocation cases with recording disabled.
 ## Local checks and CI {.verification}
 
 For composition changes, run the [composition regressions](../crates/tests/cgp-concurrency-tests/tests/facade/composition.rs)
-to check how a batch, graph and local fork each report a failed item.
+to check how a batch and a local fork each report a failed item.
 In the [validation cases](../crates/tests/cgp-concurrency-tests/tests/facade/composition/validation.rs),
-the caller validates the input in both pipes. Only the parallel branches
-and graph nodes use the selected executor. Test inline execution without
-runtime features and local and worker tasks on both Tokio and Smol.
-Rejection must skip graph registration, job handlers and runtime lookup.
-Accepted inputs exercise both branches, a graph node failure and an invalid
-graph limit.
+the caller validates before dispatch. Rejection skips both branches and
+runtime lookup. Verify the original spelling, parsed value and parse error
+inline and on both runtimes with local and worker tasks.
 
 ```sh
 cargo test --locked -p cgp-concurrency-tests --all-features --test facade composition::
@@ -3970,34 +3971,19 @@ cargo test --locked -p cgp-concurrency-tests --no-default-features --test parall
 cargo test --locked -p cgp-concurrency --no-default-features --doc -- parallel::ParallelHandlers ExecutesHandlers fork::Fork
 ```
 
-For DAG changes, run the graph and Hypershell regressions without a runtime.
-The facade doctests run the [graph examples](../README.md#run-the-examples) and
-check rejected types and repeated moves. The [two-root example](../crates/main/cgp-concurrency/examples/graph_checks.rs)
-checks that each branch starts when its own inputs are ready and approval waits for both.
+The [overlap check](../crates/tests/cgp-concurrency-tests/tests/dispatch/executor/parallel/overlap.rs)
+lets both handlers start on one thread. An observer wakes one, waits for
+it to hold a worker inside its poll, then wakes the other. It verifies
+that both polls run on distinct threads away from the caller before
+releasing either handler. Timeouts only detect a stall.
+
+Check the executor bounds through `Join` on nightly. A local branch
+cannot take a reference to a caller’s stack (`E0521`). A worker branch
+requires a `SendHandler` proof even for a `usize` input and output (`E0277`).
 
 ```sh
-cargo nextest run --locked -p cgp-concurrency-tests --no-default-features --test graphs
-cargo test --locked -p cgp-concurrency --no-default-features --doc
-```
-
-The [parallel graph example](../crates/main/cgp-concurrency/examples/parallel_graph.rs)
-and executor tests share an [overlap check](../crates/main/cgp-concurrency/examples/parallel_graph/overlap.rs).
-Both handlers register asynchronously. A regression test polls both on one
-thread before moving them to separate threads. An observer wakes the first,
-waits for it to hold a worker inside its poll, then wakes the second. It checks
-that both polls run on distinct threads away from the caller before releasing
-either handler. Nextest also runs the example on Tokio and Smol.
-
-The [node tests](../crates/tests/cgp-concurrency-tests/tests/dispatch/executor/parallel.rs)
-check dependency limits and pause the coordinator after admission. The worker
-must drop an unrequested output exactly once and report its thread ID from
-`Drop` before the caller polls the join again. Both checks use the same
-watchdog to report stalls. The events establish the order.
-
-```sh
-cargo test --locked -p cgp-concurrency-tests --all-features --test dispatch executor::parallel
-cargo test --locked -p cgp-concurrency --features tokio,smol --example parallel_graph
-cargo run --locked -p cgp-concurrency --features tokio,smol --example parallel_graph
+cargo test --locked -p cgp-concurrency-tests --all-features --test dispatch executor::
+cargo +nightly-2026-10-17 test --locked -p cgp-concurrency --no-default-features --doc -- executor::
 ```
 
 The [executor wiring tests](../crates/tests/cgp-concurrency-tests/tests/dispatch/executor/combinators.rs)
@@ -4013,55 +3999,6 @@ The [local task tests](../crates/tests/cgp-concurrency-tests/tests/dispatch/exec
 use `Rc` on Tokio and Smol. After one poll admits the branches, the test waits
 for them on the same thread without polling the owner. It checks cancellation,
 abort on drop, task errors and shared outputs.
-
-The [graph tests](../crates/tests/cgp-concurrency-tests/tests/dispatch/executor.rs)
-compare readiness, limits, requested order and validation with the same inline
-pipe. All three providers invoke the configured runner. The
-[example](../crates/main/cgp-concurrency/examples/graph_registration.rs) exercises
-each binding, checks the complete worker future with `impl_send_handler!` and
-runs as a facade doctest.
-
-The same command exercises [worker graph cancellation](../crates/tests/cgp-concurrency-tests/tests/dispatch/executor/lifecycle.rs).
-Gated nodes hold the outer and inner graphs open. Channel closure shows when each
-graph releases an owned or shared payload while spare handles survive. The tests
-also drop a group during an error drain and a pending join during cancellation.
-
-```sh
-cargo test --locked -p cgp-concurrency-tests --all-features --test dispatch executor
-cargo run --locked -p cgp-concurrency --features tokio,smol --example graph_registration
-```
-
-The [Hypershell tests](../crates/tests/cgp-concurrency-tests/tests/graphs/hypershell.rs)
-compare fan-out, repeated-command edges and shared terminal order with hand-written
-Rust graphs in all five execution configurations. Gated roots exercise one and
-two slots and a one-slot failure while the second gate is held. Each call reads
-its configured limit once. The Tokio and Smol tests also submit a nested graph.
-The example exercises the inline alias without a runtime. The parallel node tests
-also hold two Hypershell readers inside their polls until an observer sees
-distinct thread IDs. Both polls must be active together.
-
-```sh
-cargo test --locked -p cgp-concurrency-tests --all-features --test graphs hypershell
-cargo run --locked -p cgp-concurrency --no-default-features --example hypershell
-```
-
-The [graph property tests](../crates/tests/cgp-concurrency-tests/tests/graphs/graph/properties.rs)
-run in the `graphs` suite. One checks cycle rejection against reachability,
-then releases handlers in generated orders on valid graphs. After each completion,
-the runner must fill available slots with eligible nodes. The other moves a vector
-through a chain of handlers and checks that every shared input retains its original
-allocation and position in the result.
-
-For a larger repeatable run, set the case count per property and the seed.
-
-```sh
-PROPTEST_CASES=10000 PROPTEST_RNG_SEED=42 cargo test --locked -p cgp-concurrency-tests --no-default-features --test graphs graph::properties
-```
-
-On failure, Proptest prints a smaller counterexample and saves the failing seed in
-`properties.proptest-regressions` beside the test. Commit that file with the fix so
-subsequent runs replay the failure. For a CI failure, copy the seed line from the
-test output into the same file locally.
 
 For `Map`, `FilterMap` and `Filter`, run these checks from the workspace root without runtime features.
 The [nested map test](../crates/tests/cgp-concurrency-tests/tests/map_collections/admission.rs)
@@ -4148,17 +4085,16 @@ For dependency updates, check compatibility with the CGP target and minimum Rust
 `cargo upgrade --dry-run --incompatible allow` shows possible requirement changes.
 Verify any cross-target support claim by checking the dependency chain on that target.
 
-### Log, file and graph workflows {.verification .validation}
+### Log and file workflows {.verification .validation}
 
 The [dispatch tests](../crates/tests/cgp-concurrency-tests/tests/dispatch/workflows.rs)
 run the [examples](../crates/tests/cgp-concurrency-tests/README.md#run-the-caller-workflows)
-inline and repeat [file grouping](#case-grouping), [graph execution](#case-graph-execution)
-and [graph reuse](#case-graph-reuse) on Tokio and Smol local and worker
+inline and repeat [file grouping](#case-grouping) on Tokio and Smol local and worker
 executors. [Validation and branch selection](#case-routing) run on the caller.
 The [file service](../crates/tests/cgp-concurrency-tests/examples/file_service.rs)
 uses a [blocking pool](#case-blocking-work), so only the four runtime modes apply.
 
-All 16 cases passed locally. To repeat them, run
+Repeat the workflow checks with
 
 ```sh
 cargo nextest run --locked -p cgp-concurrency-tests --all-features \
@@ -4192,50 +4128,6 @@ use an already signalled token on Tokio and Smol local and worker executors.
 cargo test --locked -p cgp-concurrency-tests --all-features --doc
 cargo nextest run --locked -p cgp-concurrency-tests --all-features --test fork_handlers -E 'test(admission::)'
 ```
-
-### Graph panic cleanup {.verification}
-
-With unwinding enabled, the [lifecycle tests](../crates/tests/cgp-concurrency-tests/tests/dispatch/graph_runs/lifecycle.rs)
-hold one sibling open and panic another step. The queued step never starts.
-Inline, the caller catches the original panic and drops the interrupted run.
-The guards confirm one release per input, active step and retained result.
-On both runtimes' local and worker executors, the run stays pending until
-the sibling exits and then returns the converted panic as a handler error.
-
-### Mapped graph requests {.verification .validation}
-
-The [dispatch cases](../crates/tests/cgp-concurrency-tests/tests/dispatch/mapped_graphs/configurations.rs)
-run nine caller behaviors inline and on both runtimes’ local and worker
-executors. Each test name identifies its configuration and behavior, for example
-`mapped_graphs::configurations::spawned::tokio_worker::resume_after_source_closure`.
-The request-limit case gives concurrent requests different node limits.
-
-- [Request-specific steps](../crates/tests/cgp-concurrency-tests/tests/dispatch/mapped_graphs.rs)
-  hold A open while B finishes. Only B registers and runs the signing step.
-  B returns a signed scan and A returns its original scan.
-- [Cancellation and intake](../crates/tests/cgp-concurrency-tests/tests/dispatch/stream_map/ownership/mapped_graphs.rs)
-  lend the map an open feed with a two-request cutoff. After cancellation,
-  A and B each yield one outcome on exit. Dropping the adapter leaves C
-  available on the original feed. Without the cutoff, polling after A exits
-  admits C while B is still gated.
-
-The inline
-[build approval workflow](../crates/tests/cgp-concurrency-tests/tests/acceptance/graph_checks.rs)
-reads B before A’s eventual error and exercises caller-owned shutdown. Closing the
-feed and signalling the parent yields two cancellations and zero approvals.
-A separate [worker overlap test](../crates/tests/cgp-concurrency-tests/tests/dispatch/executor/parallel.rs)
-gates one node from each request on different worker threads before either finishes.
-The [parallel node failure tests](../crates/tests/cgp-concurrency-tests/tests/dispatch/graph_runs/parallel.rs)
-check the original graph error after active parallel work finishes.
-
-Run the matrix together with the inline workflow using
-
-```sh
-cargo nextest run --locked -p cgp-concurrency-tests --all-features -E 'test(mapped_graphs::configurations) | test(graph_checks::)'
-```
-
-For direct graph validation and lifecycle checks, run the shared executor cases
-using `cargo nextest run --locked -p cgp-concurrency-tests --all-features --test dispatch -E 'test(graph_runs::)'`.
 
 ### Handler extension checks {.verification}
 

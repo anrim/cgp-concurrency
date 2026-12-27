@@ -46,10 +46,6 @@ name = "streams"
 harness = false
 
 [[bench]]
-name = "mapped_graphs"
-harness = false
-
-[[bench]]
 name = "stream_reports"
 harness = false
 required-features = ["smol", "tokio"]
@@ -79,7 +75,6 @@ criterion = { version = "0.7", default-features = false }
 futures-util = { version = "0.3", default-features = false }
 futures-lite = "2.6"
 mod-alloc = "1.1"
-proptest = { version = "1", default-features = false, features = ["std"] }
 tempfile = { version = "3", default-features = false }
 
 [lints]

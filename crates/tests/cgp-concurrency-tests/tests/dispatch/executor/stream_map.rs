@@ -10,14 +10,12 @@ use futures_lite::future::poll_once;
 use futures_util::stream::{self, Stream, StreamExt};
 
 use super::*;
-use crate::stream_map::ownership::mapped_graphs::GatedGraph;
 use crate::stream_map::ownership::{self, GatedItem, WaitForRelease};
 use crate::stream_map::{PlacementMap, PlacementTag, ReadOnThread};
 
 impl_send_handler!([R: Send + Sync] (Worker<R>, PlacementTag, Receiver<u8>) for ReadOnThread);
 impl_send_handler!([R: Send + Sync] (Worker<R>, (), GatedItem) for WaitForRelease);
 impl_send_handler!([R: Send + Sync] (Worker<R>, (), GatedItem) for ownership::SelectReleased);
-impl_send_handler!([R: CanSpawnTask + Send + Sync + 'static] (Worker<R>, (), [GatedItem; 2]) for GraphHandlers<GatedGraph>);
 
 type JobResult<T> = Result<(ThreadId, T), String>;
 

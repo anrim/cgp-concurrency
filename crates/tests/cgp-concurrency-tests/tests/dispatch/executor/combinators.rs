@@ -142,10 +142,10 @@ where
     Join<Product![Check, Check]>: AsyncComputer<
             App<R>,
             (),
-            Product![Node, Node],
+            Product![CheckInput, CheckInput],
             Output = Product![Result<char, String>, Result<char, String>],
         >,
-    Serial: AsyncComputer<App<R>, (), PairStream<Node>, Output = Vec<Result<char, String>>>,
+    Serial: AsyncComputer<App<R>, (), PairStream<CheckInput>, Output = Vec<Result<char, String>>>,
 {
     // A fixed join owns both children. Dropping it must wake both gates.
     let (send, events) = unbounded();
@@ -501,7 +501,7 @@ pub(super) async fn drop_local_filters<R: CanSpawnLocalTask + 'static>(app: &App
     drop_filter::<SerialFilter, _>(app, Placement::Local).await;
 }
 
-type Tracked = (Node, Sender<()>);
+type Tracked = (CheckInput, Sender<()>);
 #[cgp_impl(new Wait)]
 impl<R> Handler<(), &Tracked> for App<R> {
     type Output = bool;
