@@ -346,4 +346,4 @@ macro_rules! cases {
     };
 }
 
-crate::graph_executors::graph_executors!(cases);
+crate::bindings::all_executors!(cases);

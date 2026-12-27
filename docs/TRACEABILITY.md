@@ -21,7 +21,7 @@ Only passing evidence for the relevant commit and modes meets the
 
 - **Handlers and streams** — [Pipeline](#pipeline) · [Routing](#routing) · [Open stream](#open-stream) · [Parallel checks](#parallel-checks) · [Live results](#live-results) · [Ordered report](#ordered-report) · [Search](#search) · [Grouping](#grouping) · [Summary](#summary) · [Send recovery](#send-recovery) · [Connected stages](#connected-stages) · [Type-level queue](#stream-queue) · [Borrowed promotions](#borrowed-promotions) · [Ordered matching](#ordered-match) · [Stream routing](#stream-routing) · [Partitions](#stream-partition)
 - **Execution** — [Runtime choice](#runtime-choice) · [Placement](#execution-placement) · [Policy](#execution-policy) · [Blocking work](#blocking-work) · [Task ownership](#owned-task) · [Worker pool](#worker-pool) · [Stream load balancing](#stream-balance) · [Job group](#job-group)
-- **Graphs** — [Validation](#graph-validation) · [Execution](#graph-execution) · [Reuse](#graph-reuse) · [Concurrent requests](#concurrent-graphs) · [Shutdown](#graph-shutdown) · [Stream stage](#graph-stage) · [Topology](#graph-topology) · [Indexed nodes](#graph-generics) · [Typed inputs](#graph-signatures) · [Branches](#graph-branches) · [Package](#graph-boundary)
+- **Graphs** — [Stream stage](#graph-stage) · [Topology](#graph-topology) · [Indexed nodes](#graph-generics) · [Typed inputs](#graph-signatures) · [Branches](#graph-branches) · [Package](#graph-boundary)
 - **Service instances** — [Durable queue](#durable-queue) · [Remote retry](#remote-retry) · [Remote workers](#remote-workers) · [Partition handoff](#partition-handoff)
 - **Measurement** — [Capacity](#destination-capacity) · [Load](#destination-load) · [Stage counts](#stream-observation) · [Diagnostics](#diagnostics) · [Performance](#performance)
 - **Independent proposals** — [Named results](#named-results) · [Conversion](#conversion) · [Image approval](#build-approval) · [Build requests](#build-requests) · [Run history and recovery](#workflow-recovery)
@@ -364,7 +364,7 @@ The publisher lends a named receiver to a partition with all five upstream bindi
 | --- | --- | --- | --- | --- |
 | [Poll borrowed work inline](REQUIREMENTS.md#req-poll-borrowed-work-inline) | [Execution policy] | [Executors] · [v0.8.0], [v0.4.0], [v0.2.0] | [Executor type checks], [Join ordering] | Documented |
 | [Run owned work on a local executor](REQUIREMENTS.md#req-run-owned-work-on-a-local-executor) | [Execution policy] | [Executors] · [v0.8.0], [v0.1.0] | [Executor type checks], [Local tasks] | Documented |
-| [Run independent work on worker threads](REQUIREMENTS.md#req-run-independent-work-on-worker-threads) | [Task ownership] | [Executors] · [v0.8.0], [v0.3.0], [v0.1.0] | [Executor type checks], [Worker overlap], [Parallel graph] | Documented |
+| [Run independent work on worker threads](REQUIREMENTS.md#req-run-independent-work-on-worker-threads) | [Task ownership] | [Executors] · [v0.8.0], [v0.3.0], [v0.1.0] | [Executor type checks], [Worker overlap] | Documented |
 | [Require transferable worker inputs](REQUIREMENTS.md#req-require-transferable-worker-inputs) | [Map admission] | [Worker handlers] | [Executor type checks] | Documented |
 | [Allow exclusive access on workers](REQUIREMENTS.md#req-allow-exclusive-access-on-workers) | [Worker transfers] | [Owned predicate] | [Worker branches] | Documented |
 
@@ -374,7 +374,7 @@ The publisher lends a named receiver to a partition with all five upstream bindi
 
 | Requirement | Design | Task or implementation | Verification | Status |
 | --- | --- | --- | --- | --- |
-| [Replace a group or graph runner](REQUIREMENTS.md#req-replace-a-group-or-graph-runner) | [Provider contracts] | [Parallel policy], [Graph runner] · [v0.8.0], [v0.7.0] | [Policy selection], [Custom runner] | Documented |
+| [Replace a group provider](REQUIREMENTS.md#req-replace-a-group-or-graph-runner) | [Provider contracts] | [Parallel policy] · [v0.8.0], [v0.7.0] | [Policy selection] | Documented |
 | [Reject an incompatible execution choice](REQUIREMENTS.md#req-reject-an-incompatible-execution-choice) | [Group selection] | [Parallel policy] | [Policy type checks], [Result type] | Documented |
 | [Choose where to submit a group](REQUIREMENTS.md#req-choose-where-to-submit-a-group) | [Forking] | [Group admission] · [v0.7.0], [v0.4.0] | [Admission cases] | Documented |
 | [Use an ordered group result in generic code](REQUIREMENTS.md#req-use-an-ordered-group-result-in-generic-code) | [Group selection] | [Fork] | [Generic outcomes] | Documented |
@@ -412,7 +412,7 @@ The publisher lends a named receiver to a partition with all five upstream bindi
 | [Distinguish task outcomes](REQUIREMENTS.md#req-distinguish-task-outcomes) | [Task outcomes] | [Task outcome] · [v0.5.0], [v0.1.0] | [Owner scenarios], [Executor loss] | Documented |
 | [Preserve the original panic](REQUIREMENTS.md#req-preserve-the-original-panic) | [Task outcomes] | [Task completion] | [Owner scenarios] | Documented |
 | [Report a spawned handler failure](REQUIREMENTS.md#req-report-a-spawned-handler-failure) | [Task ownership] | [Task dispatch] · [v0.8.0] | [Branch errors] | Documented |
-| [Propagate an inline panic](REQUIREMENTS.md#req-propagate-an-inline-panic) | [Task outcomes] | [Inline dispatch] | [Inline panic], [Graph lifecycle], [Queue handler failure] | Documented |
+| [Propagate an inline panic](REQUIREMENTS.md#req-propagate-an-inline-panic) | [Task outcomes] | [Inline dispatch] | [Inline panic], [Queue handler failure] | Documented |
 
 ## Destination capacity {.traceability}
 
@@ -575,82 +575,6 @@ The publisher lends a named receiver to a partition with all five upstream bindi
 | [Submit a group after cancellation](REQUIREMENTS.md#req-submit-a-group-after-cancellation) | [Forking] | [Fork] | [Admission cases], [Pre-cancelled submission](TESTING.md#tagged-calls-and-group-shutdown "Verifies") | Documented |
 | [Drop a group independently](REQUIREMENTS.md#req-drop-a-group-independently) | [Forking] | [Fork] | [Group cancellation] | Documented |
 
-## Graph validation {.traceability}
-
-The registered graph rows through [shutdown](#graph-shutdown) track
-v0.13. The [stream stage](#graph-stage) and [package](#graph-boundary)
-track the v0.14 replacement. Retire obsolete rows and links with the
-registered API.
-
-[Catch invalid dependencies before work starts](REQUIREMENTS.md#need-graph-validation) · [Caller workflow](TESTING.md#case-graph-validation "Validates")
-
-| Requirement | Design | Task or implementation | Verification | Status |
-| --- | --- | --- | --- | --- |
-| [Check graph input types](REQUIREMENTS.md#req-check-graph-input-types) | [Graph edges] | [Graph builder] · [v0.6.0] | [Graph type checks] | Documented |
-| [Prevent a second move](REQUIREMENTS.md#req-prevent-a-second-move) | [Graph edges] | [Graph builder] · [v0.6.0] | [Graph type checks] | Documented |
-| [Reject invalid graphs before execution](REQUIREMENTS.md#req-reject-invalid-graphs-before-execution) | [Scheduling] | [Graph builder], [Graph runner] · [v0.6.0] | [Direct runs], [Generated graphs] | Documented |
-| [Validate the whole graph](REQUIREMENTS.md#req-validate-the-whole-graph) | [Scheduling] | [Graph runner] | [Direct runs], [Generated graphs] | Documented |
-| [Validate before cancellation](REQUIREMENTS.md#req-validate-before-cancellation) | [Graph failure] | [Graph runner] | [Direct runs] | Documented |
-
-## Graph execution {.traceability}
-
-[Run steps when their dependencies are ready](REQUIREMENTS.md#need-graph-execution) · [Caller workflow](TESTING.md#case-graph-execution "Validates") · [Log report](../crates/tests/cgp-concurrency-tests/examples/graph_workflows.rs "Validates") · [Workflow runs] · [v0.6.0](../CHANGELOG.md#graph-handlers "Addresses")
-
-| Requirement | Design | Task or implementation | Verification | Status |
-| --- | --- | --- | --- | --- |
-| [Start steps with satisfied prerequisites](REQUIREMENTS.md#req-start-steps-with-satisfied-prerequisites) | [Scheduling] | [Graph runner] · [v0.7.0], [v0.6.0] | [Graph schedules], [Executor cases] | Documented |
-| [Order steps without passing data](REQUIREMENTS.md#req-order-steps-without-passing-data) | [Graph edges] | [Graph runner] | [Graph schedules] | Documented |
-| [Respect the graph step limit](REQUIREMENTS.md#req-respect-the-graph-step-limit) | [Scheduling] | [Graph runner] | [Graph schedules] | Documented |
-| [Move or share graph outputs](REQUIREMENTS.md#req-move-or-share-graph-outputs) | [Graph edges] | [Graph builder] · [v0.8.0], [v0.6.0] | [Direct runs] | Documented |
-| [Release a shared result after its last read](REQUIREMENTS.md#req-release-a-shared-result-after-its-last-read) | [Graph edges] | [Shared storage] | [Direct runs] | Documented |
-| [Return requested outputs in caller order](REQUIREMENTS.md#req-return-requested-outputs-in-caller-order) | [Scheduling] | [Graph outputs] · [v0.6.0] | [Graph schedules], [Executor cases] | Documented |
-| [Run unrequested steps](REQUIREMENTS.md#req-run-unrequested-steps) | [Scheduling] | [Graph runner], [Worker graphs] | [Direct runs], [Unread worker output] | Documented |
-
-## Graph reuse {.traceability}
-
-[Reuse a graph in a pipeline or another graph](REQUIREMENTS.md#need-graph-reuse) · [Caller workflow](TESTING.md#case-graph-reuse "Validates") · [Endpoint lookup](../crates/tests/cgp-concurrency-tests/examples/graph_workflows.rs "Validates") · [Workflow runs] · [v0.6.0](../CHANGELOG.md#graph-handlers "Addresses")
-
-| Requirement | Design | Task or implementation | Verification | Status |
-| --- | --- | --- | --- | --- |
-| [Reuse a graph as one operation](REQUIREMENTS.md#req-reuse-a-graph-as-one-operation) | [Graph handlers] | [Graph adapter] · [v0.8.0], [v0.6.0] | [Nested graphs] | Documented |
-| [Choose steps for each request](REQUIREMENTS.md#req-choose-steps-for-each-request) | [Graph handlers] | [Graph adapter] | [Request-specific steps], [Mapped requests] | Documented |
-| [Hold a parent slot for a nested graph](REQUIREMENTS.md#req-hold-a-parent-slot-for-a-nested-graph) | [Limit scope] | [Graph adapter] · [v0.6.0] | [Nested graphs], [Spawned nesting] | Documented |
-| [Select graph outputs in Rust and Hypershell](REQUIREMENTS.md#req-select-graph-outputs-in-rust-and-hypershell) | [Hypershell] | [Graph commands] · [v0.8.0] | [Command graphs] | Documented |
-| [Reject invalid command references](REQUIREMENTS.md#req-reject-invalid-command-references) | [Hypershell] | [Command parser] | [Invalid edges] | Documented |
-| [Set one limit per graph run](REQUIREMENTS.md#req-set-one-limit-per-graph-run) | [Hypershell] | [Graph commands] · [v0.6.0] | [Command graphs] | Documented |
-| [Reject incomplete graph runs](REQUIREMENTS.md#req-reject-incomplete-graph-runs) | [Scheduling] | [Graph runner] · [v0.6.0] | [Direct runs] | Documented |
-
-## Concurrent graphs {.traceability}
-
-[Run the same graph for several requests at once](REQUIREMENTS.md#need-concurrent-graphs) · [Caller workflow](TESTING.md#case-concurrent-graphs "Validates") · [v0.11.0](../CHANGELOG.md#run-more-than-one-request-at-once "Addresses")
-
-| Requirement | Design | Task or implementation | Verification | Status |
-| --- | --- | --- | --- | --- |
-| [Match a direct graph call](REQUIREMENTS.md#req-match-a-direct-graph-call) | [Graph handlers] | [Mapped graphs] | [Mapped requests] | Documented |
-| [Deliver a ready peer](REQUIREMENTS.md#req-deliver-a-ready-peer) | [Graph handlers] | [Mapped graphs] | [Mapped requests] | Documented |
-| [Isolate overlapping graph requests](REQUIREMENTS.md#req-isolate-overlapping-graph-requests) | [Graph handlers] | [Mapped graphs] · [v0.11.0] | [Mapped requests] | Documented |
-| [Bound graph requests and steps independently](REQUIREMENTS.md#req-bound-graph-requests-and-steps-independently) | [Limit scope] | [Mapped graphs] · [v0.11.0] | [Mapped requests] | Documented |
-| [Run separate graphs on separate workers](REQUIREMENTS.md#req-run-separate-graphs-on-separate-workers) | [Graph handlers] | [Worker graphs] | [Worker overlap] | Documented |
-| [Resume a read with active graphs](REQUIREMENTS.md#req-resume-a-read-with-active-graphs) | [Graph handlers] | [Mapped graphs] | [Mapped requests] | Documented |
-| [Drain accepted requests after input closes](REQUIREMENTS.md#req-drain-accepted-requests-after-input-closes) | [Graph handlers] | [Mapped graphs] · [v0.11.0] | [Mapped requests] | Documented |
-| [Cancel overlapping graphs together](REQUIREMENTS.md#req-cancel-overlapping-graphs-together) | [Graph handlers] | [Graph scope] · [v0.11.0] | [Mapped requests] | Documented |
-| [Stop graph intake on an open feed](REQUIREMENTS.md#req-stop-graph-intake-on-an-open-feed) | [Graph handlers] | [Graph scope] | [Graph intake], [Mapped requests] | Documented |
-| [Drop a stream of active graphs](REQUIREMENTS.md#req-drop-a-stream-of-active-graphs) | [Graph handlers] | [Mapped graphs] · [v0.11.0] | [Mapped requests], [Mapped cleanup] | Documented |
-
-## Graph shutdown {.traceability}
-
-[Stop a graph and keep the original error](REQUIREMENTS.md#need-graph-shutdown) · [Caller workflow](TESTING.md#case-graph-shutdown "Validates")
-
-| Requirement | Design | Task or implementation | Verification | Status |
-| --- | --- | --- | --- | --- |
-| [Drain active steps after failure](REQUIREMENTS.md#req-drain-active-steps-after-failure) | [Graph failure] | [Graph runner] · [v0.8.0], [v0.6.0] | [Graph lifecycle] | Documented |
-| [Drain a graph after a task failure](REQUIREMENTS.md#req-drain-a-graph-after-a-task-failure) | [Graph failure] | [Graph runner] | [Graph lifecycle], [Panic cleanup](TESTING.md#graph-panic-cleanup "Verifies") | Documented |
-| [Keep cancellation under caller control](REQUIREMENTS.md#req-keep-cancellation-under-caller-control) | [Graph failure] | [Graph scope] | [Graph lifecycle] | Documented |
-| [Determine when a parallel step fails](REQUIREMENTS.md#req-determine-when-a-parallel-step-fails) | [Graph failure] | [Graph runner] | [Parallel failure] | Documented |
-| [Cancel a graph scope](REQUIREMENTS.md#req-cancel-a-graph-scope) | [Graph failure] | [Graph scope] · [v0.8.0], [v0.6.0] | [Nested scopes] | Documented |
-| [Await a cancelled graph](REQUIREMENTS.md#req-await-a-cancelled-graph) | [Graph failure] | [Graph runner] | [Graph lifecycle], [Nested scopes] | Documented |
-| [Release a dropped graph run](REQUIREMENTS.md#req-release-a-dropped-graph-run) | [Graph failure] | [Graph runner] · [v0.6.0] | [Graph lifecycle] | Documented |
-
 ## Graph stage {#graph-stage .traceability}
 
 [Attach one graph to one request or a feed](REQUIREMENTS.md#need-graph-stage) · [Planned workflow](TESTING.md#graph-stage-checks "Validates")
@@ -663,7 +587,7 @@ registered API.
 | [Limit direct graph intake](REQUIREMENTS.md#req-graph-stage-demand) | [DAG lifecycle] | [Attach graph input] | [Graph stage checks] | Planned |
 | [Settle one graph per item](REQUIREMENTS.md#req-settle-graph-item) | [DAG lifecycle] | [Attach graph input], [Infer graph inputs], [Bound DAG jobs] | [Graph stage checks], [Owned DAG checks], [DAG admission checks] | Planned |
 | [Use the same stage for a direct call](REQUIREMENTS.md#req-graph-one-path) | [One stream driver] | [Attach graph input] | [Graph stage checks] | Planned |
-| [Keep the singleton adapter lightweight](REQUIREMENTS.md#req-graph-singleton-cost) | [One stream driver] | [Retire dynamic graphs], [Attach graph input] | [Graph retirement checks], [Graph singleton checks] | Planned |
+| [Keep the singleton adapter lightweight](REQUIREMENTS.md#req-graph-singleton-cost) | [One stream driver] | [Attach graph input] | [Graph baseline], [Graph singleton checks] | Partial. v0.13.0 measured. Direct `Dag` comparison pending. |
 | [Keep a pending graph with the stage](REQUIREMENTS.md#req-graph-stage-owner) | [DAG lifecycle] | [Attach graph input], [Infer graph inputs], [Bound DAG jobs] | [Graph stage checks], [Owned DAG checks], [DAG admission checks] | Planned |
 | [Wake an idle DAG on cancellation](REQUIREMENTS.md#req-dag-idle-cancel) | [DAG lifecycle] | [Attach graph input] | [Graph stage checks] | Planned |
 | [Account for a request racing cancellation](REQUIREMENTS.md#req-dag-admission-cutoff) | [DAG lifecycle] | [Attach graph input] | [Graph stage checks] | Planned |
@@ -676,6 +600,7 @@ registered API.
 [Graph stage checks]: TESTING.md#graph-stage-checks "Verifies"
 [Graph singleton checks]: TESTING.md#graph-singleton-checks "Verifies"
 [Graph retirement checks]: TESTING.md#graph-retirement-checks "Verifies"
+[Graph baseline]: TESTING.md#graph-baseline "Verifies"
 [Owned DAG checks]: TESTING.md#graph-owned-checks "Verifies"
 [DAG admission checks]: TESTING.md#dag-admission-checks "Verifies"
 [Attach graph input]: ROADMAP.md#attach-graph "Addresses"
@@ -778,21 +703,21 @@ registered API.
 
 ## Graph package {#graph-boundary .traceability}
 
-[Choose graph planning and execution independently](REQUIREMENTS.md#need-graph-boundary) · [Planned workflow](TESTING.md#graph-package-checks "Validates")
+[Choose graph planning and execution independently](REQUIREMENTS.md#need-graph-boundary) · [Facade isolation](TESTING.md#graph-retirement-checks "Validates") · [Planned workflow](TESTING.md#graph-package-checks "Validates")
 
 | Requirement | Design | Task or implementation | Verification | Status |
 | --- | --- | --- | --- | --- |
 | [Check the graph without a runtime](REQUIREMENTS.md#req-graph-pure-plan) | [Graph dependency direction] | [Check graph plans] | [Graph package checks] | Planned |
 | [Enable graph execution separately](REQUIREMENTS.md#req-graph-execution-option) | [Graph dependency direction] | [Attach graph input] | [Graph package checks] | Planned |
 | [Execute a fixed DAG without a graph scheduler](REQUIREMENTS.md#req-dag-no-runner) | [Graph dependency direction], [DAG wiring] | [Attach graph input], [Infer graph inputs], [Bound DAG jobs] | [Graph package checks], [Owned DAG checks], [DAG admission checks] | Planned |
-| [Exclude dynamic graphs from every build](REQUIREMENTS.md#req-graph-registration-choice) | [Graph dependency direction] | [Retire dynamic graphs] | [Graph retirement checks] | Planned |
+| [Exclude dynamic graphs from every build](REQUIREMENTS.md#req-graph-registration-choice) | [Graph dependency direction] | [Facade features], [Facade exports] | [Consumer builds], [Graph retirement checks] | Documented |
 | [Retain ownership across the package boundary](REQUIREMENTS.md#req-graph-extracted-owner) | [Graph dependency direction], [DAG lifecycle] | [Attach graph input], [Bound DAG jobs], [Transfer graph results] | [Graph stage checks], [DAG admission checks], [Graph signature checks] | Planned |
-| [Use concurrency independently](REQUIREMENTS.md#req-graph-free-facade) | [Graph dependency direction] | [Retire dynamic graphs] | [Graph retirement checks] | Planned |
+| [Use concurrency independently](REQUIREMENTS.md#req-graph-free-facade) | [Graph dependency direction] | [Facade features] | [Consumer builds], [Graph retirement checks] | Documented |
 
 [Graph dependency direction]: DESIGN.md#graph-extraction "Realizes"
 [Graph package checks]: TESTING.md#graph-package-checks "Verifies"
 [Check graph plans]: ROADMAP.md#plan-graph-package "Addresses"
-[Retire dynamic graphs]: ROADMAP.md#extract-graph-package "Addresses"
+[Facade exports]: ../crates/main/cgp-concurrency/src/lib.rs "Implements"
 
 ## Durable queue {.traceability}
 
@@ -902,9 +827,9 @@ registered API.
 
 | Requirement | Design | Task or implementation | Verification | Status |
 | --- | --- | --- | --- | --- |
-| [Measure the cost of a single graph request](REQUIREMENTS.md#req-measure-the-cost-of-a-single-graph-request) | [Cost comparisons] | [Graph workload] · [v0.11.0] | [Singleton timings] | Documented |
+| [Measure the cost of a single graph request](REQUIREMENTS.md#req-measure-the-cost-of-a-single-graph-request) | [Cost comparisons] | [Graph workload] · [v0.11.0] | [Singleton timings] | Partial. v0.13.0 timings only. Repeat for `Dag`. |
 | [Compare throughput and memory use](REQUIREMENTS.md#req-compare-throughput-and-memory-use) | [Cost comparisons] | [Stream workload] · [v0.3.0] | [Stream comparison], [Measurement method](TESTING.md#compare-stream-costs "Verifies") | Documented |
-| [Compare graph concurrency limits](REQUIREMENTS.md#req-compare-graph-concurrency-limits) | [Cost comparisons] | [Graph workload] · [v0.11.0] | [Overlap timings] | Documented |
+| [Compare graph concurrency limits](REQUIREMENTS.md#req-compare-graph-concurrency-limits) | [Cost comparisons] | [Graph workload] · [v0.11.0] | [Overlap timings] | Partial. v0.13.0 timings only. Repeat for `Dag`. |
 | [Measure group overhead](REQUIREMENTS.md#req-measure-group-overhead) | [Cost comparisons] | [Group workload] | [Fork baseline] | Documented |
 
 ## Named results {#named-results .traceability}
@@ -995,7 +920,7 @@ registered API.
 [v0.1.0]: ../CHANGELOG.md#spawn-and-cancel-tasks "Delivers"
 [Queue release]: ../CHANGELOG.md#declare-a-reusable-pipeline "Delivers"
 
-[Workflow runs]: TESTING.md#log-file-and-graph-workflows "Validates"
+[Workflow runs]: TESTING.md#log-and-file-workflows "Validates"
 
 [Admission]: DESIGN.md#admit-individual-stream-items "Realizes"
 [Batch drop]: DESIGN.md#stop-consuming-a-stream-of-batches "Realizes"
@@ -1038,11 +963,7 @@ registered API.
 [Drain]: DESIGN.md#reading-and-waiting "Realizes"
 [Execution policy]: DESIGN.md#choosing-execution-policy "Realizes"
 [Forking]: DESIGN.md#fork-owned-tasks "Realizes"
-[Graph edges]: DESIGN.md#edges-and-ownership "Realizes"
-[Graph failure]: DESIGN.md#failure-cancellation-and-drop "Realizes"
-[Graph handlers]: DESIGN.md#use-a-graph-as-a-handler "Realizes"
 [Group selection]: DESIGN.md#selecting-execution-for-a-parallel-group "Realizes"
-[Hypershell]: DESIGN.md#hypershell-graph-definitions "Realizes"
 [Image providers]: DESIGN.md#image-approval "Realizes"
 [Limit scope]: DESIGN.md#scope-of-concurrency-limits "Realizes"
 [Map admission]: DESIGN.md#admission-errors-and-drop "Realizes"
@@ -1058,7 +979,6 @@ registered API.
 [Publishing]: DESIGN.md#publish-into-a-stream-or-router "Realizes"
 [Queue recovery]: DESIGN.md#durable-queue-recovery "Realizes"
 [Run history]: DESIGN.md#workflow-history "Realizes"
-[Scheduling]: DESIGN.md#validation-and-scheduling "Realizes"
 [Sequential operations]: DESIGN.md#combining-inputs-searching-and-running-effects "Realizes"
 [Proxy composition]: DESIGN.md#proxy-composition "Realizes"
 [Service boundaries]: DESIGN.md#work-across-service-instances "Realizes"
@@ -1148,7 +1068,6 @@ registered API.
 [Blocking pool]: ../crates/rtes/cgp-concurrency-runtime/src/blocking_executor.rs "Implements"
 [Borrowed adapters]: ../crates/main/cgp-handler-extra/src/borrowed.rs "Implements"
 [Branch]: ../crates/main/cgp-handler-extra/src/branch.rs "Implements"
-[Command parser]: ../crates/macros/cgp-concurrency-macros/src/lib.rs "Implements"
 [Connection binding]: ../crates/main/cgp-concurrency/src/stream/connection/execution.rs "Implements"
 [Context binding]: ../crates/main/cgp-concurrency/src/executor/context.rs "Implements"
 [Dual input]: ../crates/tests/cgp-concurrency-tests/examples/stream_fold/main.rs "Implements"
@@ -1159,13 +1078,7 @@ registered API.
 [For each]: ../crates/main/cgp-concurrency/examples/for_each/main.rs "Implements"
 [Fork]: ../crates/main/cgp-concurrency/src/fork/mod.rs "Implements"
 [Fork admission]: ../crates/main/cgp-concurrency/src/fork/tasks.rs "Implements"
-[Graph adapter]: ../crates/main/cgp-concurrency/src/graph/composite.rs "Implements"
-[Graph builder]: ../crates/main/cgp-concurrency/src/graph/mod.rs "Implements"
-[Graph commands]: ../crates/main/cgp-concurrency/src/hypershell.rs "Implements"
-[Graph outputs]: ../crates/main/cgp-concurrency/src/graph/outputs.rs "Implements"
-[Graph runner]: ../crates/main/cgp-concurrency/src/graph/runner.rs "Implements"
-[Graph scope]: ../crates/main/cgp-concurrency/src/graph/scope.rs "Implements"
-[Graph workload]: ../crates/tests/cgp-concurrency-tests/benches/mapped_graphs.rs "Implements"
+[Graph workload]: https://github.com/anrim/cgp-concurrency/blob/4a43d9e7122ef0c324e8834f0d84a7444d78b03f/crates/tests/cgp-concurrency-tests/benches/mapped_graphs.rs "Implements"
 [Group admission]: ../crates/main/cgp-concurrency/src/fork/spawn.rs "Implements"
 [Group workload]: ../crates/tests/cgp-concurrency-tests/benches/task_batches.rs "Implements"
 [Handler crate]: ../crates/main/cgp-handler-extra/Cargo.toml "Implements"
@@ -1178,7 +1091,6 @@ registered API.
 [Queue provider]: ../crates/main/cgp-concurrency/src/stream/queue.rs "Implements"
 [Log command]: ../crates/tests/cgp-concurrency-tests/examples/http_logs/command.rs "Implements"
 [Macro exports]: ../crates/main/cgp-concurrency/src/lib.rs "Implements"
-[Mapped graphs]: ../crates/main/cgp-concurrency/examples/graph_checks.rs "Implements"
 [Match cases]: ../crates/main/cgp-handler-extra/src/match_handlers.rs "Implements"
 [Keyed partition]: ../crates/main/cgp-concurrency/src/stream/partition.rs "Implements"
 [Revision publisher]: ../crates/main/cgp-concurrency/examples/publish_revisions.rs "Implements"
@@ -1194,7 +1106,6 @@ registered API.
 [Prelude]: ../crates/main/cgp-concurrency/src/prelude.rs "Implements"
 [Publishing fixture]: ../crates/tests/cgp-concurrency-tests/tests/dispatch/input_combinators/publishing.rs "Implements"
 [Search]: ../crates/main/cgp-handler-extra/src/search.rs "Implements"
-[Shared storage]: ../crates/main/cgp-concurrency/src/graph/storage.rs "Implements"
 [Stream adapters]: ../crates/main/cgp-handler-extra/src/stream.rs "Implements"
 [Stream workload]: ../crates/tests/cgp-concurrency-tests/benches/stream_reports.rs "Implements"
 [Task completion]: ../crates/rtes/cgp-concurrency-runtime/src/completion.rs "Implements"
@@ -1204,7 +1115,6 @@ registered API.
 [Task spawners]: ../crates/rtes/cgp-concurrency-runtime/src/spawn.rs "Implements"
 [Token]: ../crates/rtes/cgp-concurrency-runtime/src/cancellation.rs "Implements"
 [Validate]: ../crates/main/cgp-handler-extra/src/validate.rs "Implements"
-[Worker graphs]: ../crates/main/cgp-concurrency/src/graph/worker.rs "Implements"
 [Worker handlers]: ../crates/main/cgp-concurrency/src/send_handler.rs "Implements"
 [Zip]: ../crates/main/cgp-concurrency/examples/zip/main.rs "Implements"
 
@@ -1223,7 +1133,6 @@ registered API.
 [Collection cases]: ../crates/tests/cgp-concurrency-tests/tests/map_collections.rs "Verifies"
 [Command calls]: ../crates/tests/cgp-concurrency-tests/examples/http_logs/tests/command.rs "Verifies"
 [Command doctests]: ../crates/tests/cgp-concurrency-tests/README.md#dispatch-a-raw-log-command "Verifies"
-[Command graphs]: ../crates/tests/cgp-concurrency-tests/tests/graphs/hypershell.rs "Verifies"
 [Compiler matrix]: ../.github/workflows/tests.yml "Verifies"
 [Compose streams]: ../crates/tests/cgp-concurrency-tests/tests/dispatch/stream_map/composition.rs "Verifies"
 [Composed search]: ../crates/tests/cgp-concurrency-tests/tests/dispatch/input_combinators/search.rs "Verifies"
@@ -1231,11 +1140,8 @@ registered API.
 [Consumer builds]: ../scripts/check-facade-features.sh "Verifies"
 [Consumer checks]: TESTING.md#consumer-exit "Verifies"
 [Conversion checks]: TESTING.md#conversion "Verifies"
-[Custom runner]: ../crates/tests/cgp-concurrency-tests/tests/dispatch/graph_runs.rs "Verifies"
 [Destination checks]: TESTING.md#build-destinations "Verifies"
-[Direct runs]: ../crates/tests/cgp-concurrency-tests/tests/dispatch/graph_runs.rs "Verifies"
 [Dual source]: ../crates/tests/cgp-concurrency-tests/examples/stream_fold/tests.rs "Verifies"
-[Executor cases]: ../crates/tests/cgp-concurrency-tests/tests/dispatch/executor.rs "Verifies"
 [Executor loss]: ../crates/tests/cgp-concurrency-tests/tests/task_ownership/executor_loss.rs "Verifies"
 [Executor type checks]: ../crates/main/cgp-concurrency/src/executor/mod.rs "Verifies"
 [Facade folds]: ../crates/tests/cgp-concurrency-tests/tests/facade/accumulate.rs "Verifies"
@@ -1247,12 +1153,7 @@ registered API.
 [Fork baseline]: ../crates/tests/cgp-concurrency-tests/benches/README.md#fork-handlers-baseline "Verifies"
 [Fork cases]: ../crates/tests/cgp-concurrency-tests/tests/fork_handlers.rs "Verifies"
 [Fork unit tests]: ../crates/main/cgp-concurrency/src/fork/tests.rs "Verifies"
-[Generated graphs]: ../crates/tests/cgp-concurrency-tests/tests/graphs/graph/properties.rs "Verifies"
 [Generic outcomes]: ../crates/tests/cgp-concurrency-tests/README.md#check-the-forkoutcomes-boundary "Verifies"
-[Graph intake]: ../crates/tests/cgp-concurrency-tests/tests/dispatch/stream_map/ownership/mapped_graphs.rs "Verifies"
-[Graph lifecycle]: ../crates/tests/cgp-concurrency-tests/tests/dispatch/graph_runs/lifecycle.rs "Verifies"
-[Graph schedules]: ../crates/tests/cgp-concurrency-tests/tests/graphs/graph.rs "Verifies"
-[Graph type checks]: ../crates/main/cgp-concurrency/src/graph/mod.rs "Verifies"
 [Group cancellation]: ../crates/tests/cgp-concurrency-tests/tests/fork_handlers/cancellation.rs "Verifies"
 [Group positions]: ../crates/main/cgp-concurrency/examples/partition/tests.rs "Verifies"
 [Handoff checks]: TESTING.md#test-partition-handoff "Verifies"
@@ -1262,7 +1163,6 @@ registered API.
 [Independent build]: TESTING.md#handler-extension-checks "Verifies"
 [Inline checks]: ../crates/tests/cgp-concurrency-tests/tests/dispatch/connection.rs "Verifies"
 [Inline panic]: ../crates/tests/cgp-concurrency-tests/tests/typed_join.rs "Verifies"
-[Invalid edges]: ../crates/macros/cgp-concurrency-macros/src/lib.rs "Verifies"
 [Join checks]: ../crates/main/cgp-concurrency/src/join.rs "Verifies"
 [Join ordering]: ../crates/tests/cgp-concurrency-tests/tests/typed_join.rs "Verifies"
 [Live map cases]: ../crates/tests/cgp-concurrency-tests/tests/dispatch/stream_map.rs "Verifies"
@@ -1270,13 +1170,9 @@ registered API.
 [Loss checks]: TESTING.md#test-remote-workers "Verifies"
 [Map checks]: TESTING.md#map-limits-and-delivery "Verifies"
 [Map ownership]: ../crates/tests/cgp-concurrency-tests/tests/dispatch/stream_map/ownership.rs "Verifies"
-[Mapped cleanup]: ../crates/tests/cgp-concurrency-tests/tests/dispatch/stream_map/ownership/mapped_graphs.rs "Verifies"
-[Mapped requests]: TESTING.md#mapped-graph-requests "Verifies"
 [Migration cases]: TESTING.md#stream-migration-coverage "Verifies"
 [Native control]: ../crates/tests/cgp-concurrency-tests/tests/task_ownership/native_control.rs "Verifies"
-[Nested graphs]: ../crates/tests/cgp-concurrency-tests/tests/graphs/graph_stage.rs "Verifies"
 [Nested limits]: ../crates/tests/cgp-concurrency-tests/tests/map_collections/admission.rs "Verifies"
-[Nested scopes]: ../crates/tests/cgp-concurrency-tests/tests/dispatch/graph_runs/nested.rs "Verifies"
 [Observer bindings]: TESTING.md#observer-bindings "Verifies"
 [Concurrent accounting]: TESTING.md#concurrent-accounting "Verifies"
 [Observation costs]: TESTING.md#compare-stream-costs "Verifies"
@@ -1287,13 +1183,11 @@ registered API.
 [Final count cost]: TESTING.md#final-count-cost "Verifies"
 [Final counts]: TESTING.md#final-counts "Verifies"
 [Delivery boundaries]: TESTING.md#delivery-boundaries "Verifies"
-[Overlap timings]: ../crates/tests/cgp-concurrency-tests/benches/README.md#overlapping-approvals "Verifies"
+[Overlap timings]: https://github.com/anrim/cgp-concurrency/blob/4a43d9e7122ef0c324e8834f0d84a7444d78b03f/crates/tests/cgp-concurrency-tests/benches/README.md#overlapping-approvals "Verifies"
 [Owned checks]: ../crates/tests/cgp-concurrency-tests/tests/dispatch/connection/owned.rs "Verifies"
 [Owned handoff]: ../crates/main/cgp-concurrency/src/stream/connection/owned.rs "Verifies"
 [Owner scenarios]: ../crates/tests/cgp-concurrency-tests/tests/task_ownership/scenarios.rs "Verifies"
 [Parallel cases]: ../crates/tests/cgp-concurrency-tests/tests/parallel.rs "Verifies"
-[Parallel failure]: ../crates/tests/cgp-concurrency-tests/tests/dispatch/graph_runs/parallel.rs "Verifies"
-[Parallel graph]: ../crates/main/cgp-concurrency/examples/parallel_graph.rs "Verifies"
 [Policy selection]: ../crates/tests/cgp-concurrency-tests/tests/parallel.rs "Verifies"
 [Policy type checks]: ../crates/main/cgp-concurrency/src/parallel.rs "Verifies"
 [Pool lifecycle]: ../crates/tests/cgp-concurrency-tests/tests/blocking/lifecycle.rs "Verifies"
@@ -1338,7 +1232,6 @@ registered API.
 [Rejected input]: ../crates/tests/cgp-concurrency-tests/tests/facade/composition/validation.rs "Verifies"
 [Replay checks]: TESTING.md#workflow-checkpoints "Verifies"
 [Report doctest]: ../crates/main/cgp-concurrency/src/join.rs "Verifies"
-[Request-specific steps]: ../crates/tests/cgp-concurrency-tests/tests/dispatch/mapped_graphs.rs "Verifies"
 [Restart checks]: TESTING.md#durable-queue-recovery "Verifies"
 [Result type]: ../crates/main/cgp-concurrency/src/group/handlers.rs "Verifies"
 [Proxy checks]: TESTING.md#proxy-checks "Verifies"
@@ -1407,18 +1300,16 @@ registered API.
 [Selection cases]: ../crates/tests/cgp-concurrency-tests/tests/dispatch/stream_map/selection.rs "Verifies"
 [Send ownership]: TESTING.md#case-send-recovery "Verifies"
 [Shared slots]: ../crates/tests/cgp-concurrency-tests/tests/blocking/offload.rs "Verifies"
-[Singleton timings]: ../crates/tests/cgp-concurrency-tests/benches/README.md#singleton-approval "Verifies"
+[Singleton timings]: https://github.com/anrim/cgp-concurrency/blob/4a43d9e7122ef0c324e8834f0d84a7444d78b03f/crates/tests/cgp-concurrency-tests/benches/README.md#singleton-approval "Verifies"
 [Source forms]: ../crates/tests/cgp-concurrency-tests/tests/acceptance/stream_inputs.rs "Verifies"
 [Spawned batches]: ../crates/tests/cgp-concurrency-tests/tests/dispatch/executor/ordered_batches.rs "Verifies"
-[Spawned nesting]: ../crates/tests/cgp-concurrency-tests/tests/dispatch/executor/nested_limit.rs "Verifies"
 [Storage checks]: TESTING.md#check-stream-storage "Verifies"
 [Stream comparison]: ../crates/tests/cgp-concurrency-tests/benches/README.md#bounded-map-comparison "Verifies"
 [Two feeds]: ../crates/main/cgp-concurrency/examples/drain_feeds.rs "Verifies"
-[Unread worker output]: ../crates/tests/cgp-concurrency-tests/tests/dispatch/executor/parallel.rs "Verifies"
 [Validation tests]: ../crates/main/cgp-handler-extra/tests/validate.rs "Verifies"
 [Waits]: TESTING.md#interrupted-waits "Verifies"
 [Worker branches]: ../crates/tests/cgp-concurrency-tests/tests/dispatch/executor/combinators.rs "Verifies"
-[Worker overlap]: ../crates/tests/cgp-concurrency-tests/tests/dispatch/executor/parallel.rs "Verifies"
+[Worker overlap]: ../crates/tests/cgp-concurrency-tests/tests/dispatch/executor/parallel/overlap.rs "Verifies"
 [Worker source]: ../crates/tests/cgp-concurrency-tests/tests/dispatch/executor/stream_map.rs "Verifies"
 [Yielding]: ../crates/tests/cgp-concurrency-tests/tests/facade/accumulate/yielding.rs "Verifies"
 [Zip checks]: ../crates/main/cgp-concurrency/examples/zip/tests.rs "Verifies"

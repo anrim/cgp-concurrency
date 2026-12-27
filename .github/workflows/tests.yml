@@ -97,8 +97,8 @@ jobs:
         run: rustup toolchain install "$NIGHTLY_TOOLCHAIN" --profile minimal
       - name: Verify handler doctest error codes
         run: cargo +"$NIGHTLY_TOOLCHAIN" test --locked -p cgp-handler-extra --doc
-      - name: Verify routing doctest error codes
-        run: 'cargo +"$NIGHTLY_TOOLCHAIN" test --locked -p cgp-concurrency --no-default-features --doc -- stream::route:: stream::partition::'
+      - name: Verify executor and routing doctest error codes
+        run: 'cargo +"$NIGHTLY_TOOLCHAIN" test --locked -p cgp-concurrency --no-default-features --doc -- executor:: stream::route:: stream::partition::'
       - run: cargo doc --locked --workspace --all-features --no-deps
         env:
           RUSTDOCFLAGS: -D warnings

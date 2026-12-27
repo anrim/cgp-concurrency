@@ -2,6 +2,16 @@
 
 [Task records through v0.10](https://github.com/anrim/cgp-concurrency/blob/v0.10.0/TASKS.md) · [Roadmap](docs/ROADMAP.md)
 
+## Unreleased
+
+### Removed
+
+**Breaking.** Removed dynamic graph registration (`HandlerGraph`, `DefineGraph`
+and `GraphHandlers`), node handles, custom runners and the dependency scheduler.
+The facade no longer ships `#[graph]` or depends on `cgp-concurrency-macros`.
+Existing graph users can stay on v0.13.0. Pipes, parallel handlers, streams
+and the `hypershell!` macro remain available.
+
 ## v0.13.0 — 2026-12-25
 
 Choose the first matching handler and reuse the same policy on a live
@@ -113,7 +123,7 @@ If the consumer exits successfully with items still queued, `wait()` reports `Co
 
 ### Run more than one request at once
 
-The [build approval example](crates/main/cgp-concurrency/examples/graph_checks.rs)
+The [build approval example](https://github.com/anrim/cgp-concurrency/blob/v0.11.0/crates/main/cgp-concurrency/examples/graph_checks.rs)
 runs the same dependency graph for multiple requests on the inline executor.
 A singleton yields the same approval as a direct call. With `map_limit` set to
 two, the caller receives B’s approval while A waits for smoke, then A’s
@@ -123,7 +133,7 @@ After dropping a pending read and closing the request sender, the caller can
 resume the map and receive both admitted graphs’ outcomes before EOF.
 Each graph applies its own node limit to its ready nodes.
 
-[Limit examples](docs/DESIGN.md#scope-of-concurrency-limits) · [Singleton latency and allocations](crates/tests/cgp-concurrency-tests/benches/README.md#singleton-approval) · [Overlapping graph throughput](crates/tests/cgp-concurrency-tests/benches/README.md#overlapping-approvals)
+[Limit examples](https://github.com/anrim/cgp-concurrency/blob/v0.11.0/DESIGN.md#scope-of-concurrency-limits) · [Singleton latency and allocations](https://github.com/anrim/cgp-concurrency/blob/v0.11.0/crates/tests/cgp-concurrency-tests/benches/README.md#singleton-approval) · [Overlapping graph throughput](https://github.com/anrim/cgp-concurrency/blob/v0.11.0/crates/tests/cgp-concurrency-tests/benches/README.md#overlapping-approvals)
 
 Dropping the owning map releases blocked inline nodes and the values held for
 their dependents. For local and worker tasks on Tokio and Smol, drop requests
@@ -134,13 +144,13 @@ admitted nodes. The default runner preserves a previously recorded handler
 failure and otherwise reports cancellation.
 
 The same seven request behaviors are verified inline and on Tokio and Smol
-local and worker executors. [Mapped graph checks](docs/TESTING.md#mapped-graph-requests)
+local and worker executors. [Mapped graph checks](https://github.com/anrim/cgp-concurrency/blob/v0.11.0/TESTING.md#mapped-graph-requests)
 
 In the inline benchmark, sending one request through a stream used three more
 allocations than calling the graph directly. With one response released each
 time the reader stalled, raising the request limit from one to two increased
 throughput from 537,780 to 554,870 approvals per second.
-[Workload and results](crates/tests/cgp-concurrency-tests/benches/README.md#mapped-request-graphs)
+[Workload and results](https://github.com/anrim/cgp-concurrency/blob/v0.11.0/crates/tests/cgp-concurrency-tests/benches/README.md#mapped-request-graphs)
 
 ## v0.10.0 — 2026-12-12
 
@@ -263,31 +273,31 @@ task that owns the pipe. [Execution contracts](docs/DESIGN.md#design-goals)
 - Bind `HandlerGraphRunnerComponent` for graph scheduling with any executor.
   The runner controls admission limits and dependency order. Custom runners
   that support all three executors take `ValidatedGraph<'_, Error, App::Executor>`.
-  [Custom runners](crates/main/cgp-concurrency/README.md#write-a-custom-graph-runner)
+  [Custom runners](https://github.com/anrim/cgp-concurrency/blob/v0.8.0/crates/main/cgp-concurrency/README.md#write-a-custom-graph-runner)
 
 ### Sharing, nesting and cancellation
 
 - Share a root and nest the same graph across all three providers. Use
   `WithGraphScope` for composition. A moved worker result needs `Send`.
   Sharing it through `Arc` also requires `Sync`.
-  [Registration guide](crates/main/cgp-concurrency/README.md#one-graph-with-three-executors)
-  · [Parallel graph](crates/main/cgp-concurrency/examples/parallel_graph.rs)
+  [Registration guide](https://github.com/anrim/cgp-concurrency/blob/v0.8.0/crates/main/cgp-concurrency/README.md#one-graph-with-three-executors)
+  · [Parallel graph](https://github.com/anrim/cgp-concurrency/blob/v0.8.0/crates/main/cgp-concurrency/examples/parallel_graph.rs)
 - Submit a graph coordinator or its enclosing pipe as one owned `Fork` job on Tokio or Smol.
   Wire the executor on the child context. For a worker job, check the entire
   graph or pipe with `impl_send_handler!`. The caller can drop the
   submitting context before joining.
-  [Worker graph example](crates/main/cgp-concurrency/README.md#fork-a-graph-as-one-owned-job)
+  [Worker graph example](https://github.com/anrim/cgp-concurrency/blob/v0.8.0/crates/main/cgp-concurrency/README.md#fork-a-graph-as-one-owned-job)
 - Connect a cancellable group to its graphs with `GraphScope::from_token(token)`
   on the child context. Calling `tasks.cancel()` signals the group immediately.
   Await the join to drain admitted nodes after nested admission stops. Each
   graph preserves any failure it recorded before cancellation. Spare
   output handles can outlive the run without retaining unused values.
-  [Cancel a worker graph](crates/main/cgp-concurrency/README.md#cancel-a-worker-graph)
+  [Cancel a worker graph](https://github.com/anrim/cgp-concurrency/blob/v0.8.0/crates/main/cgp-concurrency/README.md#cancel-a-worker-graph)
 - Keep the same Hypershell alias, command bindings and `limit_from` key across
   all three providers. Use `impl_send_handler!` to check one worker operation
   or group several `(Code, Input)` pairs under the same context and provider.
   Hypershell commands use `UseContext`.
-  [Hypershell guide](crates/main/cgp-concurrency/README.md#declare-a-graph-with-hypershell)
+  [Hypershell guide](https://github.com/anrim/cgp-concurrency/blob/v0.8.0/crates/main/cgp-concurrency/README.md#declare-a-graph-with-hypershell)
 
 ## v0.7.0 — 2026-12-06
 
@@ -316,7 +326,7 @@ and `Fork` for owned jobs that the caller can await later.
   [Container release example](crates/main/cgp-concurrency/examples/build/README.md)
 - Let the application [select execution per stage](crates/main/cgp-concurrency/README.md#choose-how-parallel-branches-run)
   with `ParallelHandlers<Jobs, UseContext>`. For branches with different
-  dependencies, the [two-root graph](crates/main/cgp-concurrency/examples/graph_checks.rs)
+  dependencies, the [two-root graph](https://github.com/anrim/cgp-concurrency/blob/v0.7.0/crates/main/cgp-concurrency/examples/graph_checks.rs)
   starts each check as soon as its own inputs are ready.
 - Choose jobs at the call site with [`Fork::<Jobs>::fork`](crates/main/cgp-concurrency/README.md#fork-handlers).
   The application selects a spawner and child context per job list. Existing
@@ -341,24 +351,24 @@ Graphs can borrow caller data and run without a Tokio or Smol adapter.
 - **Connect handlers.** Build a `HandlerGraph` with `root` and `then`. Move one
   output or an ordered product into the next handler, use `share()` for multiple
   readers, or use `order` to wait without passing a value.
-  Request just the outputs you need and receive them in the order you chose. [Run a graph](crates/main/cgp-concurrency/examples/run_graph.rs)
+  Request just the outputs you need and receive them in the order you chose. [Run a graph](https://github.com/anrim/cgp-concurrency/blob/v0.6.0/crates/main/cgp-concurrency/examples/run_graph.rs)
 - **Validate before starting work.** Rust checks input types and ownership.
   Before any handler starts, the graph rejects cycles, unknown nodes, references
   to another graph and a zero limit.
-  [Validation example](crates/main/cgp-concurrency/examples/validate_graph.rs)
+  [Validation example](https://github.com/anrim/cgp-concurrency/blob/v0.6.0/crates/main/cgp-concurrency/examples/validate_graph.rs)
 - **Compose and configure graphs.** Use `GraphHandlers<Definition>` in a pipe or
   as a nested node. Select the runner through `HandlerGraphRunnerComponent`.
   Each invocation has its own concurrency limit. A nested graph occupies one
-  slot in its parent. A custom runner that returns success early produces an incomplete-run error. [Pipeline example](crates/main/cgp-concurrency/examples/graph_stage.rs)
+  slot in its parent. A custom runner that returns success early produces an incomplete-run error. [Pipeline example](https://github.com/anrim/cgp-concurrency/blob/v0.6.0/crates/main/cgp-concurrency/examples/graph_stage.rs)
 - **Declare graphs in Hypershell.** Use `#[graph]` with `hypershell! { Graph[...] }`.
   Set `limit = N` or use `limit_from = Provider` to read a positive limit from
   the application once per run. The macro supports renamed Cargo dependencies.
-  [Hypershell example](crates/main/cgp-concurrency/examples/hypershell.rs)
+  [Hypershell example](https://github.com/anrim/cgp-concurrency/blob/v0.6.0/crates/main/cgp-concurrency/examples/hypershell.rs)
 - **Handle failure and cancellation.** On the first error, the default runner
   starts no further nodes, waits for active handlers and returns that error.
   Use `run.cancel().await` to request cancellation and wait for cleanup. Graph
   scopes propagate cancellation to nested runs. Dropping the run releases
-  graph-owned futures and values. [Cancellation example](crates/main/cgp-concurrency/examples/cancel_graph.rs)
+  graph-owned futures and values. [Cancellation example](https://github.com/anrim/cgp-concurrency/blob/v0.6.0/crates/main/cgp-concurrency/examples/cancel_graph.rs)
 
 **For users of the development branch.** Replace `Dag<Definition>` with
 `GraphHandlers<Definition>`, `#[dag]` with `#[graph]` and `Dag[...]` with

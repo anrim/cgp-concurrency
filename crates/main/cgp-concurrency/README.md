@@ -260,7 +260,7 @@ cargo add --path ../cgp-concurrency/crates/main/cgp-concurrency --features smol
 ```
 
 Enable `smol`, `tokio`, or both for native executors. `Join`, `ParallelHandlers`,
-`Map`, `FilterMap`, `Filter`, `stream::connect` and dependency graphs work
+`Map`, `FilterMap`, `Filter` and `stream::connect` work
 without either feature. The examples use `cgp-core` for macros, `futures-lite`
 to drive futures and `futures-util` for stream adapters.
 Several examples import traits or providers such as `PromoteRef` from `cgp-handler`.
@@ -283,21 +283,19 @@ Start with the inputs and the result the next stage needs.
 
 | Work | Operation | What the caller receives |
 | --- | --- | --- |
-| Pass each success to the next handler | [`PipeHandlers`][graph_stage] | Final output or the error that stopped the pipe |
+| Pass each success to the next handler | [`PipeHandlers`](#compose-branches-in-a-pipe) | Final output or the error that stopped the pipe |
 | Give several branches the same input | [`ParallelHandlers`](#run-parallel-branches-in-a-pipe) | After all finish, a product of outputs or the first error in declaration order |
 | Give each handler its own input | [`Join::join`][join] | One `Result` per handler in declaration order |
 | Collect one ordered result per stream item | [`CollectMap::compute_async`][map] | A complete vector when the source closes and outstanding calls finish |
 | Apply a tagged handler to an open source | [`Map::<Job>::stream(&app, tag, source)`][map] | One `Result` per admitted item, delivered as it becomes ready |
 | Select transformed values from a stream | [`FilterMap::stream`][filter_map] | Selected values and every error as they become ready |
 | Keep matching inputs | [`Filter::stream`][filter] | Original matches and predicate errors as they become ready |
-| Use a graph as a handler in a pipe or another graph | [`GraphHandlers<Definition>`][graph_checks] | The requested outputs or an application error |
-| Run nodes as their dependencies finish | [`HandlerGraph::run`][run_graph] | Requested outputs in caller order or a graph run error |
 | Start owned jobs and await them later | [`Fork::fork`](#fork-handlers) | A group owner that yields one task outcome per job |
 
 ### Choose how branches run
 
 Bind `AsyncExecutorComponent` on the application. `Join`, `Map`, `FilterMap`,
-`Filter`, default `ParallelHandlers` and graph nodes use this provider, even
+`Filter` and default `ParallelHandlers` use this provider, even
 inside a pipe. For a map, each admitted item is one branch. The map limit
 controls how many branches can be active. The binding controls where they run.
 
@@ -337,11 +335,7 @@ below come from `cgp_concurrency::tokio` and `cgp_concurrency::smol`.
 
 With either adapter, local tasks stay on the thread that calls
 `LocalExecutor::block_on`, even across awaits. For parallel work, configure multiple
-Tokio threads or drive the same Smol executor on multiple threads. See
-[the complete bindings][graph_registration] and [two parallel nodes][parallel_graph].
-
-The [graph example](#fork-a-graph-as-one-owned-job) runs all three modes on
-both runtimes.
+Tokio threads or drive the same Smol executor on multiple threads.
 
 #### Check what crosses threads
 
@@ -375,8 +369,8 @@ report starts after all reads finish.
 A custom parallel provider controls its own execution. You can also
 [fork the whole pipe](#run-a-whole-pipeline-as-one-task).
 
-`PipeHandlers` from `cgp-handler`, `ParallelHandlers` and [`GraphHandlers<Definition>`][graph_stage]
-implement `Handler`. You can nest them, map them over a batch or run them as graph nodes.
+`PipeHandlers` from `cgp-handler` and `ParallelHandlers` implement `Handler`.
+You can nest them or map them over a batch.
 `Join`, `Map`, `FilterMap` and `Filter` implement `AsyncComputer` and keep individual errors.
 Wrap any of them in `cgp_handler::Promote` to pass all results to the next pipe stage.
 That stage decides which errors to propagate. `Fork` returns an owned task group.
@@ -682,362 +676,6 @@ directly and leave the marker out of the future. `PromoteRef` captures it.
 cargo run --locked -p cgp-concurrency --no-default-features --example filter
 ```
 
-### Validate a handler graph
-
-Wire an async executor on `App`. The validation-only `ErrorOnly<E>` context
-already uses `InlineExecution`. Create a `HandlerGraph::<App>::new()` and register each handler with `root` for a supplied
-input or `then` for one or more predecessors' typed outputs. Every call creates a distinct node.
-Use `output.id()` to keep an ordering reference before passing the output to `then`.
-`graph.order(before, after)` adds a dependency while leaving both outputs available.
-
-`graph.validate(limit)` checks every node, including components disconnected from the
-first root. It reports a `GraphError` for a zero limit, an unknown or foreign node, or a
-dependency cycle. Registration and validation require no runtime and start no handlers.
-The [validation example][validate_graph] checks a valid graph, then adds a reverse
-ordering edge and checks for `GraphError::Cycle`.
-
-### Run a handler graph
-
-Wire `HandlerGraphRunnerComponent: RunDependencyGraph` and select the
-[branch executor](#one-graph-with-three-executors) on the application. Call
-`graph.run(&app, limit, outputs).await` with a single output handle, a `product![...]` in
-the desired result order, or `product![]` to wait for completion alone. A successful run
-waits for every registered node. Use `then::<Handler, _>(product![left, right])` to
-pass several outputs to a handler in that order. Use `UseContext` as the node's provider
-to select its handler through the application's `HandlerComponent` wiring. The example
-wires the `BuildEndpoint` code tag to `ReturnInput`.
-
-When `RunDependencyGraph` observes a handler error, it stops admitting nodes and drops skipped
-inputs and unclaimed outputs before waiting for admitted siblings to finish. The caller receives
-the first observed error in `GraphRunError::Handler`, even if a sibling also fails.
-The graph token stays unchanged on failure. If a sibling waits only for cancellation,
-the run stays pending until someone signals the token.
-
-For cooperative cancellation, bind `let mut run = graph.run(&app, limit, outputs)`.
-Call `run.cancel().await` to stop admission and wait for admitted handlers to finish.
-The default runner returns `Err(GraphRunError::Cancelled)` unless it was already draining
-a handler error. An interrupted cancellation wait leaves the owner available to await again.
-Get `graph.cancellation_token()` before `run` consumes the graph. Pass a clone to handlers
-that await `token.cancelled()` and perform async cleanup. Another task can call
-`token.request_cancel()` while the owner awaits the run.
-[Cancel a pending run and recover the original error][cancel_graph]
-
-Dropping the run future releases its active handlers, queued inputs, and retained outputs
-immediately, including during an error drain. A blocking closure that has already started
-continues to hold its offload slot until it exits.
-
-Call `output.share()` when several handlers need the same producer's value. Pass
-`shared.clone()` to the first `then` and `shared` to the last. Each handler receives
-an `Arc<T>` to the same allocation, even when `T` cannot be cloned. The example builds
-two endpoints from one hostname. [Runnable graph][run_graph]
-
-A custom `HandlerGraphRunner` declares `type Scope = ();` to borrow its application. It receives
-a `ValidatedGraph` after the facade checks the graph and requested outputs. It can delegate
-to `RunDependencyGraph` or admit ready nodes with `start_next` and poll for a completion
-with `join_next`. Returning success before all nodes complete yields `GraphRunError::Incomplete`
-on a healthy graph.
-
-`graph.drain_after_error(error).await` records the first handler error and waits for admitted
-siblings. The runner's `Result` reports whether the provider finished its scheduling work.
-A wrapping provider can inspect `graph.handler_error()` after delegation. If that provider
-returns during the drain or cancellation interrupts it, the facade waits for the remaining
-admitted handlers before returning the first recorded error.
-
-### Use a graph as a handler
-
-Implement `DefineGraph<App, Code, Input>` to register nodes for one call and return a limit
-and the handles whose values the next handler needs. Put `GraphHandlers<Definition>` in a `PipeHandlers`
-product or register it with `root` or `then` in another graph. Each call can borrow its input.
-
-The application's executor determines how each node runs. See
-[shared registration](#one-graph-with-three-executors)
-to use the same definition with borrowed inline data or owned task inputs.
-
-For the usual scope binding with any executor, derive `Clone` and `HasField` on the context, add a
-`graph_scope: GraphScope` field initialized with `GraphScope::default()`, and wire
-`HandlerGraphRunnerComponent: WithGraphScope<RunDependencyGraph>` (or wrap your custom runner).
-The runner and handlers use a per-run context clone. Keep shared services or mutable
-application state behind a reference, `Rc`, or `Arc` as appropriate.
-To use another context layout, wire `WithGraphScope<Runner, Binding>`. Implement
-`GraphScopeBinding::bind` to supply the per-run context and `NestedGraphScope::current_token`
-to read its token. `GraphHandlers` creates the one-way child link.
-
-A nested DAG holds one outer slot and has its own limit. Parent cancellation automatically
-reaches DAGs registered with `root` or `then`, including DAGs inside a pipeline.
-Each descendant closes admission and finishes its active handlers. A child can cancel its
-own subtree. With the default empty scope, top-level runs are independent.
-An active node can still start work inside a pipe or map. Pass the cancellation
-token to that work if it needs to stop too.
-The application implements `CanRaiseError<GraphRunError<Infallible>>` for invalid graphs,
-cancellation, and incomplete runs. Child errors pass through directly. The example wires the same endpoint
-graph with a caller-supplied hostname in one context and a loopback address in another.
-[Runnable pipeline and nested graph][graph_stage]
-
-The [two-root example][graph_checks] shows when a graph helps. Smoke can
-start while the policy is still loading. Scan needs both the policy and the
-same image. Only approval can pass the image to the next pipe stage.
-
-```text
-source --> Build --+--> Smoke --------+
-                   |                  +--> Approve --> Publish
-                   +--> Scan ---------+
-                         ^
-policy --> FetchPolicy --+
-```
-
-#### One graph with three executors
-
-The [registration example][graph_registration] shares one root between a nested
-byte count and a report formatter. All three contexts bind
-`HandlerComponent: GraphHandlers<Report>` and
-`HandlerGraphRunnerComponent: WithGraphScope<RunDependencyGraph>`.
-The nested stage is always `GraphHandlers<Count>`. Each run moves a
-`Cell<usize>` into the formatter and reads the original text.
-
-| `AsyncExecutorComponent` | Input in the example | Spawner binding |
-| --- | --- | --- |
-| `InlineExecution` | `Rc<&str>` borrowing the caller's text | None |
-| `LocalExecution` | Owned `Rc<str>` | `LocalTaskSpawnerComponent: UseRuntime` |
-| `WorkerExecution` | Owned `String` | `TaskSpawnerComponent: UseRuntime` |
-
-Inline and local graphs can use `NodeOutput<T>` and `output.share()`.
-Specify the application in `HandlerGraph::<App>::new()` when Rust needs it to
-infer the output handles.
-
-**Sharing a definition.** Keep `DefineGraph<App, Code, Input>` and
-`HandlerGraph<'g, App, Code>`. For a generic application, use these bounds.
-
-1. Require `App: HasAsyncExecutor`. Name requested handles with `OutputOf<App, T>`
-   and `SharedOf<App, T>`.
-2. For a root handled by `H`, require
-   `Supplied<T>: RegisterNode<App, Code, H, Output = T>`. For a dependent,
-   use the input handle or product in place of `Supplied<T>`.
-3. For shared reads, require `App::Executor: ShareOutput<T>`, call
-   `graph.share(output)` and clone the handle for each additional reader.
-4. Check each submitted handler, including a nested graph, with `impl_send_handler!` where needed. The compiler
-   checks the concrete handler before registration stores it alongside other
-   node types. Inline and local providers accept futures that hold an `Rc` across an await.
-
-#### Run independent nodes on worker threads
-
-Wire `AsyncExecutorComponent: WorkerExecution` and provide a task spawner. Use a
-multithreaded Tokio runtime or drive the same Smol executor on multiple threads.
-Both `graph.run(...)` and `GraphHandlers<Definition>` use this binding.
-You can await the coordinator directly or submit it separately through `Fork`.
-
-The scheduler shares one scoped context across the tasks. The context must be
-`Clone + Send + Sync + 'static`. Each dispatched input, output and error must be
-`Send + 'static`. Nodes can borrow from the context while they run. Use
-`SendHandler` for each node and implement `CanRaiseError<TaskFailure>` for a
-panic or other task termination. Ordinary handler errors pass through. A shared
-output also needs `Sync`. An owned result such as `Cell<usize>` can move once.
-
-A node with no registered readers releases its output before its task completes,
-even if the caller pauses the graph. The coordinator releases dependents when
-it observes success.
-
-The graph limit bounds submitted nodes awaiting completion in this invocation.
-With two slots, B and C can run simultaneously. If D needs only B, it can start
-as soon as B finishes, even while C is running. Each nested graph occupies one
-outer slot and has its own limit. Nested stages use the same application's
-executor. The runtime chooses the thread for each poll.
-
-The [example][parallel_graph] runs one graph on each runtime. One worker can
-start both siblings. Once both have registered, an observer holds their final
-polls open to verify that they run simultaneously on distinct worker threads.
-Keep blocking waits off executor threads in application code.
-
-```sh
-cargo run --locked -p cgp-concurrency --features tokio,smol --example parallel_graph
-```
-
-#### Fork a graph as one owned job
-
-In the [example][graph_registration], all three applications run
-`PipeHandlers<Product![UseContext, FormatReport]>`. The inline call borrows its
-input. For an owned job, check the complete worker pipe with `impl_send_handler!`.
-This includes the formatter and everything the pipe holds across awaits.
-For a graph submitted directly, apply the same check to `GraphHandlers<Definition>`.
-The coordinator includes the selected runner. A runner can hold local state when
-only the nodes cross threads.
-
-Put the handler in a one-element job list and select `SpawnWorkerTasks<Jobs>` on
-the submitting context. `Fork::<Jobs>::fork` moves the child context and input into
-one task. Keep the executor alive while awaiting the group. The submitting context
-can drop immediately. A graph error arrives as `TaskOutcome::Completed(Err(error))`.
-
-The extra task owns the coordinator and formatter. Each admitted node still
-gets its own task. `Send` allows the executor to move a suspended task between
-threads. Simultaneous execution requires multiple threads and free graph slots.
-
-The example runs the same pipe inline and on each enabled runtime. Its Tokio
-executor uses a current-thread runtime and its Smol executor runs on the thread
-driving `block_on`. For execution on other threads, pass a multithreaded Tokio
-runtime or drive the Smol executor on worker threads.
-
-```sh
-cargo run --locked -p cgp-concurrency --features tokio,smol --example graph_registration
-```
-
-#### Cancel a worker graph
-
-Use `Fork::<Jobs>::fork_cancellable` and install the supplied token on the child
-context with `graph_scope: GraphScope::from_token(token)`. The
-[worker example][graph_registration] wires this field. Each `GraphHandlers` call
-creates a child token, so one group request reaches the outer graph and nested
-graphs. Cancelling an individual graph affects only its subtree.
-
-Call `tasks.cancel()` to signal the group immediately. Await the returned join
-to let admitted nodes finish. Each graph validates before checking cancellation,
-stops admitting nodes and releases queued inputs and stored outputs when it
-starts draining. A graph returns its first recorded failure if it has one.
-Otherwise the application raises `GraphRunError::Cancelled`. The group delivers
-that handler result in `TaskOutcome::Completed`. An active handler that needs
-to react to the request can wait on a clone of `graph.cancellation_token()`.
-
-The scheduler keeps each node's task handle through a
-cooperative drain. Dropping the graph future requests abort for pending node
-tasks. Abort takes effect at a poll boundary and cleanup can finish later.
-
-Dropping the group or its pending join requests abort and can interrupt cleanup.
-Keep the executor running to reclaim the task. Spare output handles hold weak
-references. A reader that already received an `Arc<T>` owns its copy.
-
-#### Write a custom graph runner
-
-All three executors use the configured runner. For a runner shared between applications,
-accept `&mut ValidatedGraph<'_, Error, App::Executor>`. The inline example below
-uses the default executor parameter and keeps its counter in an `Rc`. To share
-the counter across worker tasks, use an `Arc<AtomicUsize>` in the application.
-
-```rust
-extern crate cgp_core as cgp;
-
-use std::{cell::Cell, convert::Infallible, rc::Rc};
-use cgp::prelude::*;
-use cgp_concurrency::prelude::*;
-use cgp_handler::Handler;
-
-#[derive(Clone, Default, HasField)]
-struct App {
-    graph_scope: GraphScope,
-    runs: Rc<Cell<usize>>,
-}
-
-impl HasErrorType for App {
-    type Error = String;
-}
-
-impl CanRaiseError<GraphRunError<Infallible>> for App {
-    fn raise_error(error: GraphRunError<Infallible>) -> String {
-        error.to_string()
-    }
-}
-
-struct Echo;
-
-impl DefineGraph<App, (), u16> for Echo {
-    type Requests = NodeOutput<u16>;
-
-    fn register<'g>(
-        _: &'g App,
-        graph: &mut HandlerGraph<'g, App, ()>,
-        input: u16,
-    ) -> (usize, Self::Requests)
-    where
-        u16: 'g,
-    {
-        (1, graph.root::<ReturnInput, _>(input))
-    }
-}
-
-#[cgp_impl(new CountRuns)]
-impl HandlerGraphRunner for App {
-    type Scope = ();
-
-    fn run_validated_graph(
-        &self,
-        graph: &mut ValidatedGraph<'_, String>,
-    ) -> impl Future<Output = Result<(), String>> {
-        self.runs.set(self.runs.get() + 1);
-        RunDependencyGraph::run_validated_graph(self, graph)
-    }
-}
-
-delegate_components! {
-    App {
-        AsyncExecutorComponent: InlineExecution,
-        HandlerGraphRunnerComponent: WithGraphScope<CountRuns>,
-    }
-}
-
-futures_lite::future::block_on(async {
-    let app = App::default();
-
-    let invalid = HandlerGraph::<App>::new().run(&app, 0, product![]).await;
-    assert!(matches!(invalid, Err(GraphRunError::Invalid(GraphError::ZeroLimit))));
-    assert_eq!(app.runs.get(), 0);
-
-    let mut graph = HandlerGraph::<App>::new();
-    let (limit, output) = Echo::register(&app, &mut graph, 443);
-    assert_eq!(graph.run(&app, limit, output).await.unwrap(), 443);
-    assert_eq!(app.runs.get(), 1);
-
-    let port = GraphHandlers::<Echo>::handle(&app, PhantomData::<()>, 8443)
-        .await
-        .unwrap();
-    assert_eq!(port, 8443);
-    assert_eq!(app.runs.get(), 2);
-});
-```
-
-### Declare a graph with Hypershell
-
-For a fixed graph with unit input, import `graph` and `hypershell!` from
-`cgp_concurrency::hypershell`. Annotate a `hypershell! { Graph[...] }` type alias with
-`#[graph(limit = 2)]`. Bind each command to its handler. For a graph named `Endpoint`,
-bind `Endpoint: Endpoint` in the application's `UseDelegate` table. Keep the
-same alias and command table across applications.
-
-Wire [the async executor](#one-graph-with-three-executors)
-once on each application. For workers, check each command and input through
-`UseContext` from `cgp::component`, including nested graph commands. Group the commands that
-share a context and provider. For the endpoint example, the declaration on
-a concrete worker context looks like this.
-
-```text
-impl_send_handler! {
-    [] App => UseContext {
-        (ReadHost, ()),
-        (KeepHost, Arc<String>),
-        (FormatUrl, Arc<String>),
-    }
-}
-```
-
-For a generic context, put the parameters and bounds in the brackets.
-Rust checks each dispatch independently. For one command, the short form is
-`impl_send_handler!((App, ReadHost, ()) for UseContext);`. To submit the
-coordinator separately, use `Product![Endpoint]` with `Fork`.
-
-Choose one limit per declaration. It caps active nodes in one run.
-
-- `#[graph(limit = 2)]` evaluates a `usize` expression once per call. Zero returns
-  `GraphError::ZeroLimit` through the application error before any handler starts.
-- `#[graph(limit_from = UseField<Symbol!("endpoint_limit")>)]` reads a
-  `NonZeroUsize` field. Import `cgp::field::impls::UseField` and derive `HasField`.
-- `#[graph(limit_from = UseContext)]` lets the application choose by graph type.
-  Import `cgp::component::UseContext` and implement
-  `HasField<Endpoint, Value = NonZeroUsize>` for the application.
-
-Both selectors use CGP’s `FieldGetter` with the original `Endpoint` key with any
-executor. The graph reads the selected value once during registration. Nested graphs
-each have their own limit.
-
-The [Hypershell example][hypershell] reads a hostname once. Two commands
-share it and return the hostname and URL in declaration order. Command outputs must
-be `'static`. Use `DefineGraph` when a graph needs to borrow an invocation's input.
-
 ### Fork handlers
 
 Call `Fork::<Jobs>::fork(&app, inputs)` to submit one owned task per handler.
@@ -1271,8 +909,7 @@ the admission token, pass a clone in the child context or inputs.
 Use `Fork::<Jobs>::fork_cancellable(&app, make_child, inputs)` for a fresh
 token and the unit code tag. The call passes the token to `make_child` once and
 submits immediately. For example, `|cancel| Child { cancel }` lets each handler
-await `cancel.cancelled()` and finish its cleanup. For a graph, pass the token
-to [the child context’s graph scope](#cancel-a-worker-graph).
+await `cancel.cancelled()` and finish its cleanup.
 
 To share a shutdown request, call
 `fork_cancellable_with(&app, token.clone(), code, make_child, inputs)` for each group.
@@ -1401,9 +1038,8 @@ The `runtime` module re-exports the full `cgp-concurrency-runtime` API.
 
 | Operation | Component | Provider |
 | --- | --- | --- |
-| `CanHandle::handle` | `HandlerComponent` | `PipeHandlers<Stages>`, `ParallelHandlers<Jobs>` or `GraphHandlers<Definition>` |
+| `CanHandle::handle` | `HandlerComponent` | `PipeHandlers<Stages>` or `ParallelHandlers<Jobs>` |
 | `HasAsyncExecutor::Executor` | `AsyncExecutorComponent` | `InlineExecution`, `LocalExecution` or `WorkerExecution` |
-| `CanRunHandlerGraph::run_validated_graph` | `HandlerGraphRunnerComponent` | `RunDependencyGraph` or a runner wrapped in `WithGraphScope` for nested DAGs |
 | `CanComputeAsync::compute_async` | `AsyncComputerComponent` | `Join<Jobs>`, `CollectMap<Branch, Limit>`, `Map<Branch, Limit>`, `FilterMap<Branch, Limit>` or `Filter<P, Limit>` |
 | `HasForkConfig::fork_child` | `ForkConfigProviderComponent` | Application choice of group spawner and child context |
 | `CanSpawnHandlerTasks::spawn` | `HandlerTaskSpawnerComponent` | `SpawnLocalTasks<Jobs>` or `SpawnWorkerTasks<Jobs>` |
@@ -1507,11 +1143,3 @@ A provider that submits its own tasks can wrap their join future with `HandlerTa
 [fork_pipeline]: examples/fork_pipeline.rs
 [provider_selection]: examples/provider_selection.rs
 [forward_spawn]: ../../rtes/cgp-concurrency-runtime/README.md#forward-spawn-to-the-selected-runtime
-[validate_graph]: examples/validate_graph.rs
-[run_graph]: examples/run_graph.rs
-[cancel_graph]: examples/cancel_graph.rs
-[graph_stage]: examples/graph_stage.rs
-[graph_registration]: examples/graph_registration.rs
-[parallel_graph]: examples/parallel_graph.rs
-[graph_checks]: examples/graph_checks.rs
-[hypershell]: examples/hypershell.rs

@@ -5,8 +5,8 @@ use core::borrow::Borrow;
 use cgp::prelude::*;
 use cgp_handler::Handler;
 
+use crate::SendHandler;
 use crate::runtime::{CanSpawnLocalTask, CanSpawnTask, TaskFailure, TaskOutcome};
-use crate::{BranchExecutor, SendHandler};
 
 mod context;
 mod task;
@@ -16,13 +16,12 @@ mod tests;
 pub(crate) use context::{BindBranches, BranchContext};
 pub(crate) use task::{Guard, local_handler_task, worker_handler_task};
 
-/// Selects execution for joins, bounded batches, connected streams, default parallel groups and graphs.
+/// Selects execution for joins, bounded batches, connected streams and default parallel groups.
 /// Wire [`AsyncExecutorComponent`] to [`InlineExecution`], [`LocalExecution`] or [`WorkerExecution`].
 #[cgp_component(AsyncExecutor)]
 pub trait HasAsyncExecutor {
-    /// Provider used to start each ready branch. Generic graph callers can also
-    /// name its [owned](crate::OutputOf) and [shared](crate::SharedOf) output handles.
-    type Executor: BranchExecutor;
+    /// Provider used to start each admitted branch.
+    type Executor: BranchContext + 'static;
 }
 
 impl<E> HasAsyncExecutor for cgp::error::ErrorOnly<E> {
@@ -65,89 +64,44 @@ pub struct InlineExecution;
 /// use cgp::prelude::*;
 /// use cgp_concurrency::prelude::*;
 ///
-/// fn register<App>(text: &str)
+/// fn run<App>(app: &App, text: &str)
 /// where
 ///     App: HasAsyncExecutor<Executor = LocalExecution> + HasErrorType<Error = ()>
 ///         + CanSpawnLocalTask + CanRaiseError<TaskFailure> + Clone + 'static,
 /// {
-///     let mut graph = HandlerGraph::<App>::new();
-///     graph.root::<ReturnInput, _>(text);
+///     let _job = Join::<Product![ReturnInput]>::join(app, product![text]);
 /// }
 /// ```
 pub struct LocalExecution;
 
 /// Submit each admitted branch as an owned task through the application's
 /// [`CanSpawnTask`](crate::runtime::CanSpawnTask) binding. With multiple executor
-/// threads, independent branches can execute simultaneously. Dropping a join, batch
-/// or graph requests abort for its pending tasks.
+/// threads, independent branches can execute simultaneously. Dropping a join or
+/// batch requests abort for its pending tasks.
 ///
 /// Branches share one clone of a borrowed context or the context moved into
 /// [`Map::owned`](crate::Map::owned). The context, inputs, results and errors
 /// must be `Send + 'static`, and the context must also be `Sync`. Implement
 /// `CanRaiseError<TaskFailure>` to report a task that terminates without a result.
-/// Wire `AsyncExecutorComponent: WorkerExecution`. For graphs, wire the same
-/// scheduling provider as for inline execution.
-///
-/// A handler holding an `Rc` across an await can register inline or in a local task. Worker registration
-/// requires [`SendHandler`](crate::SendHandler). The compiler also checks the future
-/// when forwarding a handler with [`impl_send_handler!`](crate::impl_send_handler).
-///
-/// Registration requires a worker proof even when the input and output are transferable.
+/// Wire `AsyncExecutorComponent: WorkerExecution`. Handlers running on workers
+/// require [`SendHandler`](crate::SendHandler) even when their inputs and outputs
+/// are transferable. [`impl_send_handler!`](crate::impl_send_handler) checks the
+/// handler future at the forwarding declaration.
 ///
 /// ```compile_fail,E0277
 /// extern crate cgp_core as cgp;
 /// use cgp::prelude::*;
 /// use cgp_concurrency::prelude::*;
 ///
-/// fn register<App, H>(graph: &mut HandlerGraph<'_, App>)
+/// fn run<App, H>(app: &App)
 /// where
 ///     App: HasAsyncExecutor<Executor = WorkerExecution> + HasErrorType<Error = ()>
-///         + CanSpawnTask + CanRaiseError<TaskFailure> + Send + Sync + 'static,
+///         + CanSpawnTask + CanRaiseError<TaskFailure> + Clone + Send + Sync + 'static,
 ///     H: Handler<App, (), usize, Output = usize> + 'static,
 /// {
-///     graph.root::<H, _>(1);
+///     let _job = Join::<Product![H]>::join(app, product![1_usize]);
 /// }
 /// ```
-///
-/// Here the forwarding declaration itself fails because the future holds an
-/// `Rc` across an await. Replacing it with an `Arc` makes the registration compile.
-///
-/// ```compile_fail
-/// extern crate cgp_core as cgp;
-/// use cgp::prelude::*;
-/// use cgp_concurrency::prelude::*;
-/// use std::rc::Rc;
-///
-/// #[cgp_impl(new ReadLocal)]
-/// impl<App: HasErrorType<Error = ()>> Handler<(), usize> for App {
-///     type Output = usize;
-///     async fn handle(&self, _: PhantomData<()>, input: usize) -> Result<usize, ()> {
-///         let held = Rc::new(input);
-///         futures_lite::future::yield_now().await;
-///         Ok(*held)
-///     }
-/// }
-///
-/// impl_send_handler!([App: HasErrorType<Error = ()> + Sync] (App, (), usize) for ReadLocal);
-///
-/// fn register<App>(graph: &mut HandlerGraph<'_, App>)
-/// where
-///     App: HasAsyncExecutor<Executor = WorkerExecution> + HasErrorType<Error = ()>
-///         + CanSpawnTask + CanRaiseError<TaskFailure> + Send + Sync + 'static,
-/// {
-///     graph.root::<ReadLocal, _>(1);
-/// }
-/// ```
-#[cfg_attr(all(feature = "tokio", feature = "smol"), doc = concat!(
-    "\n## Run two siblings on separate threads\n\n```rust\n",
-    include_str!("../../examples/parallel_graph.rs"),
-    "```\n",
-))]
-#[cfg_attr(any(feature = "tokio", feature = "smol"), doc = concat!(
-    "\n## Share a definition and fork the coordinator\n\n```rust\n",
-    include_str!("../../examples/graph_registration.rs"),
-    "```\n",
-))]
 pub struct WorkerExecution;
 
 // Dispatch one item. The caller owns admission, ordering and delivery.
@@ -181,27 +135,9 @@ where
         app: impl Borrow<Rc<App>>,
         input: Input,
     ) -> impl Future<Output = Result<H::Output, App::Error>> {
-        Self::submit::<App, Code, H, _, _>(app, input, core::convert::identity)
-    }
-}
-
-impl LocalExecution {
-    pub(crate) fn submit<App, Code, H, Input, T>(
-        app: impl Borrow<Rc<App>>,
-        input: Input,
-        publish: impl FnOnce(H::Output) -> T + 'static,
-    ) -> impl Future<Output = Result<T, App::Error>> + 'static
-    where
-        App: HasErrorType + CanSpawnLocalTask + CanRaiseError<TaskFailure> + 'static,
-        App::Error: 'static,
-        H: Handler<App, Code, Input>,
-        Input: 'static,
-        T: 'static,
-    {
         let app = app.borrow();
         let work = local_handler_task::<H, Code, App, _>(app.clone(), input);
-        let task = app.spawn_local_task(async move { work.await.map(publish) });
-        branch_result::<App, T>(task)
+        branch_result::<App, _>(app.spawn_local_task(work))
     }
 }
 
@@ -225,28 +161,8 @@ where
         app: impl Borrow<Arc<App>>,
         input: Input,
     ) -> impl Future<Output = Result<H::Output, App::Error>> {
-        Self::submit::<App, Code, H, _, _>(app, input, core::convert::identity)
-    }
-}
-
-impl WorkerExecution {
-    // Submit at admission. A graph publishes into its slot before the task
-    // completes. Fixed joins and batches keep the value in the task outcome.
-    pub(crate) fn submit<App, Code, H, Input, T>(
-        app: impl Borrow<Arc<App>>,
-        input: Input,
-        publish: impl FnOnce(H::Output) -> T + Send + 'static,
-    ) -> impl Future<Output = Result<T, App::Error>> + Send + 'static
-    where
-        App: HasErrorType + CanSpawnTask + CanRaiseError<TaskFailure> + Send + Sync + 'static,
-        App::Error: Send + 'static,
-        H: SendHandler<App, Code, Input>,
-        Input: Send + 'static,
-        T: Send + 'static,
-    {
         let app = app.borrow();
         let work = worker_handler_task::<H, Code, App, _>(app.clone(), input);
-        let task = app.spawn_task(async move { work.await.map(publish) });
-        branch_result::<App, T>(task)
+        branch_result::<App, _>(app.spawn_task(work))
     }
 }

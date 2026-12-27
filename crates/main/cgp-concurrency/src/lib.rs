@@ -27,14 +27,6 @@
 [fork_pipeline]: crate::Fork#run-a-whole-pipeline-as-one-task
 [provider_selection]: crate::Map#let-the-application-choose-the-provider
 [forward_spawn]: crate::runtime#forward-spawn-to-the-selected-runtime
-[validate_graph]: crate::HandlerGraph
-[run_graph]: crate::RunDependencyGraph
-[cancel_graph]: crate::GraphRun::cancel
-[graph_stage]: crate::GraphHandlers
-[graph_registration]: crate::WorkerExecution
-[parallel_graph]: crate::WorkerExecution
-[graph_checks]: crate::GraphHandlers#start-each-check-when-its-inputs-are-ready
-[hypershell]: crate::hypershell
 
 "]
 #![doc = include_str!("../README.md")]
@@ -45,9 +37,11 @@ extern crate cgp_core as cgp;
 mod batch;
 mod executor;
 mod fork;
-mod graph;
 mod group;
-pub mod hypershell;
+/// Hypershell syntax for type-level handler and stream composition.
+pub mod hypershell {
+    pub use hypershell_macro::hypershell;
+}
 mod join;
 mod parallel;
 pub mod prelude;
@@ -83,13 +77,6 @@ pub use fork::{
     ForkConfigProvider, ForkConfigProviderComponent, ForkContext, ForkOutcomes, HandlerTaskSpawner,
     HandlerTaskSpawnerComponent, HandlerTasks, HasForkConfig, SpawnLocalTasks, SpawnWorkerTasks,
     TryHandlerTaskSpawner, TryHandlerTaskSpawnerComponent,
-};
-pub use graph::{
-    BranchExecutor, CanRunHandlerGraph, DefineGraph, ExecuteGraph, GraphError, GraphHandlers,
-    GraphNode, GraphOutputs, GraphRun, GraphRunError, GraphScope, GraphScopeBinding, HandlerGraph,
-    HandlerGraphRunner, HandlerGraphRunnerComponent, NestedGraphScope, NodeId, NodeOutput,
-    OutputOf, RegisterNode, RunDependencyGraph, ShareOutput, SharedNodeOutput, SharedOf, Supplied,
-    ValidatedGraph, WithGraphScope,
 };
 pub use group::ExecutesHandlers;
 pub use join::Join;
