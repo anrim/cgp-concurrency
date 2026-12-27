@@ -7,7 +7,7 @@ the next stage must see and who owns unfinished work.
 
 - Start with the [design goals](#design-goals) and the application’s executor binding.
 - [Choose an operation](#choosing-concurrency) and [set execution policy](#choosing-execution-policy).
-- [Compare a pipe with a graph](#when-a-graph-adds-something) and check [graph failure rules](#failure-cancellation-and-drop).
+- [Compare pipes and graphs](#when-a-graph-adds-something) and [declare dependencies between handlers](#graph-topology-plan).
 - [Fork owned jobs](#fork-owned-tasks), [request cancellation](#cancellation-and-outcomes) or [offload blocking work](#blocking-work).
 - [Find the owning crate](#where-each-operation-belongs) and review [planned adapters](#general-handler-adapters) and [combinators](#combinators).
 - Read about [graphs on workers](#graphs-on-workers), [composable streams](#stream-inputs), [bounded connections](#admit-individual-stream-items), [worker pools](#worker-pool-ownership), [capacity and load](#observing-stream-progress), [diagnostics](#stream-diagnostics) and [durable queues](#durable-queue-recovery).
@@ -84,7 +84,7 @@ spawner. With the supplied adapters, expose the runtime through
 `HasRuntime` and delegate the corresponding spawner to `UseRuntime`.
 That provider forwards the operation to the runtime’s implementation of
 `CanSpawnLocalTask` or `CanSpawnTask`. Another runtime can implement those
-same contracts without changing the handlers or the graph scheduler.
+same contracts without changing handlers or dependency wiring.
 
 | Application binding | [Tokio adapter](../crates/rtes/cgp-concurrency-tokio/README.md) | [Smol adapter](../crates/rtes/cgp-concurrency-smol/README.md) |
 | --- | --- | --- |
@@ -107,7 +107,8 @@ bindings select which one handles each operation.
 | `Join<Jobs>` | The async executor for each branch | One input and one result per job, in declaration order |
 | `ParallelHandlers<Jobs>` | The default `Join` uses the async executor. A custom group provider controls its own execution. | Distribute one input, await all branches and report the first declared error |
 | `Map<H>` | The async executor for each item and the limit provider | Refill free slots and return all results in input order |
-| Rust and Hypershell graphs | The runner admits ready nodes. The async executor starts each admitted node. | Edges, validation, admission limits, requested order and failure precedence |
+| Registered graphs in v0.13 | The runner admits ready nodes. The async executor starts each admitted node. | Edges, validation, admission limits, requested order and failure precedence |
+| [Dependency graph](#graph-topology-plan) | The application selects the job limit and executor. | Each edge names a prerequisite. Stream polling drives ready jobs. |
 | `Fork<Jobs>` | `HasForkConfig<Jobs>` selects a local or worker spawner and child context | Submit owned tasks and return a group handle |
 
 **Fork the whole pipe independently of its branches.** Put the pipe in
@@ -164,9 +165,11 @@ Running a caller on a worker cannot make a future that holds an `Rc` movable.
 · [Inline and worker combinators](../crates/tests/cgp-concurrency-tests/tests/dispatch/executor/combinators.rs)
 · [Local task tests](../crates/tests/cgp-concurrency-tests/tests/dispatch/executor/local.rs)
 
-**Keep scheduling independent of branch execution.** With any executor,
-wire `HandlerGraphRunnerComponent` to the same scheduler. The facade validates
-the graph before invoking it. The default scheduler admits ready nodes up to
+**Keep dependency readiness independent of branch execution.** In the
+[proposed static DAG](#dag-stream-wiring), polling the input streams
+reveals ready work. For a registered graph, the application can wire
+`HandlerGraphRunnerComponent` to the same scheduler across executors.
+The facade validates the graph before invoking it. The default scheduler admits ready nodes up to
 the limit and joins the next completion.
 A successful branch immediately releases its own dependents. A fixed `Join`
 product waits for all its branches, so the graph reuses the individual branch
@@ -228,7 +231,7 @@ The [pipeline requirements](TRACEABILITY.md#pipeline) cover the handoff
 between stages. For [parallel checks](TRACEABILITY.md#parallel-checks),
 each additional branch needs a copy of the input.
 
-A **pipe** feeds each success into the next stage. A stage error stops the pipe.
+A **handler pipe** feeds each success into the next stage. A stage error stops the pipe.
 A successful stage can instead return individual results for the next
 handler to inspect, including errors.
 
@@ -242,7 +245,7 @@ A **parallel group** gives each branch the same input. This distribution is call
 *fan-out*. The group waits for every branch. On success it collects the outputs
 into a typed product in declaration order. A downstream handler can combine those
 values into one decision (*fan-in*). If branches fail, the first error in declaration
-order wins and the next stage is skipped.
+order wins and a handler pipe skips the next stage.
 
 ```text
 PipeHandlers<Product![ParallelHandlers<Product![Smoke, Integration]>, Approve]>
@@ -269,7 +272,37 @@ with one input per job and pass the product of results to a reporting handler.
 The [container example](../crates/main/cgp-concurrency/examples/build/README.md)
 also stages the image in a third branch.
 
+#### Parallel branches and concurrent requests {#parallel-stream-design .design}
+
+`Map<Checks>` already overlaps requests up to `map_limit`. The planned
+[parallel stage](ROADMAP.md#parallel-streams) runs `Checks` directly on
+an open feed without a map limit. For `Checks = ParallelHandlers<Product![Bytes, Lines]>`,
+both checks receive A. The group waits for both, yields one ordered
+product or the first listed error, then waits for demand before reading B.
+
+Reuse the group handler, CGP `Computer` and `AttachStream`. Dropping
+a read leaves the group with the stream. Dropping the stream releases
+the source and stops unfinished branches under the existing join rules.
+
+In a stream pipe, the next stage receives the whole `Result`. A graph may
+run before the group, after it or as a branch. Preserve the upstream
+[cancellation mode](#graph-stream-driver) through the group. Once a graph
+starts draining, skip new groups, finish started work and forward the
+terminal cause once per admitted request. An ordinary feed needs no token.
+Each graph used as a parallel branch keeps its own job limit.
+
 #### When a graph adds something {.design}
+
+**Which inputs does each handler need?** A pipe passes on the previous
+stage's result. A parallel group returns one combined result after all
+branches finish. Nesting these operations gives a series-parallel graph.
+A graph lets each handler wait for just its own producers.
+
+| Decision | What the caller specifies |
+| --- | --- |
+| Data flow | Fan-out gives a value to several readers. Fan-in combines their results. A graph can give each reader a different set of prerequisites. |
+| Execution and ownership | [`Join` and `Fork`](#one-input-per-handler) pair jobs with inputs. `Join` drives a group to completion. `Fork` submits owned work and returns a group handle to await later. The application selects the executor. |
+| Streaming | A [native stage](#graph-stream-driver) accepts a source of requests. A singleton, a batch and an open feed can all use the same dependency rules. |
 
 A single root followed by independent branches that meet at one stage is easy
 to express as a pipe containing a parallel group. Build once, run both checks,
@@ -283,16 +316,24 @@ input ──► Build ─┤            ├──► Approve
                  └──► Scan ───┘
 ```
 
-Now suppose `Scan` needs a policy fetched independently of the build. We want
-the fetch to overlap the build. A slow fetch should leave `Smoke` free to start
-as soon as there is a slot. This graph has two roots.
+The [planned shared-input graph](ROADMAP.md#typed-graph) adds a policy
+fetch alongside the build. Both checks borrow the same image. Only
+`Scan` needs the policy.
+
+```rust
+type Checks = Product![Build, FetchPolicy, Smoke, Scan, Approve];
+type Inputs = Product![
+    (Build, Smoke), (Build, Scan), (FetchPolicy, Scan),
+    (Smoke, Approve), (Scan, Approve),
+];
+type Review = DagHandlers<Graph![Checks, Inputs]>;
+```
 
 ```text
-source ──► Build ──────┬──► Smoke ──────────────────┐
-                       │                            ├──► Approve
-                       └────────────────┐           │
-                                        ├──► Scan ──┘
-policy ─────► FetchPolicy ──────────────┘
+            ┌─► Build ──────┬─► Smoke ──────────┐
+request ────┤               │                   ├─► Approve
+            │               └──────┐            │
+            └─► FetchPolicy ───────┴─► Scan ────┘
 ```
 
 | When this finishes | What becomes eligible to run |
@@ -301,28 +342,19 @@ policy ─────► FetchPolicy ──────────────
 | `FetchPolicy` | `Scan` once the image is ready, even if `Smoke` is still running. |
 | Both checks | `Approve` with the two receipts. |
 
-Putting `Build` and `FetchPolicy` in one parallel group makes the next stage
-wait for both. Putting the fetch after `Build` loses their overlap. Duplicating
-`Build` would risk checking different images. Explicit edges let both checks
-read the same build with `share()` and wait only for their own prerequisites.
-The default runner starts eligible nodes as slots become available.
+Grouping `Build` with `FetchPolicy` makes `Smoke` wait for the policy.
+Grouping `Build → Smoke` alongside `FetchPolicy` makes `Scan` wait for
+`Smoke`. Streaming more revisions through either grouping keeps that wait.
 
-The [two-root example](../crates/main/cgp-concurrency/examples/graph_checks.rs)
-sets the limit to two. It releases the policy once smoke starts and holds the
-smoke result until the scan passes. Approval checks that both receipts refer
-to the same image before the pipe publishes it.
+A caller can fork the fetch separately, build once and run smoke while
+another branch awaits the policy and scans. The caller must then manage
+the handle, limits and cleanup.
 
-The smoke node runs a parallel group so it can pass the image along with the
-test result. The release pipe takes the graph's approval and publishes the image.
-
-```rust
-type Smoke = ParallelHandlers<Product![ReturnInput, SmokeTest]>;
-type Release = PipeHandlers<Product![GraphHandlers<Checks>, Publish]>;
-```
-
-Each handler registered as a node occupies one slot until it returns. Its internal
-checks can overlap. Register those checks as separate nodes if the graph's
-limit must count each one. See the [runnable graph stage](#use-a-graph-as-a-handler).
+Use ordinary groups when their boundaries match the required waits.
+Use [explicit edges](#graph-topology-plan) when the waits cross group boundaries.
+In the first feature each owned result has at most one consumer. The
+[two-root control](TESTING.md#graph-retirement-checks) records the
+required order for the planned shared readers.
 
 ### Combinators {.design}
 
@@ -512,7 +544,8 @@ work left when the caller drops the future.
 | Policy | What occupies one slot | Who shares the limit |
 | --- | --- | --- |
 | Finite map limit | One active item, including all its nested checks | One map call |
-| Graph definition | One active node, including a nested graph | One graph run |
+| Registered graph definition | One active node, including a nested graph | One graph run |
+| [Proposed static DAG](#dag-stream-wiring) | One admitted handler until it settles | All product scopes of one request |
 | Blocking pool | One queued or running closure | All submissions using the same pool |
 | Inline connection capacity | One queued item, until the consumer takes it | One connection |
 | Stream map limit | One admitted item, including time before start, until delivery, skip or disposal | One stream map invocation |
@@ -586,8 +619,12 @@ reuse one fallible pipe in a batch, a graph and an owned fork.
 
 ## Dependency graphs {.design}
 
-Each registration gets a distinct graph-scoped ID, even when two nodes use the
-same handler. See [when to choose a graph](#when-a-graph-adds-something) and
+**Version boundary.** The registration, runner and graph attribute
+APIs below describe v0.13. The [v0.14 plan](#graph-extraction) retires
+them in favor of the [stream-native graph provider](#graph-topology-plan).
+In the existing API each registration gets a distinct
+graph-scoped ID, even when two nodes use the same handler.
+See [when to choose a graph](#when-a-graph-adds-something) and
 [where a graph can run](#tasks-and-ownership).
 
 ### Composition and execution {.design}
@@ -767,6 +804,414 @@ the enclosing graph through `Fork`. [Runnable registration example](../crates/ma
 Here both readers receive the same `Arc`. Terminal outputs form a product in declaration order. A single terminal returns its value directly. Names must identify one earlier registration. Use `At<N>` for the
 zero-based position of a repeated command. Rust checks inputs and owned moves. All providers validate the limit
 before starting work. [Comparison with hand-written edges](../crates/tests/cgp-concurrency-tests/tests/graphs/hypershell.rs)
+
+The [first graph feature](ROADMAP.md#stream-graph-stage) lets callers
+declare dependencies with `Graph!`, check them with `DagHandlers::check`
+and run the same provider on a request or feed. Ordinary and
+[indexed node products](#graph-index-plan) resolve to the same graph type.
+The [explicit wiring](#graph-signature-plan) checks ownership. The
+[stream stage](#graph-stream-driver) runs ready jobs.
+
+**Why declare edges?** Suppose `Primary` and `Backup` both return `Score`.
+The input `Product![Score, Score]` tells `Compare` which types it needs,
+but leaves the source of each value ambiguous. Edges `(Primary, Compare)`
+and `(Backup, Compare)` put the primary score first regardless of which job
+finishes first. Reversing the edges swaps the inputs without changing
+the handlers or tagging either result.
+
+### Declare the nodes and edges {#graph-topology-plan .design}
+
+`Nodes` lists the providers with each producer before its consumers.
+Each `(From, To)` pair in `Edges` sends a result from one node to another.
+Independent nodes can run in either order.
+
+```rust
+use cgp_graph::{DagHandlers, Graph};
+
+type Nodes = Product![Build, LoadPolicy, Inspect, Approve];
+type Edges = Product![
+    (Build, Inspect),
+    (Inspect, Approve),
+    (LoadPolicy, Approve),
+];
+type ReleaseGraph = Graph![Nodes, Edges];
+type Release = DagHandlers<ReleaseGraph>;
+
+const _: () = Release::check::<App, Publish, Revision, Receipt>();
+```
+
+```text
+            ┌─ Build ──► Inspect ──┐
+Revision ───┤                      ├──► Approve ──► Receipt
+            └─ LoadPolicy ─────────┘
+```
+
+`Build` and `LoadPolicy` receive the request because they have no incoming
+edges. `Inspect` can start as soon as the image and a slot are available.
+`Approve` takes `Product![Report, Policy]` in incoming edge order, even when
+the policy finishes first. The last node supplies the result after drain.
+
+**Resolve the topology.** Each endpoint names a node by its Rust type.
+Imported providers work directly. A type alias for the same provider is the
+same key. Reject duplicate keys and missing endpoints. Retain the position
+pairs in the graph type so callers can delegate without passing search paths.
+Equal output types work because each edge identifies its producer.
+
+**Ordinary products.** Both aliases keep their original CGP types.
+`Graph!` receives names before Rust resolves the lists, so it generates
+a bounded set of compile-time queries. The defaults are **16 nodes and
+16 edges**. Exceeding either limit fails compilation. Raise just that limit
+or set both with `Graph![Nodes, Edges; nodes = 24, edges = 32]`.
+Unused queries disappear from the resolved type. Larger settings increase
+compiler work and leave the runtime job limit unchanged.
+
+[Indexed products](#graph-index-plan) use the same graph declaration.
+Only the node declaration changes. Both paths produce the same graph type
+for the same providers and ordered edges.
+
+### Run a graph as a handler {#dag-handler-plan .design}
+
+`DagHandlers` converts each node’s incoming edges into private input
+paths. Zero edges select the request, one passes the whole result and
+several form a product. Check each `Handler` against the application, command
+and selected inputs. Reject an empty graph, a self or forward edge, a type
+mismatch or a second move. Requiring each producer to precede its consumer
+rules out cycles without sorting. Checking needs no executor.
+
+```rust
+delegate_and_check_components! {
+    App {
+        #[check_params((Publish, Revision))]
+        HandlerComponent: Release,
+    }
+}
+
+type Prepared = PipeHandlers<Product![Prepare, Release]>;
+type Audited = ParallelHandlers<Product![Release, Audit]>;
+```
+
+`App` keeps its normal `CanHandle<Publish, Revision>` contract. Bind the
+whole graph to `HandlerComponent` and list `Build` explicitly in `Nodes`.
+A pipe passes the preceding result to the graph. A parallel group supplies
+the same input to the graph and its sibling. Attach the graph to a native
+feed through the [same stage](#graph-stream-driver) as a direct call.
+Reuse the existing readiness, cancellation, ownership and drain rules.
+
+By default the node types are the handlers. For configurable providers use
+`DagHandlers<ReleaseGraph, UseContext>` with role types in `Nodes` and
+`Edges`. The context delegates each role to its handler. For example,
+`Build` can select a cached build in one application. Two roles can select
+one implementation and still have different edges. This selection is
+independent of the application’s executor and job limit.
+
+### Index a node product {#graph-index-plan .design}
+
+The [node index](ROADMAP.md#generic-dag) is an optional lookup method for
+`Graph!`. It maps each unique node type to its position in the ordered
+product at compile time. Several graphs can share the table. Use it for
+graphs that exceed the ordinary limits or leave provider parameters open.
+
+```rust
+use cgp::prelude::*;
+use cgp::types::TypeOf;
+use cgp_graph::{Graph, Items, cgp_index};
+
+#[cgp_index]
+type Nodes = Product![Load, Check, Save];
+type CheckPosition = TypeOf<Nodes, Check>;
+const _: PhantomData<Product![Load, Check, Save]> = PhantomData::<Nodes<Items>>;
+
+type Edges = Product![(Load, Check), (Check, Save)];
+type PipelineGraph = Graph![Nodes, Edges];
+```
+
+`Nodes` names a CGP type table. `CheckPosition` is the type for the second
+position. `Nodes<Items>` recovers the exact original product for values,
+pipes and parallel groups. The edge product stays unchanged. Both lookup
+methods give `DagHandlers` the same ordered pairs of positions.
+
+**How Rust chooses.** The attribute reads the product members once and
+generates a local `DelegateComponent` table. `UseDelegatedType` supplies
+the position for each key and `HasFields` exposes the ordered product.
+For bare aliases, Rust distinguishes a CGP list from the table by type.
+This works through imports, renames and macro expansion without inspecting
+source files, wrapping providers or registering a table on the context.
+
+For a table, `Graph!` gives the bounded search empty lists. The indexed
+lookup walks the actual edges, resolving both endpoints and checking their
+positions against the original product. Neither search limit applies.
+Compiler resources and recursion depth still bound practical graph size.
+The wiring, executor and `max_parallelism` are identical for both forms.
+
+### Resolve open graph aliases {#graph-generic-plan .design}
+
+An open alias leaves parameters for its caller to choose. Index the provider
+types where they are declared so the compiler can check their bounds.
+
+```rust
+#[cgp_index]
+type Jobs<F: Format> = Product![Load<F>, Validate, Publish];
+type Links<F> = Product![(Load<F>, Validate), (Validate, Publish)];
+type Pipeline<F> = DagHandlers<Graph![Jobs<F>, Links<F>]>;
+```
+
+With explicit type arguments on either product and no capacity options,
+`Graph!` uses the table directly. This keeps open parameters out of constant
+expressions on stable Rust. It also applies to a concrete spelling such as
+`Jobs<Json>`. For an unindexed `PlainJobs<Json>`, first declare
+`type JsonJobs = PlainJobs<Json>;` and pass two bare aliases, or supply
+explicit search limits for the concrete graph.
+
+Lifetimes, const parameters and associated types can appear in the provider
+types. No sample implementation is needed. The compiler must prove the
+keys distinct for all allowed arguments. For example, `Load<T>` and
+`Load<U>` could coincide. Give them separate roles if the application
+needs both. Edge counts can vary by instantiation. Each graph stays fixed
+across requests.
+
+### One graph stage for one request or a feed {#graph-stream-driver .design}
+
+The [v0.14 proposal](ROADMAP.md#stream-graph-stage) makes a fixed
+`DagHandlers<Graph![Nodes, Edges]>` a CGP stream stage. Here is the
+[two-root example](#when-a-graph-adds-something) in the proposed form.
+
+```rust
+type Nodes = Product![Build, FetchPolicy, Smoke, Scan, Approve];
+type Edges = Product![
+    (Build, Smoke), (Build, Scan), (FetchPolicy, Scan),
+    (Smoke, Approve), (Scan, Approve),
+];
+type Checks = DagHandlers<Graph![Nodes, Edges]>;
+
+let outcomes = Checks::stream(&app, tag, revisions);
+```
+
+`Build` and `FetchPolicy` take the revision. `Smoke` borrows the image.
+`Scan` borrows the image and policy together. `Approve` consumes both
+receipts. Declaration order determines which producers are visible.
+Inputs determine which jobs must wait. With two slots, smoke can run during
+the fetch and the scan can finish during smoke.
+
+```text
+handle(input)   → stream::once(input) ─┐
+batch           → stream::iter(items) ─┼→ attached graph → one Result per request
+live source     → native stream ───────┘
+```
+
+Prepare the application, command and predecessor through `Computer`.
+Use the existing [`StreamPipeline` and `AttachStream`](../crates/main/cgp-handler-extra/src/stream.rs)
+contracts. First poll attaches the predecessor and wires the checked
+plan once. Each request gets fresh values and failure state. The same
+wiring serves subsequent requests. In a pipe use the predecessor’s
+actual item type, including a `Result` wrapper. Keep error conversion
+explicit. The ordinary handler supplies `once(input)` and awaits one
+outcome. It needs no collector, extra queue, task or map setting.
+
+For one inline job the source already supplies exactly the input the
+handler needs. Drive it directly in the attached stage. A mailbox,
+shared result store or semaphore for a single possible job would charge
+every call for machinery it cannot use. Keep this simple path available
+to both singleton and open sources. Check the [allocation bound](TESTING.md#graph-singleton-checks)
+before generalizing the wiring.
+
+#### How ready inputs drive work {#dag-stream-wiring .design}
+
+1. **Connect only the required inputs.** A unique consumer can take the
+   producer stream directly. For several readers, publish one value to
+   all of them through bounded handoffs. A `Route` selects one destination
+   per item. These readers must all see the same value.
+2. **Poll independent paths together.** Combine just the streams in a
+   consumer’s input product, in its requested order. Poll all inputs even
+   when the first is pending. A stream zip suffices when each port advances
+   once per request. A failed or skipped path must also advance or reset
+   before another request can use that wiring.
+3. **Admit ready work.** Read a nonzero node limit from the application
+   (by default `max_parallelism`). One slot permits a single active job
+   even when several roots are ready. Raising the limit lets them overlap
+   without changing the wiring. Share the budget across all branches
+   of this invocation. Acquire a slot after the inputs arrive, recheck
+   the stop condition, then dispatch through the selected CGP executor.
+   Return capacity when the handler settles. No waiting input holds a slot.
+   A nested `ParallelHandlers` counts as one job, including its internal work.
+4. **Drain at the request boundary.** Drive shared producers and required
+   side effects alongside the result. Consumers may read an export while
+   unrelated work continues. Yield the selected result only after all
+   admitted work settles. Drop intermediate values after their last use.
+
+For example, edges from `FetchSource` and `FetchPolicy` to `Validate`
+move both results into the join in edge order.
+With one slot the fetches take turns. With two they can overlap.
+In both cases validation waits for both successes. A failed fetch
+suppresses validation. An already started peer drains before the error
+is delivered. The [smoke and scan example](#when-a-graph-adds-something)
+adds a separate requirement because two readers need the same image.
+
+The native stream poll and executor wakeups drive progress. The static
+path needs no graph registration, node IDs, ready queue, dependency
+counters or graph runner binding. The prototype used persistent CGP
+`Map` stages, one-place handoffs, stream zips and a semaphore. Those are
+implementation choices. Keep wiring private and reuse existing executor
+contracts. A new public `Share` or second `Join` would need an independent
+caller use case. [Verification](TESTING.md#graph-stage-checks)
+
+#### Request boundaries and cancellation {#dag-stream-lifecycle .design}
+
+A direct attachment admits one request at a time. Return its outcome
+before polling the immediate predecessor again. Upstream stages may have
+their own buffers. To overlap requests, use the existing bounded
+`Map<Checks>`. Each invocation then owns its own wiring, results and
+node budget. With two requests and two slots each, up to four nodes can
+be active. Results can arrive in either order. Never pair values from
+different revisions.
+
+| Event | Observable outcome |
+| --- | --- |
+| Source ends | Drain admitted requests and finish. Empty input starts no handler. |
+| Handler or task fails first | Stop new jobs for that request and drain active siblings. Emit the first observed error once. A later request can succeed. |
+| Direct stage is cancelled first | Wake an idle read and end intake. For an admitted request, stop new jobs, signal cooperating handlers and return cancellation after drain. A later error cannot replace cancellation. |
+| A read is dropped | The stage still owns the pending request. Resume it with the next read. |
+| The owner is dropped | Release inline futures and retained values. Request abort of spawned tasks and keep driving the executor for cleanup. |
+
+If intake stops before a pull, leave the item with the lender. If the
+pull wins, account for that item. For an outer map the caller controls
+intake separately from signalling active invocations. Stop the outer
+source first to preserve unread input. A failure already observed wins
+over a later cancellation. A pre-cancelled singleton returns cancellation
+without starting work. A handler that ignores cancellation can delay drain.
+
+A stream of requests still gives each dependency one value per successful
+request. Rate-changing edges, retained facts, windows and retractions
+need explicit rules for matching values and releasing state across items.
+
+### Select inputs before running a graph {#graph-signature-plan .design}
+
+[Task 1.9](ROADMAP.md#compose-dag-handlers) makes `DagHandlers` the sole graph
+provider. Remove the interim `Dag`, its `DagPlan` bound and `ProofFor`.
+The edges identify every producer. Check each handler’s input once and
+pass those same selections to execution.
+
+**Include the request in a join.** Give the request its own producer
+with CGP’s `ReturnInput`. Here `Sign` takes the original revision first
+and the result of `Validate` second.
+
+```rust
+type Nodes = Product![ReturnInput, Validate, Sign];
+type Edges = Product![(ReturnInput, Sign), (Validate, Sign)];
+type Signing = DagHandlers<Graph![Nodes, Edges]>;
+```
+
+`ReturnInput` counts as a job and uses a slot while running. One root
+takes the request by move. For N roots, make N−1 clones at execution.
+Checking signatures alone needs no `Clone` bound.
+
+**Derive execution from the edges.** Record each node’s ordered input
+paths, count the roots and mark which results have consumers. Reject a
+second move even for a `Copy` result. Use the checked input type when
+reading a join so Rust knows the product’s length during delegation.
+Only consumed intermediate results need a handoff. The last node supplies
+the result after all active jobs drain. An independent failure still
+fails the request.
+
+Keep the [stream stage](#graph-stream-driver), job limits, executor
+selection and cancellation rules. The [provider checks](TESTING.md#explicit-provider-checks)
+cover direct calls, feeds and composition.
+
+#### Borrow plain results {#borrow-plain-results .design}
+
+CGP’s `PromoteRef<Read>` can already lend the contents of a `Box<T>` to
+a `HandlerRef` across an await. The [new capability](ROADMAP.md#typed-graph)
+is to keep `Build` returning a plain `T`. Keep the existing edge pairs.
+A reader borrows the value for its call. A move consumes it once.
+Reject competing moves and borrows, and results that outlive a borrow.
+
+Count readers from the edges at compile time. Let each reader borrow
+the same value. Release it once after the last use. In the
+[build graph](#when-a-graph-adds-something), `Smoke` borrows the image
+immediately. `Scan` receives references to the image and policy in edge
+order once both are ready. Neither waits for the other to finish.
+
+Spawned tasks own their storage and borrow inside the call. Reuse
+`PromoteRef` for a shared handle. Keep a single owner for one reader.
+Allow `Rc` locally. Check the context, future, captures, result and
+error at worker submission. Sharing `Arc<T>` across workers requires
+`T: Send + Sync`.
+
+### Share a request budget across nested graphs {#graph-product-scopes .design}
+
+A `DagHandlers` provider can already serve as a node. Its inner nodes
+are private and its parent receives the final result after the child
+drains. Each invocation gets its own limit. With two nested graphs and
+`max_parallelism = 2`, four leaf jobs can start.
+
+The [nested graph feature](ROADMAP.md#scoped-graph) gives directly nested
+graphs one budget per request. Count the running leaf jobs. A parent
+waiting for its child holds no slot. Preserve the private node lists and
+the order of incoming edges. Independent requests admitted by `Map`
+keep separate budgets.
+
+**Early results.** `Security` and `License` borrow the same image. Both
+return `Verdict`. The edge from `License` to `LogLicense` selects the
+right verdict. A free slot can run that reader while an unrelated job
+inside `License` is pending. A late failure still fails the request.
+
+An early result cannot guarantee success. Keep irreversible publication
+after the graph returns success, including the log receipt and all
+required checks. A failure stops new jobs across scopes. Drain started
+jobs and preserve the first cause for that request.
+
+### Graph package boundary {#graph-extraction .design}
+
+`cgp-graph` owns the topology, type checks and handler adapter. The current
+checker depends on `cgp-core` and `cgp-handler`. Expose `Graph!` and
+`DagHandlers` through `cgp-graph`. Keep procedural expansion in
+`cgp-graph-macros` and product lookup independent of execution.
+The [node index](ROADMAP.md#index-graph-nodes) will expose `#[cgp_index]`
+and `Items` through the same crate. Callers need no direct macro dependency.
+
+Use published CGP dependencies for v0.14. The prototype’s local patch to
+`cgp-field-extra` explored indexing `Sum!`, `Struct!` and `Enum!` as well.
+Keep that wider API separate for upstream review. Graphs need only product
+lookup.
+
+The `execution` feature adds `cgp-concurrency` for dispatch, `futures-util`
+for stream and future composition, `async-channel` for intermediate results
+and `async-lock` for the per-request job limit.
+The facade owns dispatch, task lifecycle and runtime
+selection. Keep Tokio and Smol mechanics in their adapters.
+
+| Caller | Required surface | What the caller can leave out |
+| --- | --- | --- |
+| Check a product | Default `cgp-graph` with CGP types and handlers | Concurrency facade and runtimes |
+| Run `DagHandlers` | `cgp-graph` with execution enabled | Runtime adapters when using inline execution |
+| Use ordinary pipes and parallel groups | `cgp-concurrency` alone | Graph package and graph macros |
+
+The stream adapter checks the same declaration against the predecessor's
+item type. Extend the check with borrowing and nesting alongside their
+execution support. The facade retains ownership through completion or abort.
+
+**Breaking change.** Retire the [registered API](#composition-and-execution)
+including `HandlerGraph`, `DefineGraph`, `GraphHandlers`, runtime node
+handles, custom runner bindings and `RunDependencyGraph`. Remove
+`cgp-concurrency-macros` and its [graph attribute](#hypershell-graph-definitions).
+No feature flag restores dynamic registration or its scheduler. Keep
+executor selection, stream operations and task ownership independent of
+these removals. The [v0.13 controls](TESTING.md#graph-retirement-checks)
+preserve the baseline for comparison after removal. The facade must
+build on its own before `cgp-graph` exists. Exercise readiness, limits,
+cleanup and shared values on `DagHandlers` as each capability becomes available.
+
+**Forward compatibility.** A parallel group can run graphs on each
+item. Keep `Map` for overlapping requests. Adding a reader to the
+[shared build](#when-a-graph-adds-something) must preserve the first
+borrower's signature. [Nested graphs](#graph-product-scopes) reuse the
+same edges and executor bindings. Equal verdict types need no tags.
+A [named consumer](#named-result-adapter) can use ordinary CGP fields.
+
+A stream caller can lend a pinned source without requiring
+`Unpin` on it or `Send` on a local command. Changing the executor must
+preserve the topology. Later queue and route observers can
+count one request at admission and one outcome at delivery regardless
+of internal fan-out.
 
 ## How handlers run {.design}
 
@@ -1415,6 +1860,14 @@ The inner `TryPromote` exposes each handler as an async computer returning a
 `Result`. The outer one propagates that result as a handler. A selected error
 stops the pipe. Start with these aliases before introducing a public matcher.
 
+#### Adapt named results {#named-result-adapter .design}
+
+A pipe can already wrap each result in `Field<Tag, T>`. Edges in the
+consumer’s order then supply a `Struct!` product. This works with plain
+handlers and with graphs. Keep [automatic field selection](ROADMAP.md#name-graph-results)
+unscheduled until another consumer needs it. Check upstream CGP support
+before adding a general handler adapter.
+
 #### Conversion and error lifting {.design}
 
 The planned [conversion step](TRACEABILITY.md#conversion) belongs in
@@ -1941,7 +2394,7 @@ Cleanup of cancelled map calls can continue as the executor runs.
 
 #### Shared bounded processing {.design}
 
-[Maps and forwarding](ROADMAP.md#bounded-processing-plan) share the private
+[Maps and forwarding](TESTING.md#bounded-processing-comparison) share the private
 [`Calls` adapter](../crates/main/cgp-concurrency/src/stream.rs). It implements
 `AttachStream` and binds a source to a prepared context. Each request
 reads one item through [`CooperativeReads`](../crates/main/cgp-handler-extra/src/stream.rs)
@@ -2523,7 +2976,7 @@ cancel upstream on early exit and check the queue's own wait as well.
 
 [`Partition`](../crates/main/cgp-concurrency/src/stream/partition.rs)
 uses the same [bounded handoff](#route-reuse), refusal
-and [receiver disposal](#typed-route) as named routes. In v0.15,
+and [receiver disposal](#typed-route) as named routes. In v0.16,
 [affinity](#worker-selection) reuses the assignment and index checks
 before entering [pool admission](#pool-admission).
 
@@ -2810,7 +3263,7 @@ cleanup later as the executor runs.
 
 ### Observing stream progress {.design}
 
-Proposed for v0.14. A caller can [inspect capacity](TRACEABILITY.md#destination-capacity),
+Proposed for v0.15. A caller can [inspect capacity](TRACEABILITY.md#destination-capacity),
 [compare load](TRACEABILITY.md#destination-load) and
 [explain stalled intake](TRACEABILITY.md#stream-observation) before
 choosing any scheduling policy. Live readings estimate current load.
@@ -2820,16 +3273,34 @@ The admitting stage decides who owns an item. After cleanup,
 #### Observe existing stages {#observation-wiring .design}
 
 Keep stage configuration in the application and live state in the run.
-Establish the typed view and optional recorder with the [first queue](ROADMAP.md#read-capacity).
-Reuse them for routed outputs. A measured consumer then adds
-[workload](#load-measurement), followed by [stage accounting](#terminal-accounting).
-The proposed pipeline below shows the combined result.
+Start with a [direct queue](ROADMAP.md#read-capacity). The proposed
+caller can keep the connection pinned for a pending read and inspect
+the view independently. `Decode` and `PublishRevision` retain their
+existing application, tag and limits.
+
+```rust
+type Publish = stream::Queue<stream::Map<Decode>, stream::Map<PublishRevision>>;
+type Watched = stream::Observed<Publish, IgnoreEvents>;
+
+let (connection, view) = Watched::start(&app, tag, revisions);
+let queue = view.capacity();
+```
+
+The [recorder](ROADMAP.md#record-queue) adds access to nested views.
+Two later callers exercise the same interface. A publisher can read
+a named output after handing its receiver to a reader. A consumer
+can add [workload](#load-measurement) without changing the queue's
+item or owner type contract. The following calls are proposed.
 
 ```rust
 type Record = UseField<Symbol!("metrics")>;
-type Publish = stream::Queue<stream::Map<Decode>, stream::Map<PublishRevision>>;
+type Routed = stream::Observed<stream::Route<ChooseDesk>, Record>;
 type Monitored = stream::Observed<Publish, Record>;
 type Reports = stream::Observed<stream::Map<ParseSample>, Record>;
+
+let ((owner, mut outputs), route) = Routed::start(&app, tag, articles);
+let reader = outputs.take(Desk::Review);
+let review = route.output(Desk::Review);
 
 let (connection, view) = Monitored::start(&app, tag, revisions);
 let queue = view.capacity();
@@ -2861,8 +3332,11 @@ reports admissions, handler completions, deliveries, skips and discards.
 Individual fields can span a transition. Use `final_counts()` for
 stable processing totals, including completions.
 
-Return the directly started boundary's view. An explicitly observed
-nested stage can pass its own typed view once to its recorder at setup.
+Return the directly started boundary's view. At preparation, send one
+typed setup event to the configured recorder for each explicitly
+observed stage. Give it a handle to the same run state, even in a
+lazy pipe. Attachment, repeated polls and resumed waits never repeat
+that event. The read path works independently of event recording.
 Use separate recorder fields to distinguish repeated stages if needed.
 Each start creates fresh state, even with the same tag. This keeps
 views out of the item type and avoids a registry or a tree of handles.
@@ -2934,8 +3408,9 @@ slots and buffered items. Keep labels bounded by the destinations.
 
 Track a send from its first pending poll until it completes or is
 dropped. It reserves no space. A slot can reopen before the sender
-runs again. The existing `StageSender` allows one pending send. Keep
-its native `send().await` for connections and fixed route outputs.
+runs again. The existing `StageSender` allows one pending send.
+Track the native send future across polls. Leave a suspended selector
+outside the count. Reuse this rule in the route's separate send path.
 Even a keyed pool submission must recheck [worker eligibility](#worker-selection).
 
 Live fields can reflect different instants. Once the updates settle,
@@ -2950,7 +3425,27 @@ A channel `WeakReceiver` cannot upgrade after close. One option is a
 weak reference to the receiver held by the existing `QueueGuard`.
 The owner still closes and discards explicitly. Verify that a read
 racing with owner drop preserves cleanup. Retain the final counts and
-closed, empty state independently once cleanup finishes.
+closed, empty state independently once cleanup finishes. A routed
+receiver owns its own discard path. Preserve that path even when
+the caller never takes the receiver from its collection.
+
+##### Keep destination identity through drain {#observed-output-identity .design}
+
+Use the [routing plan](../crates/main/cgp-concurrency/src/stream/route.rs)
+to assign view state when each channel is created. Named output
+lookup uses the same discriminant as selection. `RouteOutputs::take`
+uses `swap_remove`, so its current positions cannot identify a retained
+view. Keep lookup independent of the shrinking reader collection.
+For a [partition](../crates/main/cgp-concurrency/src/stream/partition.rs),
+check the original index against this run's layout, including for
+an ID from a different run of the same group. Keep one entry per
+configured output. Never store an article key to identify a counter.
+
+The route owns selection and sends. The receiver owns takes and
+disposal. Preserve the existing failure and cancellation outcomes.
+An output can settle before another closes, or after the owner has
+returned. Apply [terminal accounting](#terminal-accounting) separately
+to each output. [Lookup checks](TESTING.md#observed-output-identity)
 
 #### Measure load without requiring an exporter {#load-measurement .design}
 
@@ -3039,7 +3534,7 @@ read on every executor. Pool jobs retain their [waiter and close outcomes](#work
 
 #### Distinguish handler returns from task failures {#outcome-origin .design}
 
-In v0.14, count one completion when the handler returns `Poll::Ready`
+In v0.15, count one completion when the handler returns `Poll::Ready`
 with a value or item error, before destroying its future. A panic or
 abort before return counts as zero. [Task cleanup](../crates/rtes/cgp-concurrency-runtime/src/outcome.rs)
 can replace either return with a panic. The final task outcome alone
@@ -3058,8 +3553,8 @@ the existing map result. Identical caller errors can then yield different
 return directly and panics unwind to the caller.
 
 Carry the same distinction through [pool job cleanup](#job-boundary)
-in v0.15. [Diagnostics](#stream-diagnostics) add run, stage and item
-identity in v0.16. Neither counting nor admission depends on tracing.
+in v0.16. [Diagnostics](#stream-diagnostics) add run, stage and item
+identity in v0.17. Neither counting nor admission depends on tracing.
 
 #### Explain occupied map slots {.design}
 
@@ -3086,8 +3581,8 @@ Reuse the existing unread slot and disposal paths. [Handoff checks](TESTING.md#d
 
 ### Worker pool ownership {.design}
 
-The v0.15 pool adds shared admission and job ownership to
-[v0.14 observations](#observing-stream-progress). Reuse the
+The v0.16 pool adds shared admission and job ownership to
+[v0.15 observations](#observing-stream-progress). Reuse the
 [application executor](#choosing-execution-policy), `Handler` jobs,
 task handles and [cancellation rules](#cancellation-and-outcomes).
 Local and worker bindings use `CanSpawnLocalTask` and `CanSpawnTask`
@@ -3194,7 +3689,7 @@ outcome, including on abort. Absent a result or cleanup panic,
 `finish(None)` reports runtime failure. Apply the [pool stop reason](#close-worker-pool)
 only to unresolved jobs.
 
-**Portable boundary for v0.15.** [`TaskCompletion` and its output](../crates/rtes/cgp-concurrency-runtime/src/lib.rs)
+**Portable boundary for v0.16.** [`TaskCompletion` and its output](../crates/rtes/cgp-concurrency-runtime/src/lib.rs)
 currently require runtime `std`. Make the same `track` and `finish`
 interface available in both configurations. Keep panic capture and
 cleanup storage inside the [runtime](../crates/rtes/cgp-concurrency-runtime/src/completion.rs).
@@ -3215,7 +3710,7 @@ Once delivered, the caller owns the value. [Abandonment checks](TESTING.md#uncla
 
 #### Coordinate pool admission {#pool-admission .design}
 
-Introduce coordination only for v0.15 pool inboxes. [Live samples](#load-measurement)
+Introduce coordination only for v0.16 pool inboxes. [Live samples](#load-measurement)
 guide selection. Ordinary queues and fixed route outputs keep native
 bounded sends, including when observed. A direct submission and a
 feed submission compete through the same pool operation.
@@ -3261,9 +3756,8 @@ when the lock wins. The final check and `try_send` have no intervening
 await. The graceful closer still visits each worker lock to settle
 earlier claims. [Interruption checks](TESTING.md#interrupt-admission)
 
-**Drop the interrupted future before awaiting cleanup.** Reuse the
-[graph runner's block](../crates/main/cgp-concurrency/src/graph/runner.rs).
-Pin both futures inside the block and return only the outcome of
+**Drop the interrupted future before awaiting cleanup.**
+Pin both futures inside a block and return only the outcome of
 the race. This ends a key extractor's borrow before returning the
 job. It also removes a cancelled lock waiter before draining results.
 Otherwise the cancelled waiter can receive the only wake a peer
@@ -3373,7 +3867,7 @@ closure alone never signals cancellation. [Race checks](TESTING.md#pool-failure-
 
 #### Balance a stream across a worker pool {#load-balancing .design}
 
-Proposed for v0.15. A feed submits to a fixed group of interchangeable
+Proposed for v0.16. A feed submits to a fixed group of interchangeable
 workers. Keep the pool handle and `WorkerId<Rendering>` specific to
 that group. The application chooses executor bindings independently
 of the scheduling policy. This example serializes direct and streamed
@@ -3601,7 +4095,7 @@ grants no slot. Read-only views never need to subscribe.
 | Least loaded | Choose the lowest [estimated outstanding work](#load-measurement) among the candidates and rotate among ties. |
 | Key affinity | Wait for the assigned worker to be healthy and have room. Never spill to a peer. |
 
-Select the policy at the type level. The only load measure in v0.15
+Select the policy at the type level. The only load measure in v0.16
 is `estimated_outstanding`, so `LeastLoaded` needs no metric parameter.
 [Queue depth alone can change the winner.](TESTING.md#ranking-samples)
 
@@ -3785,7 +4279,7 @@ Transport, discovery and retries stay with the application.
 
 ### Diagnose a run across tasks {#stream-diagnostics .design}
 
-Proposed for v0.16. [Diagnostics](TRACEABILITY.md#diagnostics) consume
+Proposed for v0.17. [Diagnostics](TRACEABILITY.md#diagnostics) consume
 the [existing observations](#observation-wiring). Add run, stage and item
 identity to records at submission. Keep these identities out of metric
 labels. Carry the submitting parent into the job and restore it for

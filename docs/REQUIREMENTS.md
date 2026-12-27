@@ -16,7 +16,7 @@ Callers can [define a bounded stream pipeline once](#need-stream-queue)
 and let each application choose where it runs and how many results can
 wait between stages.
 
-Callers can express dependencies between steps as a directed acyclic graph (DAG). Independent steps can run concurrently. Several requests can follow the same graph at once, with separate limits on active requests and on steps within each request.
+A directed acyclic graph (DAG) lets callers connect the producers and consumers of each result. Independent steps can run concurrently. Several requests can follow the same graph at once, with separate limits on active requests and on steps within each request.
 
 ## User needs
 
@@ -65,7 +65,7 @@ Each need has an acceptance scenario and a table of requirements. Functional req
 
 ### Run independent checks together {#need-parallel-checks .need}
 
-**Acceptance.** A log reader starts a timestamp check and a byte count on the same entry. The count finishes while the timestamp check waits. The report still shows the timestamp first and the count second.
+**Acceptance.** A log reader starts a timestamp check and a byte count on the same entry. The count finishes while the timestamp check waits. The report still shows the timestamp first and the count second. On a feed, a failed entry yields one error and the next entry can still succeed.
 
 | Requirement | Type | Expected behavior |
 | --- | --- | --- |
@@ -74,7 +74,11 @@ Each need has an acceptance scenario and a table of requirements. Functional req
 | [Check branch inputs]{#req-check-branch-inputs .requirement satisfies="need-parallel-checks"} | FR | The compiler rejects an input list that does not match the branches. |
 | [Complete an empty join]{#req-complete-an-empty-join .requirement satisfies="need-parallel-checks"} | FR | Joining zero branches returns an empty result on the first poll. |
 | [Release a dropped join]{#req-release-a-dropped-join .requirement satisfies="need-parallel-checks"} | FR | Dropping a join releases retained results and inline work immediately and requests abort of unfinished spawned branches. |
-| [Report the first listed branch error]{#req-report-the-first-listed-branch-error .requirement satisfies="need-parallel-checks"} | FR | By default, checks on one input return the first error in the listed order only after all checks finish. That failure skips the next stage. |
+| [Report the first listed branch error]{#req-report-the-first-listed-branch-error .requirement satisfies="need-parallel-checks"} | FR | By default, checks on one input return the first error in the listed order only after all checks finish. That failure stops a single-request handler pipe. |
+| [Run parallel checks on a feed]{#req-parallel-feed .requirement satisfies="need-parallel-checks"} | FR | Each input yields one ordered product or one error without closing the feed. A direct group needs no map limit. |
+| [Read one request per group]{#req-parallel-demand .requirement satisfies="need-parallel-checks"} | FR | Pull only on demand. After a dropped read, resume the same group. The next request stays upstream until the caller asks again. Dropping the stream releases the source and stops unfinished branches. |
+| [Compose parallel stream stages]{#req-parallel-pipe .requirement satisfies="need-parallel-checks"} | FR | A graph can precede or follow a parallel group or run as a branch. Direct and lazy attachment pass the whole item, including ordinary errors, under the same command. |
+| [Drain a parallel stage after a graph]{#req-parallel-drain .requirement satisfies="need-parallel-checks"} | FR | On cancellation, skip queued calls, drain started work and preserve the first terminal cause once per admitted request. Leave the next input unread. |
 | [Limit copies when starting branches]{#req-limit-copies-when-starting-branches .requirement satisfies="need-parallel-checks"} | NFR (resource use) | Each additional branch needs one copy of the shared input. The last branch receives the original. Zero or one branch accepts an input that cannot be copied. |
 | [Bound application copies]{#req-bound-application-copies .requirement satisfies="need-parallel-checks"} | NFR (resource use) | With a borrowed application, an inline join or map uses the original and a spawned join or map clones it once per run. A map that takes ownership shares the supplied application without cloning it. Refilling a slot makes no further application copy. |
 | [Bound the size of an inline join]{#req-bound-the-size-of-an-inline-join .requirement satisfies="need-parallel-checks"} | NFR (resource use) | For 1 KiB results, doubling an inline join from 4 to 8 or 8 to 16 branches increases its size by a factor of at most 2.5. |
@@ -407,12 +411,16 @@ range. Apply the [router shutdown rules](#need-stream-routing).
 
 ### See which destinations have room {#need-destination-capacity .need}
 
-**Acceptance.** Start two observed queues with the same tag. Fill one.
-Its peer stays empty and both owners retain their usual shutdown results.
-On spawned executors, drop the setup application before draining either.
-Then pause one publishing output with A queued and B blocked.
-Inspect it without taking A. Its peer has room. Take A and let B fill
-the slot. Once the refill settles, see B queued and no pending send.
+**Acceptance.** Start two observed queues with one slot and the same tag.
+Fill one. Its peer stays empty. On spawned executors, drop the setup
+application before draining either. Close the full queue and take its
+item. See one free slot and closed admission. Both owners retain their
+usual shutdown results.
+
+Repeat with a publishing output. Take another reader first. Locate A
+queued and B blocked at the original destination. Take A. Before the
+sender runs again, see a free slot and B still waiting. Once the refill
+settles, see B queued and no pending send.
 Close admission. See provisional totals while B is buffered. Drain B
 and see two final takes while the other output stays open. Repeat with
 an early take. Totals stay provisional until the sender records success.
@@ -421,12 +429,14 @@ an early take. Totals stay provisional until the sender records success.
 | --- | --- | --- |
 | [Read available queue capacity]{#req-read-queue-space .requirement satisfies="need-destination-capacity"} | FR | A typed view reports the configured limit, queued items and free slots for one queue, named output or partition. A dequeue frees one slot even while processing continues. |
 | [Read bounded queue estimates]{#req-capacity-snapshot .requirement satisfies="need-destination-capacity"} | FR | Each depth is between zero and capacity. Free slots equal capacity minus that reading. Closure and waiting sends can reflect different instants during a handoff. |
-| [Locate a pending send]{#req-observe-destination .requirement satisfies="need-destination-capacity"} | FR | Identify the destination of a send waiting for space. A pending send reserves no slot and may still be awaiting a poll after space opens. |
+| [Locate a pending send]{#req-observe-destination .requirement satisfies="need-destination-capacity"} | FR | The first pending poll of a queue or output send identifies one wait. A suspended selector and an unpolled send contribute zero. A pending send reserves no slot and can still be waiting after space opens. |
 | [Clear a waiting send]{#req-clear-pending-send .requirement satisfies="need-destination-capacity"} | FR | A send leaves the pending count once on success, refusal or withdrawal. Only an accepted item enters the queue. |
 | [Distinguish closed and full]{#req-observe-closed .requirement satisfies="need-destination-capacity"} | FR | A full open queue can admit again. A closed queue rejects sends even with free space. A retained view shows buffered depth through drain and reports closed and empty after cleanup. |
 | [Inspect without taking ownership]{#req-observe-passively .requirement satisfies="need-destination-capacity"} | NFR | Reading a view neither polls the source nor consumes an item or reserves space. Holding a view cannot keep a sender, receiver or task alive. |
 | [Read settled values without further activity]{#req-observation-progress .requirement satisfies="need-destination-capacity"} | NFR (responsiveness) | Once the overlapping updates finish, the next capacity or workload read reflects the settled state without another poll, handoff or export. |
 | [Keep views specific to a run]{#req-type-observation .requirement satisfies="need-destination-capacity"} | FR | Reject a view for another stage or destination group at compile time. Concurrent runs of the same type have independent views. |
+| [Keep output readings tied to their destination]{#req-stable-output-view .requirement satisfies="need-destination-capacity"} | FR | Looking up a variant or partition reports that output's state before and after any reader is taken, closed or dropped. |
+| [Check a partition against this run]{#req-observed-partition-range .requirement satisfies="need-destination-capacity"} | FR | For an ID from another run of the same group, look up the index in the current layout. An out-of-range index returns no view. |
 | [Preserve observed queue ownership]{#req-observed-owner .requirement satisfies="need-destination-capacity"} | NFR (compatibility) | A spawned queue owner and its views can outlive the setup application. Observation adds no application clones. Retained views keep neither the application nor the recorder alive. |
 | [Count routed reads once]{#req-route-delivery-count .requirement satisfies="need-destination-capacity"} | FR | Every successful read from a routed output counts once, through direct polling, a Rust stream adapter or a downstream map. Pending reads, interrupted waits, closure and EOF count zero. |
 | [Account for every accepted queue item]{#req-queue-terminal .requirement satisfies="need-destination-capacity"} | FR | Exact totals count each accepted item once as taken or discarded while queued. Closure alone, refusal and withdrawal change none of these totals. |
@@ -469,7 +479,8 @@ before its first poll and see final zeros without starting work.
 | Requirement | Type | Expected behavior |
 | --- | --- | --- |
 | [Reuse a stage with an observer]{#req-compose-observed-stage .requirement satisfies="need-stream-observation"} | FR | Preserve the tag, limits, executor and output of maps, filters, filter-maps and queues. Observing a nested stage can reuse the application's original capacity bindings at every level. Plain stages require no recorder. |
-| [Retain the observed result]{#req-observe-result .requirement satisfies="need-stream-observation"} | FR | Starting an observed stage pairs its normal stream, connection or route result with a per-run view. A typed recorder can receive events independently. Nested stages preserve the original item type. |
+| [Retain the observed result]{#req-observe-result .requirement satisfies="need-stream-observation"} | FR | Starting an observed stage pairs its normal stream, connection or route result with a per-run view. Nested stages preserve the original item type. |
+| [Capture a view during setup]{#req-observer-setup .requirement satisfies="need-stream-observation"} | FR | A configured recorder receives one typed setup event per observed stage and run, including a nested stage that never attaches. The event lets it retain that stage's view. Disabling events leaves the directly returned view usable. |
 | [Settle an unattached observation]{#req-unattached-view .requirement satisfies="need-stream-observation"} | FR | Before attachment a prepared stage's view has no final counts. Dropping the unpolled pipeline leaves stable final zeros with no attachment, source read or job start. |
 | [Read processing progress]{#req-read-stage-progress .requirement satisfies="need-stream-observation"} | FR | Read waiting, running and ready jobs and cumulative counts for one map, filter or filter-map without driving it. Live estimates settle after updates. A nested observer can retain its stage's view independently of other runs and stages sharing the tag. |
 | [Observe borrowed and local work]{#req-observe-local-work .requirement satisfies="need-stream-observation"} | NFR | Inline observers may borrow. Local observers can use `Rc`. Only state that crosses a worker boundary requires transfer. |
@@ -630,6 +641,12 @@ router send separately.
 
 ### Catch invalid dependencies before work starts {#need-graph-validation .need}
 
+The five graph needs from validation through shutdown describe v0.13
+registration. The [v0.14 stage](#need-graph-stage) and [package
+boundary](#need-graph-boundary) describe the replacement. The
+[retirement task](ROADMAP.md#extract-graph-package) preserves the
+comparison evidence before removing the registered API.
+
 **Acceptance.** Parsing requires classification and classification requires parsing. The caller gets a cycle error before either step or an unrelated valid step starts.
 
 | Requirement | Type | Expected behavior |
@@ -698,6 +715,101 @@ router send separately.
 | [Cancel a graph scope]{#req-cancel-a-graph-scope .requirement satisfies="need-graph-shutdown"} | FR | Cancelling a parent immediately signals its descendants. Cancelling a child leaves the parent and siblings unaffected. |
 | [Await a cancelled graph]{#req-await-a-cancelled-graph .requirement satisfies="need-graph-shutdown"} | FR | Cancelling a valid graph stops new steps and waits for active steps to exit. By default the caller receives cancellation unless the graph had already recorded a failure. |
 | [Release a dropped graph run]{#req-release-a-dropped-graph-run .requirement satisfies="need-graph-shutdown"} | FR | Dropping a run releases queued inputs, retained outputs and inline work immediately. Spawned steps receive abort requests and finish cleanup as the executor runs. |
+
+### Attach one graph to one request or a feed {#need-graph-stage .need}
+
+**Acceptance.** A publisher checks one revision, then attaches the same typed declaration to an open feed. Interrupting a read preserves a failed revision’s outcome. The next revision succeeds before the feed closes.
+
+| Requirement | Type | Expected behavior |
+| --- | --- | --- |
+| [Attach without consuming]{#req-attach-graph-lazily .requirement satisfies="need-graph-stage"} | FR | A graph accepts a native pinned source directly. Preparing and attaching it read no input. Empty input runs no steps. |
+| [Compose a prepared graph stage]{#req-graph-stage-pipe .requirement satisfies="need-graph-stage"} | FR | The same graph works as a native stream pipeline and after a preceding CGP stage. Pipeline setup runs once. First poll attaches the predecessor once, even across interrupted reads. |
+| [Reuse the attached topology]{#req-dag-stage-reuse .requirement satisfies="need-graph-stage"} | NFR (resource use) | For 80 requests on one direct feed the stage wires each declared job once. Every admitted request starts with fresh intermediate values and error state. |
+| [Limit direct graph intake]{#req-graph-stage-demand .requirement satisfies="need-graph-stage"} | NFR (resource use) | The direct stage admits at most one request. It returns the settled outcome before asking its immediate predecessor for another item. An unpolled stage admits none. |
+| [Settle one graph per item]{#req-settle-graph-item .requirement satisfies="need-graph-stage"} | FR | A drained stage yields one result after cleanup for every admitted request. An application error leaves the next request usable. |
+| [Use the same stage for a direct call]{#req-graph-one-path .requirement satisfies="need-graph-stage"} | NFR (compatibility) | A direct call processes a singleton through the same stage with the original code tag and error mapping. The caller needs no map limit binding. |
+| [Keep the singleton adapter lightweight]{#req-graph-singleton-cost .requirement satisfies="need-graph-stage"} | NFR (resource use) | Across 1,024 warmed direct calls to a one-node inline identity DAG, total allocations, queues and task submissions must each be no higher than for the same calls on v0.13.0. |
+| [Keep a pending graph with the stage]{#req-graph-stage-owner .requirement satisfies="need-graph-stage"} | FR | Dropping a read leaves the admitted request resumable. Dropping its stage stops intake and releases inline work or requests abort of spawned work. |
+| [Wake an idle DAG on cancellation]{#req-dag-idle-cancel .requirement satisfies="need-graph-stage"} | FR | Cancelling a direct stage waiting for input ends the read without admitting a request. A pre-cancelled singleton returns cancellation with zero starts. |
+| [Account for a request racing cancellation]{#req-dag-admission-cutoff .requirement satisfies="need-graph-stage"} | FR | A cutoff before a pull leaves the next item with the lender. If admission wins, return one settled outcome for that request and leave later items unread. |
+| [Preserve the first terminal cause]{#req-dag-terminal-order .requirement satisfies="need-graph-stage"} | FR | The first observed job failure or cancellation stops further job admission for that request. Drain active work and preserve that cause even if another failure or cancellation occurs during cleanup. |
+| [Keep overlapping requests independent]{#req-dag-revision-isolation .requirement satisfies="need-graph-stage"} | FR | With two requests allowed, a ready revision can finish before a blocked peer. Each request has its own node budget. Each outcome contains only that revision’s values. Failure in one leaves its peer usable. |
+
+### Connect handlers by explicit dependencies {#need-graph-topology .need}
+
+**Acceptance.** Two providers return different scores of the same type. The application binds the graph to its existing command. Reversing two edges swaps the scores at the join on both a direct call and a feed, regardless of completion order. The handler signatures stay unchanged.
+
+| Requirement | Type | Expected behavior |
+| --- | --- | --- |
+| [Keep both products reusable]{#req-retain-graph-products .requirement satisfies="need-graph-topology"} | NFR (compatibility) | Ordinary node and edge products retain their exact CGP types when used in a graph. Imported providers need no local wrapper. |
+| [Require unique endpoints]{#req-reject-graph-keys .requirement satisfies="need-graph-topology"} | FR | Every tuple names one source and one destination by type. Reject missing endpoints and duplicate nodes, including aliases for the same provider. |
+| [Size ordinary graph queries]{#req-graph-query-capacity .requirement satisfies="need-graph-topology"} | FR | Ordinary products accept up to 16 nodes and 16 edges by default. Each excess count fails compilation unless its own limit is raised. Raising a limit preserves the resolved connections. |
+| [Choose producers in edge order]{#req-order-graph-edges .requirement satisfies="need-graph-topology"} | FR | An explicit edge selects the named producer even when outputs have equal types. One input passes through intact. Several form a product in incoming edge order. |
+| [Reject invalid DAG wiring]{#req-check-graph-edges .requirement satisfies="need-graph-topology"} | FR | Without an executor, reject empty graphs, self or forward dependencies, wrong handler signatures, a wrong final result and repeated moves of an owned output. |
+| [Delegate directly to a graph]{#req-delegate-dag .requirement satisfies="need-graph-topology"} | FR | `DagHandlers` is the sole graph provider. Binding `HandlerComponent` to the checked graph preserves `CanHandle<Code, Input>` without a forwarding handler or a caller-supplied proof. |
+| [Compose a graph as a handler]{#req-compose-dag .requirement satisfies="need-graph-topology"} | FR | Two distinct graphs compose in the same pipe or parallel group without path parameters. The pipe passes the first result to the second graph. The group supplies the same input to both. |
+| [Reuse explicit edges on a feed]{#req-stream-explicit-dag .requirement satisfies="need-graph-topology"} | FR | The checked graph runs directly and on a native feed with the same input order, admission limit, failure and cancellation rules as the owned stage. |
+| [Choose a provider for each role]{#req-bind-graph-roles .requirement satisfies="need-graph-topology"} | FR | An application can replace a provider or bind two distinct roles to the same implementation without changing any edges. Reject a missing or incompatible binding. |
+
+### Reuse indexed nodes across graphs {#need-graph-generics .need}
+
+**Acceptance.** A library adds `#[cgp_index]` to the node product shared by two graphs with different edges. Both graph declarations keep their original types. Two applications choose different providers for the same generic graph and can delegate and compose it without specifying search limits or node positions.
+
+| Requirement | Type | Expected behavior |
+| --- | --- | --- |
+| [Find a node by type]{#req-index-graph-nodes .requirement satisfies="need-graph-generics"} | FR | Each distinct provider type selects its position in declaration order. Reject missing keys and duplicates, including aliases for one type. |
+| [Recover the original node product]{#req-indexed-graph-items .requirement satisfies="need-graph-generics"} | NFR (compatibility) | A caller can recover the exact original ordered product from the index for values, pipes and parallel groups without redeclaring the members. |
+| [Select the index automatically]{#req-select-graph-index .requirement satisfies="need-graph-generics"} | FR | Callers can index the node product without changing the graph declaration, even through imports, renames or macro expansion. Equivalent products resolve to the same graph type. |
+| [Resolve every indexed edge]{#req-indexed-graph-capacity .requirement satisfies="need-graph-generics"} | FR | Indexed graphs require no node or edge capacity. A missing endpoint beyond the ordinary limits still fails compilation. |
+| [Check open provider types]{#req-open-graph-bounds .requirement satisfies="need-graph-generics"} | FR | A caller can leave types, lifetimes, const parameters and associated types open without a sample implementation. Node types must remain provably distinct. |
+| [Resolve each actual edge product]{#req-resolve-generic-edges .requirement satisfies="need-graph-generics"} | FR | Each instantiation uses its own edges and preserves the same positions as a concrete declaration, even when the edge counts differ. |
+| [Export a generic graph provider]{#req-reuse-generic-graph .requirement satisfies="need-graph-generics"} | NFR (compatibility) | A downstream caller uses an exported generic graph with direct delegation, a pipe and a parallel group without referencing a generated table or a macro helper crate. |
+
+### Supply inputs to graph handlers {#need-graph-signatures .need}
+
+**Acceptance.** With two slots, a smoke test reads a single build while policy loading waits. The scan starts when the policy arrives and finishes before smoke returns. Both see the same image and approval waits for both receipts.
+
+| Requirement | Type | Expected behavior |
+| --- | --- | --- |
+| [Connect a product of handlers]{#req-infer-graph-inputs .requirement satisfies="need-graph-signatures"} | FR | A node with no incoming edge takes the request. Every other node takes only the results selected by its incoming edges. A join can include the original request by selecting a root that returns it unchanged. |
+| [Distribute the request to its roots]{#req-graph-root-ownership .requirement satisfies="need-graph-signatures"} | FR | One root takes the original request by move. For N roots, the graph makes N−1 request clones. A single root needs no Clone bound. |
+| [Bound ready jobs across one request]{#req-dag-node-capacity .requirement satisfies="need-graph-signatures"} | NFR (resource use) | With three ready roots and a limit of one or two, active jobs per request never exceed the configured limit. |
+| [Give free slots to ready jobs]{#req-dag-slot-progress .requirement satisfies="need-graph-signatures"} | FR | A join waiting for input uses no slot. With two slots, two ready roots can start together. Releasing either lets a third start before the other root returns. |
+| [Use a fixed application command]{#req-graph-fixed-command .requirement satisfies="need-graph-signatures"} | NFR (compatibility) | A caller can bind the same checked graph to a fixed application command for direct and stream use without naming internal search paths. Each job receives the intended command. |
+| [Return the selected result after drain]{#req-graph-final-output .requirement satisfies="need-graph-signatures"} | FR | The final declaration selects the output. A ready output waits for all required cleanup, and a failure in an independent job still fails the request. |
+| [Start each reader on its own inputs]{#req-dag-independent-readers .requirement satisfies="need-graph-signatures"} | FR | With two slots, one build feeds smoke before policy arrives and scan before smoke finishes. A reader never starts before all its inputs arrive. |
+| [Reject unresolved input types]{#req-reject-graph-sources .requirement satisfies="need-graph-signatures"} | FR | A node with no incoming edge fails to compile if it cannot accept the request, even when exactly one earlier producer returns the type it needs. |
+| [Keep reader signatures stable]{#req-borrow-graph-output .requirement satisfies="need-graph-signatures"} | FR | A producer returns a plain non-cloneable `T`. An inline or local reader borrows `&T` across an await. Adding a reader changes neither signature. |
+| [Join borrowed results in edge order]{#req-borrow-graph-join .requirement satisfies="need-graph-signatures"} | FR | A reader with several incoming edges borrows each value in edge order. It runs once all of its own inputs and a slot are available. |
+| [Reject conflicting ownership]{#req-check-graph-lifetimes .requirement satisfies="need-graph-signatures"} | FR | Reject two moves, a move competing with a borrow, or a reference escaping from a job or join at compile time. |
+| [Release one shared result]{#req-release-graph-value .requirement satisfies="need-graph-signatures"} | FR | The shared value is released once after the last user exits on success, failure, cancellation or owner drop. |
+| [Check transfer at worker submission]{#req-graph-worker-transfer .requirement satisfies="need-graph-signatures"} | NFR (compatibility) | Run transferable single readers and borrowed joins on Tokio and Smol workers. Accept local-only captures inline and locally. Reject them at worker submission. |
+
+### Reuse checks in nested branches {#need-graph-branches .need}
+
+**Acceptance.** Security and license checks borrow one image. At a limit of two, logging can use the license verdict before its branch drains. Publication waits for both verdicts, a log receipt and successful cleanup. A late failure suppresses publication for that revision only.
+
+| Requirement | Type | Expected behavior |
+| --- | --- | --- |
+| [Keep branch intermediates private]{#req-hide-graph-locals .requirement satisfies="need-graph-branches"} | FR | A nested graph receives inputs through its incoming edges. Only its last result is visible outside. Edges can select equal results from different branches without tags. |
+| [Read a branch before its sibling finishes]{#req-graph-branch-progress .requirement satisfies="need-graph-branches"} | FR | An outer consumer with all its inputs ready may use a free slot while an unrelated branch is pending. |
+| [Read an export before its scope drains]{#req-dag-early-export .requirement satisfies="need-graph-branches"} | FR | With a free slot, an outer reader can consume a finished export while an independent effect inside that same scope is pending. A failed effect still fails the request. |
+| [Stop nested work on the first failure]{#req-nested-dag-drain .requirement satisfies="need-graph-branches"} | FR | Failure or cancellation stops new jobs throughout the request. Drain active jobs and return the first cause once, even after an early result. |
+| [Share the graph limit across scopes]{#req-share-graph-budget .requirement satisfies="need-graph-branches"} | NFR (resource use) | A limit of two permits at most two active jobs across all nested graphs of one request. A limit of one still allows a child to finish. Overlapping requests keep separate budgets. |
+| [Publish matching verdicts only]{#req-separate-graph-revisions .requirement satisfies="need-graph-branches"} | FR | With two revisions in flight, publish each successful revision once after all its jobs and logging succeed. A late failure in either branch blocks only that revision. |
+
+### Choose graph planning and execution independently {#need-graph-boundary .need}
+
+**Acceptance.** One consumer checks a typed declaration without linking an executor. Another enables execution and runs that same declaration on a feed. A facade-only caller uses concurrency without graph dependencies. Even with all features enabled, the topology stays fixed during execution.
+
+| Requirement | Type | Expected behavior |
+| --- | --- | --- |
+| [Check the graph without a runtime]{#req-graph-pure-plan .requirement satisfies="need-graph-boundary"} | NFR (portability) | With execution disabled the graph package checks the handler inputs and expected output for a specific application and command without depending on the concurrency facade or an executor. |
+| [Enable graph execution separately]{#req-graph-execution-option .requirement satisfies="need-graph-boundary"} | FR | Enabling execution runs the checked declaration as a handler or native stream with the application’s existing executor selection. |
+| [Execute a fixed DAG without a graph scheduler]{#req-dag-no-runner .requirement satisfies="need-graph-boundary"} | NFR (packaging) | A checked DAG runs through native stream operations and the application’s executor without a graph runner binding or a separate graph scheduling loop. |
+| [Exclude dynamic graphs from every build]{#req-graph-registration-choice .requirement satisfies="need-graph-boundary"} | NFR (packaging) | Every feature combination excludes runtime graph registration, custom graph runners, the dedicated graph scheduler and the retired `cgp-concurrency-macros` crate. |
+| [Retain ownership across the package boundary]{#req-graph-extracted-owner .requirement satisfies="need-graph-boundary"} | FR | The DAG stage retains ownership of every admitted job through completion, cancellation and drain. Dropping the owner releases inline work and requests abort of spawned tasks. |
+| [Use concurrency independently]{#req-graph-free-facade .requirement satisfies="need-graph-boundary"} | NFR (packaging) | A facade-only build includes neither the graph package nor the retired graph macro crate in its normal dependencies. |
 
 ### Recover queued work after a restart {#need-durable-queue .need}
 
@@ -833,6 +945,15 @@ each feed and worker record.
 | [Compare throughput and memory use]{#req-compare-throughput-and-memory-use .requirement satisfies="need-performance"} | FR | For equivalent reports, callers can compare time to first result, throughput and peak heap use under the same execution conditions. |
 | [Compare graph concurrency limits]{#req-compare-graph-concurrency-limits .requirement satisfies="need-performance"} | FR | Callers can compare throughput at one and two concurrent graph requests with the same workload and account for every result. |
 | [Measure group overhead]{#req-measure-group-overhead .requirement satisfies="need-performance"} | FR | Callers can measure the cost of starting and waiting for a group at a given job count and execution setting. |
+
+### Adapt results to named fields {#need-named-results .need}
+
+**Acceptance.** A report expects two equally typed verdicts in a different order from their producers. The caller selects them by name without changing either producer.
+
+| Requirement | Type | Expected behavior |
+| --- | --- | --- |
+| [Select equal results by role]{#req-label-graph-outputs .requirement satisfies="need-named-results"} | FR | An adapter supplies the selected fields in the consumer’s declared order. |
+| [Reject a missing or ambiguous field]{#req-reject-graph-fields .requirement satisfies="need-named-results"} | FR | Reject a missing, repeated or wrongly typed requested field at compile time. |
 
 ### Convert an input before handing it to a handler {#need-conversion .need}
 

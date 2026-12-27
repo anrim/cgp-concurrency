@@ -84,7 +84,7 @@ for future work.
 | [Pass one handler’s result to the next](TRACEABILITY.md#pipeline){#case-pipeline .verification .validation} | The join rustdoc feeds the result product to a reporting handler. Validation tests check that a rejected input skips subsequent dispatch. | The inline [report](../crates/main/cgp-concurrency/src/join.rs) preserves the server name when the port is invalid. |
 | [Choose a handler or reject an item](TRACEABILITY.md#routing){#case-routing .verification .validation} | [Branch selection](../crates/main/cgp-handler-extra/tests/branch.rs) and [validation](../crates/main/cgp-handler-extra/tests/validate.rs) run on the caller. [Rejection before dispatch](../crates/tests/cgp-concurrency-tests/tests/facade/composition/validation.rs) is checked in all five. | [Log collector](../crates/tests/cgp-concurrency-tests/examples/log_collector.rs) rejects an oversized error before either destination sees it. The caller raises the limit and retries. Alerts receive the error once and storage receives only the routine entry. Both handlers run inline. |
 | [Process records as they arrive on an open stream](TRACEABILITY.md#open-stream){#case-open-stream .verification .validation} | [Source forms](../crates/tests/cgp-concurrency-tests/tests/acceptance/stream_inputs.rs) cover reading a result before closure. [Setup](../crates/tests/cgp-concurrency-tests/tests/facade/handler_streams.rs) checks first-poll attachment. [Composition](../crates/tests/cgp-concurrency-tests/tests/dispatch/stream_map/composition.rs) passes one map’s output through `take(1)` into another. [HTTP placement](../crates/tests/cgp-concurrency-tests/examples/http_logs/tests/executors.rs) checks the source stays with the caller in all five. | [Log preview](../crates/main/cgp-handler-extra/examples/log_preview.rs) reads one warning and resumes for a later arrival. The publisher accepts revision histories in all three source forms inline. |
-| [Run independent checks together](TRACEABILITY.md#parallel-checks){#case-parallel-checks .verification .validation} | Reversed completion and error precedence are gated [for inline joins](../crates/tests/cgp-concurrency-tests/tests/typed_join.rs) and [inline groups](../crates/tests/cgp-concurrency-tests/tests/parallel.rs). Spawned tests cover [local groups](../crates/tests/cgp-concurrency-tests/tests/dispatch/executor/local.rs) and [worker results and panics](../crates/tests/cgp-concurrency-tests/tests/dispatch/executor/combinators.rs). [Branch failure tests](../crates/tests/cgp-concurrency-tests/tests/dispatch/executor/branch_errors.rs) cover all four spawned configurations. | The [join](../crates/tests/cgp-concurrency-tests/tests/typed_join.rs) starts both checks, finishes the second first and returns both outcomes in the requested order. |
+| [Run independent checks together](TRACEABILITY.md#parallel-checks){#case-parallel-checks .verification .validation} | Reversed completion and error precedence are gated [for inline joins](../crates/tests/cgp-concurrency-tests/tests/typed_join.rs) and [inline groups](../crates/tests/cgp-concurrency-tests/tests/parallel.rs). Spawned tests cover [local groups](../crates/tests/cgp-concurrency-tests/tests/dispatch/executor/local.rs) and [worker results and panics](../crates/tests/cgp-concurrency-tests/tests/dispatch/executor/combinators.rs). [Branch failure tests](../crates/tests/cgp-concurrency-tests/tests/dispatch/executor/branch_errors.rs) cover all four spawned configurations. | The [join](../crates/tests/cgp-concurrency-tests/tests/typed_join.rs) starts both checks, finishes the second first and returns both outcomes in the requested order. [Open feed checks](#parallel-stream-checks) are pending in all five modes. |
 | [Read results as they become ready](TRACEABILITY.md#live-results){#case-live-results .verification .validation} | [Ready delivery](../crates/tests/cgp-concurrency-tests/tests/dispatch/executor/stream_map.rs) covers spawned maps. [Ownership](../crates/tests/cgp-concurrency-tests/tests/dispatch/stream_map/ownership.rs) covers all five. [Live selection](../crates/tests/cgp-concurrency-tests/tests/dispatch/stream_map/selection.rs) gates a skip, a match and a predicate error on an open feed across all five. | The [HTTP log workflow](../crates/tests/cgp-concurrency-tests/examples/http_logs/workflow.rs) displays the later sample first, then reports the earlier read error in the [inline acceptance test](../crates/tests/cgp-concurrency-tests/tests/acceptance/http_logs.rs). |
 | [Get a report in input order](TRACEABILITY.md#ordered-report){#case-ordered-report .verification .validation} | [Ordered collection](../crates/tests/cgp-concurrency-tests/tests/map_collections.rs) and [nested limits](../crates/tests/cgp-concurrency-tests/tests/map_collections/admission.rs) use inline gates. Spawned filter tests retain selected results and errors. The five-mode HTTP placement check uses one record and one slot. [Ordered batch tests](../crates/tests/cgp-concurrency-tests/tests/dispatch/executor/ordered_batches.rs) cover all four spawned configurations. | The [file report](../crates/main/cgp-concurrency/examples/flat_map/tests.rs) keeps the first file’s error in the first position even when it finishes last. |
 | [Stop reading once the answer is known](TRACEABILITY.md#search){#case-search .verification .validation} | [Search cases](../crates/main/cgp-handler-extra/tests/search.rs) check the decisive item and unread tail. [Composed searches](../crates/tests/cgp-concurrency-tests/tests/dispatch/input_combinators/search.rs) use borrowed data inline, local values on both runtimes and whole worker jobs on both. | A [second search](../crates/tests/cgp-concurrency-tests/tests/facade/sequential.rs) resumes at the next unread item on the open feed. |
@@ -115,6 +115,12 @@ for future work.
 | [Reuse a graph in a pipeline or another graph](TRACEABILITY.md#graph-reuse){#case-graph-reuse .verification .validation} | [Hypershell and Rust](../crates/tests/cgp-concurrency-tests/tests/graphs/hypershell.rs) agree across all five. Direct runs cover incomplete runners. The [parent and child limit test](../crates/tests/cgp-concurrency-tests/tests/graphs/graph_stage.rs) runs inline. [Request-specific steps and outputs](#mapped-graph-requests) run in all five modes. | [Endpoint lookup](../crates/tests/cgp-concurrency-tests/examples/graph_workflows.rs) returns `example.org:443` in a pipeline and a one-slot parent graph. The queued sibling starts after the last child step exits in all five modes. |
 | [Run the same graph for several requests at once](TRACEABILITY.md#concurrent-graphs){#case-concurrent-graphs .verification .validation} | [Nine mapped graph cases](../crates/tests/cgp-concurrency-tests/tests/dispatch/mapped_graphs/configurations.rs) exercise all five, including peer failure, resumed reads, independent limits, owner drop and caller-owned cancellation. | The inline [approval workflow](../crates/tests/cgp-concurrency-tests/tests/acceptance/graph_checks.rs) lets B finish while A waits or after A fails. The spawned cases use a separate application context. |
 | [Stop a graph and keep the original error](TRACEABILITY.md#graph-shutdown){#case-graph-shutdown .verification .validation} | [Direct lifecycle](../crates/tests/cgp-concurrency-tests/tests/dispatch/graph_runs/lifecycle.rs) and [nested scopes](../crates/tests/cgp-concurrency-tests/tests/dispatch/graph_runs/nested.rs) exercise all five. Drop releases inline work immediately. Spawned cleanup is observed by awaiting release. [Panic cases](#graph-panic-cleanup) cover inline unwinding and draining an active sibling on spawned executors. | The [caller](../crates/main/cgp-concurrency/examples/cancel_graph.rs) asks the waiting step to stop and gets the first failure after cleanup. |
+| [Attach one graph to one request or a feed](TRACEABILITY.md#graph-stage){#case-graph-stage .verification .validation} | Planned [checks](#graph-stage-checks) for v0.14. |
+| [Connect handlers by explicit dependencies](TRACEABILITY.md#graph-topology){#case-graph-topology .verification .validation} | [Product and provider checks](#graph-edge-checks) are planned without execution and in all five execution modes. | Pending direct delegation, reversed inputs and a feed through the same provider. |
+| [Reuse indexed nodes across graphs](TRACEABILITY.md#graph-generics){#case-graph-generics .verification .validation} | [Product lookup](#graph-index-checks), [index selection](#graph-indexed-edge-checks) and [open aliases](#graph-generic-checks) are planned on stable Rust. | Pending downstream delegation and composition with two provider choices. |
+| [Supply inputs to graph handlers](TRACEABILITY.md#graph-signatures){#case-graph-signatures .verification .validation} | Planned [checks](#graph-type-checks) for v0.14. |
+| [Reuse checks in nested branches](TRACEABILITY.md#graph-branches){#case-graph-branches .verification .validation} | [Budget and early result checks](#graph-branch-checks) are pending in all five modes. | Hold a license job after its verdict is ready. Log the verdict early and publish only after the whole request succeeds. |
+| [Choose graph planning and execution independently](TRACEABILITY.md#graph-boundary){#case-graph-boundary .verification .validation} | Planned [checks](#graph-package-checks) for v0.14. |
 | [Measure the cost of concurrency](TRACEABILITY.md#performance){#case-performance .verification .validation} | The [benchmark report](../crates/tests/cgp-concurrency-tests/benches/README.md) records workload, settings, expected outputs and measurements. Graph approval timings use inline execution. The spawn and fork workloads also exercise runtime configurations. | The HTTP comparison records first delivery, throughput and peak heap for one and two stages in all five modes. A downstream budget needs measurements on that caller’s workload. |
 
 The validation evidence comes from workflows maintained in this repository.
@@ -1164,7 +1170,7 @@ The original run still blocks at capacity one and maps the next article
 to index 0. The second takes two at index 1 with no further getter calls.
 A direct `UseField` lookup works with a borrowed group and input.
 The probe's nested `ChainGetters` required a `'static` key, so keep that
-bound off the stage. Repeat the snapshot check for mapped workers in v0.15.
+bound off the stage. Repeat the snapshot check for mapped workers in v0.16.
 
 ##### Check typed IDs independently of their markers {#group-id-checks .verification}
 
@@ -1182,7 +1188,7 @@ rejects a foreign group's ID. The [nightly routing check](#typed-route-checks)
 requires the type mismatch diagnostic `E0308`. It also rejects a missing
 `layout` at setup and a `ByKey` mapper that returns a string instead of
 a `usize` index.
-In v0.15 repeat for `WorkerId`. Reject interchanging the two types
+In v0.16 repeat for `WorkerId`. Reject interchanging the two types
 even with the same group marker.
 
 ##### Share one key assignment {#shared-assignment .verification}
@@ -1223,7 +1229,7 @@ including future creation and all polls, outside channel setup. A promoted
 computer and a handler that yields once must each allocate zero times.
 Compare the original nonempty string's address and contents with the
 mapper input and the delivered revision. Count one extraction per delivery.
-In v0.15 replay those fixtures through direct and feed affinity.
+In v0.16 replay those fixtures through direct and feed affinity.
 Require the same index on both paths. Change health and space
 between retries and require one extraction, one mapping and zero
 rotating turns. On either assignment error recover the job before
@@ -1242,7 +1248,7 @@ Four worker builds failed as expected. The extractor, `ByKey` or
 The fourth retained the tag for the mapper. The [direct check](../crates/tests/cgp-concurrency-tests/tests/partition_allocations.rs)
 requires the suspended `ByKey` future to be `Send` with a `Cell` in
 the item and an `Rc` tag. Construct the mapper tag after awaiting the
-key. Repeat the complete call with the v0.15 submitter at the
+key. Repeat the complete call with the v0.16 submitter at the
 [worker boundary](#nested-submission).
 
 #### Router shutdown {.verification .validation}
@@ -1280,7 +1286,7 @@ the number accepted and each value was released once. The [shared disposal test]
 forces reader drop on a second thread before and after acceptance for
 both output types. Check the returned allocation on refusal and its
 immediate release on discard while the sender is live.
-In v0.14 retain a view and check closed, empty and
+In v0.15 retain a view and check closed, empty and
 `accepted = taken + discarded` after settlement. Refusal adds nothing.
 
 ##### Observe all outputs closing {#route-closure-probe .verification}
@@ -1457,6 +1463,344 @@ Check the routing outcome independently of the search result.
 Use independent observations to detect missed or duplicate work. Run each
 scenario in every supported execution mode and record any exclusions.
 
+#### Retire the v0.13 graph implementation {#graph-retirement-checks .verification}
+
+[Task 0](ROADMAP.md#extract-graph-package) belongs to the first feature.
+It must pass on its own before any replacement code exists.
+
+1. From the pinned `v0.13.0` tag, record the [singleton baseline](#graph-singleton-checks)
+   and the controls for two-root readiness and mapped requests. Capture
+   the commit, commands, configurations and observed results. Keep the
+   tagged example paths in the record so the comparison can be repeated
+   without legacy code in the workspace.
+2. Remove the registered API, scheduler, graph attribute, dedicated
+   fixtures and their manifest entries together. Update references in CI,
+   examples, docs, package lists and release instructions. Replace the
+   retired example in [facade checks](../scripts/check-facade-features.sh)
+   with a graph-free consumer that still exercises `impl_send_handler!`
+   through a renamed dependency. Preserve unrelated executor and task
+   lifecycle tests. Record the breaking removal in the changelog.
+3. Build the workspace and a facade-only consumer with neither runtime,
+   each alone and both. Inspect normal and build dependencies, exports
+   and package contents. No feature may restore registration, a custom
+   runner, the scheduler or the macro crate. Check the rendered links.
+   Keep the replacement checks open for their owning tasks.
+
+#### Compare one direct call with v0.13 {#graph-singleton-checks .verification}
+
+Use an isolated `mod-alloc` test process for each revision. Select
+inline execution, limit one and a single identity handler on `u32`.
+Use the same toolchain, profile and inputs. Warm the executor and the
+call once. Count allocations across 1,024 complete direct calls,
+including stage construction, polling and drop. Verify the returned
+values. Keep harness setup and reporting outside the measured interval.
+Record queue creation and task submissions separately by instrumentation
+or inspection of both call paths.
+
+- **Task 0** records the v0.13.0 direct `GraphHandlers` counts and
+  reproduction recipe. A mapped batch measures a different workload.
+- **Task 1.2** repeats the measurement with a direct call to the graph.
+  Each count must stay at or below baseline. Verify the same attached
+  stage handles `once` and an open source. If a counter increases,
+  simplify that shared path before adding joins. Recheck after the
+  multi-job and shared-reader changes. Keep this as a regression test.
+
+#### Attach a graph to native input {#graph-stage-checks .verification .validation}
+
+The [v0.13 controls](#graph-retirement-checks) establish the behavior
+of registered graphs. A `then` closure can call a handler per item.
+The new case is a checked graph attached directly and after a prepared
+stage in `PipeHandlers`, without a caller-supplied map limit.
+
+- **Attachment.** Count setup, attachment, source pulls, executor
+  bindings and handler starts separately. Drop before first poll.
+  Poll empty input. Then lend a pinned, non-`Unpin` source. Hold A with
+  B queued. Drop just the read. Resume the same A, fail it and take
+  B successfully before EOF. Across 80 inputs verify one attachment
+  and one wiring per job. Check invocation counts and identity for
+  every result, including success, error and success on consecutive
+  items. Repeat with a prepared predecessor returning `Result`.
+- **Singleton.** Compare a direct call, `once` and a one-element
+  iterable for success, failure and cancellation. Check that the
+  handler calls the same stream path and returns exactly one outcome.
+  Include a non-`Send` local tag and a downstream binding with a
+  fixed non-unit command. Run the [cost check](#graph-singleton-checks)
+  before extending the stage.
+- **Cutoff and cleanup.** Cancel before a singleton starts, while an
+  idle source is pending and after a pull wins. Verify the idle waker
+  fires, started jobs drain and the lender can read the next item.
+  Drop the owner instead of a read and observe inline release or abort
+  followed by cleanup with the local or worker executor driven.
+- **Ready peers.** With [concurrent jobs](#dag-admission-checks), hold
+  an active sibling through failure then cancel. Reverse the order.
+  Assert the first cause wins, no queued job starts and each retained
+  input is released once. Repeat owner drop during drain.
+
+#### Check the graph dependency boundary {#graph-package-checks .verification .validation}
+
+- **Signature checks.** Build a downstream consumer with execution disabled.
+  Require an actual trait bound with a concrete context, tag, input
+  and expected output. Change one item at a time to reject an empty
+  graph, missing and forward inputs, an unsupported command and
+  a wrong output. A bare type alias is insufficient evidence.
+  Inspect normal and build dependencies for the facade and runtime
+  adapters. Recheck the same positive declaration during execution.
+- **Static execution.** Compile an application with an executor and
+  no graph runner binding. Inspect the path through prepared streams
+  to dispatch. Reject a wrapper that registers a graph per item,
+  a new ready queue or another dependency scheduler. Verify published
+  dependencies and [publish order](CONTRIBUTING.md#release) when
+  adding the package and enabling execution. Check fresh downstream
+  manifests with planning alone and with execution across runtime
+  features. Check ownership through completion and abort as each
+  executor becomes available. The [removal check](#graph-retirement-checks)
+  covers the facade separately.
+
+#### Join owned inputs at one slot {#graph-owned-checks .verification}
+
+Use a flat product directly and on a feed. Bind a fixed non-unit
+command and verify the tag received at each job. Move a non-cloneable
+request into one root. Count two clones with three roots. Reject
+several consuming roots for a non-cloneable request.
+
+At one slot, request owned inputs in reverse producer order. Track each
+move and drop. Fail one producer and assert the join never runs for
+that item. Require success, error and success for three consecutive
+revisions, with each receipt tied to its own revision. Include an
+unconsumed effect and verify its failure reaches the caller. Exercise
+the case where the selected value is ready before the effect settles
+under [concurrent execution](#dag-admission-checks).
+
+#### Bound concurrent jobs within a request {#dag-admission-checks .verification}
+
+- **Capacity.** Gate three independent roots. Count active and peak
+  jobs. At one slot hold a root and verify the next waits. At two slots
+  hold two roots. Release either and require the third to start while
+  the other still waits. List a join with a missing input ahead of
+  ready work. It must take no permit. Allow either order among peers.
+- **Drain.** Hold an independent effect after the selected value is
+  ready. The terminal result waits for it. Fail that effect and require
+  the error. Exercise [both failure and cancellation orders](#graph-stage-checks).
+- **Request isolation.** Reuse bounded `Map` with request limit two.
+  Gate A and B, leave C unread. Complete B, admit C, then fail A.
+  Require C to finish with its own inputs. Check each request’s peak
+  at node limits one and two. Race admission against cutoff in both
+  orders, inspect the first unread item and drain every accepted request.
+  Close the source with work outstanding. The outer map already controls
+  intake. No second request dispatcher is needed.
+
+#### Check explicit dependencies {#graph-edge-checks .verification .validation}
+
+The [stream feature](ROADMAP.md#stream-graph-stage) covers both
+[ordinary](TRACEABILITY.md#graph-topology) and [indexed](TRACEABILITY.md#graph-generics)
+node products. Preserve the lifecycle tests when changing the provider.
+
+- **Products.** In a downstream crate, use ordinary `Product!` aliases
+  and imported providers. Compare the retained nodes, edges and position
+  pairs with independently specified types. Import `Graph!` from
+  `cgp-graph` without a direct macro dependency. Check a 16-node, 16-edge
+  topology without running it. Reject a seventeenth node or edge separately,
+  then raise only the relevant limit. Ensure larger settings preserve the
+  same type. Reject duplicate keys including aliases and missing endpoints.
+- **Signatures.** With execution disabled, use `DagHandlers::check` for
+  roots, a whole product on one edge and a join in incoming edge order.
+  Reverse the edges from two providers returning `Score` and check that
+  their positions at the join swap. Check the same paths
+  and ownership errors with both lookup methods. A repeated edge that
+  moves the same result twice must fail. Check an indexed chain of 18
+  nodes and 17 edges without capacity settings.
+  Pair each valid case with a compile failure for an empty list, a self
+  or forward edge, an incompatible handler, a double move or a wrong
+  result. Verify the intended diagnostic as in the [handler checks](#match-checks).
+
+##### Delegate and compose an explicit graph {#explicit-provider-checks .verification .validation}
+
+For [task 1.9](ROADMAP.md#compose-dag-handlers), verify [explicit
+dependencies](TRACEABILITY.md#graph-topology) through the public `DagHandlers`
+provider. These checks remain open.
+
+- **Public API.** Migrate the examples, rustdoc, downstream consumer and
+  existing DAG tests. Update the README and Unreleased notes. Remove
+  `Dag`, `DagPlan` and the internal inference and proof machinery.
+  Replace inference-only tests with explicit source selection. A missing
+  edge must fail when `Inspect` needs an `Image` and receives a `Revision`,
+  even if `Build` produces the only image.
+- **CGP contracts.** Bind `HandlerComponent` directly with
+  `delegate_and_check_components!`. Check `CanHandle<Publish, Revision>`
+  and the exact result. Use `check_components!` for the composed providers
+  and check the attached stream’s item type. Run two different graphs in
+  `PipeHandlers` and `ParallelHandlers` without a forwarding handler.
+  Exercise the indexed 18-node chain through all three forms on stable Rust.
+  Check a multi-input join on Rust 1.89 with the default recursion limit.
+- **Input order.** Reverse two edges carrying distinct scores of the same
+  type while holding completion order fixed. Then reverse completion alone.
+  Assert the ordered pair for both a direct call and an open feed. Join
+  `ReturnInput` with a validated value and verify that the original request
+  occupies the first field. Expect one clone for these two roots. A single
+  root must still accept a non-cloneable request.
+- **Execution.** Reuse the [one-slot checks](#graph-owned-checks) and
+  [two-slot gates](#dag-admission-checks) across inline, Tokio and Smol
+  local and worker modes. Confirm the next request survives a failed
+  predecessor and cancellation drains started work. On a small graph,
+  compare direct results, feed results and peak jobs before and after
+  indexing. Changing the query limits must also preserve peak jobs.
+  Repeat the [single-job allocation check](#graph-singleton-checks). Run
+  the [package checks](#graph-package-checks) with and without execution.
+
+##### Select handlers by role
+
+[Task 1.10](ROADMAP.md#bind-dag-roles) swaps one provider in the context.
+Bind two roles to the same provider and check both results. Reject missing
+and mismatched bindings.
+
+#### Check a node index {#graph-index-checks .verification}
+
+With execution disabled, apply `#[cgp_index]` to a `Product!` declaration
+without declaring a graph. Assert the exact `TypeOf` position of the
+first, middle and last keys. Import providers with the same name from
+different modules. Reject missing keys, aliases for the same provider
+and an opaque alias whose members are unavailable to the attribute.
+
+Assert `Nodes<Items>` equals the original product and `Nodes` is the
+table. Use the recovered product as a value and with `PipeHandlers` and
+`ParallelHandlers`. Check each combinator with suitable inputs.
+
+#### Check automatic index selection {#graph-indexed-edge-checks .verification}
+
+With execution disabled, compile two `Graph![Nodes, Edges]` declarations
+that share one node product and differ in edge order. Add `#[cgp_index]`
+only to the nodes. Assert that each graph keeps its original type and
+the expected position pairs.
+Check renamed imports, a fresh type alias and macro-generated declarations
+above the ordinary limits, where a silent fallback to search would fail.
+
+Check a 66-node product with an edge between its last two nodes. Separately
+resolve more than 16 edges without a capacity setting. Reject a missing
+destination at edge 17. Rerun the ordinary capacity checks unchanged.
+The [provider checks](#explicit-provider-checks) exercise the resolved graphs
+once `DagHandlers` is available.
+
+#### Check an open graph alias {#graph-generic-checks .verification .validation}
+
+For the [indexed workflow](TRACEABILITY.md#graph-generics), put
+`#[cgp_index]` only on the node product. Compile a generic function with
+a bound that has no concrete implementation. Cover reordered parameters,
+an associated type, a lifetime and a const length. Reject potentially
+overlapping node types and an endpoint from the wrong provider family.
+Check a plain concrete specialization through bare aliases and again with
+explicit capacities. An open graph requires an index.
+
+Use a renamed `cgp-graph` dependency in a library with published CGP
+dependencies, no local Cargo patch and no direct macro dependency.
+Export two graphs with one indexed node product and different edges.
+Instantiate one graph twice with imported providers and different edge
+counts. Compare the positions with independently specified concrete
+graphs. Check direct delegation, a pipe and a parallel group on stable
+Rust. Run both choices inline and compare their results with the
+concrete providers. The
+[provider checks](#explicit-provider-checks) cover all execution modes.
+
+#### Parallel checks on a feed {#parallel-stream-checks .verification .validation}
+
+The [parallel stream tasks](ROADMAP.md#parallel-streams) extend
+[parallel checks](TRACEABILITY.md#parallel-checks). Recheck the existing
+`feat/parallel-streams` change against the merged graph feature.
+
+- **P1.** Gate two branches on an open feed without a map limit. Reverse
+  completion and fail both. Expect the first listed error after both
+  finish, then a successful next request. Drop a read and resume it.
+  Drop the stream mid-group and check cleanup and the unread tail.
+  With `Map` and two slots, let B finish before A.
+- **P2.** In a Rust 1.89 probe the group could feed a graph, but a graph
+  feeding a group failed to compile. Check both directions and
+  `Graph → Group → Graph` with `stream` and `compute().attach()`. Include
+  graphs as branches. Check CGP bindings, command and item types.
+  Reject an incompatible stage. Include a borrowed error and a pinned source.
+  Pass an ordinary error as data. Trigger cancellation and failure
+  in both orders. Count skipped calls, await started jobs and
+  require one terminal cause per request with the next input unread.
+
+Run inline and on Tokio and Smol local and worker executors. Gate
+progress explicitly and verify placement on the selected executor.
+
+#### Borrow a result across handlers {#graph-type-checks .verification .validation}
+
+A Rust 1.89 probe passed a `Box<T>` to `PromoteRef<Read>`. The same
+reader rejected a plain `T`. A second move failed as expected. Keep
+the [owned path](#graph-owned-checks) as a control.
+
+- **2.1.** Return a plain non-cloneable value. Borrow it across a gated
+  await inline and on both local executors. Include `Rc` state. Reject
+  an escaping reference and a move competing with a borrow.
+- **2.2.** Add a second edge to the [build graph](DESIGN.md#when-a-graph-adds-something).
+  With two slots, release `Build` while policy waits. Start `Smoke`, then
+  release the policy. Require `Scan` to finish while `Smoke` waits.
+  Reverse root completion and verify join input order. Compare addresses
+  while both borrows are live. Count one production and one drop on
+  success, failure, cancellation and owner drop. Reject an escaping
+  join reference. On success, release `Smoke` last and check both receipts.
+- **2.3.** Repeat with a single reader and a borrowed join on Tokio and
+  Smol workers. Check the execution thread, panic cleanup and cancellation.
+  Reject a non-transferable future at submission and run it locally.
+
+Check graph signatures without execution. Exercise the same declarations
+on one request and an open feed. Keep the driver on the caller. Pair each
+rejection with a passing case and [check the diagnostic](#match-checks).
+
+#### Publish after two independent checks {#graph-branch-checks .verification .validation}
+
+**3.1.** An inline Rust 1.89 probe ran two nested graphs with two roots
+each. Four jobs started with a limit of two. To test the
+[shared budget](DESIGN.md#graph-product-scopes), gate all four. Require
+two starts, then one refill per released slot. At limit one, complete
+both branches without deadlock. Repeat with two requests in flight to
+check independent limits. Reuse a handler in both branches, swap edges
+between equal verdict types and reject empty branches and edges into
+or out of private nodes. Check topology with and without execution.
+
+Hold `Security` and let `License` finish. With a free slot, `LogLicense`
+must start before `Security` returns. The final result must wait.
+
+**3.2.** Now hold an unrelated job inside `License` after its verdict
+is ready. `LogLicense` must still run as soon as a slot is free.
+Fail the held job after logging. Check that publication never starts.
+Repeat with a failed log and with cancellation during cleanup. Reverse
+the order of failure and cancellation. Require the first cause once,
+no further starts in either branch and cleanup of every active job.
+
+Run inline and on both runtimes’ local and worker executors. Check direct
+calls and open feeds. With two revisions in flight, verify that only the
+successful revision publishes, exactly once with its own receipts.
+
+An earlier prototype held the result until the entire branch finished.
+Waiting for cleanup at the request boundary let the reader start early.
+Repeat that check with the explicit edges used here.
+
+#### What v0.13 already exposes {#observation-baseline .verification}
+
+An inline caller on the published v0.13.0 crates routed three log
+entries to `Archive` through a `MatchHandlers` wildcard. It took
+`Invalid` first, then `Archive`. A one-slot output held A with B
+waiting. Reading A left the source at two reads until the next owner
+poll. Repolling admitted B and blocked C. Closing returned C and
+its destination to the owner. The reader still drained B.
+
+The receiver's `Stream::size_hint()` was `(0, None)` when full, after
+the take, after close with B buffered and after EOF. A typed queue
+with an unread result gave the same hint. These are valid stream
+hints. The [HTTP fixture](../crates/tests/cgp-concurrency-tests/examples/http_logs/tests/command.rs)
+can already count setup and attachment. Neither supplies a retained
+view of queue occupancy. Keep the sequence as a control and assert
+the proposed readings separately. Leave the hints unconstrained.
+
+For the first queue, an inline caller held the first handler with a
+gate, fed a second item and closed the source. Two source reads and
+one handler start were visible both before and after close. Releasing
+the gate produced both values and one `Drained` outcome. Cancelling
+instead left the second handler unstarted and produced one `Cancelled`
+outcome. Use these as independent controls for [capacity](#capacity-checks).
+The new check must also distinguish the full queue before and after close.
+
 #### Observation and selection experiments {#observation-experiments}
 
 Isolated Rust 1.89 probes used CGP v0.8.0, the unchanged facade and
@@ -1529,11 +1873,30 @@ with observation disabled on the same revision.
 
 Run the [capacity workflow](TRACEABILITY.md#destination-capacity) on a
 [bounded queue](#queue-capacity-and-reads), a named output and a
-partition. Start with the [queue binding](#observer-bindings) and
-keep the connection owner available for cancellation and drain.
+partition. Start with a directly observed typed queue and keep the
+connection owner available for cancellation and drain.
 Use controlled polls inline and gates on Tokio and Smol
 local and worker stages. The router stays on the caller. Record IDs
 independently. Reading a view must leave the source and receiver alone.
+
+**First feature.** Add only the checks for each new reading. Run the
+same caller without observation to compare source reads, values,
+releases, executor selection and the single shutdown result.
+
+| Task | Smallest check that distinguishes it |
+| --- | --- |
+| [Space](ROADMAP.md#read-capacity) | In the downstream [queue tests](../crates/tests/cgp-concurrency-tests/tests/dispatch/stream_map/ownership/connected.rs) gate a prior job in a one-slot consumer. Fill the queue with A. Check open and full, end the producer and check closed and full. Release the job, take A and check closed and empty. Keep a second run idle. |
+| [Send wait](ROADMAP.md#queue-wait) | In the owning module poll the real send future. Check zero before poll, one through repeated pending polls and zero after each exit. Use a controlled wake to sample after take and before repoll. No synthetic sleeps or replacement channel. |
+| [Final totals](ROADMAP.md#observe-closure) | Gate a take before sender confirmation, then gate a discard during disposal. Compare [final counts](#final-counts) with independent item IDs. Verify an extra poll or recorder callback is unnecessary. |
+| [Nested views](ROADMAP.md#record-queue) | Use [CGP binding checks](#observer-bindings) for setup and a downstream acceptance test for lazy drop, ordinary drain and setup lifetime. Check each view against its own capacity. |
+
+Use the native channel as the private depth reference. Keep private
+receiver access out of downstream tests. Compare applications,
+source and payload drop witnesses after cleanup with only views
+retained. A view of a borrowed stream must not impose `'static` on
+the borrowed input.
+
+**Shared cases.** Apply these as each boundary becomes observable.
 
 1. With limit one, sample an empty open queue, enqueue A and block B.
    Expect one then zero free slots, depth one and one pending send.
@@ -1559,6 +1922,24 @@ independently. Reading a view must leave the source and receiver alone.
    a Rust adapter or a map. Interrupt a pending read and poll to EOF.
    Neither counts. Check two simultaneous runs with the same tag and
    reject views for a different stage or group at compile time.
+
+##### Keep output identity across reader takes {#observed-output-identity .verification .validation}
+
+Repeat the [log caller](#observation-baseline) through a direct route and
+a terminal pipe. Look up all three outputs before taking a reader.
+Remove the first reader to move the last slot. Read the original
+view and look it up again by variant. Both must still identify
+`Archive`. Delay selection before the send. Require zero waits until
+the first blocked send poll, then one only at `Archive`. Drop a
+collection with an untaken receiver and check disposal on its view.
+
+Take partition readers in reverse order. Look up the first and last
+IDs of a larger run in a smaller run of the same group. Expect the
+smaller run's first output and no view for the out-of-range index.
+Pair a valid lookup with a wrong-group `compile_fail,E0308` example.
+Drive more article keys than partitions and count labels. Test the
+shared send and disposal races once at their owning boundary. Both
+public lookup paths must preserve the same per-output counts.
 
 ##### Probe final counts during cleanup {#final-count-probe .verification}
 
@@ -1657,8 +2038,14 @@ queue feeding a map with one job per revision. Reproduce
 [the publisher's comparison](ROADMAP.md#publisher-load) without export.
 Hold A running, B idle and C running with four queued. Expect estimates
 of one, zero and five. Block a sixth submission to C. Its estimate
-stays five. A raw receiver exposes queue state only. Reject a workload
-read on it at compile time.
+stays five. Compare a filter and filter-map under the same gates.
+After a skip their settled load falls by one even without a yield.
+Probe with a single item and an open source to prevent immediate refill.
+
+For a queue without a processing job, start
+`Queue<Map<ReturnInput>, ReturnInput>` inline. This identity consumer
+drained successfully on v0.13.0. In the observed version, check that
+capacity remains readable and only the workload call fails to compile.
 
 **Consumer type.** A compile probe used the existing prepared types
 with a private bound for one job per input. `Map`, `Filter` and
@@ -1744,6 +2131,23 @@ hold two map slots, one full queue slot and one blocked send. Release
 one result, then observe the next take and refill. Verify one delivery
 even when the spawned reader acknowledges it with a receipt.
 
+##### Resume a stalled HTTP report {#observed-report .verification .validation}
+
+Use the [HTTP example](../crates/tests/cgp-concurrency-tests/examples/http_logs/report.rs)
+as a control. Its two maps already propagate decode errors. In a
+separate run connect `Map<Decode>` to `Map<ToSample>` with one queue
+slot and a consumer limit of one. Use the same input and `Accumulate`
+fold, including a malformed record. Check the report totals agree.
+
+Interrupt a wait with A unread. A has left the map and counts as
+one stage delivery, zero running jobs and zero reader deliveries.
+Check that B has not started processing. Inline, the producer can
+still be waiting to refill the slot. A spawned producer can already
+have queued B. Resume the reader and include A in the fold exactly
+once. Check that B can proceed. Keep the two-slot job test above
+separate. A result still occupying a map slot and one already yielded
+to the connection must give different readings.
+
 ##### Count handler completions with identical caller errors {#completion-origin .verification .validation}
 
 The Rust 1.89 probe crossed a value, an item error and a panic before
@@ -1755,7 +2159,7 @@ Another 24 cases exercised the real spawned `Map` on all four bindings.
 When the handler future returned and its destructor panicked, the
 probe counted a return and the reader received the raised task error.
 
-In v0.14 run two jobs on each Tokio and Smol local and worker binding.
+In v0.15 run two jobs on each Tokio and Smol local and worker binding.
 One returns an item error. The other panics before returning. Have
 `CanRaiseError` produce the same caller error for that task failure.
 Check [the distinction](DESIGN.md#outcome-origin) with an independent
@@ -1775,8 +2179,8 @@ one completion, one discard and zero deliveries. Compare the same
 caller errors with recording on and off. Inline, check
 the returned error and let a panic unwind to the caller.
 
-Reuse these cases for [pool waiters](#job-outcomes) in v0.15 and
-[failure reports](#diagnostic-checks) in v0.16.
+Reuse these cases for [pool waiters](#job-outcomes) in v0.16 and
+[failure reports](#diagnostic-checks) in v0.17.
 
 ##### Distinguish stage delivery from a reader take {#delivery-boundaries .verification .validation}
 
@@ -1833,8 +2237,12 @@ with queue capacities two and three. A fixture guard
 on the prepared pipeline gave [final zeros](#final-counts) on unpolled
 drop. A second run attached and processed the input.
 
-**First queue.** Compile [the proposed start call](DESIGN.md#observation-wiring)
-against the facade in a downstream fixture. Use `#[derive(HasField)]` and
+**Direct queue.** Compile [the proposed start call](DESIGN.md#observation-wiring)
+with `IgnoreEvents` and no recorder field. Pair it with a failing
+rustdoc example that passes a different stage's view. Drop the setup
+application on each spawned binding and drain. Compare clone counts.
+
+**Recorder and nesting.** Use `#[derive(HasField)]` and
 `UseField<Symbol!("metrics")>` to forward an owned event through
 `Computer`. Check the recorder’s `CanCompute<Code, Event, Output = ()>`
 binding with `check_components!`. Reject a missing event or wrong tag.
@@ -1847,7 +2255,9 @@ attachment inline and owned attachment on all four spawned bindings.
 Start two runs on one application and tag. Drop the setup application
 immediately on spawned bindings. Fill one and drain the other first.
 Compare results and shutdown for plain queues, `IgnoreEvents` and a
-recorder. Require one setup per stage and no extra application clones.
+recorder. Require one setup event per observed stage and run, including
+before an unpolled drop. Check attachment, interrupted reads and repeated
+waits add no setup events. Require no extra application clones.
 After both spawned owners exit, verify recorder release with views
 retained. Repeat with routed outputs as they become observable.
 
@@ -1864,7 +2274,8 @@ queue inline with a borrow, locally with `Rc` and on workers with
 transferable state. Use
 the existing [HTTP application](../crates/tests/cgp-concurrency-tests/examples/http_logs/app.rs)
 wiring for executor and runtime selection. Reject a non-transferable
-worker recorder. Check the `no_std` facade on Rust 1.89 with CGP v0.8.0.
+recorder only where it crosses a worker boundary. Check the `no_std`
+facade on Rust 1.89 with CGP v0.8.0.
 
 Compare the plain map, `IgnoreEvents` and recorder. Extend the existing
 [paused executor](../crates/tests/cgp-concurrency-tests/tests/dispatch/stream_map/ownership/connected/paused.rs),
@@ -2117,7 +2528,7 @@ and runtime failure. With `TaskFailure` as the application error,
 `into_result()` distinguished `Ok(Err(RuntimeFailure))` from
 `Err(RuntimeFailure)`. A caller expecting a single `Result` failed to compile.
 
-Submit the [v0.14 cases](#completion-origin) to the pool. A returned
+Submit the [v0.15 cases](#completion-origin) to the pool. A returned
 error stays inside `Completed` after successful cleanup. Fail cleanup
 after a value and an error. Expect one `Panicked` outcome after cleanup
 and a successful next job on that worker. On each spawned binding, require a
@@ -2718,7 +3129,7 @@ binding passed the same five cases plus six isolated panics and
 one pending drop without a cleanup panic. The latter returned
 `RuntimeFailure` from `finish(None)`.
 
-The fixture selected the two paths itself. In v0.15 compile the
+The fixture selected the two paths itself. In v0.16 compile the
 [same job path](DESIGN.md#job-boundary) in two isolated builds so
 another dependency cannot enable runtime `std` accidentally. Run
 the [public pool](TRACEABILITY.md#worker-pool) with both custom bindings.
@@ -2898,6 +3309,13 @@ another after close. Fail a separate export after successful enqueue.
 Require three local losses and zero in a peer. Complete submission and
 shutdown without waiting for export. Keep `Rc` recorders local and
 require transfer only when the recording operation crosses threads.
+
+#### Adapt named results {#named-result-checks .verification .validation}
+
+An inline Rust 1.89 caller used a tagging handler after each producer
+and an ordered `Struct!` join. Before adding a [general adapter](TRACEABILITY.md#named-results),
+reproduce the missing use case outside a graph. Select one field and
+reverse two equal-typed fields. Reject missing, repeated and wrong types.
 
 #### Convert a handler input {#conversion .verification .validation}
 
