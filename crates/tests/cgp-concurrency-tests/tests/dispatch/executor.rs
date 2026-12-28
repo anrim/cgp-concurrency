@@ -1,5 +1,6 @@
 mod branch_errors;
 mod combinators;
+mod dag;
 pub(super) mod local;
 mod ordered_batches;
 pub(super) mod parallel;
@@ -21,6 +22,7 @@ use parallel::{Branch, Meet};
 #[derive(Clone, HasField)]
 pub(super) struct App<R = ()> {
     runtime: R,
+    cancel: CancellationToken,
     pub(super) map_limit: NonZeroUsize,
     pub(super) queue_capacity: NonZeroUsize,
     clones: CloneCount,
@@ -48,6 +50,7 @@ impl<R> App<R> {
     pub(super) fn new(runtime: R) -> Self {
         Self {
             runtime,
+            cancel: CancellationToken::new(),
             map_limit: NonZeroUsize::new(2).unwrap(),
             queue_capacity: NonZeroUsize::MIN,
             clones: CloneCount::default(),

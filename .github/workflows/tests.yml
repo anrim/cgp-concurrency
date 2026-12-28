@@ -92,11 +92,12 @@ jobs:
       - name: Install pinned toolchain
         run: rustup toolchain install
       - run: cargo test --locked --workspace --all-features --doc
+      - run: cargo test --locked -p cgp-graph --no-default-features --doc
       - run: cargo test --locked -p cgp-concurrency --no-default-features --doc
       - name: Install pinned nightly for rustdoc
         run: rustup toolchain install "$NIGHTLY_TOOLCHAIN" --profile minimal
       - name: Verify handler and graph doctest error codes
-        run: cargo +"$NIGHTLY_TOOLCHAIN" test --locked -p cgp-handler-extra -p cgp-graph --doc
+        run: cargo +"$NIGHTLY_TOOLCHAIN" test --locked -p cgp-handler-extra -p cgp-graph --features cgp-graph/execution --doc
       - name: Verify executor and routing doctest error codes
         run: 'cargo +"$NIGHTLY_TOOLCHAIN" test --locked -p cgp-concurrency --no-default-features --doc -- executor:: stream::route:: stream::partition::'
       - run: cargo doc --locked --workspace --all-features --no-deps

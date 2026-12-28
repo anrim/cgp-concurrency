@@ -754,9 +754,11 @@ across requests.
 
 ### One graph stage for one request or a feed {#graph-stream-driver .design}
 
-The [v0.14 proposal](ROADMAP.md#stream-graph-stage) makes a fixed
-`DagHandlers<Graph![Nodes, Edges]>` a CGP stream stage. Here is the
-[two-root example](#when-a-graph-adds-something) in the proposed form.
+The [revision example](../crates/main/cgp-graph/examples/revisions.rs)
+binds a single `Validate` node with no edges to a fixed `Publish` command. It accepts
+either `Check::handle(&app, tag, revision)` or `Check::stream(&app, tag, revisions)`.
+The [two-root example](#when-a-graph-adds-something) shows the proposed
+extension to several jobs.
 
 ```rust
 type Nodes = Product![Build, FetchPolicy, Smoke, Scan, Approve];
@@ -790,12 +792,17 @@ actual item type, including a `Result` wrapper. Keep error conversion
 explicit. The ordinary handler supplies `once(input)` and awaits one
 outcome. It needs no collector, extra queue, task or map setting.
 
-For one inline job the source already supplies exactly the input the
-handler needs. Drive it directly in the attached stage. A mailbox,
-shared result store or semaphore for a single possible job would charge
-every call for machinery it cannot use. Keep this simple path available
-to both singleton and open sources. Check the [allocation bound](TESTING.md#graph-singleton-checks)
-before generalizing the wiring.
+For a single job the [attached stage](../crates/main/cgp-graph/src/execution.rs)
+uses the facade's prepared `Map` with a constant limit of one. It binds the
+selected executor once, including for a long-lived feed. There is no
+`map_limit` lookup, node budget, handoff channel or result store. The
+application exposes `cancel: CancellationToken` and raises `Cancelled`.
+`take_until` guards the immediate predecessor. A second check after
+the pull catches cancellation inside the predecessor's poll. The stage
+records the skipped item and emits its cancellation error when the map
+ends. A job already dispatched drains before the stage checks cancellation
+at delivery. An empty singleton means cancellation before admission. Recheck
+the [allocation bound](TESTING.md#graph-singleton-checks) when adding joins.
 
 #### How ready inputs drive work {#dag-stream-wiring .design}
 

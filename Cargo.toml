@@ -24,6 +24,7 @@ categories = ["asynchronous", "concurrency", "rust-patterns"]
 [workspace.dependencies]
 cgp-core = "0.8.0"
 cgp-dispatch = "0.8.0"
+cgp-graph = { version = "0.13.0", path = "crates/main/cgp-graph" }
 cgp-handler = "0.8.0"
 cgp-handler-extra = { version = "0.13.0", path = "crates/main/cgp-handler-extra" }
 cgp-runtime = "0.8.0"

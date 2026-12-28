@@ -291,6 +291,7 @@ dependencies = [
  "cgp-concurrency",
  "cgp-core",
  "cgp-dispatch",
+ "cgp-graph",
  "cgp-handler",
  "cgp-handler-extra",
  "cpu-time",
@@ -401,8 +402,12 @@ dependencies = [
 name = "cgp-graph"
 version = "0.13.0"
 dependencies = [
+ "async-channel",
+ "cgp-concurrency",
  "cgp-core",
  "cgp-handler",
+ "futures-lite",
+ "futures-util",
 ]
 
 [[package]]

@@ -7,6 +7,7 @@ use requests::first_response;
 
 mod bindings;
 mod connection;
+mod dag;
 #[cfg(any(feature = "tokio", feature = "smol"))]
 mod executor;
 mod input_combinators;

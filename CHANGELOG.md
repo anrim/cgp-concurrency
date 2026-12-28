@@ -16,6 +16,17 @@ type Release = Dag<Product![Build, LoadPolicy, Approve]>;
 const _: () = Release::check::<App, Publish, Revision, Receipt, _>();
 ```
 
+Enable [`cgp-graph/execution`](crates/main/cgp-graph/examples/revisions.rs)
+to run a single job on one request or a live feed. Bind the usual async
+executor, provide a `cancel: CancellationToken` field and raise `Cancelled`
+as an application error. A dropped read resumes on the next poll.
+
+```rust
+type Check = Dag<Product![Validate]>;
+let result = Check::handle(&app, tag, revision).await;
+let results = Check::stream(&app, tag, revisions);
+```
+
 ### Removed
 
 **Breaking.** Removed dynamic graph registration (`HandlerGraph`, `DefineGraph`
