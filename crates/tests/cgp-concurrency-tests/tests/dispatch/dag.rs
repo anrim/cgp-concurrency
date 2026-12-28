@@ -1,7 +1,9 @@
 //! Exercise the prepared DAG through the same tagged APIs a downstream caller uses.
+mod admission;
 mod owned;
 
 use core::cell::Cell;
+use core::num::NonZeroUsize;
 use core::pin::pin;
 use std::rc::Rc;
 
@@ -27,6 +29,7 @@ type Pipeline = PipeHandlers<Product![Decode, Check]>;
 #[derive(HasField)]
 struct App {
     cancel: CancellationToken,
+    max_parallelism: NonZeroUsize,
     setup: Cell<u16>,
     attachments: Cell<u16>,
     pulls: Cell<u16>,
@@ -39,6 +42,7 @@ fn app() -> (App, Sender<()>) {
     let app = App {
         gate,
         cancel: CancellationToken::new(),
+        max_parallelism: NonZeroUsize::MIN,
         setup: Cell::new(0),
         attachments: Cell::new(0),
         pulls: Cell::new(0),

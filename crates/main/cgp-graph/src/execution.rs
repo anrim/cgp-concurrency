@@ -1,4 +1,4 @@
-//! A direct call attaches the same stage to a singleton stream.
+//! A direct call runs the graph on a stream containing one request.
 #![expect(
     clippy::needless_lifetimes,
     reason = "the generated CGP marker omits the prepared stage borrowing App"
@@ -36,8 +36,8 @@ impl<App, Stage> FieldGetter<App, Stage> for One {
     }
 }
 
-// The same stream polls intake and delivery serially, so the flag only
-// records a missed dispatch. Arc keeps the stage movable across threads.
+// If the source cancels while yielding an item, the map never sees that
+// item. Remember it so the caller still gets one cancellation result.
 struct Cutoff<'a> {
     token: &'a CancellationToken,
     skipped: AtomicBool,
@@ -113,7 +113,7 @@ where
                 result
             }
         });
-        // Only a pull interrupted before dispatch lacks a map outcome.
+        // Report the skipped item once, after the map finishes.
         let skipped = poll_fn(move |_| {
             let skipped = self.cutoff.skipped.swap(false, Ordering::Relaxed);
             Poll::Ready(skipped.then(|| Err(App::raise_error(Cancelled))))
@@ -139,7 +139,7 @@ where
     }
 }
 
-// With a singleton source, only cancellation before intake can yield no item.
+// A one-item stream can end without a result only if cancelled before the pull.
 async fn single_result<App: CanRaiseError<Cancelled>, Output>(
     stream: impl Stream<Item = Result<Output, App::Error>>,
 ) -> Result<Output, App::Error> {

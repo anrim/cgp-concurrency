@@ -6,30 +6,32 @@
 
 ### Added
 
-[`cgp-graph`](crates/main/cgp-graph/examples/publish.rs) checks a flat DAG
-without an executor. Each handler can take the request, an earlier result
-or a product of inputs in its own order. Missing, forward and ambiguous
-dependencies fail at compile time.
+[`cgp-graph`](crates/main/cgp-graph/examples/publish.rs) connects handlers
+by their input and output types. Check a flat DAG without an executor.
+Rust rejects missing, forward and ambiguous dependencies at compile time.
 
 ```rust
-type Release = Dag<Product![UseContext, LoadPolicy, Approve]>;
+type Release = Dag<Product![UseContext, LoadPolicy, Inspect, Approve]>;
 const _: () = Release::check::<App, Publish, Revision, Receipt, _>();
 ```
 
 Enable [`cgp-graph/execution`](crates/main/cgp-graph/examples/revisions.rs)
-to run the same graph on one request or a live feed. Bind the usual async
-executor, provide a `cancel: CancellationToken` field and raise `Cancelled`
-as an application error. A dropped read resumes on the next poll.
+to run one request or a live feed. Bind `AsyncExecutorComponent`, provide
+`cancel: CancellationToken` and implement `CanRaiseError<Cancelled>`.
 
 ```rust
 let receipt = Release::handle(&app, tag, revision).await;
 let receipts = Release::stream(&app, tag, revisions);
 ```
 
-Jobs share one slot. `Approve` receives owned results in its declared
-order. Each extra root clones the request once. A failed job skips
-the rest of that request and the feed can continue. The facade's
-`BindHandler` binds a job to the selected executor once for repeated calls.
+For multi-job graphs, set `max_parallelism: NonZeroUsize` on the application.
+With two slots per request, `Inspect` can check the image while `LoadPolicy`
+runs. An outer `Map` limits concurrent requests. `BindHandler` binds each
+job to its executor once.
+
+Each extra root clones the request once. Dropping a read preserves the
+request. The first error or cancellation blocks new jobs. The graph waits
+for active jobs to finish before returning that outcome.
 
 ### Removed
 

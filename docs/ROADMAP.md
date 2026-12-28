@@ -25,8 +25,8 @@ Run one request or a live feed. Use a graph for explicit dependencies and a para
   [Direct calls and feeds](TESTING.md#graph-stage-checks) share one stage. Reads resume and item errors leave the feed open.
 - [x] [**1.3 Join owned results with one job slot.**]{#infer-graph-inputs .task} *M*
   [Joins](TESTING.md#graph-owned-checks) take values in consumer order. A failed input skips the join only for that request.
-- [ ] [**1.4 Configure job concurrency per request.**]{#bound-dag-jobs .task} *M*
-  Only ready jobs take slots. Drain the affected request on failure or cancellation. `Map` limits overlapping requests.
+- [x] [**1.4 Configure job concurrency per request.**]{#bound-dag-jobs .task} *M*
+  [Ready jobs](TESTING.md#dag-admission-checks) share each request’s limit and drain on failure or cancellation. `Map` bounds overlapping requests.
 - [ ] [**1.5 Declare nodes and edges.**]{#declare-graph-edges .task} *M*
   `Graph![Nodes, Edges]` resolves each pair by node type. Reject missing or duplicate nodes. Raise the default limits of 16 nodes and 16 edges independently.
 - [ ] [**1.6 Index a node product.**]{#index-graph-nodes .task} *M*

@@ -1,5 +1,5 @@
-//! Infer a path for every input by searching only the preceding outputs.
-//! Two matching paths leave the proof ambiguous at the call site.
+//! Match each input to the request or one earlier output.
+//! If two sources match, Rust cannot infer a unique path.
 use core::marker::PhantomData;
 
 use cgp::base::types::{Cons, Nil};
@@ -9,8 +9,8 @@ use cgp_handler::Handler;
 
 use crate::{Dag, DagPlan};
 
-// Scope inferred paths to one declaration. Two bounds sharing a type parameter
-// must never let a different graph or handler binding choose an ambiguous path.
+// Tie the paths to this graph, application, command and request type.
+// Otherwise one graph's proof could hide an ambiguity in another.
 pub struct ProofFor<Signature, Paths>(PhantomData<(Signature, Paths)>);
 
 pub trait Checked<App, Code, Input, Proof> {
@@ -71,7 +71,7 @@ where
     type Retained = Rest::Retained;
 }
 
-// A product can itself be a single result, or a join in consumer order.
+// A product can come from one job or combine outputs in the order requested.
 pub struct Single<Path>(PhantomData<Path>);
 pub struct Join<Paths>(PhantomData<Paths>);
 
@@ -135,15 +135,16 @@ where
     type Updated = Cons<Head, Rest::Updated>;
 }
 
-// Keep moved values in the search so moving one cannot hide a later ambiguity.
+// Check moves after matching. Removing a used source could make two
+// producers of the same type look like a unique match.
 #[diagnostic::on_unimplemented(message = "a DAG output cannot be moved more than once")]
 pub trait ValidUse {}
 
 impl ValidUse for Unused {}
 impl ValidUse for Moved<Unused> {}
 
-// Sources are newest first. Collect their uses in declaration order,
-// counting delivery of the final result as its one move.
+// Reverse the newest-first list into declaration order. Returning the
+// final result to the caller counts as its one move.
 pub trait ValidUses<Acc = Cons<Moved<Unused>, Nil>> {
     type Roots;
     type Retained;

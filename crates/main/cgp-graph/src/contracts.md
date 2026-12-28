@@ -1,6 +1,11 @@
-### Execution contracts
+## Execution checks
 
-A graph bound to `Publish` cannot be dispatched under a different command.
+Each example shows a graph that Rust rejects and explains why.
+
+<details>
+<summary>Wrong command or input type</summary>
+
+`Validate` handles only `Publish`. `Preview` needs its own handler.
 
 ```compile_fail,E0277
 # extern crate cgp_core as cgp;
@@ -14,8 +19,8 @@ check_components! {
 # }
 ```
 
-The next stage must accept the full `Result` from its predecessor.
-Repeating `Check` would pass a `Result` to a job that only accepts `u32`.
+In this pipe, the second `Check` expects a `u32` but receives the first
+stage's `Result`.
 
 ```compile_fail,E0277
 # extern crate cgp_core as cgp;
@@ -33,8 +38,13 @@ fn attach(app: &App) {
 # }
 ```
 
-Worker execution needs `SendHandler` on the job even when both the
-input and output are `u32`. A plain `Handler` leaves its future unchecked.
+</details>
+
+<details>
+<summary>A worker job needs SendHandler</summary>
+
+The job's future must cross threads along with its input and output.
+Use `Job: SendHandler`.
 
 ```compile_fail,E0277
 # extern crate cgp_core as cgp;
@@ -58,13 +68,18 @@ where
 }
 ```
 
-Only a second consuming root needs `Clone`. The plan itself still checks,
-but the executor cannot dispatch the same `Draft` to both jobs.
+</details>
+
+<details>
+<summary>Two jobs need the same request</summary>
+
+One job can take `Draft` by move. Running two copies of `Read` requires
+`Draft: Clone` so both can receive the request.
 
 ```compile_fail,E0277
 # extern crate cgp_core as cgp;
 # mod contract {
-# include!(concat!(env!("CARGO_MANIFEST_DIR"), "/examples/revisions.rs"));
+# include!(concat!(env!("CARGO_MANIFEST_DIR"), "/examples/publish.rs"));
 struct Draft(u32);
 #[cgp_impl(new Read)]
 impl Handler<Publish, Draft> for App {
@@ -75,27 +90,36 @@ impl Handler<Publish, Draft> for App {
 }
 type Twice = Dag<Product![Read, Read]>;
 fn attach(app: &App) {
-    let _results = Twice::stream(app, TAG, stream::once(Draft(1)));
+    let drafts = cgp_concurrency::stream::once(Draft(1));
+    let _results = Twice::stream(app, PhantomData::<Publish>, drafts);
 }
 # }
 ```
 
-An executable graph must pass the same source checks as `Dag::check`.
-Even when a call specifies the result, two policies remain ambiguous.
+</details>
 
-```compile_fail,E0282
+<details>
+<summary>Two jobs produce the same type</summary>
+
+`Approve` needs one `Policy`. Both `LoadPolicy` jobs supply one.
+
+```compile_fail,E0283
 # extern crate cgp_core as cgp;
 # mod contract {
 # include!(concat!(env!("CARGO_MANIFEST_DIR"), "/examples/publish.rs"));
-type Ambiguous = Dag<Product![UseContext, LoadPolicy, LoadPolicy, Approve]>;
-async fn publish(app: &App) -> Result<Receipt, ()> {
+type Ambiguous = Dag<Product![UseContext, LoadPolicy, LoadPolicy, Inspect, Approve]>;
+async fn publish(app: &App) -> Result<Receipt, &'static str> {
     Ambiguous::handle(app, PhantomData::<Publish>, Revision(1)).await
 }
 # }
 ```
 
-A transferable first job does not make the consumer transferable.
-The worker executor checks the future of `Finish` as well.
+</details>
+
+<details>
+<summary>A later job is missing its worker binding</summary>
+
+`Start` and `Finish` both run on workers. `Finish` also needs `SendHandler`.
 
 ```compile_fail,E0277
 # extern crate cgp_core as cgp;
@@ -107,18 +131,25 @@ fn worker<App, Start, Finish>(app: &App)
 where
     App: HasAsyncExecutor<Executor = WorkerExecution>
         + HasField<Symbol!("cancel"), Value = CancellationToken>
+        + HasField<Symbol!("max_parallelism"), Value = core::num::NonZeroUsize>
         + CanRaiseError<Cancelled> + CanRaiseError<TaskFailure>
         + CanSpawnTask + Clone + Send + Sync + 'static,
     App::Error: Send + 'static,
     Start: SendHandler<App, (), u32, Output = u16>,
     Finish: Handler<App, (), u16, Output = bool>,
 {
-    let _results = Dag::<Product![Start, Finish]>::stream(app, PhantomData::<()>, stream::once(1_u32));
+    let input = stream::once(1_u32);
+    let _results = Dag::<Product![Start, Finish]>::stream(app, PhantomData::<()>, input);
 }
 ```
 
-Preparing a multi-job graph needs the same cancellation field as a
-single job. A CGP provider check catches a missing field before attachment.
+</details>
+
+<details>
+<summary>Missing cancellation token or invalid job limit</summary>
+
+`check_components!` catches a missing `cancel: CancellationToken` field
+before the stream runs.
 
 ```compile_fail,E0277
 # extern crate cgp_core as cgp;
@@ -126,12 +157,40 @@ single job. A CGP provider check catches a missing field before attachment.
 # include!(concat!(env!("CARGO_MANIFEST_DIR"), "/examples/publish.rs"));
 use cgp_handler::ComputerComponent;
 
-struct MissingCancel;
+#[derive(HasField)]
+struct MissingCancel {
+    max_parallelism: core::num::NonZeroUsize,
+}
 type Borrowed<'a> = &'a MissingCancel;
-type Pipeline<P> = Dag<Product![Build, LoadPolicy, Approve], P>;
+type Pipeline<P> = Dag<Product![Build, LoadPolicy, Inspect, Approve], P>;
 check_components! {
     #[check_providers(Pipeline<P>)]
     <'a, P> Borrowed<'a> { ComputerComponent: (Publish, ()) }
 }
 # }
 ```
+
+For multiple jobs, use `NonZeroUsize` for `max_parallelism`. A plain
+`usize` could allow zero jobs to run.
+
+```compile_fail,E0271
+# extern crate cgp_core as cgp;
+# mod contract {
+# include!(concat!(env!("CARGO_MANIFEST_DIR"), "/examples/publish.rs"));
+use cgp_handler::ComputerComponent;
+
+#[derive(HasField)]
+struct BadLimit {
+    cancel: cgp_concurrency::runtime::CancellationToken,
+    max_parallelism: usize,
+}
+type Borrowed<'a> = &'a BadLimit;
+type Pipeline<P> = Dag<Product![Build, LoadPolicy, Inspect, Approve], P>;
+check_components! {
+    #[check_providers(Pipeline<P>)]
+    <'a, P> Borrowed<'a> { ComputerComponent: (Publish, ()) }
+}
+# }
+```
+
+</details>
