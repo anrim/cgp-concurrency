@@ -244,7 +244,7 @@ the [matrix](TRACEABILITY.md#requirements-traceability).
    ```
 
 5. Check out the signed tag with `git switch --detach "$tag"`. Publish
-   `cgp-handler-extra` and the portable runtime
+   `cgp-graph`, `cgp-handler-extra` and the portable runtime
    before the facade. Publish the runtime providers after the portable runtime.
    Publish the facade last. Wait for dependencies to appear in the registry
    before publishing their consumers. Verify the published crates and docs.

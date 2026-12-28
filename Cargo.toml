@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
     "crates/main/cgp-concurrency",
+    "crates/main/cgp-graph",
     "crates/main/cgp-handler-extra",
     "crates/rtes/cgp-concurrency-runtime",
     "crates/rtes/cgp-concurrency-smol",

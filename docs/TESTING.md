@@ -113,9 +113,9 @@ for future work.
 | [Attach one graph to one request or a feed](TRACEABILITY.md#graph-stage){#case-graph-stage .verification .validation} | Planned [checks](#graph-stage-checks) for v0.14. |
 | [Connect handlers by explicit dependencies](TRACEABILITY.md#graph-topology){#case-graph-topology .verification .validation} | [Product and provider checks](#graph-edge-checks) are planned without execution and in all five execution modes. | Pending direct delegation, reversed inputs and a feed through the same provider. |
 | [Reuse indexed nodes across graphs](TRACEABILITY.md#graph-generics){#case-graph-generics .verification .validation} | [Product lookup](#graph-index-checks), [index selection](#graph-indexed-edge-checks) and [open aliases](#graph-generic-checks) are planned on stable Rust. | Pending downstream delegation and composition with two provider choices. |
-| [Supply inputs to graph handlers](TRACEABILITY.md#graph-signatures){#case-graph-signatures .verification .validation} | Planned [checks](#graph-type-checks) for v0.14. |
+| [Supply inputs to graph handlers](TRACEABILITY.md#graph-signatures){#case-graph-signatures .verification .validation} | [Flat DAG contracts](#graph-package-checks) check owned inputs. [Execution](#graph-owned-checks) and [shared readers](#graph-type-checks) remain open. |
 | [Reuse checks in nested branches](TRACEABILITY.md#graph-branches){#case-graph-branches .verification .validation} | [Budget and early result checks](#graph-branch-checks) are pending in all five modes. | Hold a license job after its verdict is ready. Log the verdict early and publish only after the whole request succeeds. |
-| [Choose graph planning and execution independently](TRACEABILITY.md#graph-boundary){#case-graph-boundary .verification .validation} | [Facade isolation](#graph-retirement-checks) covers all runtime combinations. [Planner and execution checks](#graph-package-checks) remain open. |
+| [Choose graph planning and execution independently](TRACEABILITY.md#graph-boundary){#case-graph-boundary .verification .validation} | [Facade isolation](#graph-retirement-checks) covers all runtime combinations. The [standalone planner](#graph-package-checks) builds without an executor. Optional execution remains open. |
 | [Measure the cost of concurrency](TRACEABILITY.md#performance){#case-performance .verification .validation} | The [benchmark report](../crates/tests/cgp-concurrency-tests/benches/README.md) records workload, settings, expected outputs and measurements. The spawn and fork workloads also exercise runtime configurations. | The HTTP comparison records first delivery, throughput and peak heap for one and two stages in all five modes. A downstream budget needs measurements on that caller’s workload. |
 
 The validation evidence comes from workflows maintained in this repository.
@@ -1542,23 +1542,36 @@ stage in `PipeHandlers`, without a caller-supplied map limit.
 
 #### Check the graph dependency boundary {#graph-package-checks .verification .validation}
 
-- **Signature checks.** Build a downstream consumer with execution disabled.
-  Require an actual trait bound with a concrete context, tag, input
-  and expected output. Change one item at a time to reject an empty
-  graph, missing and forward inputs, an unsupported command and
-  a wrong output. A bare type alias is insufficient evidence.
-  Inspect normal and build dependencies for the facade and runtime
-  adapters. Recheck the same positive declaration during execution.
-- **Static execution.** Compile an application with an executor and
-  no graph runner binding. Inspect the path through prepared streams
-  to dispatch. Reject a wrapper that registers a graph per item,
-  a new ready queue or another dependency scheduler. Verify published
-  dependencies and [publish order](CONTRIBUTING.md#release) when
-  adding the package and enabling execution. Check fresh downstream
-  manifests with planning alone and with execution across runtime
-  features. Check ownership through completion and abort as each
-  executor becomes available. The [removal check](#graph-retirement-checks)
-  covers the facade separately.
+The [consumer check](../scripts/check-facade-features.sh) builds the
+[publishing example](../crates/main/cgp-graph/examples/publish.rs)
+outside the workspace with default features disabled. It checks the
+package’s normal and build dependencies for the facade and runtimes.
+`delegate_and_check_components!` checks `Build` for `(Publish, Revision)`.
+`Dag::check` uses `UseContext` for the first root, resolves the second
+root and the reversed join, and requires a `Receipt`.
+
+The [public bound tests](../crates/main/cgp-graph/tests/plan.rs) accept
+a local, non-cloneable request and wire a pipe's whole product into a
+delegated consumer. The [initial doctests](../crates/main/cgp-graph/src/lib.rs)
+cover the interim `Dag` API. Keep the signature and ownership failures
+when [task 1.9](ROADMAP.md#compose-dag-handlers) replaces the inference
+cases with explicit edges. Pinned nightly checks the compiler codes.
+
+```sh
+cargo nextest run --locked -p cgp-graph
+cargo +nightly-2026-10-17 test --locked -p cgp-graph --doc
+bash scripts/check-facade-features.sh
+cargo package --locked -p cgp-graph
+```
+
+The packaged planner depends only on `cgp-core` and `cgp-handler`.
+Recheck the [publish order](CONTRIBUTING.md#release) and the same
+declaration when enabling execution. Compile an application with an
+executor and no graph runner binding. Inspect the path from `Dag` through
+prepared streams to dispatch. Reject per-item graph registration, a new
+ready queue or another dependency scheduler. Check fresh consumers across
+runtime features and verify ownership through completion and abort.
+The [removal check](#graph-retirement-checks) covers the facade separately.
 
 #### Join owned inputs at one slot {#graph-owned-checks .verification}
 

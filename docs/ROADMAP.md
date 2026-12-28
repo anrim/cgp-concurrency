@@ -19,8 +19,8 @@ Run one request or a live feed. Use a graph for explicit dependencies and a para
 
 - [x] [**0. Retire dynamic graphs and their scheduler.**]{#extract-graph-package .task} *M*
   [Recorded the v0.13 controls and verified the standalone facade](TESTING.md#graph-retirement-checks){#graph-package}.
-- [ ] [**1.1 Resolve inputs at compile time.**]{#plan-graph-package .task} *M*
-  [`cgp-graph`]{#check-and-run-owned-inputs} rejects missing, ambiguous or forward dependencies without an executor.
+- [x] [**1.1 Resolve inputs at compile time.**]{#plan-graph-package .task} *M*
+  [`cgp-graph`](TESTING.md#graph-package-checks){#check-and-run-owned-inputs} checks unambiguous inputs and the final result without an executor.
 - [ ] [**1.2 Attach a single handler to a stream.**]{#attach-graph .task} *M*
   Resume interrupted reads, continue after errors and meet the [direct call cost bound](TESTING.md#graph-singleton-checks).
 - [ ] [**1.3 Join owned results with one job slot.**]{#infer-graph-inputs .task} *M*
