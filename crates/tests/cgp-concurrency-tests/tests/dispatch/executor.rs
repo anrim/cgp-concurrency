@@ -104,6 +104,7 @@ type Release = Sender<Result<(), String>>;
 enum Event {
     Started(char, ThreadId, Release),
     Finished(char),
+    Compared { stamp: ThreadId, compare: ThreadId },
 }
 
 type CheckInput = (char, Sender<Event>);

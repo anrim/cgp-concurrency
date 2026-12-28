@@ -69,8 +69,8 @@ pub use cgp_handler_extra::Keep;
 #[doc(inline)]
 pub use cgp_handler_extra::{All, Any, Find, Fold, Reduce, StreamInput, StreamPipeline};
 pub use executor::{
-    AsyncExecutor, AsyncExecutorComponent, HasAsyncExecutor, InlineExecution, LocalExecution,
-    WorkerExecution,
+    AsyncExecutor, AsyncExecutorComponent, BindHandler, HasAsyncExecutor, InlineExecution,
+    LocalExecution, WorkerExecution,
 };
 pub use fork::{
     CanSpawnCancellableHandlerTasks, CanSpawnHandlerTasks, CanTrySpawnHandlerTasks, Fork,

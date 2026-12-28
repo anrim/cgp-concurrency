@@ -3,12 +3,50 @@ use core::pin::pin;
 
 use cgp_graph::Dag;
 use cgp_handler::Computer;
-use futures_lite::future::poll_once;
+use futures_lite::future::{or, poll_once};
 use futures_util::StreamExt;
 
 use super::*;
 
-type Stage = Dag<Product![Check]>;
+type Single = Dag<Product![Check]>;
+type Joined<P> = Dag<Product![Stamp, Check, Compare], P>;
+
+const JOINED_JOBS: usize = 3;
+
+pub(super) struct Stamped(CheckInput, ThreadId);
+
+#[cgp_impl(new Stamp)]
+impl<R> Handler<(), CheckInput> for App<R> {
+    type Output = Stamped;
+
+    async fn handle(&self, _: PhantomData<()>, input: CheckInput) -> Result<Stamped, String> {
+        Ok(Stamped(input, thread::current().id()))
+    }
+}
+
+#[cgp_impl(new Compare)]
+impl<R> Handler<(), Product![char, Stamped]> for App<R> {
+    type Output = char;
+
+    async fn handle(
+        &self,
+        _: PhantomData<()>,
+        input: Product![char, Stamped],
+    ) -> Result<char, String> {
+        let product![checked, Stamped((name, events), stamp)] = input;
+        assert_eq!(checked, name);
+        events
+            .try_send(Event::Compared {
+                stamp,
+                compare: thread::current().id(),
+            })
+            .unwrap();
+        Ok(checked)
+    }
+}
+
+impl_send_handler!([R: Send + Sync] (Worker<R>, (), CheckInput) for Stamp);
+impl_send_handler!([R: Send + Sync] (Worker<R>, (), Product![char, Stamped]) for Compare);
 
 impl<R> CanRaiseError<Cancelled> for App<R> {
     fn raise_error(_: Cancelled) -> String {
@@ -16,7 +54,19 @@ impl<R> CanRaiseError<Cancelled> for App<R> {
     }
 }
 
-async fn check<R: 'static>(app: &App<R>, worker: bool)
+// Drive the read through any preceding jobs before dropping it at Check.
+async fn until_check(read: impl Future, events: &Receiver<Event>, worker: bool) -> (char, Release) {
+    or(
+        async {
+            read.await;
+            panic!("Check must wait for its gate")
+        },
+        start(events, worker),
+    )
+    .await
+}
+
+async fn check<R: 'static, Stage>(app: &App<R>, worker: bool, bindings: usize)
 where
     Stage: Handler<App<R>, (), CheckInput, Output = char>,
     for<'a> Stage: Computer<
@@ -34,6 +84,21 @@ where
         finish(&events, name).await;
     };
 
+    // Check already reports its thread through start(). Require both other
+    // jobs to run on the selected executor before delivering a joined value.
+    let verify = |actual: Result<char, String>, expected: Result<char, String>| {
+        assert_eq!(actual, expected);
+        if bindings == JOINED_JOBS && expected.is_ok() {
+            let Ok(Event::Compared { stamp, compare }) = events.try_recv() else {
+                panic!("delivered a value before the join");
+            };
+            let caller = thread::current().id();
+            assert_eq!(stamp != caller, worker, "Stamp placement");
+            assert_eq!(compare != caller, worker, "Compare placement");
+        }
+        assert!(events.is_empty());
+    };
+
     let (feed, input) = bounded(1);
     let mut results = pin!(Stage::stream(app, PhantomData, input));
     assert_eq!(app.clone_count(), 0);
@@ -46,22 +111,21 @@ where
             Ok(())
         };
         let (outcome, ()) = zip(results.next(), settle(name, decision.clone())).await;
-        assert_eq!(outcome, Some(decision.map(|()| name)));
+        verify(outcome.unwrap(), decision.map(|()| name));
     }
     drop(feed);
     assert_eq!(results.next().await, None);
-    assert_eq!(app.clone_count(), 1, "bind the executor once per feed");
+    assert_eq!(app.clone_count(), bindings, "one binding per job per feed");
 
     let single = Stage::handle(app, PhantomData, ('S', notify.clone()));
-    assert_eq!(zip(single, settle('S', Ok(()))).await.0, Ok('S'));
+    verify(zip(single, settle('S', Ok(()))).await.0, Ok('S'));
 
     // A dropped read preserves the job. Dropping its owner aborts it.
     let release = {
         let (feed, input) = bounded(1);
         feed.try_send(('A', notify.clone())).unwrap();
         let mut results = pin!(Stage::stream(app, PhantomData, input));
-        assert!(poll_once(results.next()).await.is_none());
-        let (name, release) = start(&events, worker).await;
+        let (name, release) = until_check(results.next(), &events, worker).await;
         assert_eq!(name, 'A');
         assert!(!release.is_closed());
         release
@@ -73,8 +137,7 @@ where
     feed.try_send(('B', notify.clone())).unwrap();
     feed.try_send(('C', notify)).unwrap();
     let mut results = pin!(Stage::stream(app, PhantomData, input));
-    assert!(poll_once(results.next()).await.is_none());
-    let (name, release) = start(&events, worker).await;
+    let (name, release) = until_check(results.next(), &events, worker).await;
     assert_eq!(name, 'B');
     app.cancel.request_cancel();
     assert!(poll_once(results.next()).await.is_none());
@@ -90,13 +153,20 @@ where
 #[cfg(feature = "tokio")]
 #[test]
 fn tokio_local_and_worker_bind_once_and_release_owned_work() {
-    local::on_tokio(async |app| check(app, false).await);
-    block_on(check(&Worker::new(parallel::tokio_pool()), true));
+    local::on_tokio(async |app| check::<_, Single>(app, false, 1).await);
+    local::on_tokio(async |app| check::<_, Joined<_>>(app, false, JOINED_JOBS).await);
+    let pool = parallel::tokio_pool();
+    block_on(check::<_, Single>(&Worker::new(pool.clone()), true, 1));
+    block_on(check::<_, Joined<_>>(&Worker::new(pool), true, JOINED_JOBS));
 }
 
 #[cfg(feature = "smol")]
 #[test]
 fn smol_local_and_worker_bind_once_and_release_owned_work() {
-    local::on_smol(async |app| check(app, false).await);
-    parallel::with_smol(|pool| block_on(check(&Worker::new(pool), true)));
+    local::on_smol(async |app| check::<_, Single>(app, false, 1).await);
+    local::on_smol(async |app| check::<_, Joined<_>>(app, false, JOINED_JOBS).await);
+    parallel::with_smol(|pool| {
+        block_on(check::<_, Single>(&Worker::new(pool.clone()), true, 1));
+        block_on(check::<_, Joined<_>>(&Worker::new(pool), true, JOINED_JOBS));
+    });
 }

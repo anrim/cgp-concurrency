@@ -1,4 +1,6 @@
 //! Exercise the prepared DAG through the same tagged APIs a downstream caller uses.
+mod owned;
+
 use core::cell::Cell;
 use core::pin::pin;
 use std::rc::Rc;

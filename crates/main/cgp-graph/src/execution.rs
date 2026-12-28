@@ -1,4 +1,4 @@
-//! A single job uses the application's existing map executor with one slot.
+//! A direct call attaches the same stage to a singleton stream.
 #![expect(
     clippy::needless_lifetimes,
     reason = "the generated CGP marker omits the prepared stage borrowing App"
@@ -23,6 +23,8 @@ use futures_util::StreamExt;
 use futures_util::stream::{Once, once, poll_fn};
 
 use crate::Dag;
+
+mod owned;
 
 struct One;
 
@@ -133,9 +135,16 @@ where
 
     async fn handle(&self, tag: PhantomData<Code>, input: Input) -> Result<Self::Output, Error> {
         let stream = Dag::<Cons<Job, Nil>>::stream(self, tag, once(ready(input)));
-        pin!(stream)
-            .next()
-            .await
-            .unwrap_or_else(|| Err(Self::raise_error(Cancelled)))
+        single_result::<Self, _>(stream).await
     }
+}
+
+// With a singleton source, only cancellation before intake can yield no item.
+async fn single_result<App: CanRaiseError<Cancelled>, Output>(
+    stream: impl Stream<Item = Result<Output, App::Error>>,
+) -> Result<Output, App::Error> {
+    pin!(stream)
+        .next()
+        .await
+        .unwrap_or_else(|| Err(App::raise_error(Cancelled)))
 }

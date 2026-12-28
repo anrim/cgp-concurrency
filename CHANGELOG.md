@@ -12,20 +12,24 @@ or a product of inputs in its own order. Missing, forward and ambiguous
 dependencies fail at compile time.
 
 ```rust
-type Release = Dag<Product![Build, LoadPolicy, Approve]>;
+type Release = Dag<Product![UseContext, LoadPolicy, Approve]>;
 const _: () = Release::check::<App, Publish, Revision, Receipt, _>();
 ```
 
 Enable [`cgp-graph/execution`](crates/main/cgp-graph/examples/revisions.rs)
-to run a single job on one request or a live feed. Bind the usual async
+to run the same graph on one request or a live feed. Bind the usual async
 executor, provide a `cancel: CancellationToken` field and raise `Cancelled`
 as an application error. A dropped read resumes on the next poll.
 
 ```rust
-type Check = Dag<Product![Validate]>;
-let result = Check::handle(&app, tag, revision).await;
-let results = Check::stream(&app, tag, revisions);
+let receipt = Release::handle(&app, tag, revision).await;
+let receipts = Release::stream(&app, tag, revisions);
 ```
+
+Jobs share one slot. `Approve` receives owned results in its declared
+order. Each extra root clones the request once. A failed job skips
+the rest of that request and the feed can continue. The facade's
+`BindHandler` binds a job to the selected executor once for repeated calls.
 
 ### Removed
 

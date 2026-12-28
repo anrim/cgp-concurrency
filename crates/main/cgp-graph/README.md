@@ -34,20 +34,31 @@ both accept a `Revision`. They produce an `Image` and a `Policy`. `Approve`
 takes `Product![Policy, Image]` and produces a `Receipt`. The order of its
 inputs comes from its own signature.
 
-## Run a single handler
+## Run a flat DAG
 
-Enable the `execution` feature to use a one-job `Dag` as a CGP `Handler`
-or a `StreamPipeline`. The [revision example](examples/revisions.rs) wires
+Enable `execution` to run the same declaration on one request or a stream.
+The [revision example](examples/revisions.rs) wires
 `AsyncExecutorComponent` to `InlineExecution`, exposes a `cancel: CancellationToken`
 field and implements `CanRaiseError<Cancelled>`. Local and worker execution
 use the same spawning and error bindings as `cgp_concurrency::stream::Map`.
 No `map_limit` or `max_parallelism` field is needed.
 
-`Check::handle(&app, tag, input)` runs the same stage as
-`Check::stream(&app, tag, source)` on one item. The first poll attaches
-the source. Each read yields one `Result` before the next input is pulled.
-In `PipeHandlers`, a job receives the predecessor's whole item, including
-any `Result` wrapper. An item error leaves the feed open.
+Use `Release::handle(&app, tag, revision).await` for a single request or
+`Release::stream(&app, tag, revisions)` for a live feed. Both use one job slot.
+Jobs run in declaration order. One root takes the original request. Each
+additional root needs one clone. Results move into their consumer in the
+order its signature declares. Even a job with no consumer must succeed.
+An error skips the remaining jobs for that request and leaves the feed open.
+
+A direct call uses the stream stage on one item. The first poll attaches
+the source and binds each job once. Each read yields one `Result` before
+the next input is pulled. In `PipeHandlers`, a job receives the predecessor's
+whole item, including any `Result` wrapper.
+
+For a multi-job graph inside a CGP provider, leave the plan parameter
+for Rust to infer. For example, use `type Pipeline<P> = PipeHandlers<Product![Decode, Dag<Jobs, P>]>;`
+and `Pipeline::<_>::stream(&app, tag, source)`. A fixed-command `Handler`
+can call `Release::handle(self, tag, input).await` in its implementation.
 
 Dropping a read preserves pending work. Dropping the stream releases inline
 work or requests abort of the spawned task. Drive the executor for cleanup.
