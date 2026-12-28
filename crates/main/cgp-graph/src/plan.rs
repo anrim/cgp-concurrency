@@ -15,6 +15,8 @@ pub struct ProofFor<Signature, Paths>(PhantomData<(Signature, Paths)>);
 
 pub trait Checked<App, Code, Input, Proof> {
     type Last;
+    type Roots;
+    type Retained;
 }
 
 impl<App, Code, Input, First, Rest, Paths>
@@ -25,6 +27,8 @@ where
     Rest: Resolve<App, Code, Cons<Field<First::Output, Unused>, Request<Input>>, Paths>,
 {
     type Last = Rest::Output;
+    type Roots = Rest::Roots;
+    type Retained = Rest::Retained;
 }
 
 impl<App, Code, Input, Handlers, Proof> DagPlan<App, Code, Input, Proof> for Dag<Handlers>
@@ -41,6 +45,8 @@ where
 )]
 pub trait Resolve<App, Code, Sources, Proof> {
     type Output;
+    type Roots;
+    type Retained;
 }
 
 impl<App, Code, Last, Earlier> Resolve<App, Code, Cons<Field<Last, Unused>, Earlier>, Nil> for Nil
@@ -48,6 +54,8 @@ where
     Earlier: ValidUses,
 {
     type Output = Last;
+    type Roots = Earlier::Roots;
+    type Retained = Earlier::Retained;
 }
 
 impl<App, Code, Sources, Job, Rest, Input, Path, Tail>
@@ -59,6 +67,8 @@ where
     Rest: Resolve<App, Code, Cons<Field<Job::Output, Unused>, Input::Updated>, Tail>,
 {
     type Output = Rest::Output;
+    type Roots = Rest::Roots;
+    type Retained = Rest::Retained;
 }
 
 // A product can itself be a single result, or a join in consumer order.
@@ -101,7 +111,7 @@ where
 
 pub struct Here;
 pub struct There<Path>(PhantomData<Path>);
-pub struct Request<Input>(PhantomData<Input>);
+pub struct Request<Input, Uses = Moved<Unused>>(PhantomData<(Input, Uses)>);
 pub struct Unused;
 pub struct Moved<Previous>(PhantomData<Previous>);
 
@@ -110,8 +120,8 @@ pub trait Take<Input, Path> {
     type Updated;
 }
 
-impl<Input> Take<Input, Here> for Request<Input> {
-    type Updated = Self;
+impl<Input, Uses> Take<Input, Here> for Request<Input, Uses> {
+    type Updated = Request<Input, Moved<Uses>>;
 }
 
 impl<Input, Uses, Rest> Take<Input, Here> for Cons<Field<Input, Uses>, Rest> {
@@ -127,8 +137,27 @@ where
 
 // Keep moved values in the search so moving one cannot hide a later ambiguity.
 #[diagnostic::on_unimplemented(message = "a DAG output cannot be moved more than once")]
-pub trait ValidUses {}
+pub trait ValidUse {}
 
-impl<Input> ValidUses for Request<Input> {}
-impl<Value, Rest: ValidUses> ValidUses for Cons<Field<Value, Unused>, Rest> {}
-impl<Value, Rest: ValidUses> ValidUses for Cons<Field<Value, Moved<Unused>>, Rest> {}
+impl ValidUse for Unused {}
+impl ValidUse for Moved<Unused> {}
+
+// Sources are newest first. Collect their uses in declaration order,
+// counting delivery of the final result as its one move.
+pub trait ValidUses<Acc = Cons<Moved<Unused>, Nil>> {
+    type Roots;
+    type Retained;
+}
+
+impl<Input, Uses, Acc> ValidUses<Acc> for Request<Input, Uses> {
+    type Roots = Uses;
+    type Retained = Acc;
+}
+
+impl<Value, Use: ValidUse, Rest, Acc> ValidUses<Acc> for Cons<Field<Value, Use>, Rest>
+where
+    Rest: ValidUses<Cons<Use, Acc>>,
+{
+    type Roots = Rest::Roots;
+    type Retained = Rest::Retained;
+}

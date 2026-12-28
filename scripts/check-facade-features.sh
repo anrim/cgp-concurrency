@@ -101,6 +101,9 @@ name = "graph-consumer"
 version = "0.0.0"
 edition = "2024"
 
+[features]
+execution = []
+
 [dependencies]
 cgp-graph = { path = "$PWD/crates/main/cgp-graph", default-features = false }
 cgp-core = "0.8"
@@ -117,15 +120,20 @@ name = "graph-execution"
 version = "0.0.0"
 edition = "2024"
 
+[features]
+default = ["execution"]
+execution = ["cgp-graph/execution"]
+
 [dependencies]
-cgp-graph = { path = "$PWD/crates/main/cgp-graph", features = ["execution"] }
+cgp-graph = { path = "$PWD/crates/main/cgp-graph", default-features = false }
 cgp-concurrency = { path = "$PWD/crates/main/cgp-concurrency", default-features = false }
 cgp-core = "0.8"
 cgp-handler = "0.8"
 async-channel = "2.5"
 futures-lite = "2.6"
 EOF_GRAPH
-cp crates/main/cgp-graph/examples/revisions.rs "$consumer/src/main.rs"
+mkdir "$consumer/src/bin"
+cp crates/main/cgp-graph/examples/revisions.rs "$consumer/src/bin/revisions.rs"
 check_consumer
 check_consumer --features cgp-concurrency/tokio
 check_consumer --features cgp-concurrency/smol

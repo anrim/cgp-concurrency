@@ -20,6 +20,10 @@ use cgp::prelude::HasErrorType;
 
 /// A nonempty product of handlers. The last handler supplies the result.
 ///
+/// With `execution` enabled, call `handle` or `stream` on this declaration.
+/// In a generic CGP pipe with several jobs, use `Dag<Handlers, P>` and let
+/// Rust infer `P` at attachment. The command tag stays unchanged.
+///
 /// # Example
 ///
 /// The application delegates its first job to `Build`. `LoadPolicy` also
@@ -85,7 +89,7 @@ use cgp::prelude::HasErrorType;
 /// # impl Handler<Publish, Revision> for App {
 /// #     type Output = Product![Policy, Image];
 /// #     async fn handle(&self, _: PhantomData<Publish>, _: Revision) -> Result<Self::Output, ()> {
-/// #         Ok(product![Policy, Image])
+/// #         Ok(product![Policy, Image(1)])
 /// #     }
 /// # }
 /// type Both = Dag<Product![UseContext, LoadPolicy, Bundle, Approve]>;
@@ -150,7 +154,7 @@ use cgp::prelude::HasErrorType;
 /// const _: () = Release::check::<App, Publish, Revision, Image, _>();
 /// # }
 /// ```
-pub struct Dag<Handlers>(PhantomData<Handlers>);
+pub struct Dag<Handlers, Proof = ()>(PhantomData<(Handlers, Proof)>);
 
 impl<Handlers> Dag<Handlers> {
     /// Check the handler signatures and owned inputs without running any jobs.

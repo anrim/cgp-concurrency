@@ -331,7 +331,7 @@ the handle, limits and cleanup.
 
 Use ordinary groups when their boundaries match the required waits.
 Use [explicit edges](#graph-topology-plan) when the waits cross group boundaries.
-In the first feature each owned result has at most one consumer. The
+Today each owned result has at most one consumer. The
 [two-root control](TESTING.md#graph-retirement-checks) records the
 required order for the planned shared readers.
 
@@ -757,8 +757,8 @@ across requests.
 The [revision example](../crates/main/cgp-graph/examples/revisions.rs)
 binds a single `Validate` node with no edges to a fixed `Publish` command. It accepts
 either `Check::handle(&app, tag, revision)` or `Check::stream(&app, tag, revisions)`.
-The [two-root example](#when-a-graph-adds-something) shows the proposed
-extension to several jobs.
+The [publishing example](../crates/main/cgp-graph/examples/publish.rs)
+joins two owned results. The following graph also needs shared readers.
 
 ```rust
 type Nodes = Product![Build, FetchPolicy, Smoke, Scan, Approve];
@@ -801,8 +801,20 @@ application exposes `cancel: CancellationToken` and raises `Cancelled`.
 the pull catches cancellation inside the predecessor's poll. The stage
 records the skipped item and emits its cancellation error when the map
 ends. A job already dispatched drains before the stage checks cancellation
-at delivery. An empty singleton means cancellation before admission. Recheck
-the [allocation bound](TESTING.md#graph-singleton-checks) when adding joins.
+at delivery. An empty singleton means cancellation before admission.
+The [allocation bound](TESTING.md#graph-singleton-checks) covers this path.
+
+Both forms resolve the cancellation field during `Computer` setup.
+With several jobs, [the owned stage](../crates/main/cgp-graph/src/execution/owned.rs)
+applies `CooperativeReads` to its predecessor so an always-ready feed
+yields periodically. It binds each handler once through the facade’s
+[`BindHandler`](../crates/main/cgp-concurrency/src/executor/mod.rs).
+It uses the same executor and transfer checks as `Map`. A stream `unfold`
+holds the pinned input and these bindings across requests. At one slot,
+declaration order gives a valid execution order. Each call consumes its
+inputs and passes the remaining values to the next call. The plan marks
+unused results for immediate release. Failure unwinds this request’s
+values before delivery. No intermediate queues or scheduler are needed.
 
 #### How ready inputs drive work {#dag-stream-wiring .design}
 

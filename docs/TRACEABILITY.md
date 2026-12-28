@@ -577,20 +577,20 @@ The publisher lends a named receiver to a partition with all five upstream bindi
 
 ## Graph stage {#graph-stage .traceability}
 
-[Attach one graph to one request or a feed](REQUIREMENTS.md#need-graph-stage) · [Single revision and open feed](TESTING.md#graph-stage-checks "Validates") · Concurrent jobs pending
+[Attach one graph to one request or a feed](REQUIREMENTS.md#need-graph-stage) · [Single revision and open feed](TESTING.md#graph-stage-checks "Validates") · [Owned joins](TESTING.md#graph-owned-checks "Validates") · Concurrent jobs pending
 
 | Requirement | Design | Task or implementation | Verification | Status |
 | --- | --- | --- | --- | --- |
-| [Attach without consuming](REQUIREMENTS.md#req-attach-graph-lazily) | [One stream driver] | [Single-job DAG] | [Graph stage checks] | Documented |
-| [Compose a prepared graph stage](REQUIREMENTS.md#req-graph-stage-pipe) | [One stream driver] | [Single-job DAG] | [Stage contracts], [Graph stage checks] | Documented |
-| [Reuse the attached topology](REQUIREMENTS.md#req-dag-stage-reuse) | [DAG wiring] | [Single-job DAG], [Infer graph inputs] | [Graph stage checks], [Owned DAG checks] | Partial. One binding per feed. Join wiring pending. |
-| [Limit direct graph intake](REQUIREMENTS.md#req-graph-stage-demand) | [DAG lifecycle] | [Single-job DAG] | [Graph stage checks] | Documented |
-| [Settle one graph per item](REQUIREMENTS.md#req-settle-graph-item) | [DAG lifecycle] | [Single-job DAG], [Infer graph inputs], [Bound DAG jobs] | [Graph stage checks], [Owned DAG checks], [DAG admission checks] | Partial. Single job verified. Join failures and drain pending. |
-| [Use the same stage for a direct call](REQUIREMENTS.md#req-graph-one-path) | [One stream driver] | [Single-job DAG] | [Graph stage checks] | Documented |
+| [Attach without consuming](REQUIREMENTS.md#req-attach-graph-lazily) | [One stream driver] | [Single-job DAG], [Owned DAG] | [Graph stage checks], [Owned DAG checks] | Documented |
+| [Compose a prepared graph stage](REQUIREMENTS.md#req-graph-stage-pipe) | [One stream driver] | [Single-job DAG], [Owned DAG] | [Stage contracts], [Graph stage checks], [Owned DAG checks] | Documented |
+| [Reuse the attached topology](REQUIREMENTS.md#req-dag-stage-reuse) | [DAG wiring] | [Single-job DAG], [Owned DAG], [Job binding] | [Graph stage checks], [Owned DAG checks] | Documented |
+| [Limit direct graph intake](REQUIREMENTS.md#req-graph-stage-demand) | [DAG lifecycle] | [Single-job DAG], [Owned DAG] | [Graph stage checks], [Owned DAG checks] | Documented |
+| [Settle one graph per item](REQUIREMENTS.md#req-settle-graph-item) | [DAG lifecycle] | [Single-job DAG], [Owned DAG], [Bound DAG jobs] | [Graph stage checks], [Owned DAG checks], [DAG admission checks] | Partial. One slot verified. Concurrent drain pending. |
+| [Use the same stage for a direct call](REQUIREMENTS.md#req-graph-one-path) | [One stream driver] | [Single-job DAG], [Owned DAG] | [Graph stage checks], [Owned DAG checks] | Documented |
 | [Keep the singleton adapter lightweight](REQUIREMENTS.md#req-graph-singleton-cost) | [One stream driver] | [Single-job DAG] | [Graph baseline], [Graph singleton checks] | Documented |
-| [Keep a pending graph with the stage](REQUIREMENTS.md#req-graph-stage-owner) | [DAG lifecycle] | [Single-job DAG], [Infer graph inputs], [Bound DAG jobs] | [Graph stage checks], [Owned DAG checks], [DAG admission checks] | Partial. Single-job cleanup verified. Multiple jobs pending. |
-| [Wake an idle DAG on cancellation](REQUIREMENTS.md#req-dag-idle-cancel) | [DAG lifecycle] | [Single-job DAG] | [Graph stage checks] | Documented |
-| [Account for a request racing cancellation](REQUIREMENTS.md#req-dag-admission-cutoff) | [DAG lifecycle] | [Single-job DAG] | [Graph stage checks] | Documented |
+| [Keep a pending graph with the stage](REQUIREMENTS.md#req-graph-stage-owner) | [DAG lifecycle] | [Single-job DAG], [Owned DAG], [Bound DAG jobs] | [Graph stage checks], [Owned DAG checks], [DAG admission checks] | Partial. One slot verified. Concurrent cleanup pending. |
+| [Wake an idle DAG on cancellation](REQUIREMENTS.md#req-dag-idle-cancel) | [DAG lifecycle] | [Single-job DAG], [Owned DAG] | [Graph stage checks], [Owned DAG checks] | Documented |
+| [Account for a request racing cancellation](REQUIREMENTS.md#req-dag-admission-cutoff) | [DAG lifecycle] | [Single-job DAG], [Owned DAG] | [Graph stage checks], [Owned DAG checks] | Documented |
 | [Preserve the first terminal cause](REQUIREMENTS.md#req-dag-terminal-order) | [DAG lifecycle] | [Bound DAG jobs] | [Graph stage checks], [DAG admission checks] | Planned |
 | [Keep overlapping requests independent](REQUIREMENTS.md#req-dag-revision-isolation) | [DAG lifecycle] | [Bound DAG jobs] | [DAG admission checks] | Planned |
 
@@ -656,16 +656,16 @@ The publisher lends a named receiver to a partition with all five upstream bindi
 
 ## Graph signatures {#graph-signatures .traceability}
 
-[Supply inputs to graph handlers](REQUIREMENTS.md#need-graph-signatures) · [Planned workflow](TESTING.md#graph-type-checks "Validates")
+[Supply inputs to graph handlers](REQUIREMENTS.md#need-graph-signatures) · [Owned joins](TESTING.md#graph-owned-checks "Validates") · [Shared readers pending](TESTING.md#graph-type-checks "Validates")
 
 | Requirement | Design | Task or implementation | Verification | Status |
 | --- | --- | --- | --- | --- |
-| [Connect a product of handlers](REQUIREMENTS.md#req-infer-graph-inputs) | [Input resolution], [DAG wiring] | [Graph planner], [Single-job DAG], [Infer graph inputs], [Compose graph] | [Graph package checks], [Graph stage checks], [Owned DAG checks], [Explicit provider checks] | Partial. Flat products checked. Multi-job execution pending. |
-| [Distribute the request to its roots](REQUIREMENTS.md#req-graph-root-ownership) | [Input resolution] | [Infer graph inputs], [Compose graph] | [Owned DAG checks], [Explicit provider checks] | Planned |
+| [Connect a product of handlers](REQUIREMENTS.md#req-infer-graph-inputs) | [Input resolution], [DAG wiring] | [Graph planner], [Single-job DAG], [Owned DAG], [Compose graph] | [Graph package checks], [Graph stage checks], [Owned DAG checks], [Explicit provider checks] | Partial. Request and result join pending on `DagHandlers`. |
+| [Distribute the request to its roots](REQUIREMENTS.md#req-graph-root-ownership) | [Input resolution] | [Graph planner], [Owned DAG], [Compose graph] | [Owned DAG checks], [Stage contracts], [Explicit provider checks] | Documented |
 | [Bound ready jobs across one request](REQUIREMENTS.md#req-dag-node-capacity) | [DAG wiring] | [Bound DAG jobs] | [DAG admission checks] | Planned |
 | [Give free slots to ready jobs](REQUIREMENTS.md#req-dag-slot-progress) | [DAG wiring] | [Bound DAG jobs] | [DAG admission checks] | Planned |
-| [Use a fixed application command](REQUIREMENTS.md#req-graph-fixed-command) | [Input resolution] | [Graph planner], [Single-job DAG], [Infer graph inputs], [Compose graph] | [Graph package checks], [Graph stage checks], [Owned DAG checks], [Explicit provider checks] | Partial. Fixed command delivered to one job. Joins pending. |
-| [Return the selected result after drain](REQUIREMENTS.md#req-graph-final-output) | [Input resolution], [DAG wiring] | [Graph planner], [Infer graph inputs], [Bound DAG jobs] | [Graph contracts], [Owned DAG checks], [DAG admission checks] | Partial. Result type checked. Drain pending. |
+| [Use a fixed application command](REQUIREMENTS.md#req-graph-fixed-command) | [Input resolution] | [Graph planner], [Single-job DAG], [Owned DAG], [Compose graph] | [Graph package checks], [Graph stage checks], [Owned DAG checks], [Explicit provider checks] | Documented |
+| [Return the selected result after drain](REQUIREMENTS.md#req-graph-final-output) | [Input resolution], [DAG wiring] | [Graph planner], [Owned DAG], [Bound DAG jobs] | [Graph contracts], [Owned DAG checks], [DAG admission checks] | Partial. Unused effects verified. Concurrent drain pending. |
 | [Start each reader on its own inputs](REQUIREMENTS.md#req-dag-independent-readers) | [DAG wiring], [Borrowed results] | [Share graph results] | [Graph signature checks] | Planned |
 | [Reject unresolved input types](REQUIREMENTS.md#req-reject-graph-sources) | [Input resolution] | [Check explicit graph] | [Explicit graph checks] | Planned |
 | [Keep reader signatures stable](REQUIREMENTS.md#req-borrow-graph-output) | [Borrowed results] | [Borrow one result], [Share graph results] | [Graph signature checks] | Planned |
@@ -678,7 +678,8 @@ The publisher lends a named receiver to a partition with all five upstream bindi
 
 [Input resolution]: DESIGN.md#graph-signature-plan "Realizes"
 [Graph signature checks]: TESTING.md#graph-type-checks "Verifies"
-[Infer graph inputs]: ROADMAP.md#infer-graph-inputs "Addresses"
+[Owned DAG]: ../crates/main/cgp-graph/src/execution/owned.rs "Implements"
+[Job binding]: ../crates/main/cgp-concurrency/src/executor/mod.rs "Implements"
 [Bound DAG jobs]: ROADMAP.md#bound-dag-jobs "Addresses"
 [Borrow one result]: ROADMAP.md#borrow-graph-input "Addresses"
 [Share graph results]: ROADMAP.md#share-graph-inputs "Addresses"
@@ -709,10 +710,10 @@ The publisher lends a named receiver to a partition with all five upstream bindi
 | Requirement | Design | Task or implementation | Verification | Status |
 | --- | --- | --- | --- | --- |
 | [Check the graph without a runtime](REQUIREMENTS.md#req-graph-pure-plan) | [Graph dependency direction] | [Graph planner], [Graph manifest] | [Consumer builds], [Graph package checks] | Documented |
-| [Enable graph execution separately](REQUIREMENTS.md#req-graph-execution-option) | [Graph dependency direction] | [Graph manifest], [Single-job DAG] | [Consumer builds], [Graph package checks] | Documented |
-| [Execute a fixed DAG without a graph scheduler](REQUIREMENTS.md#req-dag-no-runner) | [Graph dependency direction], [DAG wiring] | [Single-job DAG], [Infer graph inputs], [Bound DAG jobs] | [Graph package checks], [Owned DAG checks], [DAG admission checks] | Partial. Single job uses Map. Joins and admission pending. |
+| [Enable graph execution separately](REQUIREMENTS.md#req-graph-execution-option) | [Graph dependency direction] | [Graph manifest], [Single-job DAG], [Owned DAG] | [Consumer builds], [Graph package checks] | Documented |
+| [Execute a fixed DAG without a graph scheduler](REQUIREMENTS.md#req-dag-no-runner) | [Graph dependency direction], [DAG wiring] | [Single-job DAG], [Owned DAG], [Job binding], [Bound DAG jobs] | [Graph package checks], [Owned DAG checks], [DAG admission checks] | Partial. One slot verified. Configurable admission pending. |
 | [Exclude dynamic graphs from every build](REQUIREMENTS.md#req-graph-registration-choice) | [Graph dependency direction] | [Facade features], [Facade exports] | [Consumer builds], [Graph retirement checks] | Documented |
-| [Retain ownership across the package boundary](REQUIREMENTS.md#req-graph-extracted-owner) | [Graph dependency direction], [DAG lifecycle] | [Single-job DAG], [Bound DAG jobs], [Transfer graph results] | [Graph stage checks], [DAG admission checks], [Graph signature checks] | Partial. Single-job ownership verified. Shared readers and concurrent drain pending. |
+| [Retain ownership across the package boundary](REQUIREMENTS.md#req-graph-extracted-owner) | [Graph dependency direction], [DAG lifecycle] | [Single-job DAG], [Owned DAG], [Job binding], [Bound DAG jobs], [Transfer graph results] | [Graph stage checks], [Owned DAG checks], [DAG admission checks], [Graph signature checks] | Partial. One slot verified. Shared readers and concurrent drain pending. |
 | [Use concurrency independently](REQUIREMENTS.md#req-graph-free-facade) | [Graph dependency direction] | [Facade features] | [Consumer builds], [Graph retirement checks] | Documented |
 
 [Graph dependency direction]: DESIGN.md#graph-extraction "Realizes"

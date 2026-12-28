@@ -104,6 +104,66 @@ pub struct LocalExecution;
 /// ```
 pub struct WorkerExecution;
 
+// Only handlers accepted by the selected executor can obtain a binding.
+// Keep this supertrait inside the private executor module.
+pub trait Executable<App, Code, Input> {}
+
+impl<App, Code, Input, Job> Executable<App, Code, Input> for Job
+where
+    App: HasAsyncExecutor + HasErrorType,
+    Job: Handler<App, Code, Input>,
+    App::Executor: BindBranches<App> + StartBranch<App, Code, Job, Input>,
+{
+}
+
+/// Bind a handler to the selected executor once for a series of calls.
+///
+/// Each call starts one job when polled. The caller controls admission and
+/// owns the returned future. Dropping it releases inline work or requests
+/// abort of the spawned task. For a stream with a fixed limit use [`Map`](crate::Map).
+///
+/// `Job::bind_handler(&app, tag)` applies the same transfer checks as a
+/// mapped job. Worker execution requires [`SendHandler`] on each job.
+///
+/// ```rust
+/// extern crate cgp_core as cgp;
+/// use core::marker::PhantomData;
+/// use cgp::error::ErrorOnly;
+/// use cgp_concurrency::BindHandler;
+/// use cgp_handler::ReturnInput;
+///
+/// # futures_lite::future::block_on(async {
+/// let app = ErrorOnly::<()>::default();
+/// let echo = ReturnInput::bind_handler(&app, PhantomData::<()>);
+/// assert_eq!(echo(1).await, Ok(1));
+/// assert_eq!(echo(2).await, Ok(2));
+/// # });
+/// ```
+pub trait BindHandler<App: HasErrorType, Code, Input>:
+    Handler<App, Code, Input> + Executable<App, Code, Input>
+{
+    /// Borrow the inline application or share one clone across spawned calls.
+    fn bind_handler(
+        app: &App,
+        tag: PhantomData<Code>,
+    ) -> impl AsyncFn(Input) -> Result<Self::Output, App::Error>;
+}
+
+impl<App, Code, Input, Job> BindHandler<App, Code, Input> for Job
+where
+    App: HasAsyncExecutor + HasErrorType,
+    Job: Handler<App, Code, Input>,
+    App::Executor: BindBranches<App> + StartBranch<App, Code, Job, Input>,
+{
+    fn bind_handler(
+        app: &App,
+        _: PhantomData<Code>,
+    ) -> impl AsyncFn(Input) -> Result<Self::Output, App::Error> {
+        let bound = App::Executor::bind(app);
+        async move |input| App::Executor::start(bound.clone(), input).await
+    }
+}
+
 // Dispatch one item. The caller owns admission, ordering and delivery.
 pub(crate) trait StartBranch<App: HasErrorType, Code, H: Handler<App, Code, Input>, Input>:
     BranchContext

@@ -23,8 +23,8 @@ Run one request or a live feed. Use a graph for explicit dependencies and a para
   [`cgp-graph`](TESTING.md#graph-package-checks){#check-and-run-owned-inputs} checks unambiguous inputs and the final result without an executor.
 - [x] [**1.2 Attach a single handler to a stream.**]{#attach-graph .task} *M*
   [Direct calls and feeds](TESTING.md#graph-stage-checks) share one stage. Reads resume and item errors leave the feed open.
-- [ ] [**1.3 Join owned results with one job slot.**]{#infer-graph-inputs .task} *M*
-  Each join receives values in the order it declares. A failed input skips the join only for that request.
+- [x] [**1.3 Join owned results with one job slot.**]{#infer-graph-inputs .task} *M*
+  [Joins](TESTING.md#graph-owned-checks) take values in consumer order. A failed input skips the join only for that request.
 - [ ] [**1.4 Configure job concurrency per request.**]{#bound-dag-jobs .task} *M*
   Only ready jobs take slots. Drain the affected request on failure or cancellation. `Map` limits overlapping requests.
 - [ ] [**1.5 Declare nodes and edges.**]{#declare-graph-edges .task} *M*
