@@ -7,8 +7,16 @@ use futures_lite::future::block_on;
 
 #[derive(Clone, HasField)]
 pub(super) struct InlineApp {
+    pub(super) max_parallelism: NonZeroUsize,
+    pub(super) cancel: CancellationToken,
     map_limit: NonZeroUsize,
     pub(super) queue_capacity: NonZeroUsize,
+}
+
+impl CanRaiseError<Cancelled> for InlineApp {
+    fn raise_error(_: Cancelled) -> String {
+        "cancelled".into()
+    }
 }
 
 impl HasErrorType for InlineApp {
@@ -23,6 +31,8 @@ delegate_components! {
 
 pub(super) fn inline(limit: usize, case: impl AsyncFnOnce(&mut InlineApp)) {
     block_on(case(&mut InlineApp {
+        max_parallelism: NonZeroUsize::MIN,
+        cancel: CancellationToken::new(),
         map_limit: NonZeroUsize::new(limit).unwrap(),
         queue_capacity: NonZeroUsize::MIN,
     }));

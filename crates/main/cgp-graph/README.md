@@ -1,7 +1,48 @@
 # cgp-graph
 
-Check the inputs and result of a flat dependency graph of CGP handlers at
-compile time. The crate uses `cgp-core` and `cgp-handler`. It needs no executor.
+A `Dag` connects CGP handlers by type. Each job can start when its inputs
+and a job slot are available. The last handler supplies the result.
+
+## Publish a revision
+
+The [publishing example][publish] gives each revision two job slots.
+`Build` and `LoadPolicy` can start together.
+
+```text
+           ┌─ Build ─→ Image ─→ Inspect ─→ Report ─┐
+Revision ──┤                                       ├─→ Approve ─→ Receipt
+           └─ LoadPolicy ────────────────→ Policy ─┘
+```
+
+If the image is ready first, `Inspect` can take the slot `Build` freed.
+Only `Approve` waits for both the report and the policy.
+
+`delegate_and_check_components!` binds `Build` to `(Publish, Revision)`.
+`UseContext` calls it. The `const` declaration checks the connections
+and the `Receipt` result at compile time.
+
+`type Release = Dag<Product![UseContext, LoadPolicy, Inspect, Approve]>;`\
+`const _: () = Release::check::<App, Publish, Revision, Receipt, _>();`
+
+| Handler | Takes | Returns |
+| --- | --- | --- |
+| `Build` | `Revision` | `Image` |
+| `LoadPolicy` | `Revision` | `Policy` |
+| `Inspect` | `Image` | `Report` |
+| `Approve` | `Product![Report, Policy]` | `Receipt` |
+
+## Choose a feature
+
+| Operation | `cgp-graph` feature |
+| --- | --- |
+| Declare a graph | Default |
+| Check its inputs and result at compile time | Default |
+| Run one request with `handle` | `execution` |
+| Process a stream with `stream` | `execution` |
+
+## Check a graph
+
+The smallest graph returns its input. Checking it needs no executor.
 
 ```rust
 extern crate cgp_core as cgp;
@@ -19,52 +60,68 @@ type Echo = Dag<Product![ReturnInput]>;
 const _: () = Echo::check::<App, (), u32, u32, _>();
 ```
 
-The first handler takes the request. Each later input must match the request
-or a unique earlier output. A product can come from one producer or join
-several inputs. Each owned result can move once. The last handler determines
-the graph's result. Leave the final `_` for Rust to infer the wiring.
+Pass the application, command, input and expected output to `check`.
+Leave `_` for Rust to infer the connections. A type alias alone doesn't
+check them. In generic code, use a `DagPlan` bound.
 
-A type alias alone does not check the graph. Use `Dag::check` for a concrete
-application or a `DagPlan` bound in generic code. Checking never calls a handler.
-If Rust cannot infer `_`, look for duplicate producers or an output with the
-same type as the request.
+- Each input must have one source, either the request or an earlier
+  output. Two matching sources make the input ambiguous.
+- A handler can take a whole product or combine outputs in the order it
+  declares. `Approve` takes the report first even though `LoadPolicy` comes
+  before `Inspect`.
+- Each extra consumer of the request needs one clone. Each job result
+  can move only once.
 
-In the [publishing example](examples/publish.rs), `Build` and `LoadPolicy`
-both accept a `Revision`. They produce an `Image` and a `Policy`. `Approve`
-takes `Product![Policy, Image]` and produces a `Receipt`. The order of its
-inputs comes from its own signature.
+## Run one request or a stream
 
-## Run a flat DAG
+`Release::handle(&app, tag, revision).await` runs a one-item stream.
+`Release::stream(&app, tag, revisions)` returns one `Result` per revision
+before pulling the next.
 
-Enable `execution` to run the same declaration on one request or a stream.
-The [revision example](examples/revisions.rs) wires
-`AsyncExecutorComponent` to `InlineExecution`, exposes a `cancel: CancellationToken`
-field and implements `CanRaiseError<Cancelled>`. Local and worker execution
-use the same spawning and error bindings as `cgp_concurrency::stream::Map`.
-No `map_limit` or `max_parallelism` field is needed.
+- For a **finite batch**, use `collect::<Vec<_>>().await`. A missing policy
+  fails only the affected revision.
+- For an **open feed**, use `next().await`. The [revision example][revisions]
+  reads a draft error, then accepts another revision on the same feed.
 
-Use `Release::handle(&app, tag, revision).await` for a single request or
-`Release::stream(&app, tag, revisions)` for a live feed. Both use one job slot.
-Jobs run in declaration order. One root takes the original request. Each
-additional root needs one clone. Results move into their consumer in the
-order its signature declares. Even a job with no consumer must succeed.
-An error skips the remaining jobs for that request and leaves the feed open.
+### Configure execution
 
-A direct call uses the stream stage on one item. The first poll attaches
-the source and binds each job once. Each read yields one `Result` before
-the next input is pulled. In `PipeHandlers`, a job receives the predecessor's
-whole item, including any `Result` wrapper.
+Enable `execution` and import `cgp_concurrency::prelude::*`. Calling
+`stream` prepares the stage. The first poll attaches the source and
+binds each job once.
 
-For a multi-job graph inside a CGP provider, leave the plan parameter
-for Rust to infer. For example, use `type Pipeline<P> = PipeHandlers<Product![Decode, Dag<Jobs, P>]>;`
-and `Pipeline::<_>::stream(&app, tag, source)`. A fixed-command `Handler`
-can call `Release::handle(self, tag, input).await` in its implementation.
+- Bind `AsyncExecutorComponent` to `InlineExecution`, `LocalExecution` or
+  `WorkerExecution`. Both examples run inline.
+- Provide `cancel: CancellationToken` and implement `CanRaiseError<Cancelled>`.
+- For two or more jobs, set `max_parallelism: core::num::NonZeroUsize`.
 
-Dropping a read preserves pending work. Dropping the stream releases inline
-work or requests abort of the spawned task. Drive the executor for cleanup.
-Requesting cancellation on `app.cancel` stops intake and wakes an idle
-reader. If cancellation arrives while the source yields an item, the stage
-reports cancellation for that item and skips dispatch. An already admitted
-job drains before the stage reports cancellation once.
-A pre-cancelled feed ends without pulling. A pre-cancelled direct call
-returns the application's cancellation error.
+### Compose stages
+
+`PipeHandlers` passes the whole item, including any `Result` wrapper.
+For a multi-job graph, use `Dag<Jobs, P>` in a `Pipeline<P>` alias.
+`Pipeline::<_>::stream(&app, tag, source)` lets Rust infer `P`.
+
+To overlap requests inline or locally, use
+`Map::<Dag<Jobs, _>>::stream(&app, tag, revisions)`. `map_limit` bounds
+concurrent requests. `max_parallelism` bounds jobs within each request.
+
+For worker jobs, run the outer map inline and call `Release::handle`
+with the worker application. Only jobs crossing threads need `SendHandler`.
+
+### Errors and cancellation
+
+Every job must succeed, even if its output goes unused. The first error
+or cancellation the graph observes stops new jobs for that request. The
+graph waits for active jobs to finish before returning that outcome.
+After a job error, the feed can process the next request.
+
+- Dropping a pending read preserves the request for the next read.
+- Drop the stream to release inline work and request abort of spawned tasks.
+  Keep driving the executor until cleanup finishes.
+- `app.cancel.request_cancel()` stops intake and wakes an idle reader.
+  If the source returns an item during cancellation, the graph reports
+  cancellation for that item without starting a job.
+- With cancellation already requested, a feed ends without pulling and
+  a direct call returns the application's cancellation error.
+
+[publish]: examples/publish.rs
+[revisions]: examples/revisions.rs

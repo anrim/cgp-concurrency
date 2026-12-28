@@ -110,3 +110,10 @@ jobs:
           grep -Fq 'href="stream/struct.Route.html#route-by-event-variant"' index.html
           grep -Fq 'href="stream/struct.Partition.html"' index.html
           grep -Fq 'href="stream/trait.StartRoute.html#route-approved-revisions-by-article"' index.html
+      - name: Check graph example links on the crate homepage
+        working-directory: target/doc/cgp_graph
+        run: |
+          grep -Fq 'href="struct.Dag.html#publish-a-revision"' index.html
+          grep -Fq 'id="publish-a-revision"' struct.Dag.html
+          grep -Fq 'href="#check-an-open-feed">revision example</a>' index.html
+          grep -Fq 'id="check-an-open-feed"' index.html

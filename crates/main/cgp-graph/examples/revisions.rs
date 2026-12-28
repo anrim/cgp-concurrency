@@ -43,6 +43,7 @@ impl Handler<Publish, u32> for App {
 }
 
 type Check = Dag<Product![Validate]>;
+const _: () = Check::check::<App, Publish, u32, u32, _>();
 
 delegate_and_check_components! {
     App {
@@ -58,13 +59,18 @@ pub async fn check_revisions() {
     };
     assert_eq!(app.handle(TAG, 1).await, Ok(1));
 
-    let (feed, input) = bounded(2);
-    feed.try_send(0).unwrap();
-    feed.try_send(2).unwrap();
+    let (feed, input) = bounded(1);
     let mut results = pin!(Check::stream(&app, TAG, input));
+
+    feed.try_send(0).unwrap();
+    // Interrupt the first read. The next read resumes the same draft check.
     assert_eq!(poll_once(results.next()).await, None);
     assert_eq!(results.next().await, Some(Err("draft")));
+
+    // Send another revision after the error, while the feed is still open.
+    feed.try_send(2).unwrap();
     assert_eq!(results.next().await, Some(Ok(2)));
+
     drop(feed);
     assert_eq!(results.next().await, None);
 }

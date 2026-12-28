@@ -22,7 +22,8 @@ use parallel::{Branch, Meet};
 #[derive(Clone, HasField)]
 pub(super) struct App<R = ()> {
     runtime: R,
-    cancel: CancellationToken,
+    pub(super) cancel: CancellationToken,
+    pub(super) max_parallelism: NonZeroUsize,
     pub(super) map_limit: NonZeroUsize,
     pub(super) queue_capacity: NonZeroUsize,
     clones: CloneCount,
@@ -51,6 +52,7 @@ impl<R> App<R> {
         Self {
             runtime,
             cancel: CancellationToken::new(),
+            max_parallelism: NonZeroUsize::MIN,
             map_limit: NonZeroUsize::new(2).unwrap(),
             queue_capacity: NonZeroUsize::MIN,
             clones: CloneCount::default(),

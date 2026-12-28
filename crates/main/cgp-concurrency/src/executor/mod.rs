@@ -16,7 +16,7 @@ mod tests;
 pub(crate) use context::{BindBranches, BranchContext};
 pub(crate) use task::{Guard, local_handler_task, worker_handler_task};
 
-/// Selects execution for joins, bounded batches, connected streams and default parallel groups.
+/// Choose where handlers run for joins, batches, streams and default parallel groups.
 /// Wire [`AsyncExecutorComponent`] to [`InlineExecution`], [`LocalExecution`] or [`WorkerExecution`].
 #[cgp_component(AsyncExecutor)]
 pub trait HasAsyncExecutor {
@@ -74,19 +74,20 @@ pub struct InlineExecution;
 /// ```
 pub struct LocalExecution;
 
-/// Submit each admitted branch as an owned task through the application's
-/// [`CanSpawnTask`](crate::runtime::CanSpawnTask) binding. With multiple executor
-/// threads, independent branches can execute simultaneously. Dropping a join or
-/// batch requests abort for its pending tasks.
+/// Run each branch as an owned task through [`CanSpawnTask`](crate::runtime::CanSpawnTask).
+/// Independent branches can run on different threads. Dropping a join or
+/// batch requests abort of its pending tasks.
 ///
 /// Branches share one clone of a borrowed context or the context moved into
 /// [`Map::owned`](crate::Map::owned). The context, inputs, results and errors
 /// must be `Send + 'static`, and the context must also be `Sync`. Implement
 /// `CanRaiseError<TaskFailure>` to report a task that terminates without a result.
-/// Wire `AsyncExecutorComponent: WorkerExecution`. Handlers running on workers
-/// require [`SendHandler`](crate::SendHandler) even when their inputs and outputs
-/// are transferable. [`impl_send_handler!`](crate::impl_send_handler) checks the
-/// handler future at the forwarding declaration.
+/// Wire `AsyncExecutorComponent: WorkerExecution`. Each job needs
+/// [`SendHandler`](crate::SendHandler). Use [`impl_send_handler!`](crate::impl_send_handler)
+/// to check that the handler's future can cross threads.
+///
+/// In this example both values are `usize`. The `Handler` bound on `H`
+/// still leaves the future unchecked. Change it to `SendHandler` to compile.
 ///
 /// ```compile_fail,E0277
 /// extern crate cgp_core as cgp;
@@ -104,8 +105,7 @@ pub struct LocalExecution;
 /// ```
 pub struct WorkerExecution;
 
-// Only handlers accepted by the selected executor can obtain a binding.
-// Keep this supertrait inside the private executor module.
+// Seal BindHandler so callers cannot bypass the executor's transfer checks.
 pub trait Executable<App, Code, Input> {}
 
 impl<App, Code, Input, Job> Executable<App, Code, Input> for Job
@@ -116,14 +116,13 @@ where
 {
 }
 
-/// Bind a handler to the selected executor once for a series of calls.
+/// Bind a handler once and call it repeatedly on the selected executor.
 ///
-/// Each call starts one job when polled. The caller controls admission and
-/// owns the returned future. Dropping it releases inline work or requests
-/// abort of the spawned task. For a stream with a fixed limit use [`Map`](crate::Map).
+/// Each call starts a job when you first poll its future. Dropping a pending
+/// future releases inline work or requests abort of the spawned task.
+/// You decide how many calls to start. For a bounded stream, use [`Map`](crate::Map).
 ///
-/// `Job::bind_handler(&app, tag)` applies the same transfer checks as a
-/// mapped job. Worker execution requires [`SendHandler`] on each job.
+/// Worker execution requires [`SendHandler`] on each job.
 ///
 /// ```rust
 /// extern crate cgp_core as cgp;

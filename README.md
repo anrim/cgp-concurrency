@@ -233,7 +233,7 @@ Run these from the workspace root.
 
 | Example | What it shows | Command |
 | --- | --- | --- |
-| [Check a DAG](crates/main/cgp-graph/examples/publish.rs) | Join a build and policy in the order approval requests them. | `cargo run --locked -p cgp-graph --features execution --example publish` |
+| [Run a DAG](crates/main/cgp-graph/examples/publish.rs) | Inspect an image while its policy loads. Approve using the report and policy. | `cargo run --locked -p cgp-graph --features execution --example publish` |
 | [Check revisions](crates/main/cgp-graph/examples/revisions.rs) | Run one handler on a request or open feed and resume an interrupted read. | `cargo run --locked -p cgp-graph --features execution --example revisions` |
 | [Choose a branch](crates/main/cgp-handler-extra/examples/branch.rs) | Move each document to publication or review after one borrowed check. | `cargo run --locked -p cgp-handler-extra --example branch` |
 | [Validate an article](crates/main/cgp-handler-extra/examples/validate.rs) | Recover an oversized article from a rejection and retry with a larger limit. | `cargo run --locked -p cgp-handler-extra --example validate` |
