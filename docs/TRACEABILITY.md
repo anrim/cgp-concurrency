@@ -659,17 +659,17 @@ The publisher lends a named receiver to a partition with all five upstream bindi
 
 | Requirement | Design | Task or implementation | Verification | Status |
 | --- | --- | --- | --- | --- |
-| [Connect a product of handlers](REQUIREMENTS.md#req-infer-graph-inputs) | [Input resolution], [DAG wiring] | [Check graph plans], [Infer graph inputs], [Compose graph] | [Graph package checks], [Owned DAG checks], [Explicit provider checks] | Planned |
+| [Connect a product of handlers](REQUIREMENTS.md#req-infer-graph-inputs) | [Input resolution], [DAG wiring] | [Graph planner], [Infer graph inputs], [Compose graph] | [Graph package checks], [Owned DAG checks], [Explicit provider checks] | Partial. Flat products checked. Direct and stream execution pending. |
 | [Distribute the request to its roots](REQUIREMENTS.md#req-graph-root-ownership) | [Input resolution] | [Infer graph inputs], [Compose graph] | [Owned DAG checks], [Explicit provider checks] | Planned |
 | [Bound ready jobs across one request](REQUIREMENTS.md#req-dag-node-capacity) | [DAG wiring] | [Bound DAG jobs] | [DAG admission checks] | Planned |
 | [Give free slots to ready jobs](REQUIREMENTS.md#req-dag-slot-progress) | [DAG wiring] | [Bound DAG jobs] | [DAG admission checks] | Planned |
-| [Use a fixed application command](REQUIREMENTS.md#req-graph-fixed-command) | [Input resolution] | [Attach graph input], [Infer graph inputs], [Compose graph] | [Graph stage checks], [Owned DAG checks], [Explicit provider checks] | Planned |
-| [Return the selected result after drain](REQUIREMENTS.md#req-graph-final-output) | [Input resolution], [DAG wiring] | [Infer graph inputs], [Bound DAG jobs] | [Owned DAG checks], [DAG admission checks] | Planned |
+| [Use a fixed application command](REQUIREMENTS.md#req-graph-fixed-command) | [Input resolution] | [Graph planner], [Attach graph input], [Infer graph inputs], [Compose graph] | [Graph package checks], [Graph stage checks], [Owned DAG checks], [Explicit provider checks] | Partial. Command binding checked. Delivery pending. |
+| [Return the selected result after drain](REQUIREMENTS.md#req-graph-final-output) | [Input resolution], [DAG wiring] | [Graph planner], [Infer graph inputs], [Bound DAG jobs] | [Graph contracts], [Owned DAG checks], [DAG admission checks] | Partial. Result type checked. Drain pending. |
 | [Start each reader on its own inputs](REQUIREMENTS.md#req-dag-independent-readers) | [DAG wiring], [Borrowed results] | [Share graph results] | [Graph signature checks] | Planned |
 | [Reject unresolved input types](REQUIREMENTS.md#req-reject-graph-sources) | [Input resolution] | [Check explicit graph] | [Explicit graph checks] | Planned |
 | [Keep reader signatures stable](REQUIREMENTS.md#req-borrow-graph-output) | [Borrowed results] | [Borrow one result], [Share graph results] | [Graph signature checks] | Planned |
 | [Join borrowed results in edge order](REQUIREMENTS.md#req-borrow-graph-join) | [Borrowed results] | [Share graph results], [Transfer graph results] | [Graph signature checks] | Planned |
-| [Reject conflicting ownership](REQUIREMENTS.md#req-check-graph-lifetimes) | [Input resolution], [Borrowed results] | [Borrow one result], [Share graph results] | [Graph signature checks] | Planned |
+| [Reject conflicting ownership](REQUIREMENTS.md#req-check-graph-lifetimes) | [Input resolution], [Borrowed results] | [Graph planner], [Borrow one result], [Share graph results] | [Graph contracts], [Graph signature checks] | Partial. Double moves rejected. Borrow checks pending. |
 | [Release one shared result](REQUIREMENTS.md#req-release-graph-value) | [Borrowed results] | [Borrow one result], [Share graph results] | [Graph signature checks] | Planned |
 | [Check transfer at worker submission](REQUIREMENTS.md#req-graph-worker-transfer) | [Borrowed results] | [Transfer graph results] | [Graph signature checks] | Planned |
 
@@ -703,11 +703,11 @@ The publisher lends a named receiver to a partition with all five upstream bindi
 
 ## Graph package {#graph-boundary .traceability}
 
-[Choose graph planning and execution independently](REQUIREMENTS.md#need-graph-boundary) · [Facade isolation](TESTING.md#graph-retirement-checks "Validates") · [Planned workflow](TESTING.md#graph-package-checks "Validates")
+[Choose graph planning and execution independently](REQUIREMENTS.md#need-graph-boundary) · [Facade isolation](TESTING.md#graph-retirement-checks "Validates") · [Standalone planning](TESTING.md#graph-package-checks "Validates") · Execution pending
 
 | Requirement | Design | Task or implementation | Verification | Status |
 | --- | --- | --- | --- | --- |
-| [Check the graph without a runtime](REQUIREMENTS.md#req-graph-pure-plan) | [Graph dependency direction] | [Check graph plans] | [Graph package checks] | Planned |
+| [Check the graph without a runtime](REQUIREMENTS.md#req-graph-pure-plan) | [Graph dependency direction] | [Graph planner], [Graph manifest] | [Consumer builds], [Graph package checks] | Documented |
 | [Enable graph execution separately](REQUIREMENTS.md#req-graph-execution-option) | [Graph dependency direction] | [Attach graph input] | [Graph package checks] | Planned |
 | [Execute a fixed DAG without a graph scheduler](REQUIREMENTS.md#req-dag-no-runner) | [Graph dependency direction], [DAG wiring] | [Attach graph input], [Infer graph inputs], [Bound DAG jobs] | [Graph package checks], [Owned DAG checks], [DAG admission checks] | Planned |
 | [Exclude dynamic graphs from every build](REQUIREMENTS.md#req-graph-registration-choice) | [Graph dependency direction] | [Facade features], [Facade exports] | [Consumer builds], [Graph retirement checks] | Documented |
@@ -716,7 +716,9 @@ The publisher lends a named receiver to a partition with all five upstream bindi
 
 [Graph dependency direction]: DESIGN.md#graph-extraction "Realizes"
 [Graph package checks]: TESTING.md#graph-package-checks "Verifies"
-[Check graph plans]: ROADMAP.md#plan-graph-package "Addresses"
+[Graph planner]: ../crates/main/cgp-graph/src/plan.rs "Implements"
+[Graph manifest]: ../crates/main/cgp-graph/Cargo.toml "Implements"
+[Graph contracts]: ../crates/main/cgp-graph/src/lib.rs "Verifies"
 [Facade exports]: ../crates/main/cgp-concurrency/src/lib.rs "Implements"
 
 ## Durable queue {.traceability}

@@ -398,6 +398,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "cgp-graph"
+version = "0.13.0"
+dependencies = [
+ "cgp-core",
+ "cgp-handler",
+]
+
+[[package]]
 name = "cgp-handler"
 version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

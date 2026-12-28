@@ -233,6 +233,7 @@ Run these from the workspace root.
 
 | Example | What it shows | Command |
 | --- | --- | --- |
+| [Check a DAG](crates/main/cgp-graph/examples/publish.rs) | Check two inputs and a publishing decision at compile time without an executor. | `cargo check --locked -p cgp-graph --example publish` |
 | [Choose a branch](crates/main/cgp-handler-extra/examples/branch.rs) | Move each document to publication or review after one borrowed check. | `cargo run --locked -p cgp-handler-extra --example branch` |
 | [Validate an article](crates/main/cgp-handler-extra/examples/validate.rs) | Recover an oversized article from a rejection and retry with a larger limit. | `cargo run --locked -p cgp-handler-extra --example validate` |
 | [Ordered search](crates/main/cgp-handler-extra/examples/search.rs) | Reuse a document predicate with `Find`, `Any` and `All`, then resume the borrowed stream after a match. | `cargo run --locked -p cgp-handler-extra --example search` |
@@ -276,6 +277,7 @@ Run these from the workspace root.
 | Crate | Provides |
 | --- | --- |
 | [`cgp-concurrency`](crates/main/cgp-concurrency/README.md#handler-traits) | Handler groups, cancellation, joins and bounded batches |
+| [`cgp-graph`](crates/main/cgp-graph/README.md) | Compile-time input resolution for flat graphs of CGP handlers |
 | [`cgp-handler-extra`](crates/main/cgp-handler-extra/README.md) | General CGP handler extensions that run in the calling task |
 | [`cgp-concurrency-runtime`](crates/rtes/cgp-concurrency-runtime/README.md#runtime-consumer-traits) | Runtime selection, spawning, blocking, cancellation, and outcomes |
 | [`cgp-concurrency-tokio`](crates/rtes/cgp-concurrency-tokio/README.md) | Local tasks on a `LocalSet`, worker tasks through a `Handle` |

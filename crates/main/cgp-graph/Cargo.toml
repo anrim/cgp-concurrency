@@ -1,0 +1,20 @@
+[package]
+name = "cgp-graph"
+version = { workspace = true }
+edition = { workspace = true }
+rust-version = { workspace = true }
+license = { workspace = true }
+repository = { workspace = true }
+homepage = { workspace = true }
+authors = { workspace = true }
+keywords = ["cgp", "handler", "dag", "graph"]
+categories = ["asynchronous", "rust-patterns"]
+description = "Type-checked dependency graphs of CGP handlers."
+readme = "README.md"
+
+[dependencies]
+cgp-core = { workspace = true }
+cgp-handler = { workspace = true }
+
+[lints]
+workspace = true

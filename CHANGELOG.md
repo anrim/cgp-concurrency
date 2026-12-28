@@ -4,6 +4,18 @@
 
 ## Unreleased
 
+### Added
+
+[`cgp-graph`](crates/main/cgp-graph/examples/publish.rs) checks a flat DAG
+without an executor. Each handler can take the request, an earlier result
+or a product of inputs in its own order. Missing, forward and ambiguous
+dependencies fail at compile time.
+
+```rust
+type Release = Dag<Product![Build, LoadPolicy, Approve]>;
+const _: () = Release::check::<App, Publish, Revision, Receipt, _>();
+```
+
 ### Removed
 
 **Breaking.** Removed dynamic graph registration (`HandlerGraph`, `DefineGraph`

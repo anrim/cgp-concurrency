@@ -25,15 +25,19 @@ check 'cgp-concurrency-tokio tokio' --no-default-features --features tokio
 check 'cgp-concurrency-smol smol' --no-default-features --features smol
 check 'cgp-concurrency-smol cgp-concurrency-tokio smol tokio' --all-features
 
-# The facade uses Keep. The handler extensions must also work on their own.
-# Include examples and tests when checking for a dependency back on concurrency.
-forbidden=$(cargo tree --locked -p cgp-handler-extra --all-features --edges normal,build,dev \
-    --prefix none --format '{p}' |
-    awk '$1 ~ /^(cgp-concurrency(-.*)?|tokio|smol|async-executor)$/ {print $1}' | sort -u)
-if [[ -n "$forbidden" ]]; then
-    echo "cgp-handler-extra unexpectedly depends on $forbidden" >&2
-    exit 1
-fi
+# Planning and handler extensions must work without the facade or an executor.
+check_standalone() {
+    local package=$1 forbidden
+    shift
+    forbidden=$(cargo tree --locked -p "$package" "$@" --prefix none --format '{p}' |
+        awk '$1 ~ /^(cgp-concurrency(-.*)?|tokio|smol|async-executor)$/ {print $1}' | sort -u)
+    if [[ -n "$forbidden" ]]; then
+        echo "$package unexpectedly depends on $forbidden" >&2
+        return 1
+    fi
+}
+check_standalone cgp-handler-extra --all-features --edges normal,build,dev
+check_standalone cgp-graph --edges normal,build
 cargo build --locked -p cgp-handler-extra --no-default-features --lib --examples
 cargo build --locked -p cgp-concurrency --all-features --lib --examples
 
@@ -88,3 +92,19 @@ check_consumer
 check_consumer --features async/tokio
 check_consumer --features async/smol
 check_consumer --features async/tokio,async/smol
+
+# Check the published example with only the planner and upstream CGP crates.
+cp Cargo.lock "$consumer/"
+cat > "$consumer/Cargo.toml" <<EOF
+[package]
+name = "graph-consumer"
+version = "0.0.0"
+edition = "2024"
+
+[dependencies]
+cgp-graph = { path = "$PWD/crates/main/cgp-graph", default-features = false }
+cgp-core = "0.8"
+cgp-handler = "0.8"
+EOF
+cp crates/main/cgp-graph/examples/publish.rs "$consumer/src/main.rs"
+check_consumer
