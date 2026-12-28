@@ -108,3 +108,25 @@ cgp-handler = "0.8"
 EOF
 cp crates/main/cgp-graph/examples/publish.rs "$consumer/src/main.rs"
 check_consumer
+
+# A caller can enable DAG execution independently of either runtime.
+cp Cargo.lock "$consumer/"
+cat > "$consumer/Cargo.toml" <<EOF_GRAPH
+[package]
+name = "graph-execution"
+version = "0.0.0"
+edition = "2024"
+
+[dependencies]
+cgp-graph = { path = "$PWD/crates/main/cgp-graph", features = ["execution"] }
+cgp-concurrency = { path = "$PWD/crates/main/cgp-concurrency", default-features = false }
+cgp-core = "0.8"
+cgp-handler = "0.8"
+async-channel = "2.5"
+futures-lite = "2.6"
+EOF_GRAPH
+cp crates/main/cgp-graph/examples/revisions.rs "$consumer/src/main.rs"
+check_consumer
+check_consumer --features cgp-concurrency/tokio
+check_consumer --features cgp-concurrency/smol
+check_consumer --features cgp-concurrency/tokio,cgp-concurrency/smol

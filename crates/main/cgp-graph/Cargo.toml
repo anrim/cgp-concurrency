@@ -12,9 +12,22 @@ categories = ["asynchronous", "rust-patterns"]
 description = "Type-checked dependency graphs of CGP handlers."
 readme = "README.md"
 
+[[example]]
+name = "revisions"
+required-features = ["execution"]
+
+[features]
+execution = ["dep:cgp-concurrency", "dep:futures-util"]
+
 [dependencies]
+cgp-concurrency = { workspace = true, optional = true }
 cgp-core = { workspace = true }
 cgp-handler = { workspace = true }
+futures-util = { version = "0.3", default-features = false, optional = true }
+
+[dev-dependencies]
+async-channel = "2.5"
+futures-lite = "2.6"
 
 [lints]
 workspace = true

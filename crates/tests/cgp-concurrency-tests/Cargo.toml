@@ -68,6 +68,7 @@ cgp = "0.8.0"
 cgp-concurrency = { workspace = true }
 cgp-core = { workspace = true }
 cgp-dispatch = { workspace = true }
+cgp-graph = { workspace = true, features = ["execution"] }
 cgp-handler = { workspace = true }
 cgp-handler-extra = { workspace = true }
 cpu-time = "1"

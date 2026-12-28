@@ -1,9 +1,17 @@
 #![no_std]
 #![forbid(unsafe_code)]
 #![doc = include_str!("../README.md")]
+#![cfg_attr(feature = "execution", doc = concat!(
+    "\n## Check a revision or an open feed\n\n```rust\n",
+    include_str!("../examples/revisions.rs"),
+    "\n```\n\n",
+    include_str!("contracts.md")
+))]
 
 extern crate cgp_core as cgp;
 
+#[cfg(feature = "execution")]
+mod execution;
 mod plan;
 
 use core::marker::PhantomData;

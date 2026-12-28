@@ -110,12 +110,12 @@ for future work.
 | [Run blocking work without tying up the executor](TRACEABILITY.md#blocking-work){#case-blocking-work .verification .validation} | [Configuration](../crates/tests/cgp-concurrency-tests/tests/blocking/configuration.rs) covers both runtimes’ local and worker adapters. [Admission tests](../crates/rtes/cgp-concurrency-runtime/src/offload.rs) cancel before admission and after taking a slot. [Pool lifecycle](../crates/tests/cgp-concurrency-tests/tests/blocking/lifecycle.rs) checks cancellation, slot release and task failure on both runtimes. | [File service](../crates/tests/cgp-concurrency-tests/examples/file_service.rs) completes a health request during a blocked read, then returns the fixture byte count and preserves `NotFound` on a missing file. Both runtimes pass with local and worker executors. |
 | [Own a task and await its outcome](TRACEABILITY.md#owned-task){#case-owned-task .verification .validation} | [Owner scenarios](../crates/tests/cgp-concurrency-tests/tests/task_ownership/scenarios.rs) cover cancellation and interrupted drain on all four spawned configurations, with separate [executor-loss cases](../crates/tests/cgp-concurrency-tests/tests/task_ownership/executor_loss.rs). | The [custom Tokio owner](../crates/tests/cgp-concurrency-tests/tests/task_ownership/native_control.rs) interrupts its wait after signalling cancellation, resumes it and receives the result. The [Smol worker](../crates/main/cgp-concurrency/examples/spawn.rs) acknowledges shutdown. |
 | [Account for every job in a group at shutdown](TRACEABILITY.md#job-group){#case-job-group .verification .validation} | [Fork](../crates/tests/cgp-concurrency-tests/tests/fork_handlers.rs), [partial admission](../crates/tests/cgp-concurrency-tests/tests/fork_handlers/admission.rs) and [shared cancellation](../crates/tests/cgp-concurrency-tests/tests/fork_handlers/cancellation.rs) exercise all four spawned configurations. [Pre-cancelled submissions](#tagged-calls-and-group-shutdown) start one job or refuse it, depending on the operation. | One signal [stops two groups](../crates/tests/cgp-concurrency-tests/tests/fork_handlers/cancellation.rs). One finishes while the other waits. The [pipeline example](../crates/main/cgp-concurrency/examples/fork_pipeline.rs) runs on all four spawned configurations. |
-| [Attach one graph to one request or a feed](TRACEABILITY.md#graph-stage){#case-graph-stage .verification .validation} | Planned [checks](#graph-stage-checks) for v0.14. |
+| [Attach one graph to one request or a feed](TRACEABILITY.md#graph-stage){#case-graph-stage .verification .validation} | [One job](#graph-stage-checks) resumes after interruption and item errors. [Multiple jobs](#graph-owned-checks) remain open. |
 | [Connect handlers by explicit dependencies](TRACEABILITY.md#graph-topology){#case-graph-topology .verification .validation} | [Product and provider checks](#graph-edge-checks) are planned without execution and in all five execution modes. | Pending direct delegation, reversed inputs and a feed through the same provider. |
 | [Reuse indexed nodes across graphs](TRACEABILITY.md#graph-generics){#case-graph-generics .verification .validation} | [Product lookup](#graph-index-checks), [index selection](#graph-indexed-edge-checks) and [open aliases](#graph-generic-checks) are planned on stable Rust. | Pending downstream delegation and composition with two provider choices. |
-| [Supply inputs to graph handlers](TRACEABILITY.md#graph-signatures){#case-graph-signatures .verification .validation} | [Flat DAG contracts](#graph-package-checks) check owned inputs. [Execution](#graph-owned-checks) and [shared readers](#graph-type-checks) remain open. |
+| [Supply inputs to graph handlers](TRACEABILITY.md#graph-signatures){#case-graph-signatures .verification .validation} | [Flat DAG contracts](#graph-package-checks) check owned inputs. [Joins](#graph-owned-checks) and [shared readers](#graph-type-checks) remain open. |
 | [Reuse checks in nested branches](TRACEABILITY.md#graph-branches){#case-graph-branches .verification .validation} | [Budget and early result checks](#graph-branch-checks) are pending in all five modes. | Hold a license job after its verdict is ready. Log the verdict early and publish only after the whole request succeeds. |
-| [Choose graph planning and execution independently](TRACEABILITY.md#graph-boundary){#case-graph-boundary .verification .validation} | [Facade isolation](#graph-retirement-checks) covers all runtime combinations. The [standalone planner](#graph-package-checks) builds without an executor. Optional execution remains open. |
+| [Choose graph planning and execution independently](TRACEABILITY.md#graph-boundary){#case-graph-boundary .verification .validation} | [Facade isolation](#graph-retirement-checks) covers all runtime combinations. The [consumer checks](#graph-package-checks) build a standalone planner and opt into execution separately. |
 | [Measure the cost of concurrency](TRACEABILITY.md#performance){#case-performance .verification .validation} | The [benchmark report](../crates/tests/cgp-concurrency-tests/benches/README.md) records workload, settings, expected outputs and measurements. The spawn and fork workloads also exercise runtime configurations. | The HTTP comparison records first delivery, throughput and peak heap for one and two stages in all five modes. A downstream budget needs measurements on that caller’s workload. |
 
 The validation evidence comes from workflows maintained in this repository.
@@ -1468,8 +1468,8 @@ Both trees must include only the selected runtimes. The script also compiles
 `impl_send_handler!` through a renamed facade.
 The workspace and consumer built with no runtime, Tokio, Smol and both.
 Inspection of dependencies, exports and the facade package found no
-registration API, runner bindings, graph scheduler or graph attribute crate.
-The [new stage checks](#graph-stage-checks) remain open.
+registration API, runner bindings, graph scheduler or retired `cgp-concurrency-macros` crate.
+The [stage checks](#graph-stage-checks) cover a single job.
 
 ```sh
 cargo check --locked --workspace --no-default-features --all-targets
@@ -1503,42 +1503,58 @@ Record queue creation and task submissions separately by instrumentation
 or inspection of both call paths.
 
 - [Task 0](#graph-baseline) records the v0.13.0 counts and reproduction recipe.
-- **Task 1.2** repeats the measurement with a direct call to the graph.
-  Each count must stay at or below baseline. Verify the same attached
-  stage handles `once` and an open source. If a counter increases,
-  simplify that shared path before adding joins. Recheck after the
-  multi-job and shared-reader changes. Keep this as a regression test.
+
+The [isolated identity test](../crates/tests/cgp-concurrency-tests/tests/dag_allocations.rs)
+measured **4,096 allocations** for the same 1,024 calls in the default
+test profile, below the v0.13.0 limit of 19,456. This includes one
+shared cancellation flag per stage. On the inline path the
+[one-slot map](../crates/main/cgp-concurrency/src/stream.rs) uses one
+`FuturesUnordered` ready queue per call, giving 1,024 ready queues,
+zero graph deques, zero channel queues and zero task submissions.
+Recheck this bound after adding joins and shared readers.
+
+```sh
+cargo test --locked -p cgp-concurrency-tests --test dag_allocations -- --nocapture
+```
 
 #### Attach a graph to native input {#graph-stage-checks .verification .validation}
 
-The [v0.13 controls](#graph-retirement-checks) establish the behavior
-of registered graphs. A `then` closure can call a handler per item.
-The new case is a checked graph attached directly and after a prepared
-stage in `PipeHandlers`, without a caller-supplied map limit.
+The [revision example](../crates/main/cgp-graph/examples/revisions.rs)
+binds the single-job DAG as the application's `Publish` handler. The
+[acceptance suite](../crates/tests/cgp-concurrency-tests/tests/acceptance/main.rs)
+runs it directly, drops a pending read, recovers the draft error and
+receives the next revision before closing the feed.
 
-- **Attachment.** Count setup, attachment, source pulls, executor
-  bindings and handler starts separately. Drop before first poll.
-  Poll empty input. Then lend a pinned, non-`Unpin` source. Hold A with
-  B queued. Drop just the read. Resume the same A, fail it and take
-  B successfully before EOF. Across 80 inputs verify one attachment
-  and one wiring per job. Check invocation counts and identity for
-  every result, including success, error and success on consecutive
-  items. Repeat with a prepared predecessor returning `Result`.
-- **Singleton.** Compare a direct call, `once` and a one-element
-  iterable for success, failure and cancellation. Check that the
-  handler calls the same stream path and returns exactly one outcome.
-  Include a non-`Send` local tag and a downstream binding with a
-  fixed non-unit command. Run the [cost check](#graph-singleton-checks)
-  before extending the stage.
-- **Cutoff and cleanup.** Cancel before a singleton starts, while an
-  idle source is pending and after a pull wins. Verify the idle waker
-  fires, started jobs drain and the lender can read the next item.
-  Drop the owner instead of a read and observe inline release or abort
-  followed by cleanup with the local or worker executor driven.
-- **Ready peers.** With [concurrent jobs](#dag-admission-checks), hold
-  an active sibling through failure then cancel. Reverse the order.
-  Assert the first cause wins, no queued job starts and each retained
-  input is released once. Repeat owner drop during drain.
+- [Inline checks](../crates/tests/cgp-concurrency-tests/tests/dispatch/dag.rs)
+  count setup, attachment, intake and starts in a pipe over a pinned
+  source. Check direct attachment, empty input and drop before first poll. Deliver all 80
+  outcomes in order, including a failed job and a predecessor error.
+  Compose two DAG stages and observe both layers of `Result`.
+  Compare a direct call, `once` and `iter` under a local command.
+- Gate an admitted job. A dropped read preserves it. Dropping the owner
+  releases it. Verify the idle waker fires on cancellation. Check cutoff
+  before, during and after a pull. Cancel inside the predecessor's poll
+  and require one cancellation outcome with zero job starts. Cancel
+  after dispatch and require drain. Both leave the next item unread.
+- [Spawned checks](../crates/tests/cgp-concurrency-tests/tests/dispatch/executor/dag.rs)
+  run locally and on workers with Tokio and Smol. Check the thread and
+  let a job finish without polling the graph. This distinguishes a local
+  task from inline work on the same thread. Check one application clone
+  per job binding across 80 requests, error recovery, direct dispatch,
+  abort on drop and drain on cancellation.
+- [CGP contracts](../crates/main/cgp-graph/src/contracts.md) reject a
+  different command, a pipe that ignores the predecessor's `Result`
+  and a worker job without `SendHandler`.
+
+```sh
+cargo nextest run --locked -p cgp-concurrency-tests --all-features --test dispatch --test acceptance -E 'test(/dag::|failed_revision_survives/)'
+cargo +nightly-2026-10-17 test --locked -p cgp-graph --features execution --doc
+```
+
+With [concurrent jobs](#dag-admission-checks), hold an active sibling
+through failure then cancel. Reverse the order. Assert the first cause
+wins, no queued job starts and each retained input is released once.
+Repeat owner drop during drain.
 
 #### Check the graph dependency boundary {#graph-package-checks .verification .validation}
 
@@ -1561,16 +1577,19 @@ cases with explicit edges. Pinned nightly checks the compiler codes.
 cargo nextest run --locked -p cgp-graph
 cargo +nightly-2026-10-17 test --locked -p cgp-graph --doc
 bash scripts/check-facade-features.sh
-cargo package --locked -p cgp-graph
+cargo package --locked --workspace --exclude cgp-concurrency-tests --features cgp-graph/execution
 ```
 
-The packaged planner depends only on `cgp-core` and `cgp-handler`.
-Recheck the [publish order](CONTRIBUTING.md#release) and the same
-declaration when enabling execution. Compile an application with an
-executor and no graph runner binding. Inspect the path from `Dag` through
-prepared streams to dispatch. Reject per-item graph registration, a new
-ready queue or another dependency scheduler. Check fresh consumers across
-runtime features and verify ownership through completion and abort.
+The default planner depends only on `cgp-core` and `cgp-handler`. The
+[consumer script](../scripts/check-facade-features.sh) also builds the
+single-job example with `execution` enabled for no runtime, Tokio, Smol
+and both. The [adapter](../crates/main/cgp-graph/src/execution.rs) uses
+`PreparedMap` directly. It needs no runner, per-item registration or
+separate scheduler. Recheck that path for joins.
+
+Verify all packages together in [publish order](CONTRIBUTING.md#release).
+Before the release version bump, use a fresh Cargo home for this check
+if a cached copy of the published facade shadows the workspace package.
 The [removal check](#graph-retirement-checks) covers the facade separately.
 
 #### Join owned inputs at one slot {#graph-owned-checks .verification}

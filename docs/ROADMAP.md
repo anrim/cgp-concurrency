@@ -21,8 +21,8 @@ Run one request or a live feed. Use a graph for explicit dependencies and a para
   [Recorded the v0.13 controls and verified the standalone facade](TESTING.md#graph-retirement-checks){#graph-package}.
 - [x] [**1.1 Resolve inputs at compile time.**]{#plan-graph-package .task} *M*
   [`cgp-graph`](TESTING.md#graph-package-checks){#check-and-run-owned-inputs} checks unambiguous inputs and the final result without an executor.
-- [ ] [**1.2 Attach a single handler to a stream.**]{#attach-graph .task} *M*
-  Resume interrupted reads, continue after errors and meet the [direct call cost bound](TESTING.md#graph-singleton-checks).
+- [x] [**1.2 Attach a single handler to a stream.**]{#attach-graph .task} *M*
+  [Direct calls and feeds](TESTING.md#graph-stage-checks) share one stage. Reads resume and item errors leave the feed open.
 - [ ] [**1.3 Join owned results with one job slot.**]{#infer-graph-inputs .task} *M*
   Each join receives values in the order it declares. A failed input skips the join only for that request.
 - [ ] [**1.4 Configure job concurrency per request.**]{#bound-dag-jobs .task} *M*
