@@ -703,33 +703,37 @@ independent of the application’s executor and job limit.
 
 ### Index a node product {#graph-index-plan .design}
 
-The [node index](ROADMAP.md#generic-dag) is an optional lookup method for
-`Graph!`. It maps each unique node type to its position in the ordered
-product at compile time. Several graphs can share the table. Use it for
-graphs that exceed the ordinary limits or leave provider parameters open.
+The [node index](ROADMAP.md#generic-dag) maps each distinct type in a
+concrete `Product!` to its zero-based position at compile time. Apply
+`#[cgp_index]` where the product members are visible.
 
 ```rust
+use cgp::field::types::Index;
 use cgp::prelude::*;
-use cgp::types::TypeOf;
-use cgp_graph::{Graph, Items, cgp_index};
+use cgp_graph::{IndexOf, Items, cgp_index};
 
 #[cgp_index]
 type Nodes = Product![Load, Check, Save];
-type CheckPosition = TypeOf<Nodes, Check>;
-const _: PhantomData<Product![Load, Check, Save]> = PhantomData::<Nodes<Items>>;
 
-type Edges = Product![(Load, Check), (Check, Save)];
-type PipelineGraph = Graph![Nodes, Edges];
+const _: PhantomData<Index<1>> = PhantomData::<IndexOf<Nodes, Check>>;
+const _: PhantomData<Product![Load, Check, Save]> = PhantomData::<Nodes<Items>>;
 ```
 
-`Nodes` names a CGP type table. `CheckPosition` is the type for the second
-position. `Nodes<Items>` recovers the exact original product for values,
-pipes and parallel groups. The edge product stays unchanged. Both lookup
-methods give `DagHandlers` the same ordered pairs of positions.
+The [attribute](../crates/main/cgp-graph-macros/src/index.rs) uses CGP’s
+`Product!` parser and generates one local `DelegateComponent` table.
+Rust resolves each key by type. Aliases for the same type give conflicting
+entries. The same provider may occupy different positions in other products.
 
-**How Rust chooses.** The attribute reads the product members once and
-generates a local `DelegateComponent` table. `UseDelegatedType` supplies
-the position for each key and `HasFields` exposes the ordered product.
+The [table](../crates/main/cgp-graph/src/index.rs) delegates
+`TypeProviderComponent` to `UseDelegatedType`. `IndexOf<Nodes, Key>` is
+an alias for CGP’s `TypeOf<Nodes, Key>`. `HasFields` and
+`Nodes<Items>` expose the exact original product for values, pipes and
+parallel groups. Lookup needs no graph, context binding or executor.
+
+**Planned graph integration.** [Automatic selection](ROADMAP.md#resolve-indexed-graph)
+will let several graphs share a table. `Graph![Nodes, Edges]` will convert
+each `Index<N>` to a private `Here`/`There` path so both forms produce
+the same graph type.
 For bare aliases, Rust distinguishes a CGP list from the table by type.
 This works through imports, renames and macro expansion without inspecting
 source files, wrapping providers or registering a table on the context.
@@ -942,11 +946,10 @@ jobs and preserve the first cause for that request.
 ### Graph package boundary {#graph-extraction .design}
 
 `cgp-graph` owns the topology, type checks and handler adapter. Its default
-build uses `cgp-core`, `cgp-handler` and `cgp-graph-macros`. Import `Graph!`
-from `cgp-graph`. The helper expands the declaration at compile time.
-Product lookup works without execution.
-The [node index](ROADMAP.md#index-graph-nodes) will expose `#[cgp_index]`
-and `Items` through the same crate. Callers need no direct macro dependency.
+build uses `cgp-core`, `cgp-handler` and `cgp-graph-macros`. Import `Graph!`,
+`cgp_index`, `IndexOf` and `Items` from `cgp-graph`. The macro helper resolves the
+caller’s Cargo name for the graph crate, including renamed dependencies.
+Callers need no direct macro dependency.
 
 Use published CGP dependencies for v0.14. The prototype’s local patch to
 `cgp-field-extra` explored indexing `Sum!`, `Struct!` and `Enum!` as well.

@@ -56,14 +56,20 @@ extern crate cgp_core as cgp;
 
 #[cfg(feature = "execution")]
 mod execution;
+mod index;
 mod plan;
 mod topology;
+
+pub use index::{IndexOf, Items, cgp_index};
 
 #[doc(hidden)]
 pub mod __private {
     pub use cgp::base::types::{Cons, Nil};
+    pub use cgp::component::DelegateComponent;
+    pub use cgp::types::TypeOf;
     pub use cgp_graph_macros::resolve;
 
+    pub use crate::index::{IndexTable, Indexed};
     pub use crate::plan::{Here, There};
     pub use crate::topology::{Digit, Resolved, Topology, edge, validate};
 }

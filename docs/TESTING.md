@@ -112,7 +112,7 @@ for future work.
 | [Account for every job in a group at shutdown](TRACEABILITY.md#job-group){#case-job-group .verification .validation} | [Fork](../crates/tests/cgp-concurrency-tests/tests/fork_handlers.rs), [partial admission](../crates/tests/cgp-concurrency-tests/tests/fork_handlers/admission.rs) and [shared cancellation](../crates/tests/cgp-concurrency-tests/tests/fork_handlers/cancellation.rs) exercise all four spawned configurations. [Pre-cancelled submissions](#tagged-calls-and-group-shutdown) start one job or refuse it, depending on the operation. | One signal [stops two groups](../crates/tests/cgp-concurrency-tests/tests/fork_handlers/cancellation.rs). One finishes while the other waits. The [pipeline example](../crates/main/cgp-concurrency/examples/fork_pipeline.rs) runs on all four spawned configurations. |
 | [Attach one graph to one request or a feed](TRACEABILITY.md#graph-stage){#case-graph-stage .verification .validation} | [Single jobs](#graph-stage-checks), [owned joins](#graph-owned-checks) and [concurrent drain](#dag-admission-checks) run inline and on both runtimes’ local and worker executors. | The [inline publisher](../crates/main/cgp-graph/examples/revisions.rs) resumes an interrupted read, receives the draft error and checks the next revision before closing the feed. |
 | [Connect handlers by explicit dependencies](TRACEABILITY.md#graph-topology){#case-graph-topology .verification .validation} | [Product checks](#graph-declaration-checks) cover both builds. [Handler checks](#graph-edge-checks) remain open. | Pending direct delegation, reversed inputs and a feed through the same provider. |
-| [Reuse indexed nodes across graphs](TRACEABILITY.md#graph-generics){#case-graph-generics .verification .validation} | [Product lookup](#graph-index-checks), [index selection](#graph-indexed-edge-checks) and [open aliases](#graph-generic-checks) are planned on stable Rust. | Pending downstream delegation and composition with two provider choices. |
+| [Reuse indexed nodes across graphs](TRACEABILITY.md#graph-generics){#case-graph-generics .verification .validation} | [Product lookup](#graph-index-checks) works without execution. [Index selection](#graph-indexed-edge-checks) and [open aliases](#graph-generic-checks) remain planned. | Pending downstream delegation and composition with two provider choices. |
 | [Supply inputs to graph handlers](TRACEABILITY.md#graph-signatures){#case-graph-signatures .verification .validation} | [Signature checks](#graph-package-checks) cover input types. [Owned joins](#graph-owned-checks) and [per-request limits](#dag-admission-checks) run in all five modes. | The [inline approval](../crates/main/cgp-graph/examples/publish.rs) takes the inspection report before the policy and returns receipts on both sides of a failed lookup. [Shared readers](#graph-type-checks) remain open. |
 | [Reuse checks in nested branches](TRACEABILITY.md#graph-branches){#case-graph-branches .verification .validation} | [Budget and early result checks](#graph-branch-checks) are pending in all five modes. | Hold a license job after its verdict is ready. Log the verdict early and publish only after the whole request succeeds. |
 | [Choose graph planning and execution independently](TRACEABILITY.md#graph-boundary){#case-graph-boundary .verification .validation} | [Facade isolation](#graph-retirement-checks) covers all runtime combinations. | A [downstream consumer](#graph-package-checks) checks the graph without an executor, then builds it with execution enabled for no runtime, Tokio, Smol and both. |
@@ -1589,8 +1589,9 @@ separate scheduler. The [owned stage](#graph-owned-checks) binds each job
 through the same executor.
 
 Verify all packages together in [publish order](CONTRIBUTING.md#release).
-Before the release version bump, use a fresh Cargo home for this check
-if a cached copy of the published facade shadows the workspace package.
+Before the release version bump, a cached facade or graph macro crate can
+shadow a workspace package of the same version. If that happens, repeat
+verification with a fresh Cargo home.
 The [removal check](#graph-retirement-checks) covers the facade separately.
 
 #### Join owned inputs at one slot {#graph-owned-checks .verification .validation}
@@ -1753,15 +1754,31 @@ and mismatched bindings.
 
 #### Check a node index {#graph-index-checks .verification}
 
-With execution disabled, apply `#[cgp_index]` to a `Product!` declaration
-without declaring a graph. Assert the exact `TypeOf` position of the
-first, middle and last keys. Import providers with the same name from
-different modules. Reject missing keys, aliases for the same provider
-and an opaque alias whose members are unavailable to the attribute.
+The [compile-time checks](../crates/main/cgp-graph/tests/index.rs) use
+`check_components!` to verify `TypeProviderComponent` for every key.
+They verify the first, middle and last positions with `IndexOf` and
+compare its result with CGP’s `TypeOf` for a renamed import. Two imports
+share a name. Another provider changes position between products.
+`HasFields` and `Nodes<Items>` recover the original product.
 
-Assert `Nodes<Items>` equals the original product and `Nodes` is the
-table. Use the recovered product as a value and with `PipeHandlers` and
-`ParallelHandlers`. Check each combinator with suitable inputs.
+Construct a value of that type and check the output of `PipeHandlers`
+without execution. Enabling `execution` makes `ParallelHandlers` available
+for the corresponding output check. Neither check runs handlers.
+
+The [doctests](../crates/main/cgp-graph/src/index.rs) require `E0119`
+for duplicate aliases and `E0277` for a missing key. Looking up `Index<0>`
+fails unless that type occurs in the product. When listed second, it
+resolves to `Index<1>`. The [macro test](../crates/main/cgp-graph-macros/src/index.rs)
+checks diagnostics for an opaque alias, another macro and an open alias. The
+[consumer](../scripts/check-facade-features.sh) renames `cgp-graph` to
+a Rust keyword and uses the attribute without a direct macro dependency.
+
+```sh
+cargo check --locked -p cgp-graph --test index
+cargo check --locked -p cgp-graph --test index --features execution
+cargo test --locked -p cgp-graph-macros --lib index
+cargo +nightly-2026-10-17 test --locked -p cgp-graph --doc index::cgp_index
+```
 
 #### Check automatic index selection {#graph-indexed-edge-checks .verification}
 

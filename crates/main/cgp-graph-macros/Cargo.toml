@@ -13,8 +13,11 @@ description = "Procedural macro support for cgp-graph."
 proc-macro = true
 
 [dependencies]
+cgp-macro-core = { workspace = true }
+proc-macro-crate = "3"
+proc-macro2 = "1"
 quote = "1"
-syn = "2"
+syn = { version = "2", features = ["full"] }
 
 [lints]
 workspace = true

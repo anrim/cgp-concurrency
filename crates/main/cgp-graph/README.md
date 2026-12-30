@@ -25,6 +25,34 @@ Rust rejects duplicate nodes and unknown endpoints at declaration.
 The defaults are 16 nodes and 16 edges.
 `Graph![Nodes, Edges; edges = 32]` raises only the edge limit.
 
+## Find a node by type
+
+`#[cgp_index]` turns a concrete `Product!` alias into a compile-time lookup
+table. Each node type maps to its zero-based position. Aliases for the
+same type count as duplicates.
+
+```rust
+extern crate cgp_core as cgp;
+
+use cgp::field::types::Index;
+use cgp::prelude::*;
+use cgp_graph::{IndexOf, Items, cgp_index};
+
+struct Build;
+struct Inspect;
+
+#[cgp_index]
+type Nodes = Product![Build, Inspect];
+
+type InspectPosition = IndexOf<Nodes, Inspect>;
+const _: PhantomData<Index<1>> = PhantomData::<InspectPosition>;
+const _: Nodes<Items> = product![Build, Inspect];
+```
+
+Lookup goes one way, from `Inspect` to `Index<1>`. `IndexOf` uses CGP’s
+`TypeOf` to read the table. Use `Nodes<Items>` to pass the original
+ordered product to `PipeHandlers` or `ParallelHandlers`.
+
 ## Publish a revision
 
 The [publishing example][publish] gives each revision two job slots.
@@ -59,6 +87,7 @@ and the `Receipt` result at compile time.
 | Operation | `cgp-graph` feature |
 | --- | --- |
 | Declare nodes and edges with `Graph!` | Default |
+| Look up a node with `#[cgp_index]` and `IndexOf` | Default |
 | Check inferred inputs and the result with `Dag::check` | Default |
 | Run one request with `Dag::handle` | `execution` |
 | Process a stream with `Dag::stream` | `execution` |

@@ -639,8 +639,8 @@ The publisher lends a named receiver to a partition with all five upstream bindi
 
 | Requirement | Design | Task or implementation | Verification | Status |
 | --- | --- | --- | --- | --- |
-| [Find a node by type](REQUIREMENTS.md#req-index-graph-nodes) | [Node index] | [Index nodes] | [Node index checks] | Planned |
-| [Recover the original node product](REQUIREMENTS.md#req-indexed-graph-items) | [Node index] | [Index nodes] | [Node index checks] | Planned |
+| [Find a node by type](REQUIREMENTS.md#req-index-graph-nodes) | [Node index] | [Index attribute], [Node table] | [Node index checks] | Documented |
+| [Recover the original node product](REQUIREMENTS.md#req-indexed-graph-items) | [Node index] | [Index attribute], [Node table] | [Node index checks] | Documented |
 | [Select the index automatically](REQUIREMENTS.md#req-select-graph-index) | [Node index] | [Resolve indexed edges] | [Indexed graph checks] | Planned |
 | [Resolve every indexed edge](REQUIREMENTS.md#req-indexed-graph-capacity) | [Node index] | [Resolve indexed edges] | [Indexed graph checks] | Planned |
 | [Check open provider types](REQUIREMENTS.md#req-open-graph-bounds) | [Generic declaration] | [Open graph alias] | [Generic graph checks] | Planned |
@@ -649,7 +649,8 @@ The publisher lends a named receiver to a partition with all five upstream bindi
 
 [Node index]: DESIGN.md#graph-index-plan "Realizes"
 [Generic declaration]: DESIGN.md#graph-generic-plan "Realizes"
-[Index nodes]: ROADMAP.md#index-graph-nodes "Addresses"
+[Index attribute]: ../crates/main/cgp-graph-macros/src/index.rs "Implements"
+[Node table]: ../crates/main/cgp-graph/src/index.rs "Implements"
 [Resolve indexed edges]: ROADMAP.md#resolve-indexed-graph "Addresses"
 [Open graph alias]: ROADMAP.md#index-generic-graph "Addresses"
 [Node index checks]: TESTING.md#graph-index-checks "Verifies"
