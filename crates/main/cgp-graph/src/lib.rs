@@ -57,6 +57,16 @@ extern crate cgp_core as cgp;
 #[cfg(feature = "execution")]
 mod execution;
 mod plan;
+mod topology;
+
+#[doc(hidden)]
+pub mod __private {
+    pub use cgp::base::types::{Cons, Nil};
+    pub use cgp_graph_macros::resolve;
+
+    pub use crate::plan::{Here, There};
+    pub use crate::topology::{Digit, Resolved, Topology, edge, validate};
+}
 
 use core::marker::PhantomData;
 

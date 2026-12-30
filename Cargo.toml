@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "crates/main/cgp-concurrency",
     "crates/main/cgp-graph",
+    "crates/main/cgp-graph-macros",
     "crates/main/cgp-handler-extra",
     "crates/rtes/cgp-concurrency-runtime",
     "crates/rtes/cgp-concurrency-smol",
@@ -25,6 +26,7 @@ categories = ["asynchronous", "concurrency", "rust-patterns"]
 cgp-core = "0.8.0"
 cgp-dispatch = "0.8.0"
 cgp-graph = { version = "0.13.0", path = "crates/main/cgp-graph" }
+cgp-graph-macros = { version = "0.13.0", path = "crates/main/cgp-graph-macros" }
 cgp-handler = "0.8.0"
 cgp-handler-extra = { version = "0.13.0", path = "crates/main/cgp-handler-extra" }
 cgp-runtime = "0.8.0"

@@ -406,9 +406,18 @@ dependencies = [
  "async-lock",
  "cgp-concurrency",
  "cgp-core",
+ "cgp-graph-macros",
  "cgp-handler",
  "futures-lite",
  "futures-util",
+]
+
+[[package]]
+name = "cgp-graph-macros"
+version = "0.13.0"
+dependencies = [
+ "quote",
+ "syn 2.0.119",
 ]
 
 [[package]]

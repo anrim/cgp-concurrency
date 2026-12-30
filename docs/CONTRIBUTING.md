@@ -246,8 +246,9 @@ the [matrix](TRACEABILITY.md#requirements-traceability).
 5. Check out the signed tag with `git switch --detach "$tag"`. Publish
    `cgp-handler-extra` and the portable runtime
    before the facade. Publish the runtime providers after the portable runtime.
-   Publish the facade next and `cgp-graph` last because its `execution` feature
-   depends on the facade. Wait for dependencies to appear in the registry
+   Publish the facade and `cgp-graph-macros` before `cgp-graph`. The graph
+   crate uses the macro helper in every build and the facade with `execution`.
+   Wait for dependencies to appear in the registry
    before publishing their consumers. Verify the published crates and docs.
    Ship corrections in a new release.
 6. Publish a GitHub release for the signed tag. Check for an existing release

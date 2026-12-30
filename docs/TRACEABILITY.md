@@ -608,13 +608,13 @@ The publisher lends a named receiver to a partition with all five upstream bindi
 
 ## Graph topology {#graph-topology .traceability}
 
-[Connect handlers by explicit dependencies](REQUIREMENTS.md#need-graph-topology) · [Stream feature](ROADMAP.md#stream-graph-stage) · [Planned workflow](TESTING.md#graph-edge-checks "Validates")
+[Connect handlers by explicit dependencies](REQUIREMENTS.md#need-graph-topology) · [Stream feature](ROADMAP.md#stream-graph-stage) · [Workflow](TESTING.md#explicit-provider-checks "Validates") · Handler checks and execution pending.
 
 | Requirement | Design | Task or implementation | Verification | Status |
 | --- | --- | --- | --- | --- |
-| [Keep both products reusable](REQUIREMENTS.md#req-retain-graph-products) | [Graph declaration] | [Declare edges] | [Explicit graph checks] | Planned |
-| [Require unique endpoints](REQUIREMENTS.md#req-reject-graph-keys) | [Graph declaration] | [Declare edges] | [Explicit graph checks] | Planned |
-| [Size ordinary graph queries](REQUIREMENTS.md#req-graph-query-capacity) | [Graph declaration] | [Declare edges] | [Explicit graph checks] | Planned |
+| [Keep both products reusable](REQUIREMENTS.md#req-retain-graph-products) | [Graph declaration] | [Graph lookup], [Graph macro] | [Declaration checks] | Documented |
+| [Require unique endpoints](REQUIREMENTS.md#req-reject-graph-keys) | [Graph declaration] | [Graph lookup], [Graph macro] | [Declaration checks] | Documented |
+| [Size ordinary graph queries](REQUIREMENTS.md#req-graph-query-capacity) | [Graph declaration] | [Graph lookup], [Graph macro] | [Declaration checks] | Documented |
 | [Choose producers in edge order](REQUIREMENTS.md#req-order-graph-edges) | [DAG provider] | [Check explicit graph] | [Explicit graph checks] | Planned |
 | [Reject invalid DAG wiring](REQUIREMENTS.md#req-check-graph-edges) | [DAG provider] | [Check explicit graph] | [Explicit graph checks] | Planned |
 | [Delegate directly to a graph](REQUIREMENTS.md#req-delegate-dag) | [DAG provider] | [Compose graph] | [Explicit provider checks] | Planned |
@@ -624,7 +624,9 @@ The publisher lends a named receiver to a partition with all five upstream bindi
 
 [Graph declaration]: DESIGN.md#graph-topology-plan "Realizes"
 [DAG provider]: DESIGN.md#dag-handler-plan "Realizes"
-[Declare edges]: ROADMAP.md#declare-graph-edges "Addresses"
+[Graph lookup]: ../crates/main/cgp-graph/src/topology.rs "Implements"
+[Graph macro]: ../crates/main/cgp-graph-macros/src/lib.rs "Implements"
+[Declaration checks]: TESTING.md#graph-declaration-checks "Verifies"
 [Check explicit graph]: ROADMAP.md#check-explicit-dag "Addresses"
 [Compose graph]: ROADMAP.md#compose-dag-handlers "Addresses"
 [Select graph roles]: ROADMAP.md#bind-dag-roles "Addresses"
