@@ -1,8 +1,7 @@
 //! Keep the lookup table and the original product together.
 
 use cgp::field::traits::HasFields;
-use cgp::prelude::*;
-use cgp::types::{HasType, TypeOf, TypeProviderComponent, UseDelegatedType};
+use cgp::types::TypeOf;
 
 /// The zero-based position of `Key` in a product declared with [`#[cgp_index]`](macro@cgp_index).
 ///
@@ -70,23 +69,6 @@ pub use cgp_graph_macros::cgp_index;
 pub struct Items;
 
 pub struct Indexed;
-pub struct IndexTable<Nodes, Positions>(PhantomData<(Nodes, Positions)>);
-
-impl<Nodes, Positions> HasFields for IndexTable<Nodes, Positions> {
-    type Fields = Nodes;
-}
-
-delegate_components! {
-    <Nodes, Positions> IndexTable<Nodes, Positions> {
-        TypeProviderComponent: UseDelegatedType<Positions>,
-    }
-}
-
-// The alias defaults to the table. Selecting Items preserves the exact product.
-impl<N, P> HasType<IndexTable<N, P>> for Indexed {
-    type Type = IndexTable<N, P>;
-}
-
-impl<N, P> HasType<IndexTable<N, P>> for Items {
-    type Type = N;
+pub trait IndexTable: HasFields {
+    type Positions;
 }

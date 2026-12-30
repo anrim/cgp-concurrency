@@ -20,7 +20,7 @@ Run one request or a live feed. Use a graph for explicit dependencies and a para
 - [x] [**0. Retire dynamic graphs and their scheduler.**]{#extract-graph-package .task} *M*
   [Recorded the v0.13 controls and verified the standalone facade](TESTING.md#graph-retirement-checks){#graph-package}.
 - [x] [**1.1 Resolve inputs at compile time.**]{#plan-graph-package .task} *M*
-  [`cgp-graph`](TESTING.md#graph-package-checks){#check-and-run-owned-inputs} checks unambiguous inputs and the final result without an executor.
+  [`cgp-graph`](TESTING.md#graph-package-checks){#check-and-run-owned-inputs} checks handler inputs and the final result without an executor.
 - [x] [**1.2 Attach a single handler to a stream.**]{#attach-graph .task} *M*
   [Direct calls and feeds](TESTING.md#graph-stage-checks) share one stage. Reads resume and item errors leave the feed open.
 - [x] [**1.3 Join owned results with one job slot.**]{#infer-graph-inputs .task} *M*
@@ -35,8 +35,8 @@ Run one request or a live feed. Use a graph for explicit dependencies and a para
   [`Graph![Nodes, Edges]`](TESTING.md#graph-indexed-edge-checks) detects the index and resolves every edge without search limits. The graph type stays the same.
 - [x] [**1.8 Check explicit dependencies.**]{#check-explicit-dag .task} *M*
   [`DagHandlers::check`](TESTING.md#graph-edge-checks) verifies both forms without an executor. Edges set the input order even when results share a type.
-- [ ] [**1.9 Delegate and compose a graph.**]{#compose-dag-handlers .task} *M*
-  [Replace `Dag` with `DagHandlers`](TESTING.md#explicit-provider-checks). Bind `HandlerComponent` directly, run a request or feed and compose explicit graphs in pipes and parallel groups.
+- [x] [**1.9 Delegate and compose a graph.**]{#compose-dag-handlers .task} *M*
+  Delegate requests directly to [`DagHandlers`](TESTING.md#explicit-provider-checks), attach a feed or compose graphs in pipes and parallel groups.
 - [ ] [**1.10 Select handlers by role.**]{#bind-dag-roles .task} *S*
   Swap a provider or bind two roles to one handler without changing the graph.
 - [ ] [**1.11 Export a generic graph.**]{#index-generic-graph .task} *M*

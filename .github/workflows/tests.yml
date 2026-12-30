@@ -113,7 +113,7 @@ jobs:
       - name: Check graph example links on the crate homepage
         working-directory: target/doc/cgp_graph
         run: |
-          grep -Fq 'href="struct.Dag.html#publish-a-revision"' index.html
-          grep -Fq 'id="publish-a-revision"' struct.Dag.html
+          grep -Fq 'href="#publish-a-revision">publishing example</a>' index.html
+          grep -Fq 'id="publish-a-revision"' index.html
           grep -Fq 'href="#check-an-open-feed">revision example</a>' index.html
           grep -Fq 'id="check-an-open-feed"' index.html

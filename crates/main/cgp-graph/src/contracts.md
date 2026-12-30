@@ -1,6 +1,72 @@
 ## Execution checks
 
-Each example shows a graph that Rust rejects and explains why.
+<details>
+<summary>Check two graphs that have the same edges</summary>
+
+Check both graphs and their parallel composition under the same command.
+
+```rust
+# extern crate cgp_core as cgp;
+# mod contract {
+# include!(concat!(env!("CARGO_MANIFEST_DIR"), "/examples/publish.rs"));
+use cgp_concurrency::ParallelHandlers;
+type ImageJob = DagHandlers<Graph![Product![Build], Product![]]>;
+type PolicyJob = DagHandlers<Graph![Product![LoadPolicy], Product![]]>;
+type Both = ParallelHandlers<Product![ImageJob, PolicyJob]>;
+
+check_components! {
+    #[check_providers(ImageJob, PolicyJob, Both)]
+    App { HandlerComponent: (Publish, Revision) }
+}
+# }
+```
+
+For local indexes, keep the same provider check and change the declarations.
+
+```rust
+# extern crate cgp_core as cgp;
+# mod contract {
+# include!(concat!(env!("CARGO_MANIFEST_DIR"), "/examples/publish.rs"));
+# use cgp_concurrency::ParallelHandlers;
+use cgp_graph::cgp_index;
+
+#[cgp_index]
+type ImageNodes = Product![Build];
+#[cgp_index]
+type PolicyNodes = Product![LoadPolicy];
+type NoEdges = Product![];
+type ImageJob = DagHandlers<Graph![ImageNodes, NoEdges]>;
+type PolicyJob = DagHandlers<Graph![PolicyNodes, NoEdges]>;
+# type Both = ParallelHandlers<Product![ImageJob, PolicyJob]>;
+# check_components! {
+#     #[check_providers(ImageJob, PolicyJob, Both)]
+#     App { HandlerComponent: (Publish, Revision) }
+# }
+# }
+```
+
+With plain aliases or indexes from another crate, Rust may see overlapping
+implementations (`E0119`). Give one graph a distinct type-level name.
+
+```rust
+# extern crate cgp_core as cgp;
+# mod contract {
+# include!(concat!(env!("CARGO_MANIFEST_DIR"), "/examples/publish.rs"));
+# use cgp_concurrency::ParallelHandlers;
+type ImageNodes = Product![Build];
+type PolicyNodes = Product![LoadPolicy];
+type NoEdges = Product![];
+type ImageJob = DagHandlers<Graph![ImageNodes, NoEdges; name = Symbol!("image")]>;
+type PolicyJob = DagHandlers<Graph![PolicyNodes, NoEdges]>;
+# type Both = ParallelHandlers<Product![ImageJob, PolicyJob]>;
+# check_components! {
+#     #[check_providers(ImageJob, PolicyJob, Both)]
+#     App { HandlerComponent: (Publish, Revision) }
+# }
+# }
+```
+
+</details>
 
 <details>
 <summary>Wrong command or input type</summary>
@@ -19,6 +85,27 @@ check_components! {
 # }
 ```
 
+The first graph is valid. The second fails because without `(Build, Inspect)`,
+`Inspect` receives the original `Revision` instead of an `Image`.
+
+```compile_fail,E0271
+# extern crate cgp_core as cgp;
+# mod contract {
+# include!(concat!(env!("CARGO_MANIFEST_DIR"), "/examples/publish.rs"));
+use cgp_graph::cgp_index;
+#[cgp_index]
+type BuildNodes = Product![Build];
+#[cgp_index]
+type InspectNodes = Product![Build, Inspect];
+type BuildJob = DagHandlers<Graph![BuildNodes, Product![]]>;
+type Missing = DagHandlers<Graph![InspectNodes, Product![]; name = Symbol!("inspect")]>;
+check_components! {
+    #[check_providers(BuildJob, Missing)]
+    App { HandlerComponent: (Publish, Revision) }
+}
+# }
+```
+
 In this pipe, the second `Check` expects a `u32` but receives the first
 stage's `Result`.
 
@@ -29,11 +116,60 @@ stage's `Result`.
 use cgp_handler::{Computer, PipeHandlers};
 
 type Twice = PipeHandlers<Product![Check, Check]>;
-fn require_input<S: stream::Stream>(_: impl AttachStream<S>, _: S) {}
+fn require_input<S: stream::Stream, Mode, Via>(_: S, _: impl AttachStream<S, Mode, Via>) {}
 
 fn attach(app: &App) {
     let prepared = Twice::compute(&app, TAG, ());
-    require_input(prepared, stream::once(1_u32));
+    require_input(stream::once(1_u32), prepared);
+}
+# }
+```
+
+A map also receives the whole result. `Validate` accepts a bare `u32`,
+so it cannot consume `Check`'s output.
+
+```compile_fail,E0277
+# extern crate cgp_core as cgp;
+# mod contract {
+# include!(concat!(env!("CARGO_MANIFEST_DIR"), "/examples/revisions.rs"));
+# use cgp::field::traits::FieldGetter;
+# use cgp_handler::{Computer, PipeHandlers};
+# use core::num::NonZeroUsize;
+# struct One;
+# impl<Job> FieldGetter<App, Map<Job, One>> for One {
+#     type Value = NonZeroUsize;
+#     fn get_field(_: &App, _: PhantomData<Map<Job, One>>) -> &NonZeroUsize {
+#         &NonZeroUsize::MIN
+#     }
+# }
+type Recheck = PipeHandlers<Product![Check, Map<Validate, One>]>;
+# fn require_input<S: stream::Stream, Mode, Via>(_: S, _: impl AttachStream<S, Mode, Via>) {}
+
+fn attach(app: &App) {
+    let prepared = Recheck::compute(&app, TAG, ());
+    require_input(stream::once(1_u32), prepared);
+}
+# }
+```
+
+An upstream stage that drains on cancellation must report the same error
+type as the application. Here the stage reports `u8` and `App` uses `&str`.
+
+```compile_fail,E0277
+# extern crate cgp_core as cgp;
+# mod contract {
+# include!(concat!(env!("CARGO_MANIFEST_DIR"), "/examples/revisions.rs"));
+use cgp_handler::{Computer, ReturnInput};
+
+type Echo = DagHandlers<Graph![Product![ReturnInput], Product![]]>;
+# fn require_input<S: stream::Stream, Mode, Via>(_: S, _: impl AttachStream<S, Mode, Via>) {}
+fn attach<S: stream::Stream>(
+    app: &App,
+    previous: impl AttachStream<S, stream::Drain<u8>, Item = Result<u32, u8>>,
+    source: S,
+) {
+    let prepared = Echo::compute(&app, TAG, previous);
+    require_input(source, prepared);
 }
 # }
 ```
@@ -43,18 +179,20 @@ fn attach(app: &App) {
 <details>
 <summary>A worker job needs SendHandler</summary>
 
-The job's future must cross threads along with its input and output.
-Use `Job: SendHandler`.
+A worker needs a `Send` future as well as a transferable input and output.
+Replace the `Job: Handler` bound with `Job: SendHandler`.
 
 ```compile_fail,E0277
 # extern crate cgp_core as cgp;
 # use cgp::field::traits::HasField;
 # use cgp::prelude::*;
 # use cgp_concurrency::prelude::*;
-# use cgp_graph::Dag;
+# use cgp_graph::{DagHandlers, Graph};
 # use cgp_handler::Computer;
-# fn require_input<S: stream::Stream>(_: impl AttachStream<S>, _: S) {}
-fn worker<App, Job>(app: &App)
+# fn require_input<S: stream::Stream, Mode, Via>(_: S, _: impl AttachStream<S, Mode, Via>) {}
+struct Job;
+type Stage = DagHandlers<Graph![Product![Job], Product![]]>;
+fn worker<App>(app: &App)
 where
     App: HasAsyncExecutor<Executor = WorkerExecution>
         + HasField<Symbol!("cancel"), Value = CancellationToken>
@@ -63,8 +201,8 @@ where
     App::Error: Send + 'static,
     Job: Handler<App, (), u32, Output = u32>,
 {
-    let prepared = Dag::<Product![Job]>::compute(&app, PhantomData::<()>, ());
-    require_input(prepared, stream::once(1_u32));
+    let prepared = Stage::compute(&app, PhantomData::<()>, ());
+    require_input(stream::once(1_u32), prepared);
 }
 ```
 
@@ -73,8 +211,8 @@ where
 <details>
 <summary>Two jobs need the same request</summary>
 
-One job can take `Draft` by move. Running two copies of `Read` requires
-`Draft: Clone` so both can receive the request.
+One root can take `Draft` by move. Adding `ReturnInput` as a second root
+requires `Draft: Clone`.
 
 ```compile_fail,E0277
 # extern crate cgp_core as cgp;
@@ -88,28 +226,13 @@ impl Handler<Publish, Draft> for App {
         Ok(draft.0)
     }
 }
-type Twice = Dag<Product![Read, Read]>;
+use cgp_concurrency::stream::{self, AttachStream};
+use cgp_handler::{Computer, ReturnInput};
+# fn require_input<S: stream::Stream, Mode, Via>(_: S, _: impl AttachStream<S, Mode, Via>) {}
+type Twice = DagHandlers<Graph![Product![ReturnInput, Read], Product![]]>;
 fn attach(app: &App) {
-    let drafts = cgp_concurrency::stream::once(Draft(1));
-    let _results = Twice::stream(app, PhantomData::<Publish>, drafts);
-}
-# }
-```
-
-</details>
-
-<details>
-<summary>Two jobs produce the same type</summary>
-
-`Approve` needs one `Policy`. Both `LoadPolicy` jobs supply one.
-
-```compile_fail,E0283
-# extern crate cgp_core as cgp;
-# mod contract {
-# include!(concat!(env!("CARGO_MANIFEST_DIR"), "/examples/publish.rs"));
-type Ambiguous = Dag<Product![UseContext, LoadPolicy, LoadPolicy, Inspect, Approve]>;
-async fn publish(app: &App) -> Result<Receipt, &'static str> {
-    Ambiguous::handle(app, PhantomData::<Publish>, Revision(1)).await
+    let prepared = Twice::compute(&app, PhantomData::<Publish>, ());
+    require_input(stream::once(Draft(1)), prepared);
 }
 # }
 ```
@@ -126,8 +249,13 @@ async fn publish(app: &App) -> Result<Receipt, &'static str> {
 # use cgp::field::traits::HasField;
 # use cgp::prelude::*;
 # use cgp_concurrency::prelude::*;
-# use cgp_graph::Dag;
-fn worker<App, Start, Finish>(app: &App)
+# use cgp_graph::{DagHandlers, Graph};
+# use cgp_handler::Computer;
+# fn require_input<S: stream::Stream, Mode, Via>(_: S, _: impl AttachStream<S, Mode, Via>) {}
+struct Start;
+struct Finish;
+type Stage = DagHandlers<Graph![Product![Start, Finish], Product![(Start, Finish)]]>;
+fn worker<App>(app: &App)
 where
     App: HasAsyncExecutor<Executor = WorkerExecution>
         + HasField<Symbol!("cancel"), Value = CancellationToken>
@@ -138,8 +266,8 @@ where
     Start: SendHandler<App, (), u32, Output = u16>,
     Finish: Handler<App, (), u16, Output = bool>,
 {
-    let input = stream::once(1_u32);
-    let _results = Dag::<Product![Start, Finish]>::stream(app, PhantomData::<()>, input);
+    let prepared = Stage::compute(&app, PhantomData::<()>, ());
+    require_input(stream::once(1_u32), prepared);
 }
 ```
 
@@ -162,10 +290,9 @@ struct MissingCancel {
     max_parallelism: core::num::NonZeroUsize,
 }
 type Borrowed<'a> = &'a MissingCancel;
-type Pipeline<P> = Dag<Product![Build, LoadPolicy, Inspect, Approve], P>;
 check_components! {
-    #[check_providers(Pipeline<P>)]
-    <'a, P> Borrowed<'a> { ComputerComponent: (Publish, ()) }
+    #[check_providers(Release)]
+    <'a> Borrowed<'a> { ComputerComponent: (Publish, ()) }
 }
 # }
 ```
@@ -185,10 +312,9 @@ struct BadLimit {
     max_parallelism: usize,
 }
 type Borrowed<'a> = &'a BadLimit;
-type Pipeline<P> = Dag<Product![Build, LoadPolicy, Inspect, Approve], P>;
 check_components! {
-    #[check_providers(Pipeline<P>)]
-    <'a, P> Borrowed<'a> { ComputerComponent: (Publish, ()) }
+    #[check_providers(Release)]
+    <'a> Borrowed<'a> { ComputerComponent: (Publish, ()) }
 }
 # }
 ```

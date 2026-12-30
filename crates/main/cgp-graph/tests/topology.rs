@@ -3,7 +3,7 @@ extern crate cgp_core as cgp;
 
 use cgp::prelude::*;
 use cgp_graph::__private::{Here, There, Topology};
-use cgp_graph::Graph;
+use cgp_graph::{DagHandlers, Graph};
 use cgp_handler::{ComposeHandlers, PipeHandlers, ReturnInput};
 
 type A = ReturnInput;
@@ -26,6 +26,15 @@ const _: PhantomData<Expected> = PhantomData::<Graph![Nodes, Edges; nodes = 24, 
 // A single root needs no edges, including when both limits are exact.
 type Root = Topology<Product![A], Product![], Product![]>;
 const _: PhantomData<Root> = PhantomData::<Graph![Product![A], Product![]; nodes = 1, edges = 0]>;
+
+// A name distinguishes providers without imposing its own auto traits.
+const _: () = {
+    type Name = (std::rc::Rc<()>, core::marker::PhantomPinned);
+    type Named = Graph![Product![A], Product![]; name = Name];
+    const fn check<P: Send + Sync + Unpin>() {}
+    check::<DagHandlers<Root>>();
+    check::<DagHandlers<Named>>();
+};
 
 mod indexed {
     use cgp_graph::cgp_index;

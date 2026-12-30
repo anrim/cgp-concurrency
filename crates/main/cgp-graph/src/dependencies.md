@@ -1,9 +1,15 @@
-Check the handlers in a [`Graph!`](crate::Graph) at compile time.
+Run the handlers in a [`Graph!`](crate::Graph) as one CGP handler or stream stage.
 
-List producers before consumers. Each node with no incoming edge takes the
-request. One edge passes the producer’s whole result. Several edges form a
-`Product!` in the order they enter the node. Each result can move once.
-The last handler supplies the graph’s result.
+[`Self::check`] verifies the command, input and result types without an
+executor. Enable `execution` to bind `HandlerComponent` to the graph or
+[run it on a feed](crate#publish-a-revision).
+
+List each producer before its consumers. Each output can move once.
+The last handler supplies the result.
+
+- A root takes the request.
+- One incoming edge passes the producer’s whole result.
+- Several edges form a `Product!` in edge order.
 
 Here `Primary` and `Backup` both produce a `Score`. The edges tell `Compare`
 to take the backup score first.
@@ -24,18 +30,6 @@ const _: () = Review::check::<App, Evaluate, Request, bool>();
 
 <details>
 <summary>Examples that fail to compile</summary>
-
-With inferred dependencies, either producer could supply the first score.
-
-```compile_fail,E0282
-# extern crate cgp_core as cgp;
-# mod example {
-# include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/scores.rs"));
-use cgp_graph::Dag;
-type Ambiguous = Dag<Product![Primary, Backup, Compare]>;
-const _: () = Ambiguous::check::<App, Evaluate, Request, bool, _>();
-# }
-```
 
 An empty graph has no result.
 
@@ -84,9 +78,7 @@ Without an edge from `Build`, `Inspect` receives a `Revision`. It needs an
 # extern crate cgp_core as cgp;
 # mod example {
 # include!(concat!(env!("CARGO_MANIFEST_DIR"), "/examples/publish.rs"));
-# use cgp_graph::{DagHandlers, Graph};
-type Nodes = Product![Build, Inspect];
-type Missing = DagHandlers<Graph![Nodes, Product![]]>;
+type Missing = DagHandlers<Graph![Product![Build, Inspect], Product![]]>;
 const _: () = Missing::check::<App, Publish, Revision, Report>();
 # }
 ```
@@ -111,10 +103,8 @@ const _: () = One::check::<App, Preview, Request, Score>();
 # extern crate cgp_core as cgp;
 # mod example {
 # include!(concat!(env!("CARGO_MANIFEST_DIR"), "/examples/publish.rs"));
-# use cgp_graph::{DagHandlers, Graph};
-type Nodes = Product![Build, LoadPolicy, Inspect, Approve];
-type Edges = Product![(Build, Inspect), (LoadPolicy, Approve), (Inspect, Approve)];
-type Reversed = DagHandlers<Graph![Nodes, Edges]>;
+type WrongOrder = Product![(Build, Inspect), (LoadPolicy, Approve), (Inspect, Approve)];
+type Reversed = DagHandlers<Graph![Nodes, WrongOrder]>;
 const _: () = Reversed::check::<App, Publish, Revision, Receipt>();
 # }
 ```

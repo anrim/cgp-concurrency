@@ -8,7 +8,7 @@ use std::thread::{self, ThreadId};
 use async_channel::{Receiver, Sender, bounded, unbounded};
 use cgp::prelude::*;
 use cgp_concurrency::prelude::*;
-use cgp_graph::Dag;
+use cgp_graph::{DagHandlers, Graph};
 use futures_lite::future::{or, poll_once, zip};
 use futures_util::{Stream, StreamExt};
 
@@ -123,7 +123,9 @@ where
     }
 }
 
-type Checks<P = ()> = Dag<Product![Root<0>, Root<1>, Merge, Root<2>], P>;
+type Jobs = Product![Root<0>, Root<1>, Merge, Root<2>];
+type Edges = Product![(Root<1>, Merge), (Root<0>, Merge)];
+type Checks = DagHandlers<Graph![Jobs, Edges]>;
 
 #[cfg(any(feature = "tokio", feature = "smol"))]
 mod worker {
@@ -133,35 +135,6 @@ mod worker {
 
     impl_send_handler!([R: Send + Sync, const N: u8] (Worker<R>, (), Input) for Root<N>);
     impl_send_handler!([R: Send + Sync] (Worker<R>, (), Pair) for Merge);
-
-    // Keep the request coordinator on the caller. Only jobs cross threads.
-    #[derive(HasField)]
-    pub(super) struct Requests<'a, R> {
-        pub(super) map_limit: NonZeroUsize,
-        pub(super) jobs: &'a Worker<R>,
-    }
-
-    impl<R> HasErrorType for Requests<'_, R> {
-        type Error = String;
-    }
-
-    delegate_components! {
-        <'a, R> Requests<'a, R> { AsyncExecutorComponent: InlineExecution }
-    }
-
-    pub(super) struct Invoke<P>(PhantomData<P>);
-
-    #[cgp_impl(Invoke<P>)]
-    impl<'a, R, P> Handler<(), Input> for Requests<'a, R>
-    where
-        Checks<P>: Handler<Worker<R>, (), Input, Output = Part<2>>,
-    {
-        type Output = Part<2>;
-
-        async fn handle(&self, tag: PhantomData<()>, input: Input) -> Result<Part<2>, String> {
-            Checks::<P>::handle(self.jobs, tag, input).await
-        }
-    }
 }
 
 impl Start {
@@ -243,8 +216,8 @@ enum CancelAt {
     Never,
 }
 
-async fn first_cause(
-    read: impl Future<Output = Result<Part<2>, String>>,
+async fn first_cause<T>(
+    read: impl Future<Output = Result<T, String>>,
     probe: Probe,
     token: &CancellationToken,
     cancel: CancelAt,
@@ -367,21 +340,36 @@ async fn ready_join(read: impl Future<Output = Outcome>, probe: Probe, worker: b
     probe.assert_drained(3);
 }
 
-macro_rules! mapped {
-    (false, $app:ident, $source:ident, $results:ident) => {
-        let $results = Map::<Checks<_>>::stream(&*$app, PhantomData::<()>, $source);
-    };
-    (true, $app:ident, $source:ident, $results:ident) => {
-        let caller = worker::Requests {
-            map_limit: $app.map_limit,
-            jobs: &*$app,
-        };
-        let $results = Map::<worker::Invoke<_>>::stream(&caller, PhantomData::<()>, $source);
-    };
-}
-
 macro_rules! cases {
     ($_spawned:literal, $worker:tt) => {
+        #[test]
+        fn a_pipe_preserves_the_first_cause_while_the_upstream_graph_drains() {
+            use cgp_handler::PipeHandlers;
+            type Echo = DagHandlers<Graph![Product![ReturnInput], Product![]]>;
+            type Forward =
+                DagHandlers<Graph![Product![ReturnInput, Echo], Product![(ReturnInput, Echo)]]>;
+            type Pipeline = PipeHandlers<Product![Checks, Forward, Echo]>;
+            for cancel in [CancelAt::BeforeFailure, CancelAt::DuringDrain] {
+                run(1, async |app| {
+                    app.max_parallelism = NonZeroUsize::new(2).unwrap();
+                    let (feed, input) = bounded(2);
+                    let probe = enqueue(&feed, 1);
+                    let _next = enqueue(&feed, 2);
+                    let mut results = pin!(Pipeline::stream(app, PhantomData::<()>, input));
+                    first_cause(
+                        async { results.next().await.expect("admitted request") },
+                        probe,
+                        &app.cancel,
+                        cancel,
+                        $worker,
+                    )
+                    .await;
+                    assert!(results.next().await.is_none());
+                    assert_eq!(feed.len(), 1);
+                });
+            }
+        }
+
         #[test]
         fn the_join_starts_on_its_last_input_while_an_unrelated_root_is_pending() {
             run(1, async |app| {
@@ -414,7 +402,7 @@ macro_rules! cases {
                                 app.cancel.request_cancel();
                             })
                             .take_until(app.cancel.cancelled());
-                        mapped!($worker, app, intake, results);
+                        let results = Map::<Checks>::stream(&*app, PhantomData::<()>, intake);
                         let mut results = pin!(results);
                         if pull_wins {
                             assert_eq!(results.next().await.unwrap().err().unwrap(), "cancelled");
@@ -438,7 +426,7 @@ macro_rules! cases {
                 let mut source = pin!(source);
                 {
                     let intake = source.as_mut().take_until(app.cancel.cancelled());
-                    mapped!($worker, app, intake, results);
+                    let results = Map::<Checks>::stream(&*app, PhantomData::<()>, intake);
                     let mut results = pin!(results);
                     let first = during(results.next(), a.start($worker)).await;
                     let second = during(results.next(), b.start($worker)).await;
@@ -462,7 +450,7 @@ macro_rules! cases {
                 for limit in [1, 2] {
                     app.max_parallelism = NonZeroUsize::new(limit).unwrap();
                     let (feed, source) = bounded(3);
-                    mapped!($worker, app, source, results);
+                    let results = Map::<Checks>::stream(&*app, PhantomData::<()>, source);
                     isolation(results, feed, limit, $worker).await;
                 }
             });
@@ -536,7 +524,7 @@ macro_rules! cases {
         #[test]
         fn the_selected_value_waits_for_an_unconsumed_effect() {
             run(1, async |app| {
-                type Two = Dag<Product![Root<0>, Root<1>]>;
+                type Two = DagHandlers<Graph![Product![Root<0>, Root<1>], Product![]]>;
                 app.max_parallelism = NonZeroUsize::new(2).unwrap();
                 let (input, probe) = request(7);
                 let mut read = pin!(Two::handle(app, PhantomData::<()>, input));
@@ -555,3 +543,194 @@ macro_rules! cases {
 }
 
 crate::bindings::all_executors!(cases);
+
+mod scores {
+    use cgp_graph::cgp_index;
+    use cgp_handler::{CanHandle, Computer};
+
+    use super::*;
+    use crate::dag::{ready, try_finish};
+
+    struct Score<const N: u8>;
+
+    #[cgp_impl(Score<N>)]
+    impl<const N: u8> Handler<(), Input>
+    where
+        Self: HasErrorType<Error = String>,
+    {
+        type Output = u8;
+
+        async fn handle(&self, tag: PhantomData<()>, input: Input) -> Result<u8, String> {
+            let Part(revision, _) = Root::<N>::handle(self, tag, input).await?;
+            Ok(revision + N)
+        }
+    }
+
+    type Nodes = Product![Score<0>, Score<1>, ReturnInput];
+    #[cgp_index]
+    type Indexed = Product![Score<0>, Score<1>, ReturnInput];
+    type Forward = Product![(Score<0>, ReturnInput), (Score<1>, ReturnInput)];
+    type Reverse = Product![(Score<1>, ReturnInput), (Score<0>, ReturnInput)];
+
+    type Scores = Product![u8, u8];
+
+    #[derive(HasField)]
+    struct App<G> {
+        max_parallelism: NonZeroUsize,
+        cancel: CancellationToken,
+        graph: PhantomData<G>,
+    }
+
+    impl<G> HasErrorType for App<G> {
+        type Error = String;
+    }
+
+    impl<G> CanRaiseError<Cancelled> for App<G> {
+        fn raise_error(_: Cancelled) -> String {
+            "cancelled".into()
+        }
+    }
+
+    delegate_components! {
+        <G> App<G> {
+            AsyncExecutorComponent: InlineExecution,
+            HandlerComponent: DagHandlers<G>,
+        }
+    }
+
+    fn assert_scores(
+        read: impl Future<Output = Result<Scores, String>>,
+        probe: Probe,
+        first: u8,
+        expected: (u8, u8),
+    ) {
+        let mut read = pin!(read);
+        let wake = try_finish(read.as_mut()).unwrap_err();
+        let a = probe.starts.try_recv().expect("first score should start");
+        let b = probe.starts.try_recv().expect("second score should start");
+        let (early, late) = if a.job == first { (a, b) } else { (b, a) };
+        wake.assert_triggered_by(|| early.finish(Ok(())));
+        let wake = try_finish(read.as_mut()).unwrap_err();
+        assert_eq!(probe.activity.active.load(Ordering::SeqCst), 1);
+        wake.assert_triggered_by(|| late.finish(Ok(())));
+        assert_eq!(ready(read).unwrap(), product![expected.0, expected.1]);
+        probe.assert_drained(2);
+    }
+
+    fn check<G>(first: u8, expected: (u8, u8))
+    where
+        App<G>: HasErrorType<Error = String> + CanHandle<(), Input, Output = Scores>,
+        for<'a> DagHandlers<G>: Computer<
+                &'a App<G>,
+                (),
+                (),
+                Output: AttachStream<
+                    Receiver<Input>,
+                    stream::Drain<String>,
+                    stream::Forwarded,
+                    Item = Result<Scores, String>,
+                >,
+            >,
+    {
+        let app = App::<G> {
+            max_parallelism: NonZeroUsize::new(2).unwrap(),
+            cancel: CancellationToken::new(),
+            graph: PhantomData,
+        };
+        let tag = PhantomData::<()>;
+        let (input, probe) = request(7);
+        assert_scores(app.handle(tag, input), probe, first, expected);
+
+        let (feed, source) = bounded(1);
+        let probe = enqueue(&feed, 7);
+        let mut results = pin!(DagHandlers::<G>::stream(&app, tag, source));
+        assert_scores(
+            async { results.next().await.unwrap() },
+            probe,
+            first,
+            expected,
+        );
+        assert!(try_finish(pin!(results.next())).is_err());
+    }
+
+    #[test]
+    fn edges_order_equal_types_independently_of_completion_and_lookup() {
+        check::<Graph![Nodes, Forward]>(0, (7, 8));
+        check::<Graph![Nodes, Reverse]>(0, (8, 7));
+        check::<Graph![Nodes, Reverse]>(1, (8, 7));
+        check::<Graph![Indexed, Reverse]>(1, (8, 7));
+        check::<Graph![Nodes, Reverse; nodes = 3, edges = 2]>(1, (8, 7));
+    }
+
+    #[cfg(any(feature = "tokio", feature = "smol"))]
+    mod tasks {
+        use cgp_handler::PipeHandlers;
+
+        use super::*;
+        use crate::executor::App as ExecutorApp;
+
+        impl_send_handler!([R: Send + Sync, const N: u8] (ExecutorApp<Arc<R>>, (), Input) for Score<N>);
+
+        type Echo = DagHandlers<Graph![Product![ReturnInput], Product![]; name = Symbol!("echo")]>;
+        type PrimaryFirst = DagHandlers<Graph![Nodes, Forward; name = Symbol!("scores")]>;
+        type BackupFirst = DagHandlers<Graph![Nodes, Reverse]>;
+        type Pipe = PipeHandlers<Product![Echo, BackupFirst]>;
+        type Both = ParallelHandlers<Product![Echo, PrimaryFirst]>;
+
+        async fn finish_scores<T>(read: impl Future<Output = T>, probe: Probe, worker: bool) -> T {
+            let mut read = pin!(read);
+            let a = during(read.as_mut(), probe.start(worker)).await;
+            let b = during(read.as_mut(), probe.start(worker)).await;
+            let (early, late) = if a.job == 0 { (a, b) } else { (b, a) };
+            early.release.try_send(Ok(())).unwrap();
+            during(read.as_mut(), early.release.closed()).await;
+            late.finish(Ok(()));
+            let result = read.await;
+            probe.assert_drained(2);
+            result
+        }
+
+        macro_rules! compositions {
+            (true, $worker:literal) => {
+                #[test]
+                fn parallel_branches_receive_the_same_request() {
+                    run(1, async |app| {
+                        app.max_parallelism = NonZeroUsize::new(2).unwrap();
+                        let (input, probe) = request(7);
+                        let read = async {
+                            let product![echo, scores] =
+                                Both::handle(app, PhantomData::<()>, input).await.unwrap();
+                            (echo.revision, scores)
+                        };
+                        assert_eq!(
+                            finish_scores(read, probe, $worker).await,
+                            (7, product![7, 8])
+                        );
+                    });
+                }
+
+                #[test]
+                fn a_pipe_and_an_open_feed_preserve_their_own_edge_order() {
+                    run(1, async |app| {
+                        app.max_parallelism = NonZeroUsize::new(2).unwrap();
+                        let tag = PhantomData::<()>;
+                        let (input, probe) = request(7);
+                        let read = Pipe::handle(app, tag, input);
+                        assert_eq!(
+                            finish_scores(read, probe, $worker).await,
+                            Ok(product![8, 7])
+                        );
+
+                        let (feed, source) = bounded(1);
+                        let probe = enqueue(&feed, 7);
+                        let mut results = pin!(PrimaryFirst::stream(app, tag, source));
+                        let result = finish_scores(results.next(), probe, $worker).await;
+                        assert_eq!(result, Some(Ok(product![7, 8])));
+                    });
+                }
+            };
+        }
+
+        crate::bindings::spawned_executors!(compositions);
+    }
+}

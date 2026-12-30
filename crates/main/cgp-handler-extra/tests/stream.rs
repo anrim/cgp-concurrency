@@ -95,6 +95,18 @@ async fn first_item<S: Stream>(source: S) -> Option<S::Item> {
 
 type Pipeline = PipeHandlers<Product![ToIndex, LookupLabel]>;
 
+// Downstream callers can name the output using only the original pipeline bound.
+fn attached_items<'a, P, S: Stream>(
+    app: &'a App,
+    tag: PhantomData<Read>,
+    source: S,
+) -> impl Stream<Item = <P::Output as AttachStream<S>>::Item>
+where
+    P: StreamPipeline<'a, App, Read, S>,
+{
+    P::stream(app, tag, source)
+}
+
 fn build_stream<'a, P, S: Stream, T>(
     app: &'a App,
     tag: PhantomData<Read>,
@@ -137,7 +149,7 @@ fn composed_stages_read_only_on_demand_and_yield_an_application_borrow() {
     // The async item future makes the borrowed source require pinning.
     .then(|reading| async move { reading });
     let mut source = pin!(source);
-    let output = Pipeline::stream(&app, PhantomData::<Read>, source.as_mut());
+    let output = attached_items::<Pipeline, _>(&app, PhantomData::<Read>, source.as_mut());
     assert_eq!(polls.get(), 0);
     assert_eq!(app.calls.take(), ["build indices", "build labels"]);
 

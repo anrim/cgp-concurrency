@@ -20,6 +20,7 @@ struct Graph {
     api: Path,
     nodes: Type,
     edges: Type,
+    name: Option<Type>,
     node_limit: usize,
     edge_limit: usize,
 }
@@ -32,21 +33,23 @@ impl Parse for Graph {
         let nodes = input.parse()?;
         input.parse::<Token![,]>()?;
         let edges = input.parse()?;
+        let mut name = None;
         let (mut node_limit, mut edge_limit) = (None, None);
         if input.peek(Token![;]) {
             input.parse::<Token![;]>()?;
             loop {
                 let key: Ident = input.parse()?;
-                let limit = match key.to_string().as_str() {
-                    "nodes" => &mut node_limit,
-                    "edges" => &mut edge_limit,
-                    _ => return Err(Error::new(key.span(), "expected nodes or edges")),
-                };
-                if limit.is_some() {
-                    return Err(Error::new(key.span(), "duplicate graph limit"));
-                }
                 input.parse::<Token![=]>()?;
-                *limit = Some(input.parse::<LitInt>()?.base10_parse()?);
+                let limit = || input.parse::<LitInt>()?.base10_parse::<usize>();
+                let duplicate = match key.to_string().as_str() {
+                    "name" => name.replace(input.parse()?).is_some(),
+                    "nodes" => node_limit.replace(limit()?).is_some(),
+                    "edges" => edge_limit.replace(limit()?).is_some(),
+                    _ => return Err(Error::new(key.span(), "expected name, nodes or edges")),
+                };
+                if duplicate {
+                    return Err(Error::new(key.span(), "duplicate graph option"));
+                }
                 if input.is_empty() {
                     break;
                 }
@@ -62,6 +65,7 @@ impl Parse for Graph {
             api,
             nodes,
             edges,
+            name,
             node_limit: node_limit.unwrap_or(16),
             edge_limit: edge_limit.unwrap_or(16),
         })
@@ -75,6 +79,7 @@ pub fn resolve(input: TokenStream) -> TokenStream {
         api,
         nodes,
         edges,
+        name,
         node_limit,
         edge_limit,
     } = parse_macro_input!(input as Graph);
@@ -97,13 +102,20 @@ pub fn resolve(input: TokenStream) -> TokenStream {
         let to = position(quote!(#pair.1), node_limit);
         paths = quote!(#api::Cons<(#from, #to), #paths>);
     }
+    // Keep literal products visible to coherence. Projecting both node lists
+    // can make distinct providers overlap in a downstream check_components!.
+    let product = if index::product_call(&nodes).is_some() {
+        quote!(#nodes)
+    } else {
+        quote!(#api::NodesOf<#nodes, #edges>)
+    };
     // Rust can defer evaluation of a const argument until the alias is
     // used. A separate const item checks the limits at the declaration.
     quote! {
-        #api::Resolved<#nodes, #edges, #paths, {
+        #api::Topology<#product, #edges, #api::PathsOf<#nodes, #edges, #paths, {
             const _: () = #api::validate::<#nodes, #edges, _>(#node_limit, #edge_limit);
             true
-        }>
+        }>, #name>
     }
     .into()
 }
@@ -113,8 +125,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn rejects_unknown_and_repeated_limits() {
-        for options in ["jobs = 8", "nodes = 2, nodes = 3", "edges = 3, edges = 3"] {
+    fn rejects_unknown_and_repeated_options() {
+        for options in [
+            "jobs = 8",
+            "nodes = 2, nodes = 3",
+            "edges = 3, edges = 3",
+            "name = A, name = B",
+        ] {
             let input = format!("api; Nodes, Edges; {options}");
             assert!(syn::parse_str::<Graph>(&input).is_err(), "{input}");
         }

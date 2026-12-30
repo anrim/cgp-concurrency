@@ -6,49 +6,43 @@
 
 ### Added
 
-Declare a graph with `cgp_graph::Graph![Nodes, Edges]`. Use a CGP product
-of node types and another of `(source, destination)` pairs. Rust rejects
-duplicate nodes and missing endpoints. The [declaration](crates/main/cgp-graph/src/topology.rs)
-checks ordinary products up to 16 nodes and 16 edges by default. Raise either
-limit independently.
-
-Apply [`#[cgp_index]`](crates/main/cgp-graph/README.md#find-a-node-by-type) to
-a concrete node product. `Graph![Nodes, Edges]` automatically uses the index
-to resolve every edge without either search limit. The graph type stays
-the same. `IndexOf<Nodes, Key>` gives the key’s zero-based position as a CGP
-`Index<N>`. `Nodes<Items>` recovers the original product.
-
-[`DagHandlers::check`](crates/main/cgp-graph/README.md#check-explicit-dependencies)
-checks ordinary and indexed graphs without an executor. Edges select the
-producer and join order even when results share a type. Rust rejects invalid
-dependencies, incompatible handlers, repeated moves and a wrong result type.
-
-[`cgp-graph`](crates/main/cgp-graph/examples/publish.rs) connects handlers
-by their input and output types. Check a flat DAG without an executor.
-Rust rejects missing, forward and ambiguous dependencies at compile time.
+[**Run a graph of handlers**](crates/main/cgp-graph/README.md) on one
+request or a stream. Each job can start as soon as its inputs and a slot
+are available. Here `Inspect` can start while `LoadPolicy` runs.
 
 ```rust
-type Release = Dag<Product![UseContext, LoadPolicy, Inspect, Approve]>;
-const _: () = Release::check::<App, Publish, Revision, Receipt, _>();
+type Nodes = Product![Build, LoadPolicy, Inspect, Approve];
+type Edges = Product![(Build, Inspect), (Inspect, Approve), (LoadPolicy, Approve)];
+type Release = DagHandlers<Graph![Nodes, Edges]>;
+const _: () = Release::check::<App, Publish, Revision, Receipt>();
 ```
 
-Enable [`cgp-graph/execution`](crates/main/cgp-graph/examples/revisions.rs)
-to run one request or a live feed. Bind `AsyncExecutorComponent`, provide
-`cancel: CancellationToken` and implement `CanRaiseError<Cancelled>`.
+- [Check dependencies](crates/main/cgp-graph/README.md#check-explicit-dependencies)
+  without an executor. Edges select producers and input order, even when
+  results have the same type. Each result can move once.
+- Ordinary products default to 16 nodes and 16 edges. Raise either limit
+  or [index the nodes](crates/main/cgp-graph/README.md#find-a-node-by-type)
+  with `#[cgp_index]` to remove both limits.
 
-```rust
-let receipt = Release::handle(&app, tag, revision).await;
-let receipts = Release::stream(&app, tag, revisions);
-```
+Enable [`cgp-graph/execution`](crates/main/cgp-graph/examples/publish.rs)
+and bind `HandlerComponent: Release`. Choose an `AsyncExecutorComponent`,
+provide `cancel: CancellationToken` and implement `CanRaiseError<Cancelled>`.
+Worker jobs need `SendHandler`.
 
-For multi-job graphs, set `max_parallelism: NonZeroUsize` on the application.
-With two slots per request, `Inspect` can check the image while `LoadPolicy`
-runs. An outer `Map` limits concurrent requests. `BindHandler` binds each
-job to its executor once.
-
-Each extra root clones the request once. Dropping a read preserves the
-request. The first error or cancellation blocks new jobs. The graph waits
-for active jobs to finish before returning that outcome.
+For multiple jobs, set `max_parallelism: NonZeroUsize` per request.
+Use `Map<Release>` to overlap requests. Graphs also compose with
+`PipeHandlers` and `ParallelHandlers`. The first error or cancellation
+stops new jobs for that request. Piped graphs wait for active jobs and
+report the first cause once per request, even through a map or filter.
+Cancellation skips queued calls and lets running calls finish.
+Inline graphs can return borrowed errors.
+Existing [`AttachStream<S>`](crates/main/cgp-handler-extra/README.md#build-a-native-stream)
+implementations can feed a graph unchanged. A generic stage can
+[forward results between graphs](crates/main/cgp-graph/README.md#compose-stages)
+unchanged. If a result-only logger precedes a generic stage, use
+`Forwarded<Log>` to carry cancellation through both stages.
+Use CGP’s `PipeHandlers` for nested stages. Attach a source directly
+with `Feed::compute(&&app, tag, ()).attach(source)`.
 
 ### Removed
 

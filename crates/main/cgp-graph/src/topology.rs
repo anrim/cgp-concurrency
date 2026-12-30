@@ -3,17 +3,17 @@
 use core::marker::PhantomData;
 
 use cgp::base::types::{Cons, Nil};
+use cgp::field::traits::HasFields;
 use cgp::field::types::Index;
 use cgp::types::{HasType, TypeOf};
 
+use crate::dependencies::{Here, There};
 use crate::index::{IndexOf, IndexTable};
-use crate::plan::{Here, There};
 
-/// Declare a directed graph from a product of nodes and a product of edges.
+/// Connect two CGP products, one listing nodes and one listing edges.
 ///
-/// Each edge `(From, To)` means `To` depends on `From`. Here, `Inspect`
-/// depends only on `Build`. The two edges into `Approve` list the
-/// inspection report first and the policy second.
+/// An edge `(From, To)` sends the result of `From` to `To`. Here `Inspect`
+/// needs only `Build`. `Approve` takes the report first and the policy second.
 ///
 /// ```
 /// # extern crate cgp_core as cgp;
@@ -28,21 +28,19 @@ use crate::plan::{Here, There};
 /// type Release = Graph![Nodes, Edges];
 /// ```
 ///
-/// List each concrete node type once. An alias names the same node.
-/// Both ends of every edge must name declared nodes.
-/// The graph keeps both products and the node positions in edge order.
-/// Use [`DagHandlers::check`](crate::DagHandlers::check) to check dependency
-/// order, handler signatures and ownership without running any jobs.
+/// Each node type must be unique. Aliases count as the same type.
+/// Both ends of every edge must name nodes in the list.
+/// [`DagHandlers::check`](crate::DagHandlers::check) also checks dependency
+/// order, handler signatures and ownership.
 ///
 /// # Limits
 ///
-/// Ordinary products default to 16 nodes and 16 edges. Set either limit or
-/// both with `Graph![Nodes, Edges; nodes = 24, edges = 32]`. Larger limits
-/// increase compiler work and leave the graph type unchanged.
+/// Ordinary products allow 16 nodes and 16 edges by default. Raise either
+/// limit with `Graph![Nodes, Edges; nodes = 24, edges = 32]`. Larger limits
+/// increase compile time.
 ///
-/// Add [`#[cgp_index]`](macro@crate::cgp_index) to the node product to
-/// resolve every edge without either search limit. `Graph!` detects the
-/// table by type. The same nodes and edges produce the same graph type.
+/// Add [`#[cgp_index]`](macro@crate::cgp_index) to the node product to remove
+/// both limits. Either form produces the same graph type.
 ///
 /// ```
 /// # extern crate cgp_core as cgp;
@@ -58,6 +56,13 @@ use crate::plan::{Here, There};
 /// type Plain = Nodes<Items>;
 /// const _: PhantomData<Release> = PhantomData::<Graph![Plain, Edges]>;
 /// ```
+///
+/// # Checking graphs with the same edges
+///
+/// If CGP's `check_components!` reports overlapping implementations
+/// (`E0119`) for distinct graphs, give one a type-level name, as in
+/// `Graph![Nodes, Edges; name = Symbol!("release")]`. The name defaults
+/// to `()`. It distinguishes graph types without changing how jobs run.
 ///
 /// <details>
 /// <summary>Examples that fail to compile</summary>
@@ -178,7 +183,11 @@ macro_rules! Graph {
     };
 }
 
-pub struct Topology<Nodes, Edges, Paths>(PhantomData<(Nodes, Edges, Paths)>);
+// The name identifies the graph, but no job owns or moves a value of that type.
+pub struct Topology<Nodes, Edges, Paths, Name = ()>(
+    PhantomData<(Nodes, Edges, Paths)>,
+    PhantomData<fn() -> Name>,
+);
 
 // Only ordinary products supply nodes and edges to the bounded queries.
 pub trait Search<Edges> {
@@ -186,48 +195,57 @@ pub trait Search<Edges> {
     type Queries;
 }
 
-impl<Nodes: ProductLength, Edges> Search<Edges> for Nodes {
+impl<Edges> Search<Edges> for Nil {
     type Candidates = Self;
     type Queries = Edges;
 }
 
-impl<Nodes, Positions, Edges> Search<Edges> for IndexTable<Nodes, Positions> {
+impl<Head, Tail: ProductLength, Edges> Search<Edges> for Cons<Head, Tail> {
+    type Candidates = Self;
+    type Queries = Edges;
+}
+
+impl<Table: IndexTable, Edges> Search<Edges> for Table {
     type Candidates = Nil;
     type Queries = Nil;
 }
 
 // Check the index once at declaration, independently of the search slots.
 pub trait Resolve<Edges>: Search<Edges> {
-    type Graph<Paths>;
+    type Nodes;
+    type Paths<SearchPaths>;
 }
 
 // Matching Nil and Cons explicitly lets rustc name a missing indexed endpoint.
 impl<Edges> Resolve<Edges> for Nil {
-    type Graph<Paths> = Topology<Self, Edges, Paths>;
+    type Nodes = Self;
+    type Paths<SearchPaths> = SearchPaths;
 }
 
 impl<Head, Tail: ProductLength, Edges> Resolve<Edges> for Cons<Head, Tail> {
-    type Graph<Paths> = Topology<Self, Edges, Paths>;
+    type Nodes = Self;
+    type Paths<SearchPaths> = SearchPaths;
 }
 
-impl<Nodes, Positions, Edges> Resolve<Edges> for IndexTable<Nodes, Positions>
+impl<Table: IndexTable, Edges> Resolve<Edges> for Table
 where
     Edges: IndexedEdges<Self>,
 {
-    type Graph<Paths> = Topology<Nodes, Edges, Edges::Paths>;
+    type Nodes = Table::Fields;
+    type Paths<SearchPaths> = Edges::Paths;
 }
 
 // Resolve the key to its index, then check the corresponding path against
-// the original product before the planner can use it.
+// the original product before selecting a handler.
 pub trait NodePath<Key> {
     type Path;
 }
 
-impl<Nodes, Positions, Key, Path> NodePath<Key> for IndexTable<Nodes, Positions>
+impl<Table: IndexTable, Key, Path> NodePath<Key> for Table
 where
     Self: HasType<Key>,
-    Positions: HasType<IndexOf<Self, Key>, Type = Path>,
-    Nodes: Lookup<Key, Path>,
+    Table::Positions: HasType<IndexOf<Self, Key>, Type = Path>,
+    Table::Fields: Lookup<Key, Path>,
 {
     type Path = Path;
 }
@@ -338,7 +356,7 @@ where
     Nodes::Queries::PAIR
 }
 
-// Rebuild the planner's Here/There path one hex digit at a time.
+// Rebuild the Here/There path one hex digit at a time.
 // Each digit advances the position to 16 * prefix + digit.
 pub struct Prefix<P>(PhantomData<P>);
 pub type Digit<P, const I: usize> = TypeOf<Prefix<P>, Index<I>>;
@@ -387,5 +405,7 @@ where
 
 type SearchPaths<N, E, P, const VALID: bool> =
     <<N as Search<E>>::Queries as Trim<P, VALID>>::Output;
-pub type Resolved<N, E, P, const VALID: bool> =
-    <N as Resolve<E>>::Graph<SearchPaths<N, E, P, VALID>>;
+
+pub type NodesOf<N, E> = <N as Resolve<E>>::Nodes;
+pub type PathsOf<N, E, P, const VALID: bool> =
+    <N as Resolve<E>>::Paths<SearchPaths<N, E, P, VALID>>;

@@ -1,15 +1,22 @@
 //! Exercise the DAG through real local and worker executors with a gated job.
-use core::pin::pin;
+use core::pin::{Pin, pin};
 
-use cgp_graph::Dag;
+use cgp_concurrency::stream::{Drain, Forwarded};
+use cgp_graph::{DagHandlers, Graph};
 use cgp_handler::Computer;
 use futures_lite::future::{or, poll_once};
 use futures_util::StreamExt;
 
 use super::*;
 
-type Single = Dag<Product![Check]>;
-type Joined<P> = Dag<Product![Stamp, Check, Compare], P>;
+type Single = DagHandlers<Graph![Product![Check], Product![]]>;
+type Buffered = PipeHandlers<Product![Single, Map<ReturnInput>]>;
+type Joined = DagHandlers<
+    Graph![
+        Product![Stamp, Check, Compare],
+        Product![(Check, Compare), (Stamp, Compare)]
+    ],
+>;
 
 const JOINED_JOBS: usize = 3;
 
@@ -73,7 +80,12 @@ where
             &'a App<R>,
             (),
             (),
-            Output: AttachStream<Receiver<CheckInput>, Item = Result<char, String>>,
+            Output: AttachStream<
+                Receiver<CheckInput>,
+                Drain<String>,
+                Forwarded,
+                Item = Result<char, String>,
+            >,
         >,
 {
     let (notify, events) = unbounded();
@@ -150,23 +162,72 @@ where
     assert!(events.is_empty());
 }
 
+type Input<'a> = Pin<&'a mut dyn stream::Stream<Item = CheckInput>>;
+
+async fn cancel_buffered<'a, R, Prepared, Via>(app: &'a App<R>, worker: bool)
+where
+    Buffered: Computer<&'a App<R>, (), (), Output = Prepared>,
+    Prepared: for<'s> AttachStream<
+            Input<'s>,
+            Drain<String>,
+            Via,
+            Item = Result<Result<char, String>, String>,
+        >,
+{
+    let (notify, events) = unbounded();
+    let mut source = stream::iter(['A', 'B', 'C'].map(|name| (name, notify.clone())));
+    {
+        let input: Input<'_> = pin!((&mut source).inspect(|(name, _)| {
+            if *name == 'B' {
+                app.cancel.request_cancel();
+            }
+        }));
+        let mut results = pin!(Buffered::compute(&app, PhantomData, ()).attach(input));
+        let (name, release) = until_check(results.next(), &events, worker).await;
+        assert_eq!(name, 'A');
+        release.try_send(Ok(())).unwrap();
+        finish(&events, 'A').await;
+
+        // Dispatching the queued success to ReturnInput would yield Ok(Ok('A')).
+        assert_eq!(results.next().await, Some(Err("cancelled".into())));
+        assert_eq!(results.next().await, Some(Err("cancelled".into())));
+        assert_eq!(results.next().await, None);
+        assert!(events.is_empty());
+    }
+    assert_eq!(source.next().await.unwrap().0, 'C');
+}
+
+#[cfg(feature = "tokio")]
+#[test]
+fn tokio_local_and_worker_skip_queued_map_calls_on_cancellation() {
+    local::on_tokio(async |app| cancel_buffered(app, false).await);
+    block_on(cancel_buffered(&Worker::new(parallel::tokio_pool()), true));
+}
+
+#[cfg(feature = "smol")]
+#[test]
+fn smol_local_and_worker_skip_queued_map_calls_on_cancellation() {
+    local::on_smol(async |app| cancel_buffered(app, false).await);
+    parallel::with_smol(|pool| block_on(cancel_buffered(&Worker::new(pool), true)));
+}
+
 #[cfg(feature = "tokio")]
 #[test]
 fn tokio_local_and_worker_bind_once_and_release_owned_work() {
     local::on_tokio(async |app| check::<_, Single>(app, false, 1).await);
-    local::on_tokio(async |app| check::<_, Joined<_>>(app, false, JOINED_JOBS).await);
+    local::on_tokio(async |app| check::<_, Joined>(app, false, JOINED_JOBS).await);
     let pool = parallel::tokio_pool();
     block_on(check::<_, Single>(&Worker::new(pool.clone()), true, 1));
-    block_on(check::<_, Joined<_>>(&Worker::new(pool), true, JOINED_JOBS));
+    block_on(check::<_, Joined>(&Worker::new(pool), true, JOINED_JOBS));
 }
 
 #[cfg(feature = "smol")]
 #[test]
 fn smol_local_and_worker_bind_once_and_release_owned_work() {
     local::on_smol(async |app| check::<_, Single>(app, false, 1).await);
-    local::on_smol(async |app| check::<_, Joined<_>>(app, false, JOINED_JOBS).await);
+    local::on_smol(async |app| check::<_, Joined>(app, false, JOINED_JOBS).await);
     parallel::with_smol(|pool| {
         block_on(check::<_, Single>(&Worker::new(pool.clone()), true, 1));
-        block_on(check::<_, Joined<_>>(&Worker::new(pool), true, JOINED_JOBS));
+        block_on(check::<_, Joined>(&Worker::new(pool), true, JOINED_JOBS));
     });
 }
