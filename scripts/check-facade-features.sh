@@ -93,7 +93,7 @@ check_consumer --features async/tokio
 check_consumer --features async/smol
 check_consumer --features async/tokio,async/smol
 
-# Check the published example with only the planner and upstream CGP crates.
+# Check the published example without execution or a runtime.
 cp Cargo.lock "$consumer/"
 cat > "$consumer/Cargo.toml" <<EOF
 [package]
@@ -124,20 +124,21 @@ cat >> "$consumer/src/main.rs" <<'RS'
 #[cfg(not(feature = "execution"))]
 use r#async as cgp_graph;
 use cgp::field::types::Index;
-use cgp_graph::{DagHandlers, Graph, IndexOf, Items};
-
-type Nodes = Product![Build, LoadPolicy, Inspect, Approve];
-type Edges = Product![(Build, Inspect), (Inspect, Approve), (LoadPolicy, Approve)];
-type Plain = Graph![Nodes, Edges];
+use cgp_graph::{IndexOf, Items};
 
 #[cgp_graph::cgp_index]
 type Indexed = Product![Build, LoadPolicy, Inspect, Approve];
 const _: PhantomData<Index<2>> = PhantomData::<IndexOf<Indexed, Inspect>>;
 const _: PhantomData<Nodes> = PhantomData::<Indexed<Items>>;
 type ByIndex = Graph![Indexed, Edges];
-const _: PhantomData<Plain> = PhantomData::<ByIndex>;
-const _: () = DagHandlers::<Plain>::check::<App, Publish, Revision, Receipt>();
+const _: PhantomData<Release> = PhantomData::<DagHandlers<ByIndex>>;
 const _: () = DagHandlers::<ByIndex>::check::<App, Publish, Revision, Receipt>();
+
+#[cfg(feature = "execution")]
+const _: () = {
+    const fn check<A: cgp_handler::CanHandle<Publish, Revision, Output = Receipt>>() {}
+    check::<App>();
+};
 
 // Use the library's exported table from a different crate, beyond the default limit.
 #[cfg(not(feature = "execution"))]
@@ -165,6 +166,49 @@ cgp-handler = "0.8"
 async-channel = "2.5"
 futures-lite = "2.6"
 EOF_GRAPH
+# Put both indexes in the library so the binary sees two foreign tables.
+cat > "$consumer/src/lib.rs" <<'RS'
+extern crate cgp_core as cgp;
+use cgp::prelude::*;
+use cgp_graph::cgp_index;
+use cgp_handler::{PipeHandlers, ReturnInput};
+
+#[cgp_index]
+pub type Echo = Product![ReturnInput];
+#[cgp_index]
+pub type Piped = Product![PipeHandlers<Product![ReturnInput]>];
+RS
+cat >> "$consumer/src/main.rs" <<'RS'
+#[cfg(feature = "execution")]
+mod imported {
+    use super::*;
+    use cgp_concurrency::ParallelHandlers;
+    use cgp_handler::{PipeHandlers, ReturnInput};
+    use graph_execution::{Echo as Nodes, Piped};
+
+    type Empty = Product![];
+    type First = DagHandlers<Graph![Nodes, Empty; name = Symbol!("echo")]>;
+    type Second = DagHandlers<Graph![Piped, Empty; name = Symbol!("piped")]>;
+    type Pipe = PipeHandlers<Product![First, Second]>;
+    type Both = ParallelHandlers<Product![First, Second]>;
+    type Plain = Product![ReturnInput];
+    const _: PhantomData<First> =
+        PhantomData::<DagHandlers<Graph![Plain, Empty; name = Symbol!("echo"), nodes = 1]>>;
+
+    check_components! {
+        #[check_trait(CheckImported)]
+        #[check_providers(First, Second, Pipe, Both)]
+        App { HandlerComponent: (Publish, Revision) }
+    }
+    const _: () = {
+        const fn checked<H: CheckImported<HandlerComponent, App, (Publish, Revision)>>() {}
+        checked::<First>();
+        checked::<Second>();
+        checked::<Pipe>();
+        checked::<Both>();
+    };
+}
+RS
 mkdir "$consumer/src/bin"
 cp crates/main/cgp-graph/examples/revisions.rs "$consumer/src/bin/revisions.rs"
 check_consumer

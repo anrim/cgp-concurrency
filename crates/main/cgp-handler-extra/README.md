@@ -142,8 +142,7 @@ the call and validate a reference or a shared owner.
 
 Implement `IntoStream` on a named source and convert it once at entry.
 Import `StreamPipeline` to call `Pipeline::stream` with the native stream.
-Here `ReturnInput` passes through slices of the caller's text. A custom stage
-implements `AttachStream<S>` on its prepared output.
+Here `ReturnInput` passes through slices of the caller's text.
 
 ```rust
 use core::marker::PhantomData;
@@ -175,6 +174,23 @@ The [log preview](examples/log_preview.rs) composes `ParseLines` and `SelectLeve
 with `PipeHandlers`. All three queued lines remain unread at construction.
 A native `take(1)` reads through the first warning and leaves one line queued.
 The same stream then delivers a warning sent after the preview.
+
+This crate provides `AttachStream` and `StreamPipeline` to connect CGP
+computers to native Rust streams. Implement `AttachStream<S>` on a
+prepared stage for interruptible reads. A stage that stops its own
+intake and finishes active work uses `AttachStream<S, Drain<E>>` to
+report a final `Result<T, E>`. The pipeline infers the mode.
+
+A generic stage that forwards each graph result can keep
+`Previous: AttachStream<S>` and `type Item = Previous::Item`.
+The pipe infers the graph's cancellation mode.
+
+Use `cgp_handler::PipeHandlers` for nested pipes. With `cgp_handler::Computer`
+and `AttachStream` in scope, call `Feed::compute(&&app, tag, ()).attach(source)`
+to attach immediately. The first poll starts reading. In longer pipes, use
+`stream::Forwarded<Map<H>>` for maps after a graph. `Feed::stream` infers this step.
+For either attachment method, use `stream::Forwarded<Log>` if a logger
+accepts only results and the next stage accepts any item via `AttachStream<S>`.
 
 For a custom stage with an always-ready source, import
 `cgp_handler_extra::stream::{AttachStream, CooperativeReads}` and call

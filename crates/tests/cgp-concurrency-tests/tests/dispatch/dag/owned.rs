@@ -1,5 +1,5 @@
 //! Owned values, a fixed application command and exactly one job slot.
-use cgp_graph::DagPlan;
+
 use cgp_handler::CanHandle;
 
 use super::*;
@@ -92,48 +92,52 @@ impl<'a> Handler<Publish, Product![Policy<'a>, Image<'a>]> for App {
     }
 }
 
-type Release<P = ()> = Dag<Product![Build, LoadPolicy, Audit, Approve], P>;
+type Nodes = Product![Build, LoadPolicy, Audit, Approve];
+type Edges = Product![(LoadPolicy, Approve), (Build, Approve)];
+type Release = DagHandlers<Graph![Nodes, Edges]>;
 
-// The same inferred proof must serve the planner, the real handler provider
-// and the attached computer. Checking the forwarding component alone misses this.
+delegate_and_check_components! {
+    App {
+        #[check_params((Publish, Request<'static>))]
+        HandlerComponent: Release,
+    }
+}
+
+// The public command and the attached feed must agree for any request lifetime.
 const _: () = {
-    const fn check<'a, P>()
+    const fn check()
     where
-        Release: DagPlan<App, Publish, Request<'a>, P, Output = (u16, u16)>,
-        Release<P>: Handler<App, Publish, Request<'a>, Output = (u16, u16)>,
-        for<'b> Release<P>: Computer<
+        for<'a> App: CanHandle<Publish, Request<'a>, Output = (u16, u16)>,
+        for<'a> Release: Handler<App, Publish, Request<'a>, Output = (u16, u16)>,
+        for<'a, 'b> Release: Computer<
                 &'b App,
                 Publish,
                 (),
                 Output: AttachStream<
                     Receiver<Request<'a>>,
+                    stream::Drain<&'static str>,
+                    stream::Forwarded,
                     Item = Result<(u16, u16), &'static str>,
                 >,
             >,
     {
+        Release::check::<App, Publish, Request<'_>, (u16, u16)>();
     }
-    check::<_>();
+    check();
 };
 
-// Fix the component signature before the compiler solves the graph's paths.
-#[cgp_impl(new PublishRelease)]
-impl<'a> Handler<Publish, Request<'a>> for App {
-    type Output = (u16, u16);
-
-    async fn handle(
-        &self,
-        tag: PhantomData<Publish>,
-        request: Request<'a>,
-    ) -> Result<Self::Output, &'static str> {
-        Release::handle(self, tag, request).await
-    }
-}
-
-delegate_and_check_components! {
-    App {
-        #[check_params((Publish, Request<'static>))]
-        HandlerComponent: PublishRelease,
-    }
+#[test]
+fn returning_the_request_alongside_a_result_costs_one_clone() {
+    type Pair = PipeHandlers<Product![ReturnInput]>;
+    type Jobs = Product![ReturnInput, Build, Pair];
+    type Links = Product![(ReturnInput, Pair), (Build, Pair)];
+    type Both = DagHandlers<Graph![Jobs, Links]>;
+    let (app, _release) = app();
+    let counts = Counts::default();
+    let product![original, Image(built)] =
+        ready(Both::handle(&app, TAG, Request(7, &counts))).unwrap();
+    assert_eq!((original.0, built.0), (7, 7));
+    assert_eq!(counts.clones.get(), 1);
 }
 
 #[test]
@@ -200,7 +204,7 @@ fn cancellation_drains_the_active_root_and_leaves_the_next_request_unread() {
 
 #[test]
 fn an_unconsumed_output_is_released_before_the_next_root_runs() {
-    type Record = Dag<Product![Build, Audit]>;
+    type Record = DagHandlers<Graph![Product![Build, Audit], Product![]]>;
     let (app, _release) = app();
     let counts = Counts::default();
     assert_eq!(
@@ -263,11 +267,14 @@ impl Handler<Publish, Product![Revision, u16]> for App {
     }
 }
 
-type SignRevisions<P> = PipeHandlers<Product![Decode, Dag<Product![Validate, Sign], P>]>;
+type Signing = Product![ReturnInput, Validate, Sign];
+type SignInputs = Product![(ReturnInput, Sign), (Validate, Sign)];
+type Signed = DagHandlers<Graph![Signing, SignInputs]>;
+type SignRevisions = PipeHandlers<Product![Decode, Signed]>;
 
 check_components! {
-    #[check_providers(SignRevisions<P>)]
-    <'a, P> AppRef<'a> { ComputerComponent: (Publish, ()) }
+    #[check_providers(SignRevisions)]
+    <'a> AppRef<'a> { ComputerComponent: (Publish, ()) }
 }
 
 #[test]
@@ -277,7 +284,7 @@ fn an_attached_join_waits_for_demand_and_cancellation_wakes_an_idle_read() {
     feed.try_send(2_u16).unwrap();
     let mut input = pin!(input);
     {
-        let prepared = SignRevisions::<_>::compute(&&app, TAG, ());
+        let prepared = SignRevisions::compute(&&app, TAG, ());
         let mut results = pin!(prepared.attach(input.as_mut()));
         assert_eq!((app.attachments.get(), app.pulls.get()), (1, 0));
         assert_eq!(ready(results.next()), Some(Ok((2, 3))));
@@ -296,7 +303,7 @@ fn an_attached_join_waits_for_demand_and_cancellation_wakes_an_idle_read() {
 fn a_prepared_graph_resumes_its_predecessor_and_keeps_result_inputs_intact() {
     let (app, release) = app();
     let input = stream::iter([1_u16, 3, 4, 2]);
-    let mut results = pin!(SignRevisions::<_>::stream(&app, TAG, input));
+    let mut results = pin!(SignRevisions::stream(&app, TAG, input));
     assert_eq!(
         (app.setup.get(), app.attachments.get(), app.pulls.get()),
         (1, 0, 0)
@@ -330,8 +337,12 @@ impl Handler<Publish, Draft> for App {
 }
 
 // Source resolution permits two roots. Only execution needs a clone.
-const _: () =
-    Dag::<Product![Parse, Parse]>::check::<App, Publish, Draft, Product![Rc<u16>, bool], _>();
+const _: () = DagHandlers::<Graph![Product![ReturnInput, Parse], Product![]]>::check::<
+    App,
+    Publish,
+    Draft,
+    Product![Rc<u16>, bool],
+>();
 
 #[cgp_impl(new Inspect)]
 impl Handler<Publish, Product![Rc<u16>, bool]> for App {
@@ -351,7 +362,7 @@ impl Handler<Publish, Product![Rc<u16>, bool]> for App {
 #[test]
 fn one_root_moves_a_non_clone_request_and_passes_a_whole_product_from_a_pipe() {
     type Read = PipeHandlers<Product![ReturnInput, Parse]>;
-    type InspectDraft = Dag<Product![Read, Inspect]>;
+    type InspectDraft = DagHandlers<Graph![Product![Read, Inspect], Product![(Read, Inspect)]]>;
     let (app, _release) = app();
     let value = Rc::new(42);
     let output = ready(InspectDraft::handle(&app, TAG, Draft(value.clone()))).unwrap();

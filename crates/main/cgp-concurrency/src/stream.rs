@@ -27,8 +27,11 @@ use cgp::field::traits::FieldGetter;
 use cgp::prelude::*;
 use cgp_handler::{Computer, ComputerComponent, Handler};
 use cgp_handler_extra::stream::Native;
+#[doc(hidden)]
+pub use cgp_handler_extra::stream::forward;
 pub use cgp_handler_extra::stream::{
-    All, Any, AttachStream, CooperativeReads, Find, Fold, IntoStream, Reduce, Stream, iter, once,
+    All, Any, AttachStream, CooperativeReads, Drain, Find, Fold, Forwarded, IntoStream, Reduce,
+    Stream, iter, once,
 };
 use futures_util::StreamExt;
 use futures_util::stream::BufferUnordered;
@@ -37,6 +40,9 @@ use pin_project_lite::pin_project;
 use crate::executor::{BindBranches, BranchContext, StartBranch};
 use crate::{HasAsyncExecutor, Keep};
 
+mod admission;
+#[doc(hidden)]
+pub use admission::{OnCancel, UntilCancelled};
 mod connection;
 mod partition;
 mod queue;
@@ -61,6 +67,8 @@ pub use route::{
 
 /// Bounded [`crate::Map`] over a raw stream. Attach with [`crate::StreamPipeline`]
 /// for ready-order results or bind [`cgp_handler::AsyncComputer`] for input-order collection.
+/// After a graph, cancellation skips queued calls and lets running calls finish.
+/// Each skipped item yields its original error or a cancellation error.
 pub type Map<Branch, Limit = cgp::field::impls::UseField<Symbol!("map_limit")>> =
     crate::Map<Branch, Limit, Native>;
 
@@ -231,12 +239,35 @@ impl<'a, App, Code, Job, Previous> PreparedMap<'a, App, Code, Job, Previous> {
         }
     }
 
+    /// Connect a map directly to a source, including a custom stage after a graph.
+    pub fn attach<S: Stream, Mode, Via, T>(self, source: S) -> impl Stream<Item = T>
+    where
+        Self: forward::PrepareDirect<Output: AttachStream<S, Mode, (Via,), Item = T>>,
+    {
+        forward::PrepareDirect::prepare_direct(self).attach(source)
+    }
+
     // Keep the limit read during setup when a stage moves into a task.
     fn into_owned(self) -> (Previous, OwnedMap<App, Code, Job>)
     where
         App: Clone,
     {
         (self.previous, OwnedMap::new(self.app.clone(), self.limit))
+    }
+}
+
+impl<'a, App, Code, Job, Previous> forward::PrepareDirect
+    for PreparedMap<'a, App, Code, Job, Previous>
+{
+    type Output =
+        forward::DirectMap<PreparedMap<'a, App, Code, Job, forward::ForwardResults<Previous>>>;
+
+    fn prepare_direct(self) -> Self::Output {
+        forward::DirectMap(PreparedMap::new(
+            self.app,
+            forward::ForwardResults(self.previous),
+            self.limit,
+        ))
     }
 }
 
@@ -252,24 +283,38 @@ where
     }
 }
 
-impl<App, Code, Job, Previous, S> AttachStream<S> for PreparedMap<'_, App, Code, Job, Previous>
+impl<J, L, M> forward::Transform for crate::Map<J, L, M> {}
+impl<J, L, M> forward::Transform for crate::FilterMap<J, L, M> {}
+impl<J, L, M> forward::Transform for crate::Filter<J, L, M> {}
+
+impl<App, Code, Job, Previous, S, Mode> AttachStream<S, Mode>
+    for PreparedMap<'_, App, Code, Job, Previous>
 where
     S: Stream,
-    Previous: AttachStream<S>,
+    Previous: forward::MapInput<S, Mode>,
+    Previous::OnCancel: OnCancel<App, Previous::Item>,
     App: HasAsyncExecutor + HasErrorType,
     Job: Handler<App, Code, Previous::Item>,
     App::Executor: BindBranches<App> + StartBranch<App, Code, Job, Previous::Item>,
 {
-    type Item = Result<Job::Output, App::Error>;
+    type Item = Previous::Output<Result<Job::Output, App::Error>>;
 
     fn attach(self, source: S) -> impl Stream<Item = Self::Item> {
-        let inputs = self.previous.attach(source);
-        CooperativeReads.attach(dispatch_bounded(
-            App::Executor::bind(self.app),
-            inputs,
-            self.limit,
-            App::Executor::start,
-        ))
+        let token = Previous::OnCancel::token(self.app);
+        let inputs = self.previous.inputs(source);
+        CooperativeReads
+            .attach(dispatch_bounded(
+                App::Executor::bind(self.app),
+                inputs,
+                self.limit,
+                move |bound, item| async move {
+                    // Filling another slot can cancel the graph. Check on the
+                    // first poll, before dispatch, then let started work drain.
+                    let input = Previous::OnCancel::admit(token, item)?;
+                    App::Executor::start(bound, input).await
+                },
+            ))
+            .map(From::from)
     }
 }
 
@@ -283,10 +328,10 @@ fn selected<T, E>(
     results.filter_map(|outcome| core::future::ready(outcome.transpose()))
 }
 
-impl<S, Stage, T, E> AttachStream<S> for PreparedSelection<Stage>
+impl<S, Stage, T, E, Mode, Via> AttachStream<S, Mode, Via> for PreparedSelection<Stage>
 where
     S: Stream,
-    Stage: AttachStream<S, Item = Result<Option<T>, E>>,
+    Stage: AttachStream<S, Mode, Via, Item = Result<Option<T>, E>>,
 {
     type Item = Result<T, E>;
 

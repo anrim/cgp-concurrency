@@ -1,7 +1,7 @@
 //! Run this binary alone. ModAlloc observes allocations across the process.
 use cgp::prelude::*;
 use cgp_concurrency::prelude::*;
-use cgp_graph::Dag;
+use cgp_graph::{DagHandlers, Graph};
 use futures_lite::future::block_on;
 use mod_alloc::ModAlloc;
 
@@ -29,7 +29,7 @@ delegate_components! {
 
 #[test]
 fn direct_identity_stays_within_the_v013_allocation_budget() {
-    type Identity = Dag<Product![ReturnInput]>;
+    type Identity = DagHandlers<Graph![Product![ReturnInput], Product![]]>;
     let app = App {
         cancel: CancellationToken::new(),
     };

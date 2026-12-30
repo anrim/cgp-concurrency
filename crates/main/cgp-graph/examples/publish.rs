@@ -1,8 +1,7 @@
 extern crate cgp_core as cgp;
 
-use cgp::component::UseContext;
 use cgp::prelude::*;
-use cgp_graph::Dag;
+use cgp_graph::{DagHandlers, Graph};
 use cgp_handler::{Handler, HandlerComponent};
 
 #[cfg(not(feature = "execution"))]
@@ -37,13 +36,6 @@ impl Handler<Publish, Revision> for App {
         revision: Revision,
     ) -> Result<Image, &'static str> {
         Ok(Image(revision.0))
-    }
-}
-
-delegate_and_check_components! {
-    App {
-        #[check_params((Publish, Revision))]
-        HandlerComponent: Build,
     }
 }
 
@@ -88,9 +80,12 @@ impl Handler<Publish, Product![Report, Policy]> for App {
     }
 }
 
-// UseContext calls the application's Build handler.
-type Release = Dag<Product![UseContext, LoadPolicy, Inspect, Approve]>;
-const _: () = Release::check::<App, Publish, Revision, Receipt, _>();
+type Nodes = Product![Build, LoadPolicy, Inspect, Approve];
+type Edges = Product![(Build, Inspect), (Inspect, Approve), (LoadPolicy, Approve)];
+type ReleaseGraph = Graph![Nodes, Edges];
+type Release = DagHandlers<ReleaseGraph>;
+
+const _: () = Release::check::<App, Publish, Revision, Receipt>();
 
 fn main() {
     #[cfg(feature = "execution")]
@@ -100,14 +95,20 @@ fn main() {
 #[cfg(feature = "execution")]
 mod execution {
     use cgp_concurrency::prelude::{
-        AsyncExecutorComponent, CancellationToken, Cancelled, InlineExecution, stream,
+        AsyncExecutorComponent, CancellationToken, Cancelled, InlineExecution, StreamPipeline,
+        stream,
     };
+    use cgp_handler::CanHandle;
     use futures_lite::StreamExt;
 
     use super::*;
 
     delegate_and_check_components! {
-        App { AsyncExecutorComponent: InlineExecution }
+        App {
+            AsyncExecutorComponent: InlineExecution,
+            #[check_params((Publish, Revision))]
+            HandlerComponent: Release,
+        }
     }
 
     impl CanRaiseError<Cancelled> for App {
@@ -122,7 +123,7 @@ mod execution {
             max_parallelism: core::num::NonZeroUsize::new(2).unwrap(),
         };
         let tag = PhantomData::<Publish>;
-        let receipt = Release::handle(&app, tag, Revision(1)).await;
+        let receipt = app.handle(tag, Revision(1)).await;
         assert_eq!(receipt, Ok(Receipt(1)));
 
         // A missing policy affects only that revision.

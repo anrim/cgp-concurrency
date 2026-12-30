@@ -8,6 +8,17 @@ use quote::{format_ident, quote};
 use syn::spanned::Spanned;
 use syn::{Error, ItemType, Path, Result, Type, parse_quote};
 
+pub(super) fn product_call(ty: &Type) -> Option<&syn::Macro> {
+    if let Type::Macro(call) = ty
+        && let Some(name) = call.mac.path.segments.last()
+        && name.ident == "Product"
+    {
+        Some(&call.mac)
+    } else {
+        None
+    }
+}
+
 fn product(alias: &ItemType) -> Result<ProductType> {
     if !alias.generics.params.is_empty() {
         return Err(Error::new_spanned(
@@ -15,11 +26,8 @@ fn product(alias: &ItemType) -> Result<ProductType> {
             "expected a concrete node product",
         ));
     }
-    if let Type::Macro(call) = alias.ty.as_ref()
-        && let Some(name) = call.mac.path.segments.last()
-        && name.ident == "Product"
-    {
-        return call.mac.parse_body();
+    if let Some(call) = product_call(&alias.ty) {
+        return call.parse_body();
     }
     Err(Error::new_spanned(
         &alias.ty,
@@ -35,13 +43,16 @@ pub fn expand(mut alias: ItemType) -> Result<TokenStream> {
     };
     let api = quote!(#graph::__private);
     let table = format_ident!("__Cgp{}Positions", alias.ident);
+    // A local index lets rustc resolve its node product during overlap
+    // checking. A shared wrapper would leave both provider types opaque.
+    let index = format_ident!("__Cgp{}Index", alias.ident);
     let original = alias.ty;
     let view = format_ident!("__Cgp{}View", alias.ident);
     alias
         .generics
         .params
         .push(parse_quote!(#view = #api::Indexed));
-    alias.ty = Box::new(parse_quote!(#api::TypeOf<#view, #api::IndexTable<#original, #table>>));
+    alias.ty = Box::new(parse_quote!(#api::TypeOf<#table, (#view, #original)>));
 
     // Rust resolves keys by type. Each position extends the preceding path
     // by one step, without repeating its tokens or imposing a numeric limit.
@@ -66,6 +77,26 @@ pub fn expand(mut alias: ItemType) -> Result<TokenStream> {
         #alias
         #[doc(hidden)]
         pub enum #table {}
+        #[doc(hidden)]
+        pub struct #index<N>(::core::marker::PhantomData<N>);
+
+        impl<N> #api::HasType<(#api::Indexed, N)> for #table {
+            type Type = #index<N>;
+        }
+        impl<N> #api::HasType<(#graph::Items, N)> for #table {
+            type Type = N;
+        }
+        impl<N> #api::HasFields for #index<N> {
+            type Fields = N;
+        }
+        impl<N> #api::IndexTable for #index<N> {
+            type Positions = #table;
+        }
+        #api::delegate_components! {
+            <N> #index<N> {
+                #api::TypeProviderComponent: #api::UseDelegatedType<#table>,
+            }
+        }
         #(#entries)*
     })
 }

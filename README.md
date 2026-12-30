@@ -53,6 +53,7 @@ Pin `logs` to read results, wait for both stages or cancel.
 | Chain handlers or adapt a computation | Upstream `cgp-handler` provides `ComposeHandlers`, `PipeHandlers` and `Promote`. |
 | Select, route or validate one item, accumulate or search in order | [`cgp-handler-extra`](crates/main/cgp-handler-extra/README.md) extends those handlers with `Keep`, `BranchHandlers`, `Validate`, `Fold`, `Reduce`, `Find`, `Any` and `All`. These are candidates for upstream CGP. |
 | Run several calls concurrently and control their execution | [`cgp-concurrency`](crates/main/cgp-concurrency/README.md) provides `Map`, `FilterMap`, `Filter`, `stream::Queue`, `ParallelHandlers` and task groups. |
+| Start each handler when its inputs are ready | [`cgp-graph`](crates/main/cgp-graph/README.md) checks dependencies at compile time. Enable `execution` to run the graph on one request or a stream. |
 
 For example, `Keep<P>` owns one item, lends it to a predicate and returns
 the original on a match. `Filter<P>` runs that same handler over a stream,
@@ -75,6 +76,13 @@ directly. Its providers need no executor binding.
 
 ```sh
 cargo add --path ../cgp-concurrency/crates/main/cgp-handler-extra
+```
+
+To [run a graph of handlers](crates/main/cgp-graph/README.md), add
+`cgp-graph`. Omit `--features execution` to check dependencies without an executor.
+
+```sh
+cargo add --path ../cgp-concurrency/crates/main/cgp-graph --features execution
 ```
 
 ## Choose how branches run
@@ -278,7 +286,7 @@ Run these from the workspace root.
 | Crate | Provides |
 | --- | --- |
 | [`cgp-concurrency`](crates/main/cgp-concurrency/README.md#handler-traits) | Handler groups, cancellation, joins and bounded batches |
-| [`cgp-graph`](crates/main/cgp-graph/README.md) | Check flat DAGs and optionally run owned jobs on one request or a stream |
+| [`cgp-graph`](crates/main/cgp-graph/README.md) | Declare edges with `Graph!` and check the handlers with `DagHandlers`. Enable `execution` to run them. |
 | [`cgp-handler-extra`](crates/main/cgp-handler-extra/README.md) | General CGP handler extensions that run in the calling task |
 | [`cgp-concurrency-runtime`](crates/rtes/cgp-concurrency-runtime/README.md#runtime-consumer-traits) | Runtime selection, spawning, blocking, cancellation, and outcomes |
 | [`cgp-concurrency-tokio`](crates/rtes/cgp-concurrency-tokio/README.md) | Local tasks on a `LocalSet`, worker tasks through a `Handle` |

@@ -5,7 +5,7 @@ use core::pin::pin;
 use async_channel::bounded;
 use cgp::prelude::*;
 use cgp_concurrency::prelude::*;
-use cgp_graph::Dag;
+use cgp_graph::{DagHandlers, Graph};
 use cgp_handler::CanHandle;
 use futures_lite::StreamExt;
 use futures_lite::future::{poll_once, yield_now};
@@ -42,8 +42,8 @@ impl Handler<Publish, u32> for App {
     }
 }
 
-type Check = Dag<Product![Validate]>;
-const _: () = Check::check::<App, Publish, u32, u32, _>();
+type Check = DagHandlers<Graph![Product![Validate], Product![]]>;
+const _: () = Check::check::<App, Publish, u32, u32>();
 
 delegate_and_check_components! {
     App {

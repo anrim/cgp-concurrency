@@ -7,9 +7,18 @@ use core::marker::PhantomData;
 use core::pin::Pin;
 use core::task::{Context, Poll};
 
+use cgp::component::DelegateComponent;
+use cgp::field::impls::IsPresent;
+use cgp::field::traits::MapType;
 use cgp_handler::Computer;
 pub use futures_lite::stream::{Stream, iter, once};
 use futures_util::future::{FutureExt, lazy};
+
+#[doc(hidden)]
+pub mod forward;
+#[doc(inline)]
+pub use forward::Forwarded;
+mod pipe;
 
 /// A source that can produce a native stream on demand.
 ///
@@ -31,8 +40,46 @@ impl<S: Stream> IntoStream for S {
     }
 }
 
+/// A stage that stops its own intake on cancellation and returns its
+/// final error in a `Result<T, E>`. Pipes infer the preceding stage's mode.
+pub type Drain<E, Previous = ()> = (cgp::error::ErrorOnly<E>, Previous);
+
 /// A configured stage that connects its adapters to a native input stream.
-pub trait AttachStream<S: Stream> {
+///
+/// Ordinary reads are interruptible. Use `AttachStream<S, Drain<E>>`
+/// for a stage that completes accepted work before reporting cancellation.
+/// Pipes infer `Via`. A generic stage that forwards `Previous::Item` can
+/// keep `Previous: AttachStream<S>` even after a graph. A cloneable result
+/// also satisfies `Previous::Item: Clone`. The stage must pass through
+/// the final error and finish when its input ends. See [`Forwarded`].
+///
+/// A stage that accepts only results can name that item type and pass
+/// both inferred parameters through. If a generic adapter follows it after
+/// a graph, use [`Forwarded`] on the result-only provider.
+///
+/// ```rust
+/// use cgp_handler_extra::stream::{AttachStream, Stream};
+/// use futures_lite::StreamExt;
+///
+/// struct LogErrors<P>(P);
+///
+/// impl<S, P, Mode, Via, T, E> AttachStream<S, Mode, Via> for LogErrors<P>
+/// where
+///     S: Stream,
+///     P: AttachStream<S, Mode, Via, Item = Result<T, E>>,
+/// {
+///     type Item = Result<T, E>;
+///
+///     fn attach(self, source: S) -> impl Stream<Item = Self::Item> {
+///         self.0.attach(source).inspect(|item| {
+///             if item.is_err() {
+///                 eprintln!("request failed");
+///             }
+///         })
+///     }
+/// }
+/// ```
+pub trait AttachStream<S: Stream, OnCancel = (), Via = ()> {
     /// The items yielded by this stage.
     type Item;
 
@@ -49,39 +96,72 @@ impl<S: Stream> AttachStream<S> for () {
     }
 }
 
+type Computed<'a, Provider, App, Code> = <Provider as Computer<&'a App, Code, ()>>::Output;
+
 /// Build a native stream from a tagged [`Computer`] or a pipe of computers.
 ///
 /// Calling `Pipeline::stream(&app, tag, source)` runs setup immediately with
 /// `()` as the initial input. The returned stream holds the source until its
 /// first poll and then calls [`AttachStream::attach`] on the prepared output.
 /// Dropping the stream before that poll drops both values without attaching.
+/// To attach immediately, call `Pipeline::compute(&&app, tag, ()).attach(source)`.
+/// See [`Forwarded`] for maps between custom stages after a graph.
+/// For a plain `P: StreamPipeline<'a, App, Code, S>`, `P::Item` is the
+/// same type as `<P::Output as AttachStream<S>>::Item`.
 /// The computer runs on `&'a App` so its output can borrow application data.
 /// If `App` wires a source computer, call `app.compute(tag, input)` once
 /// and pass its output to `Pipeline::stream` under the same tag.
 /// Pass the stream directly to a Rust adapter or to a handler accepting a [`Stream`].
+///
+/// ```rust
+/// # extern crate cgp_core as cgp;
+/// use cgp::prelude::*;
+/// use cgp_handler::{Computer, PipeHandlers, ReturnInput};
+/// use cgp_handler_extra::stream::{AttachStream, once};
+/// use futures_lite::{StreamExt, future::block_on};
+///
+/// type Feed = PipeHandlers<Product![ReturnInput, ReturnInput]>;
+/// let app = ();
+/// let tag = PhantomData::<()>;
+/// let values = Feed::compute(&&app, tag, ()).attach(once(42));
+/// assert_eq!(block_on(values.collect::<Vec<_>>()), [42]);
+/// ```
 ///
 /// This log preview consumes one warning from an open feed, then resumes for a later arrival.
 ///
 /// ```rust
 #[doc = include_str!("../examples/log_preview.rs")]
 /// ```
-pub trait StreamPipeline<'a, App: ?Sized + 'a, Code, S: Stream>:
-    Computer<&'a App, Code, (), Output: AttachStream<S>>
+pub trait StreamPipeline<
+    'a,
+    App: ?Sized + 'a,
+    Code,
+    S: Stream,
+    OnCancel = (),
+    Via = (),
+    Path: MapType = IsPresent,
+>: Computer<&'a App, Code, (), Output = Path::Map<Computed<'a, Self::Setup, App, Code>>>
 {
+    /// One output from the attached pipeline.
+    type Item;
+    /// CGP computer that prepares the stages for this source.
+    type Setup: Computer<&'a App, Code, (), Output: AttachStream<S, OnCancel, Via, Item = Self::Item>>;
+
     /// Prepare the stages now and attach the source once, on the first poll.
-    fn stream(
-        app: &'a App,
-        tag: PhantomData<Code>,
-        source: S,
-    ) -> impl Stream<Item = <Self::Output as AttachStream<S>>::Item> {
-        let plan = Self::compute(&app, tag, ());
+    fn stream(app: &'a App, tag: PhantomData<Code>, source: S) -> impl Stream<Item = Self::Item> {
+        let plan = Self::Setup::compute(&app, tag, ());
         lazy(move |_| plan.attach(source)).flatten_stream()
     }
 }
 
-impl<'a, App: ?Sized + 'a, Code, S: Stream, Pipeline> StreamPipeline<'a, App, Code, S> for Pipeline where
-    Pipeline: Computer<&'a App, Code, (), Output: AttachStream<S>>
+impl<'a, App: ?Sized + 'a, Code, S: Stream, Pipeline, OnCancel, Via>
+    StreamPipeline<'a, App, Code, S, OnCancel, Via> for Pipeline
+where
+    Pipeline: Computer<&'a App, Code, (), Output: AttachStream<S, OnCancel, Via>>,
+    forward::AttachmentPath: DelegateComponent<(S, OnCancel, Via, Pipeline::Output)>,
 {
+    type Item = <Pipeline::Output as AttachStream<S, OnCancel, Via>>::Item;
+    type Setup = Pipeline;
 }
 
 /// Select native stream polling when wiring a multi-item provider.
