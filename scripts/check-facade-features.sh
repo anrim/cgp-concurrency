@@ -101,6 +101,9 @@ name = "graph-consumer"
 version = "0.0.0"
 edition = "2024"
 
+[lib]
+path = "src/tables.rs"
+
 [features]
 execution = []
 
@@ -108,6 +111,12 @@ execution = []
 async = { package = "cgp-graph", path = "$PWD/crates/main/cgp-graph", default-features = false }
 cgp-core = "0.8"
 cgp-handler = "0.8"
+EOF
+cat > "$consumer/src/tables.rs" <<EOF
+#![no_std]
+extern crate cgp_core as cgp;
+use r#async as cgp_graph;
+include!("$PWD/crates/main/cgp-graph/tests/fixtures/indexed.rs");
 EOF
 cp crates/main/cgp-graph/examples/publish.rs "$consumer/src/main.rs"
 # Both macros must resolve through a renamed dependency, without the helper crate.
@@ -119,12 +128,17 @@ use cgp_graph::{Graph, IndexOf, Items};
 
 type Nodes = Product![Build, LoadPolicy, Inspect, Approve];
 type Edges = Product![(Build, Inspect), (Inspect, Approve), (LoadPolicy, Approve)];
-const _: PhantomData<Graph![Nodes, Edges]> = PhantomData;
+type Plain = Graph![Nodes, Edges];
 
 #[cgp_graph::cgp_index]
 type Indexed = Product![Build, LoadPolicy, Inspect, Approve];
 const _: PhantomData<Index<2>> = PhantomData::<IndexOf<Indexed, Inspect>>;
 const _: PhantomData<Nodes> = PhantomData::<Indexed<Items>>;
+const _: PhantomData<Plain> = PhantomData::<Graph![Indexed, Edges]>;
+
+// Use the library's exported table from a different crate, beyond the default limit.
+#[cfg(not(feature = "execution"))]
+const _: PhantomData<Graph![graph_consumer::Large, Product![(Index<0>, Index<1>)]]> = PhantomData;
 RS
 check_consumer
 

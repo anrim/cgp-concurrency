@@ -652,7 +652,7 @@ uses CGP `HasType` and `Index` to turn each position into a private
 `Here` or `There` path. Each additional hexadecimal digit extends the
 range without changing the graph type.
 
-[Indexed products](#graph-index-plan) will use the same graph declaration.
+[Indexed products](#graph-index-plan) use the same graph declaration.
 Only the node declaration changes. Both paths produce the same graph type
 for the same providers and ordered edges.
 
@@ -710,13 +710,16 @@ concrete `Product!` to its zero-based position at compile time. Apply
 ```rust
 use cgp::field::types::Index;
 use cgp::prelude::*;
-use cgp_graph::{IndexOf, Items, cgp_index};
+use cgp_graph::{Graph, IndexOf, Items, cgp_index};
 
 #[cgp_index]
 type Nodes = Product![Load, Check, Save];
+type Edges = Product![(Load, Check), (Check, Save)];
+type Pipeline = Graph![Nodes, Edges];
 
 const _: PhantomData<Index<1>> = PhantomData::<IndexOf<Nodes, Check>>;
-const _: PhantomData<Product![Load, Check, Save]> = PhantomData::<Nodes<Items>>;
+type Plain = Nodes<Items>;
+const _: PhantomData<Pipeline> = PhantomData::<Graph![Plain, Edges]>;
 ```
 
 The [attribute](../crates/main/cgp-graph-macros/src/index.rs) uses CGP’s
@@ -730,19 +733,20 @@ an alias for CGP’s `TypeOf<Nodes, Key>`. `HasFields` and
 `Nodes<Items>` expose the exact original product for values, pipes and
 parallel groups. Lookup needs no graph, context binding or executor.
 
-**Planned graph integration.** [Automatic selection](ROADMAP.md#resolve-indexed-graph)
-will let several graphs share a table. `Graph![Nodes, Edges]` will convert
-each `Index<N>` to a private `Here`/`There` path so both forms produce
-the same graph type.
-For bare aliases, Rust distinguishes a CGP list from the table by type.
-This works through imports, renames and macro expansion without inspecting
-source files, wrapping providers or registering a table on the context.
+**Automatic selection.** The [resolver](../crates/main/cgp-graph/src/topology.rs)
+distinguishes a CGP list from an index by Rust type. This works through
+imports, renames and macro expansion. Several graphs can share one table.
 
-For a table, `Graph!` gives the bounded search empty lists. The indexed
-lookup walks the actual edges, resolving both endpoints and checking their
-positions against the original product. Neither search limit applies.
-Compiler resources and recursion depth still bound practical graph size.
-The wiring, executor and `max_parallelism` are identical for both forms.
+For indexed nodes the bounded queries receive empty lists. The resolver
+walks the actual edge product in declaration order. It looks up each
+endpoint with `IndexOf`, converts its position to a `Here`/`There` path and
+checks that path against the original product. Each position after the
+first extends the previous path by one step.
+
+Both forms retain the same node product, edge product and position pairs.
+Neither search limit applies to indexed graphs. Leave the limits unset
+to avoid expanding extra queries. Compiler resources and recursion depth
+still bound practical graph size.
 
 ### Resolve open graph aliases {#graph-generic-plan .design}
 

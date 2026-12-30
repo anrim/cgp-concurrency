@@ -9,11 +9,14 @@
 Declare a graph with `cgp_graph::Graph![Nodes, Edges]`. Use a CGP product
 of node types and another of `(source, destination)` pairs. Rust rejects
 duplicate nodes and missing endpoints. The [declaration](crates/main/cgp-graph/src/topology.rs)
-checks up to 16 nodes and 16 edges by default. Raise either limit independently.
+checks ordinary products up to 16 nodes and 16 edges by default. Raise either
+limit independently.
 
 Apply [`#[cgp_index]`](crates/main/cgp-graph/README.md#find-a-node-by-type) to
-a concrete node product. `IndexOf<Nodes, Key>` gives the key’s zero-based position
-as a CGP `Index<N>`. `Nodes<Items>` recovers the original product.
+a concrete node product. `Graph![Nodes, Edges]` automatically uses the index
+to resolve every edge without either search limit. The graph type stays
+the same. `IndexOf<Nodes, Key>` gives the key’s zero-based position as a CGP
+`Index<N>`. `Nodes<Items>` recovers the original product.
 
 [`cgp-graph`](crates/main/cgp-graph/examples/publish.rs) connects handlers
 by their input and output types. Check a flat DAG without an executor.

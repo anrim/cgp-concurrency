@@ -66,7 +66,7 @@ pub use index::{IndexOf, Items, cgp_index};
 pub mod __private {
     pub use cgp::base::types::{Cons, Nil};
     pub use cgp::component::DelegateComponent;
-    pub use cgp::types::TypeOf;
+    pub use cgp::types::{HasType, TypeOf};
     pub use cgp_graph_macros::resolve;
 
     pub use crate::index::{IndexTable, Indexed};
