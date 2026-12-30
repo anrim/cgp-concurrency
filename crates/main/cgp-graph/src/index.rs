@@ -14,6 +14,7 @@ pub type IndexOf<Nodes, Key> = TypeOf<Nodes, Key>;
 /// Apply this attribute directly to a concrete `Product!` alias. Use
 /// [`IndexOf<Nodes, Key>`](IndexOf) to find a node by its Rust type and
 /// [`Nodes<Items>`](Items) to recover the original ordered product.
+/// [`Graph!`](crate::Graph) uses the index automatically for every edge.
 ///
 /// ```
 /// # extern crate cgp_core as cgp;

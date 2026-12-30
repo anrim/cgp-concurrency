@@ -27,8 +27,60 @@ const _: PhantomData<Expected> = PhantomData::<Graph![Nodes, Edges; nodes = 24, 
 type Root = Topology<Product![A], Product![], Product![]>;
 const _: PhantomData<Root> = PhantomData::<Graph![Product![A], Product![]; nodes = 1, edges = 0]>;
 
+mod indexed {
+    use cgp_graph::cgp_index;
+
+    use super::*;
+
+    #[cgp_index]
+    type Indexed = Product![A, B, C];
+
+    const _: PhantomData<Expected> = PhantomData::<Graph![Indexed, Edges]>;
+    type Reversed = Product![(A, C), (B, C)];
+    type Reordered = Topology<Nodes, Reversed, Product![(First, Third), (Second, Third)]>;
+    const _: PhantomData<Reordered> = PhantomData::<Graph![Nodes, Reversed]>;
+    const _: PhantomData<Reordered> = PhantomData::<Graph![Indexed, Reversed]>;
+
+    // Capacities apply only to ordinary products.
+    const _: PhantomData<Expected> = PhantomData::<Graph![Indexed, Edges; nodes = 0, edges = 0]>;
+    type Isolated = Topology<Nodes, Product![], Product![]>;
+    const _: PhantomData<Isolated> = PhantomData::<Graph![Indexed, Product![]]>;
+}
+
 #[path = "fixtures/capacity.rs"]
 mod capacity;
+
+#[path = "fixtures/indexed.rs"]
+mod tables;
+
+mod indexed_limits {
+    use cgp::field::types::Index;
+    use cgp::prelude::*;
+    use cgp::types::TypeProviderComponent;
+    use cgp_graph::__private::{Here, There, Topology};
+    use cgp_graph::{Graph, Items};
+
+    use super::capacity::{ExtraEdge, Nodes};
+    use super::tables::{Large as Imported, Small};
+
+    type Seventeen = Graph![Nodes, ExtraEdge; edges = 17];
+    const _: PhantomData<Seventeen> = PhantomData::<Graph![Small, ExtraEdge]>;
+
+    // The same edge connects the first two nodes of Small and the last two of Large.
+    type Alias = Imported;
+    check_components! {
+        Alias { TypeProviderComponent: [Index<0>, Index<1>] }
+    }
+    type Link = Product![(Index<0>, Index<1>)];
+    type FirstPair = Topology<Nodes, Link, Product![(Here, There<Here>)]>;
+    const _: PhantomData<FirstPair> = PhantomData::<Graph![Small, Link]>;
+
+    type Four<P> = There<There<There<There<P>>>>;
+    type Sixteen<P> = Four<Four<Four<Four<P>>>>;
+    type P64 = Sixteen<Sixteen<Sixteen<Sixteen<Here>>>>;
+    type Expected = Topology<Imported<Items>, Link, Product![(P64, There<P64>)]>;
+    const _: PhantomData<Expected> = PhantomData::<Graph![Alias, Link]>;
+}
 
 mod limits {
     use cgp::field::traits::AppendProduct;

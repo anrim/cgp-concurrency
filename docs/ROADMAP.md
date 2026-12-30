@@ -31,8 +31,8 @@ Run one request or a live feed. Use a graph for explicit dependencies and a para
   [`Graph![Nodes, Edges]`](TESTING.md#graph-declaration-checks) checks node types and pairs. Raise the default limits of 16 nodes and 16 edges independently.
 - [x] [**1.6 Index a node product.**]{#index-graph-nodes .task} *M*
   [`#[cgp_index]`](TESTING.md#graph-index-checks) lets `IndexOf<Nodes, Key>` find a node’s position. `Nodes<Items>` recovers the original product.
-- [ ] [**1.7 Resolve indexed edges.**]{#resolve-indexed-graph .task} *M*
-  `Graph![Nodes, Edges]` detects the index and resolves every edge without search limits. The graph type stays the same.
+- [x] [**1.7 Resolve indexed edges.**]{#resolve-indexed-graph .task} *M*
+  [`Graph![Nodes, Edges]`](TESTING.md#graph-indexed-edge-checks) detects the index and resolves every edge without search limits. The graph type stays the same.
 - [ ] [**1.8 Check explicit dependencies.**]{#check-explicit-dag .task} *M*
   `DagHandlers::check` verifies both forms without an executor. Join results of the same type in edge order and reject invalid dependencies or moves.
 - [ ] [**1.9 Delegate and compose a graph.**]{#compose-dag-handlers .task} *M*

@@ -43,17 +43,24 @@ pub fn expand(mut alias: ItemType) -> Result<TokenStream> {
         .push(parse_quote!(#view = #api::Indexed));
     alias.ty = Box::new(parse_quote!(#api::TypeOf<#view, #api::IndexTable<#original, #table>>));
 
-    // Rust resolves aliases and imported names. Duplicate keys give conflicting impls.
+    // Rust resolves keys by type. Each position extends the preceding path
+    // by one step, without repeating its tokens or imposing a numeric limit.
+    let mut path = quote!(#api::Here);
     let entries = product.types.iter().enumerate().map(|(index, key)| {
         let position = Index {
             index,
             span: key.span(),
         };
-        quote! {
+        let entry = quote! {
             impl #api::DelegateComponent<#key> for #table {
                 type Delegate = #position;
             }
-        }
+            impl #api::HasType<#position> for #table {
+                type Type = #path;
+            }
+        };
+        path = quote!(#api::There<#api::TypeOf<#table, #position>>);
+        entry
     });
     Ok(quote! {
         #alias

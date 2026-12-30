@@ -6,6 +6,7 @@ use cgp::base::types::{Cons, Nil};
 use cgp::field::types::Index;
 use cgp::types::{HasType, TypeOf};
 
+use crate::index::{IndexOf, IndexTable};
 use crate::plan::{Here, There};
 
 /// Declare a directed graph from a product of nodes and a product of edges.
@@ -34,9 +35,28 @@ use crate::plan::{Here, There};
 ///
 /// # Limits
 ///
-/// The defaults are 16 nodes and 16 edges. Set either limit or both with
-/// `Graph![Nodes, Edges; nodes = 24, edges = 32]`. Larger limits increase
-/// compiler work and leave the graph type unchanged.
+/// Ordinary products default to 16 nodes and 16 edges. Set either limit or
+/// both with `Graph![Nodes, Edges; nodes = 24, edges = 32]`. Larger limits
+/// increase compiler work and leave the graph type unchanged.
+///
+/// Add [`#[cgp_index]`](macro@crate::cgp_index) to the node product to
+/// resolve every edge without either search limit. `Graph!` detects the
+/// table by type. The same nodes and edges produce the same graph type.
+///
+/// ```
+/// # extern crate cgp_core as cgp;
+/// # use cgp::prelude::*;
+/// use cgp_graph::{Graph, Items, cgp_index};
+/// # struct Build;
+/// # struct Inspect;
+/// #[cgp_index]
+/// type Nodes = Product![Build, Inspect];
+/// type Edges = Product![(Build, Inspect)];
+///
+/// type Release = Graph![Nodes, Edges];
+/// type Plain = Nodes<Items>;
+/// const _: PhantomData<Release> = PhantomData::<Graph![Plain, Edges]>;
+/// ```
 ///
 /// <details>
 /// <summary>Examples that fail to compile</summary>
@@ -73,6 +93,36 @@ use crate::plan::{Here, There};
 /// type MissingDestination = Graph![Product![Build], Product![(Build, Inspect)]];
 /// ```
 ///
+/// An indexed graph checks the source even when the alias is unused.
+///
+/// ```compile_fail,E0277
+/// # extern crate cgp_core as cgp;
+/// # use cgp::prelude::*;
+/// # use cgp_graph::{Graph, cgp_index};
+/// # struct Build;
+/// # struct Inspect;
+/// #[cgp_index]
+/// type Nodes = Product![Inspect];
+/// type MissingSource = Graph![Nodes, Product![(Build, Inspect)]];
+/// ```
+///
+/// The first 16 edges are valid. The destination of edge 17 is missing.
+///
+/// ```compile_fail,E0277
+/// # extern crate cgp_core as cgp;
+/// # mod limits {
+/// # mod indexed {
+/// # include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/indexed.rs"));
+/// # }
+/// # include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/capacity.rs"));
+/// # use self::indexed::Small as NodesByType;
+/// # use cgp_graph::Graph;
+/// struct Missing;
+/// type Links = <Edges as AppendProduct<(N<0>, Missing)>>::Output;
+/// type MissingDestination = Graph![NodesByType, Links];
+/// # }
+/// ```
+///
 /// Each edge must be a pair.
 ///
 /// ```compile_fail,E0277
@@ -82,6 +132,19 @@ use crate::plan::{Here, There};
 /// # struct Build;
 /// # struct Inspect;
 /// type Invalid = Graph![Product![Build, Inspect], Product![Build, Inspect]];
+/// ```
+///
+/// Indexed graphs also require pairs.
+///
+/// ```compile_fail,E0277
+/// # extern crate cgp_core as cgp;
+/// # use cgp::prelude::*;
+/// # use cgp_graph::{Graph, cgp_index};
+/// # struct Build;
+/// # struct Inspect;
+/// #[cgp_index]
+/// type Nodes = Product![Build, Inspect];
+/// type Invalid = Graph![Nodes, Product![Build, Inspect]];
 /// ```
 ///
 /// A higher edge limit still allows only 16 nodes.
@@ -116,6 +179,75 @@ macro_rules! Graph {
 
 pub struct Topology<Nodes, Edges, Paths>(PhantomData<(Nodes, Edges, Paths)>);
 
+// Only ordinary products supply nodes and edges to the bounded queries.
+pub trait Search<Edges> {
+    type Candidates: ProductLength;
+    type Queries;
+}
+
+impl<Nodes: ProductLength, Edges> Search<Edges> for Nodes {
+    type Candidates = Self;
+    type Queries = Edges;
+}
+
+impl<Nodes, Positions, Edges> Search<Edges> for IndexTable<Nodes, Positions> {
+    type Candidates = Nil;
+    type Queries = Nil;
+}
+
+// Check the index once at declaration, independently of the search slots.
+pub trait Resolve<Edges>: Search<Edges> {
+    type Graph<Paths>;
+}
+
+// Matching Nil and Cons explicitly lets rustc name a missing indexed endpoint.
+impl<Edges> Resolve<Edges> for Nil {
+    type Graph<Paths> = Topology<Self, Edges, Paths>;
+}
+
+impl<Head, Tail: ProductLength, Edges> Resolve<Edges> for Cons<Head, Tail> {
+    type Graph<Paths> = Topology<Self, Edges, Paths>;
+}
+
+impl<Nodes, Positions, Edges> Resolve<Edges> for IndexTable<Nodes, Positions>
+where
+    Edges: IndexedEdges<Self>,
+{
+    type Graph<Paths> = Topology<Nodes, Edges, Edges::Paths>;
+}
+
+// Resolve the key to its index, then check the corresponding path against
+// the original product before the planner can use it.
+pub trait NodePath<Key> {
+    type Path;
+}
+
+impl<Nodes, Positions, Key, Path> NodePath<Key> for IndexTable<Nodes, Positions>
+where
+    Self: HasType<Key>,
+    Positions: HasType<IndexOf<Self, Key>, Type = Path>,
+    Nodes: Lookup<Key, Path>,
+{
+    type Path = Path;
+}
+
+#[diagnostic::on_unimplemented(message = "expected a product of (source, destination) pairs")]
+pub trait IndexedEdges<Table> {
+    type Paths;
+}
+
+impl<Table> IndexedEdges<Table> for Nil {
+    type Paths = Nil;
+}
+
+impl<Table, From, To, Tail, X, Y> IndexedEdges<Table> for Cons<(From, To), Tail>
+where
+    Table: NodePath<From, Path = X> + NodePath<To, Path = Y>,
+    Tail: IndexedEdges<Table>,
+{
+    type Paths = Cons<(X, Y), Tail::Paths>;
+}
+
 // Each occurrence has a different path. With duplicates, Rust cannot infer one.
 #[diagnostic::on_unimplemented(message = "no graph node matches `{Key}`")]
 pub trait Lookup<Key, Path> {
@@ -134,41 +266,43 @@ where
 }
 
 // Check every node against the whole product, including isolated nodes.
-pub trait Unique<Nodes, Paths> {
-    const LEN: usize;
-}
+pub trait Unique<Nodes, Paths> {}
 
-impl<Nodes> Unique<Nodes, Nil> for Nil {
-    const LEN: usize = 0;
-}
+impl<Nodes> Unique<Nodes, Nil> for Nil {}
 
 impl<Nodes, Key, Tail, Path, Rest> Unique<Nodes, Cons<Path, Rest>> for Cons<Key, Tail>
 where
     Nodes: Lookup<Key, Path>,
     Tail: Unique<Nodes, Rest>,
 {
-    const LEN: usize = 1 + Tail::LEN;
 }
 
-pub trait EdgeList {
+pub trait ProductLength {
     const LEN: usize;
 }
 
-impl EdgeList for Nil {
+impl ProductLength for Nil {
     const LEN: usize = 0;
 }
 
-impl<Head, Tail: EdgeList> EdgeList for Cons<Head, Tail> {
+impl<Head, Tail: ProductLength> ProductLength for Cons<Head, Tail> {
     const LEN: usize = 1 + Tail::LEN;
 }
 
 pub const fn validate<Nodes, Edges, Keys>(nodes: usize, edges: usize)
 where
-    Nodes: Unique<Nodes, Keys>,
-    Edges: EdgeList,
+    Nodes: Resolve<Edges>,
+    Nodes::Candidates: Unique<Nodes::Candidates, Keys>,
+    Nodes::Queries: ProductLength,
 {
-    assert!(Nodes::LEN <= nodes, "Graph! node capacity exceeded");
-    assert!(Edges::LEN <= edges, "Graph! edge capacity exceeded");
+    assert!(
+        Nodes::Candidates::LEN <= nodes,
+        "Graph! node capacity exceeded"
+    );
+    assert!(
+        Nodes::Queries::LEN <= edges,
+        "Graph! edge capacity exceeded"
+    );
 }
 
 // Resolve one pair per query. Trim discards results past the last edge.
@@ -197,9 +331,10 @@ where
 
 pub const fn edge<Nodes, Edges, Offset, Paths>() -> (usize, usize)
 where
-    Edges: EdgeAt<Nodes, Offset, Paths>,
+    Nodes: Search<Edges>,
+    Nodes::Queries: EdgeAt<Nodes::Candidates, Offset, Paths>,
 {
-    Edges::PAIR
+    Nodes::Queries::PAIR
 }
 
 // Rebuild the planner's Here/There path one hex digit at a time.
@@ -249,4 +384,7 @@ where
     type Output = Cons<Pair, T::Output>;
 }
 
-pub type Resolved<N, E, P, const VALID: bool> = Topology<N, E, <E as Trim<P, VALID>>::Output>;
+type SearchPaths<N, E, P, const VALID: bool> =
+    <<N as Search<E>>::Queries as Trim<P, VALID>>::Output;
+pub type Resolved<N, E, P, const VALID: bool> =
+    <N as Resolve<E>>::Graph<SearchPaths<N, E, P, VALID>>;

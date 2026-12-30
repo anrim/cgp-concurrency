@@ -22,36 +22,38 @@ type ReleaseGraph = Graph![Nodes, Edges];
 ```
 
 Rust rejects duplicate nodes and unknown endpoints at declaration.
-The defaults are 16 nodes and 16 edges.
+Ordinary products default to 16 nodes and 16 edges.
 `Graph![Nodes, Edges; edges = 32]` raises only the edge limit.
 
 ## Find a node by type
 
-`#[cgp_index]` turns a concrete `Product!` alias into a compile-time lookup
-table. Each node type maps to its zero-based position. Aliases for the
-same type count as duplicates.
+Add `#[cgp_index]` to the node product to remove both search limits.
+`Graph![Nodes, Edges]` uses the index automatically and produces the
+same graph type. Several graphs can share the same index.
 
 ```rust
 extern crate cgp_core as cgp;
 
 use cgp::field::types::Index;
 use cgp::prelude::*;
-use cgp_graph::{IndexOf, Items, cgp_index};
+use cgp_graph::{Graph, IndexOf, Items, cgp_index};
 
 struct Build;
 struct Inspect;
 
 #[cgp_index]
 type Nodes = Product![Build, Inspect];
+type Edges = Product![(Build, Inspect)];
+type ReleaseGraph = Graph![Nodes, Edges];
 
 type InspectPosition = IndexOf<Nodes, Inspect>;
 const _: PhantomData<Index<1>> = PhantomData::<InspectPosition>;
 const _: Nodes<Items> = product![Build, Inspect];
 ```
 
-Lookup goes one way, from `Inspect` to `Index<1>`. `IndexOf` uses CGP’s
-`TypeOf` to read the table. Use `Nodes<Items>` to pass the original
-ordered product to `PipeHandlers` or `ParallelHandlers`.
+Each distinct node type maps to its zero-based position. Lookup goes
+one way, from `Inspect` to `Index<1>`. Use `Nodes<Items>` to pass the
+original ordered product to `PipeHandlers` or `ParallelHandlers`.
 
 ## Publish a revision
 
