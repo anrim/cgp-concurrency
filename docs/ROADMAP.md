@@ -29,8 +29,8 @@ Run one request or a live feed. Use a graph for explicit dependencies and a para
   [Ready jobs](TESTING.md#dag-admission-checks) share each request’s limit and drain on failure or cancellation. `Map` bounds overlapping requests.
 - [x] [**1.5 Declare nodes and edges.**]{#declare-graph-edges .task} *M*
   [`Graph![Nodes, Edges]`](TESTING.md#graph-declaration-checks) checks node types and pairs. Raise the default limits of 16 nodes and 16 edges independently.
-- [ ] [**1.6 Index a node product.**]{#index-graph-nodes .task} *M*
-  `#[cgp_index]` maps each unique node type to its position. `Nodes<Items>` recovers the original product.
+- [x] [**1.6 Index a node product.**]{#index-graph-nodes .task} *M*
+  [`#[cgp_index]`](TESTING.md#graph-index-checks) lets `IndexOf<Nodes, Key>` find a node’s position. `Nodes<Items>` recovers the original product.
 - [ ] [**1.7 Resolve indexed edges.**]{#resolve-indexed-graph .task} *M*
   `Graph![Nodes, Edges]` detects the index and resolves every edge without search limits. The graph type stays the same.
 - [ ] [**1.8 Check explicit dependencies.**]{#check-explicit-dag .task} *M*

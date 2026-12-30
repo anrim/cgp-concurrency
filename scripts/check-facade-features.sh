@@ -105,18 +105,26 @@ edition = "2024"
 execution = []
 
 [dependencies]
-cgp-graph = { path = "$PWD/crates/main/cgp-graph", default-features = false }
+async = { package = "cgp-graph", path = "$PWD/crates/main/cgp-graph", default-features = false }
 cgp-core = "0.8"
 cgp-handler = "0.8"
 EOF
 cp crates/main/cgp-graph/examples/publish.rs "$consumer/src/main.rs"
-# A caller needs no direct dependency on the procedural macro crate.
+# Both macros must resolve through a renamed dependency, without the helper crate.
 cat >> "$consumer/src/main.rs" <<'RS'
-use cgp_graph::Graph;
+#[cfg(not(feature = "execution"))]
+use r#async as cgp_graph;
+use cgp::field::types::Index;
+use cgp_graph::{Graph, IndexOf, Items};
 
 type Nodes = Product![Build, LoadPolicy, Inspect, Approve];
 type Edges = Product![(Build, Inspect), (Inspect, Approve), (LoadPolicy, Approve)];
 const _: PhantomData<Graph![Nodes, Edges]> = PhantomData;
+
+#[cgp_graph::cgp_index]
+type Indexed = Product![Build, LoadPolicy, Inspect, Approve];
+const _: PhantomData<Index<2>> = PhantomData::<IndexOf<Indexed, Inspect>>;
+const _: PhantomData<Nodes> = PhantomData::<Indexed<Items>>;
 RS
 check_consumer
 

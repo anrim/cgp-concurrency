@@ -1,9 +1,20 @@
-//! Expansion for `cgp_graph::Graph!`. Import the macro from `cgp-graph`.
+//! Import the graph macros from `cgp-graph`.
+
+mod index;
 
 use proc_macro::TokenStream;
 use quote::quote;
 use syn::parse::{Parse, ParseStream};
 use syn::{Error, Ident, LitInt, Path, Result, Token, Type, parse_macro_input};
+
+// The public examples live on the cgp-graph re-export.
+#[proc_macro_attribute]
+pub fn cgp_index(args: TokenStream, item: TokenStream) -> TokenStream {
+    parse_macro_input!(args as syn::parse::Nothing);
+    index::expand(parse_macro_input!(item as syn::ItemType))
+        .unwrap_or_else(Error::into_compile_error)
+        .into()
+}
 
 struct Graph {
     api: Path,
