@@ -608,15 +608,15 @@ The publisher lends a named receiver to a partition with all five upstream bindi
 
 ## Graph topology {#graph-topology .traceability}
 
-[Connect handlers by explicit dependencies](REQUIREMENTS.md#need-graph-topology) · [Stream feature](ROADMAP.md#stream-graph-stage) · [Workflow](TESTING.md#explicit-provider-checks "Validates") · Handler checks and execution pending.
+[Connect handlers by explicit dependencies](REQUIREMENTS.md#need-graph-topology) · [Stream feature](ROADMAP.md#stream-graph-stage) · [Workflow](TESTING.md#explicit-provider-checks "Validates") · Direct delegation and execution pending.
 
 | Requirement | Design | Task or implementation | Verification | Status |
 | --- | --- | --- | --- | --- |
 | [Keep both products reusable](REQUIREMENTS.md#req-retain-graph-products) | [Graph declaration] | [Graph lookup], [Graph macro] | [Declaration checks] | Documented |
 | [Require unique endpoints](REQUIREMENTS.md#req-reject-graph-keys) | [Graph declaration] | [Graph lookup], [Graph macro] | [Declaration checks] | Documented |
 | [Size ordinary graph queries](REQUIREMENTS.md#req-graph-query-capacity) | [Graph declaration] | [Graph lookup], [Graph macro] | [Declaration checks] | Documented |
-| [Choose producers in edge order](REQUIREMENTS.md#req-order-graph-edges) | [DAG provider] | [Check explicit graph] | [Explicit graph checks] | Planned |
-| [Reject invalid DAG wiring](REQUIREMENTS.md#req-check-graph-edges) | [DAG provider] | [Check explicit graph] | [Explicit graph checks] | Planned |
+| [Choose producers in edge order](REQUIREMENTS.md#req-order-graph-edges) | [DAG provider] | [Explicit wiring] | [Explicit graph checks] | Documented |
+| [Reject invalid DAG wiring](REQUIREMENTS.md#req-check-graph-edges) | [DAG provider] | [Explicit wiring], [Graph planner] | [Explicit graph checks] | Documented |
 | [Delegate directly to a graph](REQUIREMENTS.md#req-delegate-dag) | [DAG provider] | [Compose graph] | [Explicit provider checks] | Planned |
 | [Compose a graph as a handler](REQUIREMENTS.md#req-compose-dag) | [DAG provider] | [Compose graph] | [Explicit provider checks] | Planned |
 | [Reuse explicit edges on a feed](REQUIREMENTS.md#req-stream-explicit-dag) | [DAG provider] | [Compose graph] | [Explicit provider checks] | Planned |
@@ -627,7 +627,7 @@ The publisher lends a named receiver to a partition with all five upstream bindi
 [Graph lookup]: ../crates/main/cgp-graph/src/topology.rs "Implements"
 [Graph macro]: ../crates/main/cgp-graph-macros/src/lib.rs "Implements"
 [Declaration checks]: TESTING.md#graph-declaration-checks "Verifies"
-[Check explicit graph]: ROADMAP.md#check-explicit-dag "Addresses"
+[Explicit wiring]: ../crates/main/cgp-graph/src/dependencies.rs "Implements"
 [Compose graph]: ROADMAP.md#compose-dag-handlers "Addresses"
 [Select graph roles]: ROADMAP.md#bind-dag-roles "Addresses"
 [Explicit graph checks]: TESTING.md#graph-edge-checks "Verifies"
@@ -669,7 +669,7 @@ The publisher lends a named receiver to a partition with all five upstream bindi
 | [Use a fixed application command](REQUIREMENTS.md#req-graph-fixed-command) | [Input resolution] | [Graph planner], [Single-job DAG], [Owned DAG], [Compose graph] | [Graph package checks], [Graph stage checks], [Owned DAG checks], [Explicit provider checks] | Documented |
 | [Return the selected result after drain](REQUIREMENTS.md#req-graph-final-output) | [Input resolution], [DAG wiring] | [Graph planner], [Owned DAG] | [Graph contracts], [Owned DAG checks], [DAG admission checks] | Documented |
 | [Start each reader on its own inputs](REQUIREMENTS.md#req-dag-independent-readers) | [DAG wiring], [Borrowed results] | [Share graph results] | [Graph signature checks] | Planned |
-| [Reject unresolved input types](REQUIREMENTS.md#req-reject-graph-sources) | [Input resolution] | [Check explicit graph] | [Explicit graph checks] | Planned |
+| [Reject unresolved input types](REQUIREMENTS.md#req-reject-graph-sources) | [Input resolution] | [Explicit wiring] | [Explicit graph checks] | Documented |
 | [Keep reader signatures stable](REQUIREMENTS.md#req-borrow-graph-output) | [Borrowed results] | [Borrow one result], [Share graph results] | [Graph signature checks] | Planned |
 | [Join borrowed results in edge order](REQUIREMENTS.md#req-borrow-graph-join) | [Borrowed results] | [Share graph results], [Transfer graph results] | [Graph signature checks] | Planned |
 | [Reject conflicting ownership](REQUIREMENTS.md#req-check-graph-lifetimes) | [Input resolution], [Borrowed results] | [Graph planner], [Borrow one result], [Share graph results] | [Graph contracts], [Graph signature checks] | Partial. Double moves rejected. Borrow checks pending. |

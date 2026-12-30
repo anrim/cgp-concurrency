@@ -124,7 +124,7 @@ cat >> "$consumer/src/main.rs" <<'RS'
 #[cfg(not(feature = "execution"))]
 use r#async as cgp_graph;
 use cgp::field::types::Index;
-use cgp_graph::{Graph, IndexOf, Items};
+use cgp_graph::{DagHandlers, Graph, IndexOf, Items};
 
 type Nodes = Product![Build, LoadPolicy, Inspect, Approve];
 type Edges = Product![(Build, Inspect), (Inspect, Approve), (LoadPolicy, Approve)];
@@ -134,7 +134,10 @@ type Plain = Graph![Nodes, Edges];
 type Indexed = Product![Build, LoadPolicy, Inspect, Approve];
 const _: PhantomData<Index<2>> = PhantomData::<IndexOf<Indexed, Inspect>>;
 const _: PhantomData<Nodes> = PhantomData::<Indexed<Items>>;
-const _: PhantomData<Plain> = PhantomData::<Graph![Indexed, Edges]>;
+type ByIndex = Graph![Indexed, Edges];
+const _: PhantomData<Plain> = PhantomData::<ByIndex>;
+const _: () = DagHandlers::<Plain>::check::<App, Publish, Revision, Receipt>();
+const _: () = DagHandlers::<ByIndex>::check::<App, Publish, Revision, Receipt>();
 
 // Use the library's exported table from a different crate, beyond the default limit.
 #[cfg(not(feature = "execution"))]

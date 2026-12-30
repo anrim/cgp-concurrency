@@ -31,7 +31,8 @@ use crate::plan::{Here, There};
 /// List each concrete node type once. An alias names the same node.
 /// Both ends of every edge must name declared nodes.
 /// The graph keeps both products and the node positions in edge order.
-/// `Graph!` does not detect cycles, check handler signatures or run jobs.
+/// Use [`DagHandlers::check`](crate::DagHandlers::check) to check dependency
+/// order, handler signatures and ownership without running any jobs.
 ///
 /// # Limits
 ///

@@ -1,7 +1,8 @@
 # cgp-graph
 
-Use `Graph!` to declare explicit dependencies. Use `Dag` to run handlers
-whose dependencies Rust can infer from their input and output types.
+Declare explicit dependencies with `Graph!` and check them with
+`DagHandlers::check`. Use `Dag` to run handlers whose dependencies Rust
+can infer from their input and output types.
 
 ## Declare nodes and edges
 
@@ -24,6 +25,16 @@ type ReleaseGraph = Graph![Nodes, Edges];
 Rust rejects duplicate nodes and unknown endpoints at declaration.
 Ordinary products default to 16 nodes and 16 edges.
 `Graph![Nodes, Edges; edges = 32]` raises only the edge limit.
+
+## Check explicit dependencies
+
+If two handlers both return a score, the edges tell the next handler
+which score comes first. For example, `Product![(Backup, Compare),
+(Primary, Compare)]` gives `Compare` the backup score first.
+
+Each root takes the request. A single edge passes a whole result, even a
+product. Several edges form a product in incoming edge order. Each result
+can move once. List producers before consumers and put the final handler last.
 
 ## Find a node by type
 
@@ -90,19 +101,20 @@ and the `Receipt` result at compile time.
 | --- | --- |
 | Declare nodes and edges with `Graph!` | Default |
 | Look up a node with `#[cgp_index]` and `IndexOf` | Default |
+| Check explicit dependencies and the result with `DagHandlers::check` | Default |
 | Check inferred inputs and the result with `Dag::check` | Default |
 | Run one request with `Dag::handle` | `execution` |
 | Process a stream with `Dag::stream` | `execution` |
 
 ## Check a graph
 
-The smallest graph returns its input. Checking it needs no executor.
+The smallest graph returns its input. Both checks work without an executor.
 
 ```rust
 extern crate cgp_core as cgp;
 
 use cgp::prelude::*;
-use cgp_graph::Dag;
+use cgp_graph::{Dag, DagHandlers, Graph};
 use cgp_handler::ReturnInput;
 
 struct App;
@@ -110,13 +122,18 @@ impl HasErrorType for App {
     type Error = ();
 }
 
-type Echo = Dag<Product![ReturnInput]>;
-const _: () = Echo::check::<App, (), u32, u32, _>();
+type Nodes = Product![ReturnInput];
+type Edges = Product![];
+type Echo = DagHandlers<Graph![Nodes, Edges]>;
+const _: () = Echo::check::<App, (), u32, u32>();
+
+type Inferred = Dag<Nodes>;
+const _: () = Inferred::check::<App, (), u32, u32, _>();
 ```
 
 Pass the application, command, input and expected output to `check`.
-Leave `_` for Rust to infer the connections. A type alias alone doesn't
-check them. In generic code, use a `DagPlan` bound.
+A type alias alone doesn't check them. With `Dag`, add `_` for Rust to infer
+the connections or use a `DagPlan` bound in generic code.
 
 - Each input must have one source, either the request or an earlier
   output. Two matching sources make the input ambiguous.
