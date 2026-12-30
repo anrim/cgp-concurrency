@@ -111,7 +111,7 @@ for future work.
 | [Own a task and await its outcome](TRACEABILITY.md#owned-task){#case-owned-task .verification .validation} | [Owner scenarios](../crates/tests/cgp-concurrency-tests/tests/task_ownership/scenarios.rs) cover cancellation and interrupted drain on all four spawned configurations, with separate [executor-loss cases](../crates/tests/cgp-concurrency-tests/tests/task_ownership/executor_loss.rs). | The [custom Tokio owner](../crates/tests/cgp-concurrency-tests/tests/task_ownership/native_control.rs) interrupts its wait after signalling cancellation, resumes it and receives the result. The [Smol worker](../crates/main/cgp-concurrency/examples/spawn.rs) acknowledges shutdown. |
 | [Account for every job in a group at shutdown](TRACEABILITY.md#job-group){#case-job-group .verification .validation} | [Fork](../crates/tests/cgp-concurrency-tests/tests/fork_handlers.rs), [partial admission](../crates/tests/cgp-concurrency-tests/tests/fork_handlers/admission.rs) and [shared cancellation](../crates/tests/cgp-concurrency-tests/tests/fork_handlers/cancellation.rs) exercise all four spawned configurations. [Pre-cancelled submissions](#tagged-calls-and-group-shutdown) start one job or refuse it, depending on the operation. | One signal [stops two groups](../crates/tests/cgp-concurrency-tests/tests/fork_handlers/cancellation.rs). One finishes while the other waits. The [pipeline example](../crates/main/cgp-concurrency/examples/fork_pipeline.rs) runs on all four spawned configurations. |
 | [Attach one graph to one request or a feed](TRACEABILITY.md#graph-stage){#case-graph-stage .verification .validation} | [Single jobs](#graph-stage-checks), [owned joins](#graph-owned-checks) and [concurrent drain](#dag-admission-checks) run inline and on both runtimes’ local and worker executors. | The [inline publisher](../crates/main/cgp-graph/examples/revisions.rs) resumes an interrupted read, receives the draft error and checks the next revision before closing the feed. |
-| [Connect handlers by explicit dependencies](TRACEABILITY.md#graph-topology){#case-graph-topology .verification .validation} | [Product checks](#graph-declaration-checks) cover both builds. [Handler checks](#graph-edge-checks) remain open. | Pending direct delegation, reversed inputs and a feed through the same provider. |
+| [Connect handlers by explicit dependencies](TRACEABILITY.md#graph-topology){#case-graph-topology .verification .validation} | [Product checks](#graph-declaration-checks) and [handler checks](#graph-edge-checks) cover ordinary and indexed graphs with and without execution. | [Task 1.9](#explicit-provider-checks) still needs direct delegation, composition and reversed inputs on a request and a feed. |
 | [Reuse indexed nodes across graphs](TRACEABILITY.md#graph-generics){#case-graph-generics .verification .validation} | [Product lookup](#graph-index-checks) and [index selection](#graph-indexed-edge-checks) compile with and without execution. [Open aliases](#graph-generic-checks) remain planned. | Pending downstream delegation and composition with two provider choices. |
 | [Supply inputs to graph handlers](TRACEABILITY.md#graph-signatures){#case-graph-signatures .verification .validation} | [Signature checks](#graph-package-checks) cover input types. [Owned joins](#graph-owned-checks) and [per-request limits](#dag-admission-checks) run in all five modes. | The [inline approval](../crates/main/cgp-graph/examples/publish.rs) takes the inspection report before the policy and returns receipts on both sides of a failed lookup. [Shared readers](#graph-type-checks) remain open. |
 | [Reuse checks in nested branches](TRACEABILITY.md#graph-branches){#case-graph-branches .verification .validation} | [Budget and early result checks](#graph-branch-checks) are pending in all five modes. | Hold a license job after its verdict is ready. Log the verdict early and publish only after the whole request succeeds. |
@@ -1695,22 +1695,30 @@ cargo +nightly-2026-10-17 test --locked -p cgp-graph --doc
 
 #### Check explicit dependencies {#graph-edge-checks .verification .validation}
 
-The [stream feature](ROADMAP.md#stream-graph-stage) covers both
+The [provider contracts](../crates/main/cgp-graph/tests/dependencies.rs)
+check `Primary`, `Backup` and `Compare` with `check_components!`. Both
 [ordinary](TRACEABILITY.md#graph-topology) and [indexed](TRACEABILITY.md#graph-generics)
-node products. Preserve the lifecycle tests when changing the provider.
+graphs pass `DagHandlers::check` without an executor. The [path assertions](../crates/main/cgp-graph/src/dependencies.rs)
+reverse the two edges and require the selected producers to swap even
+though both return `Score`. A three-input join checks the exact product
+type with an edge to another node between two inputs. An indexed chain checks
+18 distinct steps and 17 edges without capacity settings.
 
-- **Products.** [Declaration checks](#graph-declaration-checks) cover the
-  topology. Checking and running the declared graph remain open.
-- **Signatures.** With execution disabled, use `DagHandlers::check` for
-  roots, a whole product on one edge and a join in incoming edge order.
-  Reverse the edges from two providers returning `Score` and check that
-  their positions at the join swap. Check the same paths
-  and ownership errors with both lookup methods. A repeated edge that
-  moves the same result twice must fail. Check an indexed chain of 18
-  nodes and 17 edges without capacity settings.
-  Pair each valid case with a compile failure for an empty list, a self
-  or forward edge, an incompatible handler, a double move or a wrong
-  result. Verify the intended diagnostic as in the [handler checks](#match-checks).
+The [pipe check](../crates/main/cgp-graph/tests/plan.rs) passes a whole
+product on one edge. The [downstream build](#graph-package-checks) checks
+the publishing graph with both lookup methods, with and without execution.
+
+The [negative examples](../crates/main/cgp-graph/src/dependencies.md)
+require `E0271` for an omitted edge, swapped inputs or a wrong result.
+Empty graphs, self or forward edges, unsupported commands and repeated
+moves require `E0277`. The ownership
+cases repeat an edge with both lookup methods and send one result to two
+consumers. Pinned nightly checks the error codes.
+
+```sh
+cargo check --locked -p cgp-graph --tests
+cargo +nightly-2026-10-17 test --locked -p cgp-graph --doc dependencies::DagHandlers
+```
 
 ##### Delegate and compose an explicit graph {#explicit-provider-checks .verification .validation}
 

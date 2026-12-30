@@ -658,8 +658,8 @@ for the same providers and ordered edges.
 
 ### Run a graph as a handler {#dag-handler-plan .design}
 
-The next [signature check](ROADMAP.md#check-explicit-dag) will consume the
-declared graph.
+Check the declared graph against the application, command, request and
+expected result. This needs no executor.
 
 ```rust
 use cgp_graph::DagHandlers;
@@ -668,12 +668,16 @@ type Release = DagHandlers<ReleaseGraph>;
 const _: () = Release::check::<App, Publish, Revision, Receipt>();
 ```
 
-`DagHandlers` converts each node’s incoming edges into private input
-paths. Zero edges select the request, one passes the whole result and
-several form a product. Check each `Handler` against the application, command
-and selected inputs. Reject an empty graph, a self or forward edge, a type
-mismatch or a second move. Requiring each producer to precede its consumer
-rules out cycles without sorting. Checking needs no executor.
+[`DagHandlers`](../crates/main/cgp-graph/src/dependencies.rs) groups incoming
+edges by destination, preserving their order. Zero edges select the request,
+one passes a whole result and several form a product. Each producer must
+precede its consumer, which rules out cycles without sorting.
+
+For each `Handler`, the checker translates the producer positions into
+paths through earlier results. The [same checks](TESTING.md#graph-edge-checks)
+verify each move and the final result for ordinary and indexed graphs.
+
+**Planned delegation and composition.** Bind the graph as a provider.
 
 ```rust
 delegate_and_check_components! {
@@ -694,7 +698,8 @@ the same input to the graph and its sibling. Attach the graph to a native
 feed through the [same stage](#graph-stream-driver) as a direct call.
 Reuse the existing readiness, cancellation, ownership and drain rules.
 
-By default the node types are the handlers. For configurable providers use
+**Planned role selection.** By default the node types are the handlers.
+For configurable providers use
 `DagHandlers<ReleaseGraph, UseContext>` with role types in `Nodes` and
 `Edges`. The context delegates each role to its handler. For example,
 `Build` can select a cached build in one application. Two roles can select

@@ -18,6 +18,11 @@ to resolve every edge without either search limit. The graph type stays
 the same. `IndexOf<Nodes, Key>` gives the key’s zero-based position as a CGP
 `Index<N>`. `Nodes<Items>` recovers the original product.
 
+[`DagHandlers::check`](crates/main/cgp-graph/README.md#check-explicit-dependencies)
+checks ordinary and indexed graphs without an executor. Edges select the
+producer and join order even when results share a type. Rust rejects invalid
+dependencies, incompatible handlers, repeated moves and a wrong result type.
+
 [`cgp-graph`](crates/main/cgp-graph/examples/publish.rs) connects handlers
 by their input and output types. Check a flat DAG without an executor.
 Rust rejects missing, forward and ambiguous dependencies at compile time.

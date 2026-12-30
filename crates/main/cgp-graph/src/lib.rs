@@ -54,12 +54,14 @@ assert_eq!(results.next().await, None);
 
 extern crate cgp_core as cgp;
 
+mod dependencies;
 #[cfg(feature = "execution")]
 mod execution;
 mod index;
 mod plan;
 mod topology;
 
+pub use dependencies::DagHandlers;
 pub use index::{IndexOf, Items, cgp_index};
 
 #[doc(hidden)]

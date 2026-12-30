@@ -33,8 +33,8 @@ Run one request or a live feed. Use a graph for explicit dependencies and a para
   [`#[cgp_index]`](TESTING.md#graph-index-checks) lets `IndexOf<Nodes, Key>` find a node’s position. `Nodes<Items>` recovers the original product.
 - [x] [**1.7 Resolve indexed edges.**]{#resolve-indexed-graph .task} *M*
   [`Graph![Nodes, Edges]`](TESTING.md#graph-indexed-edge-checks) detects the index and resolves every edge without search limits. The graph type stays the same.
-- [ ] [**1.8 Check explicit dependencies.**]{#check-explicit-dag .task} *M*
-  `DagHandlers::check` verifies both forms without an executor. Join results of the same type in edge order and reject invalid dependencies or moves.
+- [x] [**1.8 Check explicit dependencies.**]{#check-explicit-dag .task} *M*
+  [`DagHandlers::check`](TESTING.md#graph-edge-checks) verifies both forms without an executor. Edges set the input order even when results share a type.
 - [ ] [**1.9 Delegate and compose a graph.**]{#compose-dag-handlers .task} *M*
   [Replace `Dag` with `DagHandlers`](TESTING.md#explicit-provider-checks). Bind `HandlerComponent` directly, run a request or feed and compose explicit graphs in pipes and parallel groups.
 - [ ] [**1.10 Select handlers by role.**]{#bind-dag-roles .task} *S*

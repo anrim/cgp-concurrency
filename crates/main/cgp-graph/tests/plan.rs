@@ -5,7 +5,7 @@ use core::cell::Cell;
 
 use cgp::component::UseContext;
 use cgp::prelude::*;
-use cgp_graph::{Dag, DagPlan};
+use cgp_graph::{Dag, DagHandlers, DagPlan, Graph};
 use cgp_handler::{Handler, HandlerComponent, PipeHandlers, ReturnInput};
 
 struct App;
@@ -53,12 +53,15 @@ fn accepts_a_generic_handler_without_requiring_clone_send_or_static() {
 #[test]
 fn a_pipe_supplies_one_product_to_a_delegated_consumer() {
     type Read = PipeHandlers<Product![ReturnInput, Decode]>;
-    type Pipeline = Dag<Product![Read, UseContext]>;
+    type Nodes = Product![Read, UseContext];
+    type Pipeline = Dag<Nodes>;
+    type Explicit = DagHandlers<Graph![Nodes, Product![(Read, UseContext)]]>;
 
     fn require_plan<'a, Proof>(_: Source<'a>)
     where
         Pipeline: DagPlan<App, Parse, Source<'a>, Proof, Output = bool>,
     {
+        Explicit::check::<App, Parse, Source<'a>, bool>();
     }
 
     require_plan(Source(&Cell::new(1)));
