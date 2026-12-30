@@ -608,7 +608,7 @@ Each `(From, To)` pair in `Edges` sends a result from one node to another.
 Independent nodes can run in either order.
 
 ```rust
-use cgp_graph::{DagHandlers, Graph};
+use cgp_graph::Graph;
 
 type Nodes = Product![Build, LoadPolicy, Inspect, Approve];
 type Edges = Product![
@@ -617,9 +617,6 @@ type Edges = Product![
     (LoadPolicy, Approve),
 ];
 type ReleaseGraph = Graph![Nodes, Edges];
-type Release = DagHandlers<ReleaseGraph>;
-
-const _: () = Release::check::<App, Publish, Revision, Receipt>();
 ```
 
 ```text
@@ -647,11 +644,29 @@ or set both with `Graph![Nodes, Edges; nodes = 24, edges = 32]`.
 Unused queries disappear from the resolved type. Larger settings increase
 compiler work and leave the runtime job limit unchanged.
 
-[Indexed products](#graph-index-plan) use the same graph declaration.
+The [macro helper](../crates/main/cgp-graph-macros/src/lib.rs) emits a
+query for each edge slot. Rust infers each endpoint’s position from
+the product. Looking up every node in its own product also catches
+duplicates that no edge uses. The [lookup](../crates/main/cgp-graph/src/topology.rs)
+uses CGP `HasType` and `Index` to turn each position into a private
+`Here` or `There` path. Each additional hexadecimal digit extends the
+range without changing the graph type.
+
+[Indexed products](#graph-index-plan) will use the same graph declaration.
 Only the node declaration changes. Both paths produce the same graph type
 for the same providers and ordered edges.
 
 ### Run a graph as a handler {#dag-handler-plan .design}
+
+The next [signature check](ROADMAP.md#check-explicit-dag) will consume the
+declared graph.
+
+```rust
+use cgp_graph::DagHandlers;
+
+type Release = DagHandlers<ReleaseGraph>;
+const _: () = Release::check::<App, Publish, Revision, Receipt>();
+```
 
 `DagHandlers` converts each node’s incoming edges into private input
 paths. Zero edges select the request, one passes the whole result and
@@ -926,10 +941,10 @@ jobs and preserve the first cause for that request.
 
 ### Graph package boundary {#graph-extraction .design}
 
-`cgp-graph` owns the topology, type checks and handler adapter. The current
-checker depends on `cgp-core` and `cgp-handler`. Expose `Graph!` and
-`DagHandlers` through `cgp-graph`. Keep procedural expansion in
-`cgp-graph-macros` and product lookup independent of execution.
+`cgp-graph` owns the topology, type checks and handler adapter. Its default
+build uses `cgp-core`, `cgp-handler` and `cgp-graph-macros`. Import `Graph!`
+from `cgp-graph`. The helper expands the declaration at compile time.
+Product lookup works without execution.
 The [node index](ROADMAP.md#index-graph-nodes) will expose `#[cgp_index]`
 and `Items` through the same crate. Callers need no direct macro dependency.
 

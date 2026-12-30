@@ -1,12 +1,35 @@
 # cgp-graph
 
-A `Dag` connects CGP handlers by type. Each job can start when its inputs
-and a job slot are available. The last handler supplies the result.
+Use `Graph!` to declare explicit dependencies. Use `Dag` to run handlers
+whose dependencies Rust can infer from their input and output types.
+
+## Declare nodes and edges
+
+The edge `(Build, Inspect)` means `Inspect` depends on `Build`.
+
+```rust
+extern crate cgp_core as cgp;
+
+use cgp::prelude::*;
+use cgp_graph::Graph;
+
+struct Build;
+struct Inspect;
+
+type Nodes = Product![Build, Inspect];
+type Edges = Product![(Build, Inspect)];
+type ReleaseGraph = Graph![Nodes, Edges];
+```
+
+Rust rejects duplicate nodes and unknown endpoints at declaration.
+The defaults are 16 nodes and 16 edges.
+`Graph![Nodes, Edges; edges = 32]` raises only the edge limit.
 
 ## Publish a revision
 
 The [publishing example][publish] gives each revision two job slots.
-`Build` and `LoadPolicy` can start together.
+Each job can start when its inputs and a slot are available. `Build`
+and `LoadPolicy` can start together. The last handler supplies the result.
 
 ```text
            ┌─ Build ─→ Image ─→ Inspect ─→ Report ─┐
@@ -35,10 +58,10 @@ and the `Receipt` result at compile time.
 
 | Operation | `cgp-graph` feature |
 | --- | --- |
-| Declare a graph | Default |
-| Check its inputs and result at compile time | Default |
-| Run one request with `handle` | `execution` |
-| Process a stream with `stream` | `execution` |
+| Declare nodes and edges with `Graph!` | Default |
+| Check inferred inputs and the result with `Dag::check` | Default |
+| Run one request with `Dag::handle` | `execution` |
+| Process a stream with `Dag::stream` | `execution` |
 
 ## Check a graph
 

@@ -9,7 +9,7 @@ check() {
     local edges actual
     for edges in normal,build normal,build,dev; do
         actual=$(cargo tree "${package[@]}" "$@" --edges "$edges" --prefix none --format '{p}' |
-            awk '$1 ~ /^((cgp-concurrency-)?(smol|tokio)|cgp-graph|cgp-concurrency-macros)$/ {print $1}' |
+            awk '$1 ~ /^((cgp-concurrency-)?(smol|tokio)|cgp-graph(-macros)?|cgp-concurrency-macros)$/ {print $1}' |
             LC_ALL=C sort -u | paste -sd ' ' -)
         if [[ "$actual" != "$expected" ]]; then
             echo "Facade ${*:-defaults} ($edges): expected [${expected}], found [${actual}]" >&2
@@ -110,6 +110,14 @@ cgp-core = "0.8"
 cgp-handler = "0.8"
 EOF
 cp crates/main/cgp-graph/examples/publish.rs "$consumer/src/main.rs"
+# A caller needs no direct dependency on the procedural macro crate.
+cat >> "$consumer/src/main.rs" <<'RS'
+use cgp_graph::Graph;
+
+type Nodes = Product![Build, LoadPolicy, Inspect, Approve];
+type Edges = Product![(Build, Inspect), (Inspect, Approve), (LoadPolicy, Approve)];
+const _: PhantomData<Graph![Nodes, Edges]> = PhantomData;
+RS
 check_consumer
 
 # A caller can enable DAG execution independently of either runtime.
