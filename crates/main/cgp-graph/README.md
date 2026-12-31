@@ -139,6 +139,42 @@ Even a job whose output goes unused can fail the request.
   If already cancelled, a feed reads nothing and a direct call returns
   the cancellation error.
 
+## Select handlers by role
+
+With `UseContext`, nodes name roles. The application picks a handler
+for each role in `delegate_components!`. Two roles can use the same
+handler and still supply separate results.
+
+```rust
+extern crate cgp_core as cgp;
+use cgp::component::UseContext;
+use cgp::prelude::*;
+use cgp_graph::{DagHandlers, Graph};
+use cgp_handler::ReturnInput;
+
+struct App;
+impl HasErrorType for App {
+    type Error = ();
+}
+
+struct Primary;
+struct Backup;
+struct Collect;
+type Roles = Product![Primary, Backup, Collect];
+type Edges = Product![(Backup, Collect), (Primary, Collect)];
+type Review = DagHandlers<Graph![Roles, Edges], UseContext>;
+
+delegate_components! {
+    App {
+        [Primary, Backup, Collect]: ReturnInput,
+    }
+}
+const _: () = Review::check::<App, (), u32, Product![u32, u32]>();
+```
+
+Change a binding to replace a handler without editing the graph.
+The application’s `TypeProviderComponent` stays free for other uses.
+
 ## Find a node by type
 
 Ordinary products allow 16 nodes and 16 edges by default. Raise either

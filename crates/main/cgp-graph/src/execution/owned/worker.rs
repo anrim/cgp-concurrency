@@ -12,7 +12,6 @@ use futures_util::stream::once;
 
 use super::super::single_result;
 use super::{JobLimit, NonEmpty, Pull, Request, Roots, Run, Store, handoff};
-use crate::DagHandlers;
 use crate::dependencies::{CheckedJob, Unused, Wiring};
 
 #[cgp::macros::blanket_trait]
@@ -116,8 +115,8 @@ where
     }
 }
 
-impl<App, Code, Input, First, Tail, Edges, Positions, Name, Output, List, Uses>
-    SendHandler<App, Code, Input> for DagHandlers<NonEmpty<First, Tail, Edges, Positions, Name>>
+impl<App, Code, Input, First, Tail, Edges, Positions, Bindings, Name, Output, List, Uses>
+    SendHandler<App, Code, Input> for NonEmpty<First, Tail, Edges, Positions, Bindings, Name>
 where
     Self: Handler<App, Code, Input, Output = Output>,
     App: WorkerApp
@@ -126,7 +125,7 @@ where
     Tail: JobLimit<App>,
     Input: Send,
     Output: Send,
-    NonEmpty<First, Tail, Edges, Positions>:
+    NonEmpty<First, Tail, Edges, Positions, Bindings>:
         Wiring<App, Code, Input, Output = Output, Jobs = List, Roots = Uses>,
     List: WorkerJobs<App, Code, Roots<Input, Uses>, Output>,
 {

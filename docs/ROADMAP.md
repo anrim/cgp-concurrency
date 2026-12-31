@@ -37,8 +37,8 @@ Run one request or a live feed. Use a graph for explicit dependencies and a para
   [`DagHandlers::check`](TESTING.md#graph-edge-checks) verifies both forms without an executor. Edges set the input order even when results share a type.
 - [x] [**1.9 Delegate and compose a graph.**]{#compose-dag-handlers .task} *M*
   Delegate requests directly to [`DagHandlers`](TESTING.md#explicit-provider-checks), attach a feed or compose graphs in pipes and parallel groups.
-- [ ] [**1.10 Select handlers by role.**]{#bind-dag-roles .task} *S*
-  Swap a provider or bind two roles to one handler without changing the graph.
+- [x] [**1.10 Select handlers by role.**]{#bind-dag-roles .task} *S*
+  [Context bindings](TESTING.md#graph-role-checks) let two roles share a handler or swap providers without changing the graph.
 - [ ] [**1.11 Export a generic graph.**]{#index-generic-graph .task} *M*
   Leave provider parameters open. Each caller can delegate and compose the graph with its own checked edges, without a sample type.
 

@@ -668,13 +668,15 @@ overlap (`E0119`). Give one graph a distinct type with
 `Graph![Nodes, Edges; name = Symbol!("release")]`. The name defaults to
 `()` and has no effect on execution.
 
-**Planned role selection.** By default the node types are the handlers.
-For configurable providers use
-`DagHandlers<ReleaseGraph, UseContext>` with role types in `Nodes` and
-`Edges`. The context delegates each role to its handler. For example,
-`Build` can select a cached build in one application. Two roles can select
-one implementation and still have different edges. This selection is
-independent of the application’s executor and job limit.
+**Select handlers by role.** By default, each node is its own handler.
+With [`DagHandlers<ReleaseGraph, UseContext>`](../crates/main/cgp-graph/README.md#select-handlers-by-role),
+the application binds each role in `delegate_components!`. Two roles can use
+the same handler and keep separate results.
+
+CGP’s `MapType` selects `UseType<Node>` for a direct handler or `UseContext`
+for a role. The latter reads the binding through `UseDelegatedType<App>`
+and leaves the application’s `TypeProviderComponent` free. Only the
+selected handlers need worker bindings.
 
 ### Index a node product {#graph-index-plan .design}
 

@@ -1,6 +1,54 @@
 ## Execution checks
 
 <details>
+<summary>A role needs a compatible binding</summary>
+
+`Validate` handles `Publish` directly. If Rust reports a missing
+`UseContext: TypeProvider<UseDelegatedType<App>, Validate>` bound, add
+`Validate: Validate` to the application's `delegate_components!` table
+or bind the role to another compatible handler.
+
+```compile_fail,E0277
+# extern crate cgp_core as cgp;
+# mod contract {
+# include!(concat!(env!("CARGO_MANIFEST_DIR"), "/examples/revisions.rs"));
+use cgp::component::UseContext;
+type ByRole = DagHandlers<Graph![Product![Validate], Product![]], UseContext>;
+check_components! {
+    #[check_providers(Check, ByRole)]
+    App { HandlerComponent: (Publish, u32) }
+}
+# }
+```
+
+`Build` produces an `Image`. Binding `Scan` to `LoadPolicy` fails because
+that handler takes a `Revision`. Binding it to `Inspect` would work.
+
+```compile_fail,E0277
+# extern crate cgp_core as cgp;
+# mod contract {
+# include!(concat!(env!("CARGO_MANIFEST_DIR"), "/examples/publish.rs"));
+use cgp::component::UseContext;
+struct Compile;
+struct Scan;
+type Roles = Product![Compile, Scan];
+type Verify = DagHandlers<Graph![Roles, Product![(Compile, Scan)]], UseContext>;
+delegate_components! {
+    App {
+        Compile: Build,
+        Scan: LoadPolicy,
+    }
+}
+check_components! {
+    #[check_providers(Verify)]
+    App { HandlerComponent: (Publish, Revision) }
+}
+# }
+```
+
+</details>
+
+<details>
 <summary>Check two graphs that have the same edges</summary>
 
 Check both graphs and their parallel composition under the same command.
@@ -88,7 +136,7 @@ check_components! {
 The first graph is valid. The second fails because without `(Build, Inspect)`,
 `Inspect` receives the original `Revision` instead of an `Image`.
 
-```compile_fail,E0271
+```compile_fail,E0277
 # extern crate cgp_core as cgp;
 # mod contract {
 # include!(concat!(env!("CARGO_MANIFEST_DIR"), "/examples/publish.rs"));

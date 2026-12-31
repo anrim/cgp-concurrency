@@ -662,17 +662,45 @@ mod scores {
         check::<Graph![Nodes, Reverse; nodes = 3, edges = 2]>(1, (8, 7));
     }
 
-    #[cfg(any(feature = "tokio", feature = "smol"))]
     mod tasks {
+        use cgp::component::UseContext;
         use cgp_handler::PipeHandlers;
 
         use super::*;
+        use crate::bindings::InlineApp;
+        #[cfg(any(feature = "tokio", feature = "smol"))]
         use crate::executor::App as ExecutorApp;
 
+        #[cfg(any(feature = "tokio", feature = "smol"))]
         impl_send_handler!([R: Send + Sync, const N: u8] (ExecutorApp<Arc<R>>, (), Input) for Score<N>);
 
-        type Echo = DagHandlers<Graph![Product![ReturnInput], Product![]; name = Symbol!("echo")]>;
-        type PrimaryFirst = DagHandlers<Graph![Nodes, Forward; name = Symbol!("scores")]>;
+        // Only the selected jobs implement SendHandler. Roles carry no executor bounds.
+        struct Primary;
+        struct Backup;
+        struct Collect;
+
+        delegate_components! {
+            InlineApp {
+                Primary: Score<0>,
+                Backup: Score<1>,
+                Collect: ReturnInput,
+            }
+        }
+
+        #[cfg(any(feature = "tokio", feature = "smol"))]
+        delegate_components! {
+            <R> ExecutorApp<R> {
+                Primary: Score<0>,
+                Backup: Score<1>,
+                Collect: ReturnInput,
+            }
+        }
+
+        type Roles = Product![Primary, Backup, Collect];
+        type Edges = Product![(Primary, Collect), (Backup, Collect)];
+        type Echo =
+            DagHandlers<Graph![Product![Collect], Product![]; name = Symbol!("echo")], UseContext>;
+        type PrimaryFirst = DagHandlers<Graph![Roles, Edges; name = Symbol!("scores")], UseContext>;
         type BackupFirst = DagHandlers<Graph![Nodes, Reverse]>;
         type Pipe = PipeHandlers<Product![Echo, BackupFirst]>;
         type Both = ParallelHandlers<Product![Echo, PrimaryFirst]>;
@@ -691,7 +719,7 @@ mod scores {
         }
 
         macro_rules! compositions {
-            (true, $worker:literal) => {
+            ($_spawned:literal, $worker:literal) => {
                 #[test]
                 fn parallel_branches_receive_the_same_request() {
                     run(1, async |app| {
@@ -731,6 +759,6 @@ mod scores {
             };
         }
 
-        crate::bindings::spawned_executors!(compositions);
+        crate::bindings::all_executors!(compositions);
     }
 }

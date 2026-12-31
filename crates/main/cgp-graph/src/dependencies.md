@@ -28,8 +28,52 @@ const _: () = Review::check::<App, Evaluate, Request, bool>();
 # }
 ```
 
+## Select handlers by role
+
+By default, each node is its own handler. With `UseContext`, the application
+binds each role to a handler. To swap a handler, change only its binding.
+Two roles can use the same handler and still produce separate results.
+
+```rust
+# extern crate cgp_core as cgp;
+# mod example {
+# include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/scores.rs"));
+use cgp::component::UseContext;
+use cgp_graph::{DagHandlers, Graph};
+
+struct Left;
+struct Right;
+struct Decide;
+type Roles = Product![Left, Right, Decide];
+type Edges = Product![(Left, Decide), (Right, Decide)];
+type Review = DagHandlers<Graph![Roles, Edges], UseContext>;
+
+delegate_components! {
+    App {
+        Left: Primary,
+        Right: Backup,
+        Decide: Compare,
+    }
+}
+const _: () = Review::check::<App, Evaluate, Request, bool>();
+# }
+```
+
 <details>
 <summary>Examples that fail to compile</summary>
+
+Every role needs a binding, even when the role itself implements `Handler`.
+
+```compile_fail,E0277
+# extern crate cgp_core as cgp;
+# mod example {
+# include!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/scores.rs"));
+# use cgp::component::UseContext;
+# use cgp_graph::{DagHandlers, Graph};
+type ScoreJob = DagHandlers<Graph![Product![Primary], Product![]], UseContext>;
+const _: () = ScoreJob::check::<App, Evaluate, Request, Score>();
+# }
+```
 
 An empty graph has no result.
 
@@ -74,7 +118,7 @@ const _: () = Forward::check::<App, Evaluate, Request, Score>();
 Without an edge from `Build`, `Inspect` receives a `Revision`. It needs an
 `Image`. Explicit graphs never infer a missing edge.
 
-```compile_fail,E0271
+```compile_fail,E0277
 # extern crate cgp_core as cgp;
 # mod example {
 # include!(concat!(env!("CARGO_MANIFEST_DIR"), "/examples/publish.rs"));
@@ -99,7 +143,7 @@ const _: () = One::check::<App, Preview, Request, Score>();
 
 `Approve` expects the report before the policy.
 
-```compile_fail,E0271
+```compile_fail,E0277
 # extern crate cgp_core as cgp;
 # mod example {
 # include!(concat!(env!("CARGO_MANIFEST_DIR"), "/examples/publish.rs"));

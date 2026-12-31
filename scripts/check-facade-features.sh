@@ -134,6 +134,25 @@ type ByIndex = Graph![Indexed, Edges];
 const _: PhantomData<Release> = PhantomData::<DagHandlers<ByIndex>>;
 const _: () = DagHandlers::<ByIndex>::check::<App, Publish, Revision, Receipt>();
 
+// The same role bindings must check with and without execution enabled.
+use cgp::component::UseContext;
+struct Compile;
+struct Scan;
+type Roles = Product![Compile, Scan];
+type Verify = DagHandlers<Graph![Roles, Product![(Compile, Scan)]], UseContext>;
+delegate_components! {
+    App {
+        Compile: Build,
+        Scan: Inspect,
+    }
+}
+const _: () = Verify::check::<App, Publish, Revision, Report>();
+#[cfg(feature = "execution")]
+check_components! {
+    #[check_providers(Verify)]
+    App { HandlerComponent: (Publish, Revision) }
+}
+
 #[cfg(feature = "execution")]
 const _: () = {
     const fn check<A: cgp_handler::CanHandle<Publish, Revision, Output = Receipt>>() {}

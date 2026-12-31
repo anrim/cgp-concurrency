@@ -20,6 +20,8 @@ const _: () = Release::check::<App, Publish, Revision, Receipt>();
 - [Check dependencies](crates/main/cgp-graph/README.md#check-explicit-dependencies)
   without an executor. Edges select producers and input order, even when
   results have the same type. Each result can move once.
+- [Select handlers by role](crates/main/cgp-graph/README.md#select-handlers-by-role)
+  with `UseContext`. Change a binding without changing the graph.
 - Ordinary products default to 16 nodes and 16 edges. Raise either limit
   or [index the nodes](crates/main/cgp-graph/README.md#find-a-node-by-type)
   with `#[cgp_index]` to remove both limits.
