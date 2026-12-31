@@ -87,3 +87,15 @@ fn the_next_graph_can_feed_a_map_or_an_ordinary_forwarder() {
     assert_eq!(ready(mapped.collect::<Vec<_>>()), [Ok(Ok(Ok(Ok(5))))]);
     assert_eq!(ready(fused.collect::<Vec<_>>()), [Ok(Ok(Ok(5)))]);
 }
+
+#[test]
+fn a_plain_group_feeds_a_single_parameter_adapter_on_both_paths() {
+    type Pair = ParallelHandlers<Product![ReturnInput, ReturnInput]>;
+    type Feed = PipeHandlers<Product![Pair, Fuse]>;
+    let (app, _release) = app();
+    let direct = Feed::compute(&&app, TAG, ()).attach(stream::once(4));
+    let lazy = Feed::stream(&app, TAG, stream::once(4));
+    let expected = [Ok(product![4, 4])];
+    assert_eq!(ready(direct.collect::<Vec<_>>()), expected);
+    assert_eq!(ready(lazy.collect::<Vec<_>>()), expected);
+}

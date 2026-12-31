@@ -51,6 +51,10 @@ If a result-only logger precedes a generic stage, use
 Use CGP’s `PipeHandlers` for nested stages. Attach a source directly
 with `Feed::compute(&&app, tag, ()).attach(source)`.
 
+[**Run parallel checks on a feed**](crates/main/cgp-concurrency/README.md#run-checks-on-a-feed)
+with `ParallelHandlers::stream`. Each item yields one ordered product or
+one error. Use `Map<Checks>` to overlap requests and receive ready results first.
+
 ### Removed
 
 **Breaking.** Removed dynamic graph registration (`HandlerGraph`, `DefineGraph`

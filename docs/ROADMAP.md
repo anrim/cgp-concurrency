@@ -46,8 +46,8 @@ Run one request or a live feed. Use a graph for explicit dependencies and a para
 
 `feat/parallel-streams` · [Parallel checks](TRACEABILITY.md#parallel-checks)
 
-- [ ] [**P1 Run one group per request.**]{#stream-parallel-handlers .task} *S*
-  Attach `ParallelHandlers` directly to a feed. Finish one group before pulling again. Use `Map` to overlap requests.
+- [x] [**P1 Run one group per request.**]{#stream-parallel-handlers .task} *S*
+  [`ParallelHandlers::stream`](TESTING.md#parallel-stream-checks) finishes one group before pulling again. Use `Map` to overlap requests.
 - [ ] [**P2 Pipe graphs through a parallel group.**]{#pipe-parallel-graphs .task} *M*
   Put a group before or after a graph. On cancellation, skip queued calls, drain active work and preserve the first cause.
 

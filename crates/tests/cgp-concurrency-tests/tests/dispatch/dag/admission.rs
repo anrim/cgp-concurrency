@@ -694,7 +694,7 @@ mod scores {
 
     mod tasks {
         use cgp::component::UseContext;
-        use cgp_handler::PipeHandlers;
+        use cgp_handler::{ComputerComponent, PipeHandlers};
 
         use super::*;
         use crate::bindings::InlineApp;
@@ -734,22 +734,113 @@ mod scores {
         type BackupFirst = DagHandlers<Graph![Nodes, Reverse]>;
         type Pipe = PipeHandlers<Product![Echo, BackupFirst]>;
         type Both = ParallelHandlers<Product![Echo, PrimaryFirst]>;
+        type Preview = PipeHandlers<Product![Both, Echo]>;
+        type Ratings = ParallelHandlers<Product![Score<0>, Score<1>]>;
 
-        async fn finish_scores<T>(read: impl Future<Output = T>, probe: Probe, worker: bool) -> T {
+        check_components! {
+            #[check_providers(Both, Ratings)]
+            InlineApp { HandlerComponent: ((), Input) }
+            #[check_trait(CheckParallelStreams)]
+            #[check_providers(Both, Ratings, Preview)]
+            <'a> &'a InlineApp { ComputerComponent: ((), ()) }
+        }
+
+        // Map sends the whole group to a worker. Direct streams send only its jobs.
+        #[cfg(any(feature = "tokio", feature = "smol"))]
+        impl_send_handler!([R: CanSpawnTask + Send + Sync + 'static] (ExecutorApp<Arc<R>>, (), Input) for Ratings);
+
+        async fn start_scores(read: impl Future, probe: &Probe, worker: bool) -> (Start, Start) {
             let mut read = pin!(read);
             let a = during(read.as_mut(), probe.start(worker)).await;
             let b = during(read.as_mut(), probe.start(worker)).await;
-            let (early, late) = if a.job == 0 { (a, b) } else { (b, a) };
-            early.release.try_send(Ok(())).unwrap();
-            during(read.as_mut(), early.release.closed()).await;
-            late.finish(Ok(()));
+            match (a.job, b.job) {
+                (0, 1) => (a, b),
+                (1, 0) => (b, a),
+                jobs => panic!("expected both score branches, got {jobs:?}"),
+            }
+        }
+
+        async fn finish_scores<T>(read: impl Future<Output = T>, probe: Probe, worker: bool) -> T {
+            let mut read = pin!(read);
+            let (first, second) = start_scores(read.as_mut(), &probe, worker).await;
+            // Finish in reverse order so a completion-ordered product would fail.
+            second.release.try_send(Ok(())).unwrap();
+            during(read.as_mut(), second.release.closed()).await;
+            first.finish(Ok(()));
             let result = read.await;
             probe.assert_drained(2);
             result
         }
 
         macro_rules! compositions {
-            ($_spawned:literal, $worker:literal) => {
+            ($spawned:literal, $worker:literal) => {
+                #[test]
+                fn a_group_resumes_after_a_dropped_read_and_continues_after_an_error() {
+                    run(2, async |app| {
+                        let (feed, source) = bounded(2);
+                        let [a, b] = [7, 8].map(|id| enqueue(&feed, id));
+                        let mut rows = pin!(Ratings::stream(app, PhantomData::<()>, source));
+                        assert_eq!(feed.len(), 2);
+                        let (left, right) = start_scores(rows.next(), &a, $worker).await;
+                        assert_eq!(feed.len(), 1);
+                        right.release.try_send(Err("right".into())).unwrap();
+                        // Local tasks share the caller's thread but can finish without a read.
+                        if $spawned {
+                            right.release.closed().await;
+                        } else {
+                            assert!(!right.release.is_closed());
+                        }
+                        assert!(poll_once(rows.next()).await.is_none());
+                        assert!(right.release.is_closed());
+                        left.finish(Err("left"));
+                        assert_eq!(rows.next().await, Some(Err("left".into())));
+                        a.assert_drained(2);
+                        assert_eq!(feed.len(), 1);
+                        let result = finish_scores(rows.next(), b, $worker).await;
+                        assert_eq!(result, Some(Ok(product![8, 9])));
+                        drop(feed);
+                        assert!(rows.next().await.is_none());
+                    });
+                }
+
+                #[test]
+                fn dropping_the_group_releases_both_branches_and_leaves_the_next_input() {
+                    run(2, async |app| {
+                        let (feed, source) = bounded(2);
+                        let a = enqueue(&feed, 1);
+                        let _b = enqueue(&feed, 2);
+                        let mut source = pin!(source);
+                        let (first, second) = {
+                            let mut rows =
+                                pin!(Ratings::stream(app, PhantomData::<()>, source.as_mut()));
+                            start_scores(rows.next(), &a, $worker).await
+                        };
+                        zip(first.release.closed(), second.release.closed()).await;
+                        assert_eq!(source.try_recv().unwrap().revision, 2);
+                    });
+                }
+
+                #[test]
+                fn two_map_slots_can_run_four_checks_and_deliver_the_second_group_first() {
+                    run(2, async |app| {
+                        let (feed, source) = bounded(3);
+                        let [a, b, c] = [1, 2, 3].map(|id| enqueue(&feed, id));
+                        let mut rows = pin!(Map::<Ratings>::stream(app, PhantomData::<()>, source));
+                        let (first, second) = start_scores(rows.next(), &a, $worker).await;
+                        let result = finish_scores(rows.next(), b, $worker).await;
+                        assert_eq!(result, Some(Ok(product![2, 3])));
+                        assert_eq!(feed.len(), 1);
+                        drop(feed);
+                        let result = finish_scores(rows.next(), c, $worker).await;
+                        assert_eq!(result, Some(Ok(product![3, 4])));
+                        first.finish(Ok(()));
+                        second.finish(Ok(()));
+                        assert_eq!(rows.next().await, Some(Ok(product![1, 2])));
+                        a.assert_drained(2);
+                        assert!(rows.next().await.is_none());
+                    });
+                }
+
                 #[test]
                 fn parallel_branches_receive_the_same_request() {
                     run(1, async |app| {
@@ -763,6 +854,20 @@ mod scores {
                         assert_eq!(
                             finish_scores(read, probe, $worker).await,
                             (7, product![7, 8])
+                        );
+
+                        // The following graph receives the entire result of the group.
+                        let (feed, source) = bounded(1);
+                        let probe = enqueue(&feed, 9);
+                        let mut rows = pin!(Preview::stream(app, PhantomData::<()>, source));
+                        let read = async {
+                            let group = rows.next().await.unwrap().unwrap();
+                            let product![echo, scores] = group.unwrap();
+                            (echo.revision, scores)
+                        };
+                        assert_eq!(
+                            finish_scores(read, probe, $worker).await,
+                            (9, product![9, 10])
                         );
                     });
                 }

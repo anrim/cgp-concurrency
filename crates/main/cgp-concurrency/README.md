@@ -476,9 +476,24 @@ input ----+        +--> wait for both --+
 If both branches fail, A's error wins even when B finishes first. Use
 [`Join`](#join-typed-handlers) when the caller needs both errors.
 
-The [provider selection example][provider_selection] maps two checks over
-documents. Each document holds one map slot until both checks finish. A limit
-of two documents allows up to four active checks.
+#### Run checks on a feed
+
+In the [document example][provider_selection], each document is one request.
+`Checks` runs two branches, `CheckBytes` and `CheckLines`. Import `StreamPipeline`
+from the prelude.
+
+| Stream | Documents in progress | Delivery order |
+| --- | --- | --- |
+| `Checks::stream(&limits, tag, stream::iter(documents))` | One | Input order |
+| `Map::<Checks>::stream(&limits, tag, stream::iter(documents))` | Up to `map_limit` | Ready order |
+
+The direct stream needs no map limit. It yields one `Result` per document,
+then waits for the next read. An error leaves the feed open. A following
+stream stage receives the whole `Result`.
+
+With `map_limit` set to two, up to four checks can run. The second document
+can finish first. Its result still lists bytes before lines. A worker map
+also needs `impl_send_handler!` for the whole group.
 
 For nested pipes, see `examples/build/README.md`. Two container tests run
 alongside an upload. The next stage checks all three digests before the pipe
@@ -1039,6 +1054,7 @@ The `runtime` module re-exports the full `cgp-concurrency-runtime` API.
 | Operation | Component | Provider |
 | --- | --- | --- |
 | `CanHandle::handle` | `HandlerComponent` | `PipeHandlers<Stages>` or `ParallelHandlers<Jobs>` |
+| `CanCompute::compute` on `&App` | `ComputerComponent` | Prepare `ParallelHandlers<Jobs>` or a stream pipe, then call `attach(source)` |
 | `HasAsyncExecutor::Executor` | `AsyncExecutorComponent` | `InlineExecution`, `LocalExecution` or `WorkerExecution` |
 | `CanComputeAsync::compute_async` | `AsyncComputerComponent` | `Join<Jobs>`, `CollectMap<Branch, Limit>`, `Map<Branch, Limit>`, `FilterMap<Branch, Limit>` or `Filter<P, Limit>` |
 | `HasForkConfig::fork_child` | `ForkConfigProviderComponent` | Application choice of group spawner and child context |

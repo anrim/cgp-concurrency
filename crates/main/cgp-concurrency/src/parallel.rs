@@ -22,7 +22,6 @@ use crate::{ExecutesHandlers, Join};
 /// and requests abort for pending tasks.
 ///
 /// Use [`Join`] for a fixed list of distinct inputs and individual results.
-/// Use [`crate::Map`] to apply one handler to each item in a finite iterable.
 ///
 /// ```rust
 /// extern crate cgp_core as cgp;
@@ -37,6 +36,31 @@ use crate::{ExecutesHandlers, Join};
 ///     Pipeline::handle(&app, PhantomData::<()>, "image")
 /// ).unwrap();
 /// assert_eq!((a, b), ("image", "image"));
+/// ```
+///
+/// ## Run checks on a stream
+///
+/// With [`crate::StreamPipeline`] in scope, `Checks::stream(&app, tag, source)`
+/// runs the branches for one item at a time. The next read resumes a pending
+/// group or starts the next item. Each group yields one `Result`, including
+/// errors, which a following stream stage receives intact.
+///
+/// To overlap requests, use [`Map::<Checks>::stream`](crate::Map) with a
+/// `map_limit` on the application. Each group holds one slot until delivery.
+/// Workers need [`crate::SendHandler`] for the branches and, when mapping,
+/// for the group itself.
+///
+/// A feed with two branches needs items that can be cloned.
+///
+/// ```compile_fail,E0277
+/// # extern crate cgp_core as cgp;
+/// # use cgp::prelude::*;
+/// # use cgp_concurrency::prelude::*;
+/// struct Owned;
+/// type Both = ParallelHandlers<Product![ReturnInput, ReturnInput]>;
+/// type Feed = futures_util::stream::Empty<Owned>;
+/// fn require_stream<P: StreamPipeline<'static, ErrorOnly<()>, (), Feed>>() {}
+/// require_stream::<Both>();
 /// ```
 ///
 /// ## Select execution on the context

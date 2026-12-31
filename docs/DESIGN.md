@@ -252,22 +252,34 @@ also stages the image in a third branch.
 
 #### Parallel branches and concurrent requests {#parallel-stream-design .design}
 
-`Map<Checks>` already overlaps requests up to `map_limit`. The planned
-[parallel stage](ROADMAP.md#parallel-streams) runs `Checks` directly on
-an open feed without a map limit. For `Checks = ParallelHandlers<Product![Bytes, Lines]>`,
-both checks receive A. The group waits for both, yields one ordered
-product or the first listed error, then waits for demand before reading B.
+Each stream item is one request. `Checks::stream` runs the same parallel group
+for each item. It waits for the caller to ask again before pulling another
+item. An upstream stage may buffer its own inputs.
 
-Reuse the group handler, CGP `Computer` and `AttachStream`. Dropping
-a read leaves the group with the stream. Dropping the stream releases
-the source and stops unfinished branches under the existing join rules.
+```text
+Checks = ParallelHandlers<Product![Bytes, Lines]>
 
-In a stream pipe, the next stage receives the whole `Result`. A graph may
-run before the group, after it or as a branch. Preserve the upstream
-[cancellation mode](#graph-stream-driver) through the group. Once a graph
-starts draining, skip new groups, finish started work and forward the
-terminal cause once per admitted request. An ordinary feed needs no token.
-Each graph used as a parallel branch keeps its own job limit.
+Checks::stream                 A → [Bytes, Lines] → result A, then B
+Map::<Checks>::stream          A → [Bytes, Lines] → result A
+with two slots                 B → [Bytes, Lines] → result B (can arrive first)
+```
+
+The stream [prepares the group](../crates/main/cgp-concurrency/src/stream/parallel.rs)
+as a CGP `Computer`. `AttachStream` connects the preceding stage, budgets
+reads and calls the existing handler with the same tag for each item.
+The stream owns the pending group. Dropping a read leaves it resumable.
+Dropping the stream drops the group and releases the source.
+
+A stream pipe passes each whole `Result` downstream, including errors.
+Graphs used as branches run once per item. Each graph, including a nested
+graph, has its own job limit. The group waits for one result per branch.
+[Sharing a limit across nested graphs](ROADMAP.md#scoped-graph) is planned.
+
+**Planned graph input.** [P2](ROADMAP.md#pipe-parallel-graphs) will let a
+graph feed the group. Preserve the upstream
+[cancellation mode](#graph-stream-driver). Once the graph starts draining,
+skip new groups, finish started work and forward the first terminal cause
+once per admitted request. An ordinary feed needs no token.
 
 #### When a graph adds something {.design}
 

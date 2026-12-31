@@ -5,6 +5,7 @@ use core::num::NonZeroUsize;
 use cgp::prelude::*;
 use cgp_concurrency::prelude::*;
 use cgp_concurrency::stream;
+use futures_lite::StreamExt;
 use futures_lite::future::block_on;
 
 #[derive(HasField)]
@@ -76,6 +77,15 @@ fn main() {
         max_lines: 1,
     };
     let documents = ["draft", "first\nsecond", "a longer draft"];
+    let tag = PhantomData::<()>;
+
+    // Run both checks on one document at a time, then overlap two documents.
+    let one = Checks::stream(&limits, tag, stream::iter(documents));
+    let two = Map::<Checks>::stream(&limits, tag, stream::iter(documents));
+    let ordered = block_on(one.collect::<Vec<_>>());
+    let ready = block_on(two.collect::<Vec<_>>());
+    assert_eq!(ready.len(), documents.len());
+    assert!(ordered.iter().all(|result| ready.contains(result)));
 
     // Only the direct caller needs to name Review.
     let direct = block_on(Review::compute_async(
@@ -93,6 +103,7 @@ fn main() {
         ]
     );
     assert_eq!(delegated, direct);
+    assert_eq!(ordered, direct);
     for (text, result) in documents.into_iter().zip(delegated) {
         match result {
             Ok(product![bytes, lines]) => {

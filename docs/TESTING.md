@@ -84,7 +84,7 @@ for future work.
 | [Pass one handler’s result to the next](TRACEABILITY.md#pipeline){#case-pipeline .verification .validation} | The join rustdoc feeds the result product to a reporting handler. Validation tests check that a rejected input skips subsequent dispatch. | The inline [report](../crates/main/cgp-concurrency/src/join.rs) preserves the server name when the port is invalid. |
 | [Choose a handler or reject an item](TRACEABILITY.md#routing){#case-routing .verification .validation} | [Branch selection](../crates/main/cgp-handler-extra/tests/branch.rs) and [validation](../crates/main/cgp-handler-extra/tests/validate.rs) run on the caller. [Rejection before dispatch](../crates/tests/cgp-concurrency-tests/tests/facade/composition/validation.rs) is checked in all five. | [Log collector](../crates/tests/cgp-concurrency-tests/examples/log_collector.rs) rejects an oversized error before either destination sees it. The caller raises the limit and retries. Alerts receive the error once and storage receives only the routine entry. Both handlers run inline. |
 | [Process records as they arrive on an open stream](TRACEABILITY.md#open-stream){#case-open-stream .verification .validation} | [Source forms](../crates/tests/cgp-concurrency-tests/tests/acceptance/stream_inputs.rs) cover reading a result before closure. [Setup](../crates/tests/cgp-concurrency-tests/tests/facade/handler_streams.rs) checks first-poll attachment. [Composition](../crates/tests/cgp-concurrency-tests/tests/dispatch/stream_map/composition.rs) passes one map’s output through `take(1)` into another. [HTTP placement](../crates/tests/cgp-concurrency-tests/examples/http_logs/tests/executors.rs) checks the source stays with the caller in all five. | [Log preview](../crates/main/cgp-handler-extra/examples/log_preview.rs) reads one warning and resumes for a later arrival. The publisher accepts revision histories in all three source forms inline. |
-| [Run independent checks together](TRACEABILITY.md#parallel-checks){#case-parallel-checks .verification .validation} | Reversed completion and error precedence are gated [for inline joins](../crates/tests/cgp-concurrency-tests/tests/typed_join.rs) and [inline groups](../crates/tests/cgp-concurrency-tests/tests/parallel.rs). Spawned tests cover [local groups](../crates/tests/cgp-concurrency-tests/tests/dispatch/executor/local.rs) and [worker results and panics](../crates/tests/cgp-concurrency-tests/tests/dispatch/executor/combinators.rs). [Branch failure tests](../crates/tests/cgp-concurrency-tests/tests/dispatch/executor/branch_errors.rs) cover all four spawned configurations. | The [join](../crates/tests/cgp-concurrency-tests/tests/typed_join.rs) starts both checks, finishes the second first and returns both outcomes in the requested order. [Open feed checks](#parallel-stream-checks) are pending in all five modes. |
+| [Run independent checks together](TRACEABILITY.md#parallel-checks){#case-parallel-checks .verification .validation} | Reversed completion and error precedence are gated [for inline joins](../crates/tests/cgp-concurrency-tests/tests/typed_join.rs) and [inline groups](../crates/tests/cgp-concurrency-tests/tests/parallel.rs). Spawned tests cover [local groups](../crates/tests/cgp-concurrency-tests/tests/dispatch/executor/local.rs) and [worker results and panics](../crates/tests/cgp-concurrency-tests/tests/dispatch/executor/combinators.rs). [Branch failure tests](../crates/tests/cgp-concurrency-tests/tests/dispatch/executor/branch_errors.rs) cover all four spawned configurations. [Direct and mapped groups](#parallel-stream-checks) run in all five modes. Graph input and cancellation remain open. | The [join](../crates/tests/cgp-concurrency-tests/tests/typed_join.rs) starts both checks, finishes the second first and returns both outcomes in the requested order. |
 | [Read results as they become ready](TRACEABILITY.md#live-results){#case-live-results .verification .validation} | [Ready delivery](../crates/tests/cgp-concurrency-tests/tests/dispatch/executor/stream_map.rs) covers spawned maps. [Ownership](../crates/tests/cgp-concurrency-tests/tests/dispatch/stream_map/ownership.rs) covers all five. [Live selection](../crates/tests/cgp-concurrency-tests/tests/dispatch/stream_map/selection.rs) gates a skip, a match and a predicate error on an open feed across all five. | The [HTTP log workflow](../crates/tests/cgp-concurrency-tests/examples/http_logs/workflow.rs) displays the later sample first, then reports the earlier read error in the [inline acceptance test](../crates/tests/cgp-concurrency-tests/tests/acceptance/http_logs.rs). |
 | [Get a report in input order](TRACEABILITY.md#ordered-report){#case-ordered-report .verification .validation} | [Ordered collection](../crates/tests/cgp-concurrency-tests/tests/map_collections.rs) and [nested limits](../crates/tests/cgp-concurrency-tests/tests/map_collections/admission.rs) use inline gates. Spawned filter tests retain selected results and errors. The five-mode HTTP placement check uses one record and one slot. [Ordered batch tests](../crates/tests/cgp-concurrency-tests/tests/dispatch/executor/ordered_batches.rs) cover all four spawned configurations. | The [file report](../crates/main/cgp-concurrency/examples/flat_map/tests.rs) keeps the first file’s error in the first position even when it finishes last. |
 | [Stop reading once the answer is known](TRACEABILITY.md#search){#case-search .verification .validation} | [Search cases](../crates/main/cgp-handler-extra/tests/search.rs) check the decisive item and unread tail. [Composed searches](../crates/tests/cgp-concurrency-tests/tests/dispatch/input_combinators/search.rs) use borrowed data inline, local values on both runtimes and whole worker jobs on both. | A [second search](../crates/tests/cgp-concurrency-tests/tests/facade/sequential.rs) resumes at the next unread item on the open feed. |
@@ -1959,26 +1959,42 @@ bash scripts/check-facade-features.sh
 
 #### Parallel checks on a feed {#parallel-stream-checks .verification .validation}
 
-The [parallel stream tasks](ROADMAP.md#parallel-streams) extend
-[parallel checks](TRACEABILITY.md#parallel-checks). Recheck the existing
-`feat/parallel-streams` change against the merged graph feature.
+For [P1](ROADMAP.md#stream-parallel-handlers), run the [same two checks](../crates/tests/cgp-concurrency-tests/tests/dispatch/dag/admission.rs)
+inline and on Tokio and Smol local and worker executors. Gate both branches
+and check their threads.
 
-- **P1.** Gate two branches on an open feed without a map limit. Reverse
-  completion and fail both. Expect the first listed error after both
-  finish, then a successful next request. Drop a read and resume it.
-  Drop the stream mid-group and check cleanup and the unread tail.
-  With `Map` and two slots, let B finish before A.
-- **P2.** In a Rust 1.89 probe the group could feed a graph, but a graph
-  feeding a group failed to compile. Check both directions and
-  `Graph → Group → Graph` with `stream` and `compute().attach()`. Include
-  graphs as branches. Check CGP bindings, command and item types.
-  Reject an incompatible stage. Include a borrowed error and a pinned source.
-  Pass an ordinary error as data. Trigger cancellation and failure
-  in both orders. Count skipped calls, await started jobs and
-  require one terminal cause per request with the next input unread.
+- Interrupt a read and finish the second branch first. Spawned branches
+  progress without another read. Inline branches resume on the next poll.
+  When both fail, the first listed error wins. On the next request, both
+  succeed and their results keep declaration order. Drop the stream mid-group
+  and check both branches stop while the borrowed feed retains its next item.
+- With two map slots, hold both checks on A. Finish B before A and admit C
+  only after B is delivered. Each result keeps its branch order.
+- Check the CGP handler and computer bindings. Pipe a pair of graphs into
+  another graph. Pass a group error to both branches of a following group.
+  [Inline checks](../crates/tests/cgp-concurrency-tests/tests/parallel.rs)
+  cover a custom provider without an executor, context selection, borrowed
+  inputs and a delegated group with no map limit. A [plain group](../crates/tests/cgp-concurrency-tests/tests/dispatch/dag/direct.rs)
+  feeds an ordinary `AttachStream<S>` adapter through both attachment methods.
+  Attaching reads nothing. Dropping the stream releases its owned
+  source. Even an empty group must yield to the executor and return one
+  result per request. Check the item types for zero and one consumer at compile
+  time. [Rustdoc](../crates/main/cgp-concurrency/src/parallel.rs) rejects
+  two consumers of a non-cloneable item with `E0277`.
 
-Run inline and on Tokio and Smol local and worker executors. Gate
-progress explicitly and verify placement on the selected executor.
+```sh
+cargo nextest run --locked -p cgp-concurrency-tests --all-features --test parallel --test dispatch -E 'binary(=parallel) | test(dag::admission::scores::)'
+cargo +nightly-2026-10-17 test --locked -p cgp-concurrency --no-default-features --doc -- parallel::ParallelHandlers
+```
+
+**[P2](ROADMAP.md#pipe-parallel-graphs) remains open.** A group feeds a
+graph, but the reverse failed to compile in a Rust 1.89 probe. Check
+both directions and `Graph → Group → Graph` with `stream` and
+`compute().attach()`. Verify command and item types, reject an incompatible
+stage and include a borrowed error and a pinned source. Pass an ordinary
+error as data. Trigger cancellation and failure in both orders. Count
+skipped calls, await started jobs and require one terminal cause per
+request with the next input unread. Repeat in all five execution modes.
 
 #### Borrow a result across handlers {#graph-type-checks .verification .validation}
 

@@ -69,7 +69,7 @@ Only passing evidence for the relevant commit and modes meets the
 
 ## Parallel checks {.traceability}
 
-[Run independent checks together](REQUIREMENTS.md#need-parallel-checks) · [Caller workflow](TESTING.md#case-parallel-checks "Validates") · [Planned feed](TESTING.md#parallel-stream-checks "Validates") · [v0.2.0](../CHANGELOG.md#join-handlers-inline "Addresses")
+[Run independent checks together](REQUIREMENTS.md#need-parallel-checks) · [Parallel streams](ROADMAP.md#parallel-streams) · [Open feed](TESTING.md#parallel-stream-checks "Validates") · [Caller workflow](TESTING.md#case-parallel-checks "Validates") · [v0.2.0](../CHANGELOG.md#join-handlers-inline "Addresses")
 
 | Requirement | Design | Task or implementation | Verification | Status |
 | --- | --- | --- | --- | --- |
@@ -79,9 +79,9 @@ Only passing evidence for the relevant commit and modes meets the
 | [Complete an empty join](REQUIREMENTS.md#req-complete-an-empty-join) | [Branch execution] | [Join] | [Join checks] | Documented |
 | [Release a dropped join](REQUIREMENTS.md#req-release-a-dropped-join) | [Branch execution] | [Join] | [Join ordering] | Documented |
 | [Report the first listed branch error](REQUIREMENTS.md#req-report-the-first-listed-branch-error) | [Pipe handoff] | [Parallel group] · [v0.7.0] | [Branch errors], [Parallel cases] | Documented |
-| [Run parallel checks on a feed](REQUIREMENTS.md#req-parallel-feed) | [Parallel streams] | [Attach a parallel group] | [Parallel stream checks] | Planned |
-| [Read one request per group](REQUIREMENTS.md#req-parallel-demand) | [Parallel streams] | [Attach a parallel group] | [Parallel stream checks] | Planned |
-| [Compose parallel stream stages](REQUIREMENTS.md#req-parallel-pipe) | [Parallel streams] | [Pipe graphs through a group] | [Parallel stream checks] | Planned |
+| [Run parallel checks on a feed](REQUIREMENTS.md#req-parallel-feed) | [Parallel streams] | [Parallel stream stage], [Parallel group] | [Parallel stream checks] | Documented |
+| [Read one request per group](REQUIREMENTS.md#req-parallel-demand) | [Parallel streams] | [Parallel stream stage] | [Parallel stream checks] | Documented |
+| [Compose parallel stream stages](REQUIREMENTS.md#req-parallel-pipe) | [Parallel streams] | [Parallel stream stage], [Pipe graphs through a group] | [Parallel stream checks], [Parallel cases] | Partial. A group can feed a graph. Graph input remains open. |
 | [Drain a parallel stage after a graph](REQUIREMENTS.md#req-parallel-drain) | [Parallel streams] | [Pipe graphs through a group] | [Parallel stream checks] | Planned |
 | [Limit copies when starting branches](REQUIREMENTS.md#req-limit-copies-when-starting-branches) | [Pipe handoff] | [Parallel group] · [v0.7.0] | [Parallel cases] | Documented |
 | [Bound application copies](REQUIREMENTS.md#req-bound-application-copies) | [Map admission] | [Context binding], [Owned map][Live dispatcher], [Queue provider] | [Borrowed and moved applications][Application clones], [Queue owner checks], [Worker source], [Non-cloneable application][Map checks] | Documented |
@@ -89,7 +89,7 @@ Only passing evidence for the relevant commit and modes meets the
 
 [Parallel streams]: DESIGN.md#parallel-stream-design "Realizes"
 [Parallel stream checks]: TESTING.md#parallel-stream-checks "Verifies"
-[Attach a parallel group]: ROADMAP.md#stream-parallel-handlers "Addresses"
+[Parallel stream stage]: ../crates/main/cgp-concurrency/src/stream.rs "Implements"
 [Pipe graphs through a group]: ROADMAP.md#pipe-parallel-graphs "Addresses"
 
 ## Live results {.traceability}

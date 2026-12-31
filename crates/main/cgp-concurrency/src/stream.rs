@@ -1,7 +1,7 @@
 //! Apply a prepared, tagged pipeline to a native stream.
 //!
-//! Import [`crate::StreamPipeline`] to attach [`crate::Map`], [`crate::Filter`]
-//! or [`crate::FilterMap`] to an open feed. Use [`once`] for one request or
+//! Import [`crate::StreamPipeline`] to attach [`crate::ParallelHandlers`], [`crate::Map`],
+//! [`crate::Filter`] or [`crate::FilterMap`] to an open feed. Use [`once`] for one request or
 //! [`iter`] for a finite source. Each item is one invocation of the tagged handler.
 //! Bind [`Fold`], [`Reduce`], [`Find`], [`Any`] or [`All`] to pass the source
 //! directly to a tagged handler. Bind [`Map`], [`Filter`] or [`FilterMap`] as an
@@ -44,6 +44,7 @@ mod admission;
 #[doc(hidden)]
 pub use admission::{OnCancel, UntilCancelled};
 mod connection;
+mod parallel;
 mod partition;
 mod queue;
 mod route;
@@ -54,6 +55,7 @@ pub use connection::{
 };
 #[doc(hidden)]
 pub use connection::{ConnectionStages, InlineConnection, OwnedConnection};
+pub use parallel::PreparedParallel;
 pub use partition::{
     ByKey, Layout, Partition, PartitionError, PartitionId, PartitionOutputs, PreparedPartition,
     StableHash,
