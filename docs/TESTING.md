@@ -111,7 +111,7 @@ for future work.
 | [Own a task and await its outcome](TRACEABILITY.md#owned-task){#case-owned-task .verification .validation} | [Owner scenarios](../crates/tests/cgp-concurrency-tests/tests/task_ownership/scenarios.rs) cover cancellation and interrupted drain on all four spawned configurations, with separate [executor-loss cases](../crates/tests/cgp-concurrency-tests/tests/task_ownership/executor_loss.rs). | The [custom Tokio owner](../crates/tests/cgp-concurrency-tests/tests/task_ownership/native_control.rs) interrupts its wait after signalling cancellation, resumes it and receives the result. The [Smol worker](../crates/main/cgp-concurrency/examples/spawn.rs) acknowledges shutdown. |
 | [Account for every job in a group at shutdown](TRACEABILITY.md#job-group){#case-job-group .verification .validation} | [Fork](../crates/tests/cgp-concurrency-tests/tests/fork_handlers.rs), [partial admission](../crates/tests/cgp-concurrency-tests/tests/fork_handlers/admission.rs) and [shared cancellation](../crates/tests/cgp-concurrency-tests/tests/fork_handlers/cancellation.rs) exercise all four spawned configurations. [Pre-cancelled submissions](#tagged-calls-and-group-shutdown) start one job or refuse it, depending on the operation. | One signal [stops two groups](../crates/tests/cgp-concurrency-tests/tests/fork_handlers/cancellation.rs). One finishes while the other waits. The [pipeline example](../crates/main/cgp-concurrency/examples/fork_pipeline.rs) runs on all four spawned configurations. |
 | [Attach one graph to one request or a feed](TRACEABILITY.md#graph-stage){#case-graph-stage .verification .validation} | [Single jobs](#graph-stage-checks), [owned joins](#graph-owned-checks) and [concurrent drain](#dag-admission-checks) run inline and on both runtimes’ local and worker executors. | The [inline publisher](../crates/main/cgp-graph/examples/revisions.rs) resumes an interrupted read, receives the draft error and checks the next revision before closing the feed. |
-| [Connect handlers by explicit dependencies](TRACEABILITY.md#graph-topology){#case-graph-topology .verification .validation} | [Product checks](#graph-declaration-checks) and [handler checks](#graph-edge-checks) cover ordinary and indexed graphs with and without execution. | [Provider checks](#explicit-provider-checks) run pipes and parallel groups in all five modes. Reversing edges swaps the scores on direct calls and feeds. |
+| [Connect handlers by explicit dependencies](TRACEABILITY.md#graph-topology){#case-graph-topology .verification .validation} | [Product checks](#graph-declaration-checks) and [handler checks](#graph-edge-checks) cover ordinary and indexed graphs with and without execution. | [Provider checks](#explicit-provider-checks) run pipes and parallel groups in all five modes. [Role checks](#graph-role-checks) swap handlers inline and run context bindings in all five modes. |
 | [Reuse indexed nodes across graphs](TRACEABILITY.md#graph-generics){#case-graph-generics .verification .validation} | [Product lookup](#graph-index-checks) and [index selection](#graph-indexed-edge-checks) compile with and without execution. [Open aliases](#graph-generic-checks) remain planned. | Pending downstream delegation and composition with two provider choices. |
 | [Supply inputs to graph handlers](TRACEABILITY.md#graph-signatures){#case-graph-signatures .verification .validation} | [Signature checks](#graph-package-checks) cover input types. [Owned joins](#graph-owned-checks) and [per-request limits](#dag-admission-checks) run in all five modes. | The [inline approval](../crates/main/cgp-graph/examples/publish.rs) takes the inspection report before the policy and returns receipts on both sides of a failed lookup. [Shared readers](#graph-type-checks) remain open. |
 | [Reuse checks in nested branches](TRACEABILITY.md#graph-branches){#case-graph-branches .verification .validation} | [Budget and early result checks](#graph-branch-checks) are pending in all five modes. | Hold a license job after its verdict is ready. Log the verdict early and publish only after the whole request succeeds. |
@@ -1762,11 +1762,11 @@ product on one edge. The [downstream build](#graph-package-checks) checks
 the publishing graph with both lookup methods, with and without execution.
 
 The [negative examples](../crates/main/cgp-graph/src/docs/handlers.md)
-require `E0271` for an omitted edge, swapped inputs or a wrong result.
-Empty graphs, self or forward edges, unsupported commands and repeated
-moves require `E0277`. The ownership
-cases repeat an edge with both lookup methods and send one result to two
-consumers. Pinned nightly checks the error codes.
+require `E0271` for a wrong final result. An omitted edge or swapped inputs
+leave a handler without the required input signature (`E0277`). Empty graphs,
+self or forward edges, unsupported commands and repeated moves also require
+`E0277`. The ownership cases repeat an edge with both lookup methods and
+send one result to two consumers. Pinned nightly checks the error codes.
 
 ```sh
 cargo check --locked -p cgp-graph --tests
@@ -1782,7 +1782,7 @@ checks `CanHandle<Publish, Revision, Output = Receipt>`. The
 [owned tests](#graph-owned-checks) check the command and attached stream’s
 item type for every request lifetime. Without the edge from `Build` to
 `Inspect`, [CGP rejects the provider](../crates/main/cgp-graph/src/docs/contracts.md)
-with `E0271` even if the caller omits `DagHandlers::check`.
+with `E0277` even if the caller omits `DagHandlers::check`.
 
 - **Composition.** The [indexed chain](../crates/main/cgp-graph/tests/dependencies.rs)
   and its sibling share a `check_components!` block with both compositions.
@@ -1794,7 +1794,7 @@ with `E0271` even if the caller omits `DagHandlers::check`.
 - **Identical edges.** [Check two graphs with empty edges](../crates/main/cgp-graph/src/docs/contracts.md)
   and their parallel group in one CGP provider list. Repeat with locally
   indexed products, then with plain aliases and one named graph.
-  A named graph with a missing edge must still fail with `E0271`.
+  A named graph with a missing edge must still fail with `E0277`.
   [Import two indexes from a library](../scripts/check-facade-features.sh)
   and check two distinctly named graphs, their pipe and their parallel group in one list.
   A [name that lacks `Send`, `Sync` and `Unpin`](../crates/main/cgp-graph/tests/topology.rs)
@@ -1811,7 +1811,7 @@ with `E0271` even if the caller omits `DagHandlers::check`.
   Indexing the nodes or changing query limits preserves the results and
   peak of two active jobs.
 - **Executors.** Repeat the score comparison through a pipe and an open
-  feed on Tokio and Smol, locally and on workers. Check the producer
+  feed inline and on Tokio and Smol, locally and on workers. Check the producer
   threads. Run the parallel group in all five modes. Its single-node
   branch echoes the request and its multi-node branch joins the scores.
   Supply `SendHandler` only for the jobs.
@@ -1826,11 +1826,43 @@ cargo +1.89.0 check --locked -p cgp-graph --all-features --all-targets
 cargo nextest run --locked -p cgp-graph --features execution --test dependencies
 ```
 
-##### Select handlers by role
+##### Select handlers by role {#graph-role-checks .verification .validation}
 
-[Task 1.10](ROADMAP.md#bind-dag-roles) swaps one provider in the context.
-Bind two roles to the same provider and check both results. Reject missing
-and mismatched bindings.
+The [indexed graph](../crates/main/cgp-graph/tests/roles.rs) checks two
+applications without an executor. Both bind `Original` and `Prepared` to
+`Increment`. Only `Prepared` depends on `Prepare`. For input 7, changing
+`Prepare` from `ReturnInput` to `Increment` changes the inline result from
+`(8, 8)` to `(9, 8)`. Check that a feed keeps both results separate
+across requests.
+
+On a single-node graph, check that `DagHandlers<One>` and
+`DagHandlers<One, ()>` are the same type. `Prepare` is an alias for `ReturnInput`.
+With the same application and input 7, direct execution returns 7 and
+`UseContext` selects `Increment` and returns 8. Check both providers and
+the indexed graph with `check_components!` as handlers on the application
+and as stream stages on a borrowed application. The direct node must
+still accept `bool`, which `Increment` cannot handle.
+
+Check the application’s `TypeProviderComponent` for the same `Prepare` key.
+`TypeOf<Changed, Prepare>` must remain `bool` while the graph selects
+`Increment` through the role binding.
+
+The [downstream build](../scripts/check-facade-features.sh) binds `Scan`
+to `Inspect`. [CGP provider checks](../crates/main/cgp-graph/src/docs/contracts.md)
+reject a missing role on a single node and an incompatible `Scan` on a
+dependent node. [Executor-free checks](../crates/main/cgp-graph/src/docs/handlers.md)
+also reject a missing role even when the node implements `Handler`.
+Each failure requires `E0277`.
+
+The [score tests](../crates/tests/cgp-concurrency-tests/tests/dispatch/dag/admission.rs)
+run single and joined graphs through context bindings in all five modes.
+Check the score order and producer threads in a parallel group and on an
+open feed. Only the selected jobs implement `SendHandler`.
+
+```sh
+cargo check --locked -p cgp-graph --test roles
+cargo nextest run --locked -p cgp-graph --features execution --test roles
+```
 
 #### Check a node index {#graph-index-checks .verification}
 

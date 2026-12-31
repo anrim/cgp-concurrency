@@ -14,7 +14,6 @@ use super::jobs::Run;
 use super::request::{JobLimit, Request};
 use super::values::{Pull, Roots, Store, handoff};
 use super::{NonEmpty, single_result};
-use crate::DagHandlers;
 use crate::handlers::inputs::Unused;
 use crate::handlers::{CheckedJob, Wiring};
 
@@ -119,8 +118,8 @@ where
     }
 }
 
-impl<App, Code, Input, First, Tail, Edges, Positions, Name, Output, List, Uses>
-    SendHandler<App, Code, Input> for DagHandlers<NonEmpty<First, Tail, Edges, Positions, Name>>
+impl<App, Code, Input, First, Tail, Edges, Positions, Bindings, Name, Output, List, Uses>
+    SendHandler<App, Code, Input> for NonEmpty<First, Tail, Edges, Positions, Bindings, Name>
 where
     Self: Handler<App, Code, Input, Output = Output>,
     App: WorkerApp
@@ -129,7 +128,7 @@ where
     Tail: JobLimit<App>,
     Input: Send,
     Output: Send,
-    NonEmpty<First, Tail, Edges, Positions>:
+    NonEmpty<First, Tail, Edges, Positions, Bindings>:
         Wiring<App, Code, Input, Output = Output, Jobs = List, Roots = Uses>,
     List: WorkerJobs<App, Code, Roots<Input, Uses>, Output>,
 {

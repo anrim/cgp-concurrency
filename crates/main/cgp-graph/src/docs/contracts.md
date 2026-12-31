@@ -1,6 +1,89 @@
 ## Execution checks
 
 <details>
+<summary>Check a graph and bind roles in one declaration</summary>
+
+`delegate_and_check_components!` normally checks each entry as a component.
+A role is a lookup key, so put `#[skip_check]` on the role only. Checking
+`HandlerComponent` still checks the handler selected for each role.
+
+```rust
+# extern crate cgp_core as cgp;
+# use cgp::prelude::*;
+# use cgp_concurrency::prelude::*;
+# use cgp_graph::{DagHandlers, Graph};
+# #[derive(HasField)]
+# struct App { cancel: CancellationToken }
+# impl HasErrorType for App { type Error = (); }
+# impl CanRaiseError<Cancelled> for App { fn raise_error(_: Cancelled) {} }
+use cgp::component::UseContext;
+
+struct Read;
+type Echo = DagHandlers<Graph![Product![Read], Product![]], UseContext>;
+
+delegate_and_check_components! {
+    App {
+        AsyncExecutorComponent: InlineExecution,
+        #[skip_check]
+        Read: ReturnInput,
+        #[check_params(((), u32))]
+        HandlerComponent: Echo,
+    }
+}
+const _: () = Echo::check::<App, (), u32, u32>();
+```
+
+</details>
+
+<details>
+<summary>A role needs a compatible binding</summary>
+
+`Validate` handles `Publish` directly. If Rust reports a missing
+`UseContext: TypeProvider<UseDelegatedType<App>, Validate>` bound, add
+`Validate: Validate` to the application's `delegate_components!` table
+or bind the role to another compatible handler.
+
+```compile_fail,E0277
+# extern crate cgp_core as cgp;
+# mod contract {
+# include!(concat!(env!("CARGO_MANIFEST_DIR"), "/examples/revisions.rs"));
+use cgp::component::UseContext;
+type ByRole = DagHandlers<Graph![Product![Validate], Product![]], UseContext>;
+check_components! {
+    #[check_providers(Check, ByRole)]
+    App { HandlerComponent: (Publish, u32) }
+}
+# }
+```
+
+`Build` produces an `Image`. Binding `Scan` to `LoadPolicy` fails because
+that handler takes a `Revision`. Binding it to `Inspect` would work.
+
+```compile_fail,E0277
+# extern crate cgp_core as cgp;
+# mod contract {
+# include!(concat!(env!("CARGO_MANIFEST_DIR"), "/examples/publish.rs"));
+use cgp::component::UseContext;
+struct Compile;
+struct Scan;
+type Roles = Product![Compile, Scan];
+type Verify = DagHandlers<Graph![Roles, Product![(Compile, Scan)]], UseContext>;
+delegate_components! {
+    App {
+        Compile: Build,
+        Scan: LoadPolicy,
+    }
+}
+check_components! {
+    #[check_providers(Verify)]
+    App { HandlerComponent: (Publish, Revision) }
+}
+# }
+```
+
+</details>
+
+<details>
 <summary>Check two graphs that have the same edges</summary>
 
 Check both graphs and their parallel composition under the same command.
@@ -88,7 +171,7 @@ check_components! {
 The first graph is valid. The second fails because without `(Build, Inspect)`,
 `Inspect` receives the original `Revision` instead of an `Image`.
 
-```compile_fail,E0271
+```compile_fail,E0277
 # extern crate cgp_core as cgp;
 # mod contract {
 # include!(concat!(env!("CARGO_MANIFEST_DIR"), "/examples/publish.rs"));

@@ -37,12 +37,12 @@ use crate::DagHandlers;
 use crate::handlers::Wiring;
 use crate::topology::Topology;
 
-type NonEmpty<First, Tail, Edges, Positions, Name = ()> =
-    Topology<Cons<First, Tail>, Edges, Positions, Name>;
+type NonEmpty<First, Tail, Edges, Positions, Bindings, Name = ()> =
+    DagHandlers<Topology<Cons<First, Tail>, Edges, Positions, Name>, Bindings>;
 
 // Let an outer Map stop intake on the same token as each request.
 delegate_components! {
-    <Graph> DagHandlers<Graph> {
+    <Graph, Bindings> DagHandlers<Graph, Bindings> {
         CancellationToken: UseField<Symbol!("cancel")>,
     }
 }
@@ -99,15 +99,16 @@ pub struct Prepared<'a, App, Code, Previous, Graph> {
     marker: PhantomData<fn() -> (Code, Graph)>,
 }
 
-#[cgp_impl(DagHandlers<NonEmpty<First, Tail, Edges, Positions, Name>>)]
-impl<'a, App, Code, Previous, First, Tail, Edges, Positions, Name> Computer<Code, Previous>
-    for &'a App
+#[cgp_impl(NonEmpty<First, Tail, Edges, Positions, Bindings, Name>)]
+impl<'a, App, Code, Previous, First, Tail, Edges, Positions, Bindings, Name>
+    Computer<Code, Previous> for &'a App
 where
     App: HasField<Symbol!("cancel"), Value = CancellationToken>,
     Tail: JobLimit<App>,
 {
-    type Output =
-        ForwardResults<Prepared<'a, App, Code, Previous, NonEmpty<First, Tail, Edges, Positions>>>;
+    type Output = ForwardResults<
+        Prepared<'a, App, Code, Previous, NonEmpty<First, Tail, Edges, Positions, Bindings>>,
+    >;
 
     fn compute(&self, _: PhantomData<Code>, previous: Previous) -> Self::Output {
         ForwardResults(Prepared {
@@ -193,23 +194,23 @@ where
     }
 }
 
-#[cgp_impl(DagHandlers<NonEmpty<First, Tail, Edges, Positions, Name>>)]
+#[cgp_impl(NonEmpty<First, Tail, Edges, Positions, Bindings, Name>)]
 #[use_type(HasErrorType.Error)]
 #[uses(
     HasField<Symbol!("cancel"), Value = CancellationToken>,
     CanRaiseError<Cancelled>,
 )]
-impl<Code, Input, First, Tail, Edges, Positions, Name, Output> Handler<Code, Input>
+impl<Code, Input, First, Tail, Edges, Positions, Bindings, Name, Output> Handler<Code, Input>
 where
     Tail: JobLimit<Self>,
-    NonEmpty<First, Tail, Edges, Positions>: Wiring<Self, Code, Input, Output = Output>,
-    for<'a> ForwardResults<Prepared<'a, Self, Code, (), NonEmpty<First, Tail, Edges, Positions>>>:
+    NonEmpty<First, Tail, Edges, Positions, Bindings>: Wiring<Self, Code, Input, Output = Output>,
+    for<'a> ForwardResults<Prepared<'a, Self, Code, (), NonEmpty<First, Tail, Edges, Positions, Bindings>>>:
         AttachStream<Once<Ready<Input>>, Drain<Error>, Forwarded, Item = Result<Output, Error>>,
 {
     type Output = Output;
 
     async fn handle(&self, tag: PhantomData<Code>, input: Input) -> Result<Output, Error> {
-        let stream = DagHandlers::<NonEmpty<First, Tail, Edges, Positions>>::stream(
+        let stream = NonEmpty::<First, Tail, Edges, Positions, Bindings>::stream(
             self,
             tag,
             once(ready(input)),

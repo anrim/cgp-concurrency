@@ -610,7 +610,7 @@ The publisher lends a named receiver to a partition with all five upstream bindi
 
 ## Graph topology {#graph-topology .traceability}
 
-[Connect handlers by explicit dependencies](REQUIREMENTS.md#need-graph-topology) · [Stream feature](ROADMAP.md#stream-graph-stage) · [Workflow](TESTING.md#explicit-provider-checks "Validates") · Role selection pending.
+[Connect handlers by explicit dependencies](REQUIREMENTS.md#need-graph-topology) · [Stream feature](ROADMAP.md#stream-graph-stage) · [Workflow](TESTING.md#explicit-provider-checks "Validates") · [Role selection](TESTING.md#graph-role-checks "Validates")
 
 | Requirement | Design | Task or implementation | Verification | Status |
 | --- | --- | --- | --- | --- |
@@ -622,7 +622,7 @@ The publisher lends a named receiver to a partition with all five upstream bindi
 | [Delegate directly to a graph](REQUIREMENTS.md#req-delegate-dag) | [DAG provider] | [Graph intake] | [Explicit provider checks] | Documented |
 | [Compose a graph as a handler](REQUIREMENTS.md#req-compose-dag) | [DAG provider] | [Graph macro], [Index attribute], [Graph lookup], [Graph intake], [Worker DAG] | [Explicit provider checks] | Documented. Pipes and parallel groups in all five modes. |
 | [Reuse explicit edges on a feed](REQUIREMENTS.md#req-stream-explicit-dag) | [DAG provider] | [Graph intake], [Graph jobs] | [Explicit provider checks] | Documented |
-| [Choose a provider for each role](REQUIREMENTS.md#req-bind-graph-roles) | [DAG provider] | [Select graph roles] | [Explicit graph checks] | Planned |
+| [Choose a provider for each role](REQUIREMENTS.md#req-bind-graph-roles) | [DAG provider] | [Explicit wiring], [Graph intake], [Worker DAG] | [Graph role checks] | Documented |
 
 [Graph declaration]: DESIGN.md#graph-topology-plan "Realizes"
 [DAG provider]: DESIGN.md#dag-handler-plan "Realizes"
@@ -634,7 +634,7 @@ The publisher lends a named receiver to a partition with all five upstream bindi
 [Explicit wiring]: ../crates/main/cgp-graph/src/handlers/mod.rs "Implements"
 [Incoming edges]: ../crates/main/cgp-graph/src/handlers/dependencies.rs "Implements"
 [Node inputs]: ../crates/main/cgp-graph/src/handlers/inputs.rs "Implements"
-[Select graph roles]: ROADMAP.md#bind-dag-roles "Addresses"
+[Graph role checks]: TESTING.md#graph-role-checks "Verifies"
 [Explicit graph checks]: TESTING.md#graph-edge-checks "Verifies"
 [Explicit provider checks]: TESTING.md#explicit-provider-checks "Verifies"
 
