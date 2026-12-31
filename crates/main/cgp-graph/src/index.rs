@@ -10,10 +10,12 @@ pub type IndexOf<Nodes, Key> = TypeOf<Nodes, Key>;
 
 /// Map each node type to its zero-based position in a `Product!` at compile time.
 ///
-/// Apply this attribute directly to a concrete `Product!` alias. Use
+/// Apply this attribute directly to a `Product!` alias. Use
 /// [`IndexOf<Nodes, Key>`](IndexOf) to find a node by its Rust type and
 /// [`Nodes<Items>`](Items) to recover the original ordered product.
 /// [`Graph!`](crate::Graph) uses the index automatically for every edge.
+/// For a generic alias, put the view after the parameters. For example,
+/// `Nodes<Json, Items>` recovers the product behind `Nodes<Json>`.
 ///
 /// ```
 /// # extern crate cgp_core as cgp;
@@ -45,6 +47,18 @@ pub type IndexOf<Nodes, Key> = TypeOf<Nodes, Key>;
 /// type Echo = ReturnInput;
 /// #[cgp_index]
 /// type Nodes = Product![ReturnInput, Echo];
+/// ```
+///
+/// Generic keys must stay distinct for every choice of arguments.
+/// Here `T` and `U` could be the same format.
+///
+/// ```compile_fail,E0119
+/// # extern crate cgp_core as cgp;
+/// # use cgp::prelude::*;
+/// # use cgp_graph::cgp_index;
+/// struct Load<T>(PhantomData<T>);
+/// #[cgp_index]
+/// type Nodes<T, U> = Product![Load<T>, Load<U>];
 /// ```
 ///
 /// Lookup is one-way. Asking for `Index<0>` as a key requires a node of

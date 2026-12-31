@@ -7,6 +7,7 @@ use cgp::base::types::Cons;
 mod indexed;
 mod search;
 
+pub use indexed::IndexedGraph;
 pub use search::{Digit, edge, validate};
 use search::{ProductLength, SearchPaths};
 

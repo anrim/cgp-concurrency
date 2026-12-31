@@ -205,6 +205,34 @@ const _: Nodes<Items> = product![Build, Inspect];
 you the original product for pipes and parallel groups. `Graph!` uses the
 index automatically and produces the same graph type.
 
+## Export a generic graph
+
+Index the nodes and leave the limits unset. Callers can then choose
+providers. Here CGP adapts an async reader and a fallible validator to
+handlers. The adapters keep the nodes distinct even when both use
+`ReturnInput`.
+
+```rust
+extern crate cgp_core as cgp;
+use cgp::error::ErrorOnly;
+use cgp::prelude::*;
+use cgp_graph::{DagHandlers, Graph, cgp_index};
+use cgp_handler::{Promote, PromoteAsync, ReturnInput};
+
+#[cgp_index]
+type Nodes<R, V> = Product![Promote<R>, PromoteAsync<V>];
+type Edges<R, V> = Product![(Promote<R>, PromoteAsync<V>)];
+pub type Pipeline<R, V> = DagHandlers<Graph![Nodes<R, V>, Edges<R, V>]>;
+
+type Echo = Pipeline<ReturnInput, ReturnInput>;
+const _: () = Echo::check::<ErrorOnly<()>, (), u32, u32>();
+```
+
+With explicit arguments like `Nodes<Json>`, `Graph!` expects an index.
+For concrete products without one, pass bare aliases like `JsonNodes`
+and `JsonEdges` or set a limit. Rust can defer checks until use, so
+call `check` with the chosen types.
+
 ## Check several graphs together
 
 Use `#[check_providers(First, Second)]` in CGP’s `check_components!`.

@@ -52,5 +52,7 @@ pub mod __private {
     pub use cgp_graph_macros::resolve;
 
     pub use crate::index::{IndexTable, Indexed};
-    pub use crate::topology::{Digit, Here, NodesOf, PathsOf, There, Topology, edge, validate};
+    pub use crate::topology::{
+        Digit, Here, IndexedGraph, NodesOf, PathsOf, There, Topology, edge, validate,
+    };
 }

@@ -25,7 +25,8 @@ const _: () = Release::check::<App, Publish, Revision, Receipt>();
   with `UseContext`. Change a binding without changing the graph.
 - Ordinary products default to 16 nodes and 16 edges. Raise either limit
   or [index the nodes](crates/main/cgp-graph/README.md#find-a-node-by-type)
-  with `#[cgp_index]` to remove both limits.
+  with `#[cgp_index]` to remove both limits and
+  [export generic graphs](crates/main/cgp-graph/README.md#export-a-generic-graph).
 
 Enable [`cgp-graph/execution`](crates/main/cgp-graph/examples/publish.rs)
 and bind `HandlerComponent: Release`. Choose an `AsyncExecutorComponent`,

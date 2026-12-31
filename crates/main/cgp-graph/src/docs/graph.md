@@ -48,6 +48,17 @@ type Plain = Nodes<Items>;
 const _: PhantomData<ReleaseGraph> = PhantomData::<Graph![Plain, Edges]>;
 ```
 
+# Generic graphs
+
+Index the nodes and leave the limits unset. The macro uses the index
+directly for explicit arguments such as `Nodes<F>` or `Nodes<Json>`
+and for qualified types such as `<F as Format>::Edges`. Rust can
+defer checking the edges until the alias is used. Call
+[`DagHandlers::check`](crate::DagHandlers::check) to check a specialization.
+
+For a plain concrete product, give each specialization a bare alias
+or specify a search limit, as in `Graph![Plain<Json>, Edges<Json>; nodes = 4]`.
+
 # Checking graphs with the same edges
 
 If CGP's `check_components!` reports overlapping implementations
@@ -57,6 +68,34 @@ to `()`. It distinguishes graph types without changing how jobs run.
 
 <details>
 <summary>Examples that fail to compile</summary>
+
+An open product needs `#[cgp_index]` on `Nodes`.
+
+```compile_fail,E0277
+# extern crate cgp_core as cgp;
+# use cgp::prelude::*;
+# use cgp_graph::Graph;
+struct Load<T>(PhantomData<T>);
+type Nodes<T> = Product![Load<T>];
+type Open<T> = Graph![Nodes<T>, Product![]];
+fn check<T>() { let _: PhantomData<Open<T>> = PhantomData; }
+```
+
+The indexed producer is `Load<T>`. An edge from `Load<Option<T>>`
+names a different producer.
+
+```compile_fail,E0277
+# extern crate cgp_core as cgp;
+# use cgp::prelude::*;
+# use cgp_graph::{Graph, cgp_index};
+struct Load<T>(PhantomData<T>);
+struct Validate;
+#[cgp_index]
+type Nodes<T> = Product![Load<T>, Validate];
+type Edges<T> = Product![(Load<Option<T>>, Validate)];
+type Invalid<T> = Graph![Nodes<T>, Edges<T>];
+fn check<T>() { let _: PhantomData<Invalid<T>> = PhantomData; }
+```
 
 A duplicate node is invalid even without edges.
 
@@ -90,7 +129,7 @@ type MissingSource = Graph![Product![Inspect], Product![(Build, Inspect)]];
 type MissingDestination = Graph![Product![Build], Product![(Build, Inspect)]];
 ```
 
-An indexed graph checks the source even when the alias is unused.
+With bare aliases, the index checks endpoints even if the graph is unused.
 
 ```compile_fail,E0277
 # extern crate cgp_core as cgp;

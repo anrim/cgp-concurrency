@@ -112,7 +112,7 @@ for future work.
 | [Account for every job in a group at shutdown](TRACEABILITY.md#job-group){#case-job-group .verification .validation} | [Fork](../crates/tests/cgp-concurrency-tests/tests/fork_handlers.rs), [partial admission](../crates/tests/cgp-concurrency-tests/tests/fork_handlers/admission.rs) and [shared cancellation](../crates/tests/cgp-concurrency-tests/tests/fork_handlers/cancellation.rs) exercise all four spawned configurations. [Pre-cancelled submissions](#tagged-calls-and-group-shutdown) start one job or refuse it, depending on the operation. | One signal [stops two groups](../crates/tests/cgp-concurrency-tests/tests/fork_handlers/cancellation.rs). One finishes while the other waits. The [pipeline example](../crates/main/cgp-concurrency/examples/fork_pipeline.rs) runs on all four spawned configurations. |
 | [Attach one graph to one request or a feed](TRACEABILITY.md#graph-stage){#case-graph-stage .verification .validation} | [Single jobs](#graph-stage-checks), [owned joins](#graph-owned-checks) and [concurrent drain](#dag-admission-checks) run inline and on both runtimes’ local and worker executors. | The [inline publisher](../crates/main/cgp-graph/examples/revisions.rs) resumes an interrupted read, receives the draft error and checks the next revision before closing the feed. |
 | [Connect handlers by explicit dependencies](TRACEABILITY.md#graph-topology){#case-graph-topology .verification .validation} | [Product checks](#graph-declaration-checks) and [handler checks](#graph-edge-checks) cover ordinary and indexed graphs with and without execution. | [Provider checks](#explicit-provider-checks) run pipes and parallel groups in all five modes. [Role checks](#graph-role-checks) swap handlers inline and run context bindings in all five modes. |
-| [Reuse indexed nodes across graphs](TRACEABILITY.md#graph-generics){#case-graph-generics .verification .validation} | [Product lookup](#graph-index-checks) and [index selection](#graph-indexed-edge-checks) compile with and without execution. [Open aliases](#graph-generic-checks) remain planned. | Pending downstream delegation and composition with two provider choices. |
+| [Reuse indexed nodes across graphs](TRACEABILITY.md#graph-generics){#case-graph-generics .verification .validation} | [Product lookup](#graph-index-checks), [index selection](#graph-indexed-edge-checks) and [open aliases](#graph-generic-checks) compile with and without execution. | A downstream consumer delegates two exported graphs and runs their pipe and parallel group inline. |
 | [Supply inputs to graph handlers](TRACEABILITY.md#graph-signatures){#case-graph-signatures .verification .validation} | [Signature checks](#graph-package-checks) cover input types. [Owned joins](#graph-owned-checks) and [per-request limits](#dag-admission-checks) run in all five modes. | The [inline approval](../crates/main/cgp-graph/examples/publish.rs) takes the inspection report before the policy and returns receipts on both sides of a failed lookup. [Shared readers](#graph-type-checks) remain open. |
 | [Reuse checks in nested branches](TRACEABILITY.md#graph-branches){#case-graph-branches .verification .validation} | [Budget and early result checks](#graph-branch-checks) are pending in all five modes. | Hold a license job after its verdict is ready. Log the verdict early and publish only after the whole request succeeds. |
 | [Choose graph planning and execution independently](TRACEABILITY.md#graph-boundary){#case-graph-boundary .verification .validation} | [Facade isolation](#graph-retirement-checks) covers all runtime combinations. | A [downstream consumer](#graph-package-checks) checks the graph without an executor, then builds it with execution enabled for no runtime, Tokio, Smol and both. |
@@ -1881,7 +1881,7 @@ The [doctests](../crates/main/cgp-graph/src/index.rs) require `E0119`
 for duplicate aliases and `E0277` for a missing key. Looking up `Index<0>`
 fails unless that type occurs in the product. When listed second, it
 resolves to `Index<1>`. The [macro test](../crates/main/cgp-graph-macros/src/index.rs)
-checks diagnostics for an opaque alias, another macro and an open alias. The
+checks diagnostics for an opaque alias and another macro. The
 [consumer](../scripts/check-facade-features.sh) renames `cgp-graph` to
 a Rust keyword and uses the attribute without a direct macro dependency.
 
@@ -1920,23 +1920,42 @@ Run the [ordinary checks](#graph-declaration-checks) in the same targets.
 
 #### Check an open graph alias {#graph-generic-checks .verification .validation}
 
-For the [indexed workflow](TRACEABILITY.md#graph-generics), put
-`#[cgp_index]` only on the node product. Compile a generic function with
-a bound that has no concrete implementation. Cover reordered parameters,
-an associated type, a lifetime and a const length. Reject potentially
-overlapping node types and an endpoint from the wrong provider family.
-Check a plain concrete specialization through bare aliases and again with
-explicit capacities. An open graph requires an index.
+The [generic function](../crates/main/cgp-graph/tests/generic.rs) checks
+the [indexed workflow](TRACEABILITY.md#graph-generics) with a format trait
+that has no implementations. Its aliases reorder a type and a const length.
+Check both CGP keys, the associated value type, the original product and
+the borrowed request lifetime. With execution enabled, `check_components!`
+must accept the open graph as a handler for every format and input length.
 
-Use a renamed `cgp-graph` dependency in a library with published CGP
-dependencies, no local Cargo patch and no direct macro dependency.
-Export two graphs with one indexed node product and different edges.
-Instantiate one graph twice with imported providers and different edge
-counts. Compare the positions with independently specified concrete
-graphs. Check direct delegation, a pipe and a parallel group on stable
-Rust. Run both choices inline and compare their results with the
-concrete providers. The
-[provider checks](#explicit-provider-checks) cover all execution modes.
+Compare a plain specialization using bare aliases and explicit limits
+with an indexed graph. Both a generic edge alias and the application's
+associated type `<T as Layout>::Edges` must resolve to the same graph.
+Forward a generic node alias through a macro and verify the graph keeps
+its type-level name. Unbounded declarations must compile with
+`forbid(type_alias_bounds)`.
+
+The [index doctests](../crates/main/cgp-graph/src/index.rs) require
+`E0119` when two generic keys could coincide. The [graph doctests](../crates/main/cgp-graph/src/docs/graph.md)
+require `E0277` for an unindexed open product and a mismatched producer.
+Use both aliases in generic functions so Rust checks the projections.
+
+The [downstream library](../scripts/check-facade-features.sh) renames
+`cgp-graph` to a Rust keyword and uses published CGP dependencies without
+a patch or a direct macro dependency. Its [consumer](../crates/main/cgp-graph/tests/fixtures/consumer.rs)
+compares the exported graphs with ordinary products containing zero and
+one edge. Check the index, both application bindings, a pipe and a parallel
+group with `check_components!`. For input 7, expect 7 and `(7, 7)` from the
+two applications, `(7, 7)` from the pipe and `(7, (7, 7))` from the group.
+Removing only the edge from the second graph must restore the result 7.
+Run inline because specialization only changes the types. The
+[provider checks](#explicit-provider-checks) cover all five execution modes.
+
+```sh
+cargo check --locked -p cgp-graph --test generic
+cargo check --locked -p cgp-graph --test generic --features execution
+cargo +nightly-2026-10-17 test --locked -p cgp-graph --doc
+bash scripts/check-facade-features.sh
+```
 
 #### Parallel checks on a feed {#parallel-stream-checks .verification .validation}
 

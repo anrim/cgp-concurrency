@@ -1,8 +1,9 @@
 //! Resolve edges through a node index without bounded queries.
 use cgp::base::types::{Cons, Nil};
+use cgp::field::traits::HasFields;
 use cgp::types::HasType;
 
-use super::{Lookup, Resolve, Search};
+use super::{Lookup, Resolve, Search, Topology};
 use crate::index::{IndexOf, IndexTable};
 
 impl<Table: IndexTable, Edges> Search<Edges> for Table {
@@ -38,7 +39,7 @@ pub trait IndexedEdges<Table> {
     type Paths;
 }
 
-impl<Table> IndexedEdges<Table> for Nil {
+impl<Table: IndexTable> IndexedEdges<Table> for Nil {
     type Paths = Nil;
 }
 
@@ -49,3 +50,6 @@ where
 {
     type Paths = Cons<(X, Y), Tail::Paths>;
 }
+
+pub type IndexedGraph<N, E, Name = ()> =
+    Topology<<N as HasFields>::Fields, E, <E as IndexedEdges<N>>::Paths, Name>;

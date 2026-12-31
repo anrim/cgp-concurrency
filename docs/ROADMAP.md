@@ -39,8 +39,8 @@ Run one request or a live feed. Use a graph for explicit dependencies and a para
   Delegate requests directly to [`DagHandlers`](TESTING.md#explicit-provider-checks), attach a feed or compose graphs in pipes and parallel groups.
 - [x] [**1.10 Select handlers by role.**]{#bind-dag-roles .task} *S*
   [Context bindings](TESTING.md#graph-role-checks) let two roles share a handler or swap providers without changing the graph.
-- [ ] [**1.11 Export a generic graph.**]{#index-generic-graph .task} *M*
-  Leave provider parameters open. Each caller can delegate and compose the graph with its own checked edges, without a sample type.
+- [x] [**1.11 Export a generic graph.**]{#index-generic-graph .task} *M*
+  [Open aliases](TESTING.md#graph-generic-checks) let each caller choose providers and edges, then delegate and compose the graph.
 
 ### Run parallel handlers on each stream item {#parallel-streams}
 
