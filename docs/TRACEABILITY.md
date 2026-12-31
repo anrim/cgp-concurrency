@@ -634,7 +634,7 @@ The publisher lends a named receiver to a partition with all five upstream bindi
 
 ## Indexed graph nodes {#graph-generics .traceability}
 
-[Reuse indexed nodes across graphs](REQUIREMENTS.md#need-graph-generics) · [Stream feature](ROADMAP.md#stream-graph-stage) · [Planned workflow](TESTING.md#graph-generic-checks "Validates")
+[Reuse indexed nodes across graphs](REQUIREMENTS.md#need-graph-generics) · [Stream feature](ROADMAP.md#stream-graph-stage) · [Downstream workflow](TESTING.md#graph-generic-checks "Validates")
 
 | Requirement | Design | Task or implementation | Verification | Status |
 | --- | --- | --- | --- | --- |
@@ -642,15 +642,14 @@ The publisher lends a named receiver to a partition with all five upstream bindi
 | [Recover the original node product](REQUIREMENTS.md#req-indexed-graph-items) | [Node index] | [Index attribute], [Node table] | [Node index checks] | Documented |
 | [Select the index automatically](REQUIREMENTS.md#req-select-graph-index) | [Node index] | [Graph lookup], [Node table] | [Indexed graph checks] | Documented |
 | [Resolve every indexed edge](REQUIREMENTS.md#req-indexed-graph-capacity) | [Node index] | [Graph lookup], [Index attribute] | [Indexed graph checks] | Documented |
-| [Check open provider types](REQUIREMENTS.md#req-open-graph-bounds) | [Generic declaration] | [Open graph alias] | [Generic graph checks] | Planned |
-| [Resolve each actual edge product](REQUIREMENTS.md#req-resolve-generic-edges) | [Generic declaration] | [Open graph alias] | [Generic graph checks] | Planned |
-| [Export a generic graph provider](REQUIREMENTS.md#req-reuse-generic-graph) | [Generic declaration] | [Open graph alias] | [Generic graph checks] | Planned |
+| [Check open provider types](REQUIREMENTS.md#req-open-graph-bounds) | [Generic declaration] | [Index attribute], [Graph macro] | [Generic graph checks] | Documented |
+| [Resolve each actual edge product](REQUIREMENTS.md#req-resolve-generic-edges) | [Generic declaration] | [Graph macro], [Graph lookup] | [Generic graph checks] | Documented |
+| [Export a generic graph provider](REQUIREMENTS.md#req-reuse-generic-graph) | [Generic declaration] | [Index attribute], [Graph macro], [Graph lookup] | [Generic graph checks] | Documented. Downstream delegation, pipe and parallel group inline. |
 
 [Node index]: DESIGN.md#graph-index-plan "Realizes"
 [Generic declaration]: DESIGN.md#graph-generic-plan "Realizes"
 [Index attribute]: ../crates/main/cgp-graph-macros/src/index.rs "Implements"
 [Node table]: ../crates/main/cgp-graph/src/index.rs "Implements"
-[Open graph alias]: ROADMAP.md#index-generic-graph "Addresses"
 [Node index checks]: TESTING.md#graph-index-checks "Verifies"
 [Indexed graph checks]: TESTING.md#graph-indexed-edge-checks "Verifies"
 [Generic graph checks]: TESTING.md#graph-generic-checks "Verifies"

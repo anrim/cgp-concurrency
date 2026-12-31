@@ -713,8 +713,8 @@ step. Compiler resources and recursion depth still limit practical size.
 
 ### Resolve open graph aliases {#graph-generic-plan .design}
 
-An open alias leaves parameters for its caller to choose. Index the provider
-types where they are declared so the compiler can check their bounds.
+An open alias lets the caller supply a type, lifetime or constant later.
+Index the nodes and leave the search limits unset.
 
 ```rust
 #[cgp_index]
@@ -723,19 +723,24 @@ type Links<F> = Product![(Load<F>, Validate), (Validate, Publish)];
 type Pipeline<F> = DagHandlers<Graph![Jobs<F>, Links<F>]>;
 ```
 
-With explicit type arguments on either product and no capacity options,
-`Graph!` uses the table directly. This keeps open parameters out of constant
-expressions on stable Rust. It also applies to a concrete spelling such as
-`Jobs<Json>`. For an unindexed `PlainJobs<Json>`, first declare
-`type JsonJobs = PlainJobs<Json>;` and pass two bare aliases, or supply
-explicit search limits for the concrete graph.
+The [index](../crates/main/cgp-graph-macros/src/index.rs) keeps the alias
+parameters and bounds, so a key can use `F::Value`. Keys must be distinct
+for every choice of arguments. For example, `Load<T>` and `Load<U>` could
+coincide. Use separate roles if you need both. `Jobs<F, Items>` recovers
+the original product.
 
-Lifetimes, const parameters and associated types can appear in the provider
-types. No sample implementation is needed. The compiler must prove the
-keys distinct for all allowed arguments. For example, `Load<T>` and
-`Load<U>` could coincide. Give them separate roles if the application
-needs both. Edge counts can vary by instantiation. Each graph stays fixed
-across requests.
+With explicit arguments or a qualified associated type on either product,
+[`Graph!`](../crates/main/cgp-graph-macros/src/lib.rs) uses `IndexedEdges`
+to resolve the caller’s actual edges. This keeps generic parameters out of
+constant expressions on stable Rust. Rust can defer checks until use, even
+for `Jobs<Json>`. Call `DagHandlers::check` to verify the chosen types.
+For a concrete unindexed product, pass two bare aliases or set a limit.
+
+Use `check_components!` for a concrete index. If `F` appears only inside
+`Jobs<F>`, Rust treats it as unconstrained in the generated implementation
+(`E0207`). In a generic function, check
+[`CanUseComponent<TypeProviderComponent, Key>`](../crates/main/cgp-graph/tests/generic.rs)
+instead.
 
 ### One graph stage for one request or a feed {#graph-stream-driver .design}
 

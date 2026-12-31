@@ -21,8 +21,8 @@ struct Graph {
     nodes: Type,
     edges: Type,
     name: Option<Type>,
-    node_limit: usize,
-    edge_limit: usize,
+    node_limit: Option<usize>,
+    edge_limit: Option<usize>,
 }
 
 impl Parse for Graph {
@@ -66,13 +66,27 @@ impl Parse for Graph {
             nodes,
             edges,
             name,
-            node_limit: node_limit.unwrap_or(16),
-            edge_limit: edge_limit.unwrap_or(16),
+            node_limit,
+            edge_limit,
         })
     }
 }
 
-/// Expand a concrete pair of products into a topology with retained input paths.
+// A macro_rules! `ty` fragment arrives inside an invisible group.
+fn ungroup(ty: &Type) -> &Type {
+    match ty {
+        Type::Group(group) => ungroup(&group.elem),
+        Type::Paren(paren) => ungroup(&paren.elem),
+        _ => ty,
+    }
+}
+
+fn has_arguments(ty: &Type) -> bool {
+    matches!(ungroup(ty), Type::Path(path) if path.qself.is_some()
+        || path.path.segments.iter().any(|segment| !segment.arguments.is_empty()))
+}
+
+/// Expand a pair of products into a topology with retained input paths.
 #[proc_macro]
 pub fn resolve(input: TokenStream) -> TokenStream {
     let Graph {
@@ -83,6 +97,17 @@ pub fn resolve(input: TokenStream) -> TokenStream {
         node_limit,
         edge_limit,
     } = parse_macro_input!(input as Graph);
+
+    // An alias argument may be an open parameter. Stable Rust cannot use
+    // it in a const query, so resolve the actual edge product by type.
+    if node_limit.is_none()
+        && edge_limit.is_none()
+        && (has_arguments(&nodes) || has_arguments(&edges))
+    {
+        return quote!(#api::IndexedGraph<#nodes, #edges, #name>).into();
+    }
+    let node_limit = node_limit.unwrap_or(16);
+    let edge_limit = edge_limit.unwrap_or(16);
 
     // Rust can infer each lookup inside a const expression, but a type alias
     // cannot contain an inferred type. Retain the position one hex digit at a time.

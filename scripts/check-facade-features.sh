@@ -111,12 +111,29 @@ execution = []
 async = { package = "cgp-graph", path = "$PWD/crates/main/cgp-graph", default-features = false }
 cgp-core = "0.8"
 cgp-handler = "0.8"
+
+[dev-dependencies]
+cgp-concurrency = { path = "$PWD/crates/main/cgp-concurrency", default-features = false }
+futures-lite = "2.6"
+
+[[test]]
+name = "generic"
+path = "$PWD/crates/main/cgp-graph/tests/fixtures/consumer.rs"
 EOF
 cat > "$consumer/src/tables.rs" <<EOF
 #![no_std]
 extern crate cgp_core as cgp;
 use r#async as cgp_graph;
 include!("$PWD/crates/main/cgp-graph/tests/fixtures/indexed.rs");
+use cgp_graph::{DagHandlers, Graph};
+use cgp_handler::{PipeHandlers, ReturnInput};
+
+pub type Prepare<P> = PipeHandlers<Product![P]>;
+#[cgp_index]
+pub type Jobs<P> = Product![Prepare<P>, ReturnInput];
+pub type Pipeline<P, Edges> = DagHandlers<Graph![Jobs<P>, Edges]>;
+pub type Independent<P> = Pipeline<P, Product![]>;
+pub type Linked<P> = Pipeline<P, Product![(Prepare<P>, ReturnInput)]>;
 EOF
 cp crates/main/cgp-graph/examples/publish.rs "$consumer/src/main.rs"
 # Both macros must resolve through a renamed dependency, without the helper crate.
@@ -164,6 +181,8 @@ const _: () = {
 const _: PhantomData<Graph![graph_consumer::Large, Product![(Index<0>, Index<1>)]]> = PhantomData;
 RS
 check_consumer
+cargo test --offline --manifest-path "$consumer/Cargo.toml" --target-dir "${CARGO_TARGET_DIR:-target}" \
+    --features async/execution --test generic
 
 # A caller can enable DAG execution independently of either runtime.
 cp Cargo.lock "$consumer/"

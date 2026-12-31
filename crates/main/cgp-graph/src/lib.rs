@@ -120,5 +120,5 @@ pub mod __private {
 
     pub use crate::dependencies::{Here, There};
     pub use crate::index::{IndexTable, Indexed};
-    pub use crate::topology::{Digit, NodesOf, PathsOf, Topology, edge, validate};
+    pub use crate::topology::{Digit, IndexedGraph, NodesOf, PathsOf, Topology, edge, validate};
 }
