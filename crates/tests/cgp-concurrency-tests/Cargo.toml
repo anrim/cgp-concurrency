@@ -46,10 +46,6 @@ name = "streams"
 harness = false
 
 [[bench]]
-name = "mapped_graphs"
-harness = false
-
-[[bench]]
 name = "stream_reports"
 harness = false
 required-features = ["smol", "tokio"]
@@ -72,6 +68,7 @@ cgp = "0.8.0"
 cgp-concurrency = { workspace = true }
 cgp-core = { workspace = true }
 cgp-dispatch = { workspace = true }
+cgp-graph = { workspace = true, features = ["execution"] }
 cgp-handler = { workspace = true }
 cgp-handler-extra = { workspace = true }
 cpu-time = "1"
@@ -79,7 +76,6 @@ criterion = { version = "0.7", default-features = false }
 futures-util = { version = "0.3", default-features = false }
 futures-lite = "2.6"
 mod-alloc = "1.1"
-proptest = { version = "1", default-features = false, features = ["std"] }
 tempfile = { version = "3", default-features = false }
 
 [lints]

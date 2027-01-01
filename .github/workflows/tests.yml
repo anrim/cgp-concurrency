@@ -92,13 +92,14 @@ jobs:
       - name: Install pinned toolchain
         run: rustup toolchain install
       - run: cargo test --locked --workspace --all-features --doc
+      - run: cargo test --locked -p cgp-graph --no-default-features --doc
       - run: cargo test --locked -p cgp-concurrency --no-default-features --doc
       - name: Install pinned nightly for rustdoc
         run: rustup toolchain install "$NIGHTLY_TOOLCHAIN" --profile minimal
-      - name: Verify handler doctest error codes
-        run: cargo +"$NIGHTLY_TOOLCHAIN" test --locked -p cgp-handler-extra --doc
-      - name: Verify routing doctest error codes
-        run: 'cargo +"$NIGHTLY_TOOLCHAIN" test --locked -p cgp-concurrency --no-default-features --doc -- stream::route:: stream::partition::'
+      - name: Verify handler and graph doctest error codes
+        run: cargo +"$NIGHTLY_TOOLCHAIN" test --locked -p cgp-handler-extra -p cgp-graph --features cgp-graph/execution --doc
+      - name: Verify executor and routing doctest error codes
+        run: 'cargo +"$NIGHTLY_TOOLCHAIN" test --locked -p cgp-concurrency --no-default-features --doc -- executor:: stream::route:: stream::partition::'
       - run: cargo doc --locked --workspace --all-features --no-deps
         env:
           RUSTDOCFLAGS: -D warnings
@@ -109,3 +110,10 @@ jobs:
           grep -Fq 'href="stream/struct.Route.html#route-by-event-variant"' index.html
           grep -Fq 'href="stream/struct.Partition.html"' index.html
           grep -Fq 'href="stream/trait.StartRoute.html#route-approved-revisions-by-article"' index.html
+      - name: Check graph example links on the crate homepage
+        working-directory: target/doc/cgp_graph
+        run: |
+          grep -Fq 'href="#publish-a-revision">publishing example</a>' index.html
+          grep -Fq 'id="publish-a-revision"' index.html
+          grep -Fq 'href="#check-an-open-feed">revision example</a>' index.html
+          grep -Fq 'id="check-an-open-feed"' index.html

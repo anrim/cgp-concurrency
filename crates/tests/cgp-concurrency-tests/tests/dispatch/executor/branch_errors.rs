@@ -66,4 +66,4 @@ macro_rules! cases {
     };
 }
 
-crate::graph_executors::spawned_executors!(cases);
+crate::bindings::spawned_executors!(cases);

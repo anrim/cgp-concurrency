@@ -14,7 +14,7 @@ them. **Local execution** keeps each task on the thread driving the local
 executor. **Worker execution** lets tasks move between threads and run in
 parallel. Tokio and Smol support both spawning modes.
 
-Each join, map or graph owns the work it starts. It waits for its branches
+Each join or map owns the work it starts. It waits for its branches
 and requests abort for unfinished tasks if you drop it.
 
 For a live feed, a direct pipe passes results along when the next stage
@@ -52,7 +52,8 @@ Pin `logs` to read results, wait for both stages or cancel.
 | --- | --- |
 | Chain handlers or adapt a computation | Upstream `cgp-handler` provides `ComposeHandlers`, `PipeHandlers` and `Promote`. |
 | Select, route or validate one item, accumulate or search in order | [`cgp-handler-extra`](crates/main/cgp-handler-extra/README.md) extends those handlers with `Keep`, `BranchHandlers`, `Validate`, `Fold`, `Reduce`, `Find`, `Any` and `All`. These are candidates for upstream CGP. |
-| Run several calls concurrently and control their execution | [`cgp-concurrency`](crates/main/cgp-concurrency/README.md) provides `Map`, `FilterMap`, `Filter`, `stream::Queue`, `ParallelHandlers`, task groups and graphs. |
+| Run several calls concurrently and control their execution | [`cgp-concurrency`](crates/main/cgp-concurrency/README.md) provides `Map`, `FilterMap`, `Filter`, `stream::Queue`, `ParallelHandlers` and task groups. |
+| Start each handler when its inputs are ready | [`cgp-graph`](crates/main/cgp-graph/README.md) checks dependencies at compile time. Enable `execution` to run the graph on one request or a stream. |
 
 For example, `Keep<P>` owns one item, lends it to a predicate and returns
 the original on a match. `Filter<P>` runs that same handler over a stream,
@@ -77,10 +78,17 @@ directly. Its providers need no executor binding.
 cargo add --path ../cgp-concurrency/crates/main/cgp-handler-extra
 ```
 
+To [run a graph of handlers](crates/main/cgp-graph/README.md), add
+`cgp-graph`. Omit `--features execution` to check dependencies without an executor.
+
+```sh
+cargo add --path ../cgp-concurrency/crates/main/cgp-graph --features execution
+```
+
 ## Choose how branches run
 
 Bind `AsyncExecutorComponent` on your application. Joins, maps, filters,
-queued stages, default parallel groups and graph nodes use that binding. Choose it based on
+queued stages and default parallel groups use that binding. Choose it based on
 what each branch needs to carry.
 
 | Provider | When to use it | Spawner binding with Tokio or Smol |
@@ -100,8 +108,7 @@ An inline branch inherits any requirements of its enclosing task.
 `LocalExecutor` for local tasks and `Executor` for worker tasks. Parallel
 execution requires multiple runtime threads and at least two independent branches
 ready to run.
-See [how to wire each mode and check `Send`](crates/main/cgp-concurrency/README.md#choose-how-branches-run)
-and [one graph with all three bindings](crates/main/cgp-concurrency/examples/graph_registration.rs).
+See [how to wire each mode and check `Send`](crates/main/cgp-concurrency/README.md#choose-how-branches-run).
 
 For example, a pipe can map a reader over several files and then build a
 report. Worker execution lets the reads run in parallel. The pipe still
@@ -129,9 +136,6 @@ compares inputs, error handling and when to keep an owned task group.
 | Run one handler per stream item | `Map::stream` for ready results or `CollectMap::compute_async` for an ordered report · [Run a batch of jobs](#run-a-batch-of-jobs) |
 | Stop at the first match, rejection or predicate error | [`Find<P>`, `Any<P>` and `All<P>`](crates/main/cgp-handler-extra/README.md#search-in-order) from `cgp-handler-extra` |
 | Accumulate in input order | [`Fold<H>` and `Reduce<H>`](crates/main/cgp-handler-extra/README.md) from `cgp-handler-extra` |
-| Schedule dependencies under one limit | `HandlerGraph::run` · [Run a graph](crates/main/cgp-concurrency/README.md#run-a-handler-graph) |
-| Run independent nodes on worker threads | `AsyncExecutorComponent: WorkerExecution` · [Parallel nodes](docs/DESIGN.md#graphs-on-workers) |
-| Use a graph as a pipeline stage | `GraphHandlers<Definition>` · [Use a graph as a handler](docs/DESIGN.md#use-a-graph-as-a-handler) |
 | Start handlers as independent tasks | `Fork::<Jobs>::fork(&app, inputs)`, then `tasks.await` · [Fork handlers](crates/main/cgp-concurrency/README.md#fork-handlers) |
 | Handle an admission refusal | `Fork::<Jobs>::try_fork(&app, &token, inputs).await?` · [Fallible submission](crates/main/cgp-concurrency/README.md#fallible-submission) |
 | Cancel and drain a group | `Fork::<Jobs>::fork_cancellable(&app, make_child, inputs)`, then `tasks.cancel().await` · [Cancellable groups](crates/main/cgp-concurrency/README.md#cancel-and-drain-a-group) |
@@ -173,7 +177,7 @@ It returns the accepted input unchanged. On `false`, `MakeError` can keep
 the rejected document in the error for a retry. A predicate error also
 stops the pipe and skips `MakeError`.
 The [downstream example](docs/DESIGN.md#validating-before-a-pipe-continues) uses the same
-check before a parallel group and a graph with inline, local and worker execution.
+check before a parallel group with inline, local and worker execution.
 
 ## Collection combinators at a glance
 
@@ -237,6 +241,8 @@ Run these from the workspace root.
 
 | Example | What it shows | Command |
 | --- | --- | --- |
+| [Run a DAG](crates/main/cgp-graph/examples/publish.rs) | Inspect an image while its policy loads. Approve using the report and policy. | `cargo run --locked -p cgp-graph --features execution --example publish` |
+| [Check revisions](crates/main/cgp-graph/examples/revisions.rs) | Run one handler on a request or open feed and resume an interrupted read. | `cargo run --locked -p cgp-graph --features execution --example revisions` |
 | [Choose a branch](crates/main/cgp-handler-extra/examples/branch.rs) | Move each document to publication or review after one borrowed check. | `cargo run --locked -p cgp-handler-extra --example branch` |
 | [Validate an article](crates/main/cgp-handler-extra/examples/validate.rs) | Recover an oversized article from a rejection and retry with a larger limit. | `cargo run --locked -p cgp-handler-extra --example validate` |
 | [Ordered search](crates/main/cgp-handler-extra/examples/search.rs) | Reuse a document predicate with `Find`, `Any` and `All`, then resume the borrowed stream after a match. | `cargo run --locked -p cgp-handler-extra --example search` |
@@ -272,14 +278,6 @@ Run these from the workspace root.
 | [Partition articles](crates/main/cgp-concurrency/examples/partition_articles.rs) | Keep revisions of each article together, drain colliding keys in order and resize on the next run. | `cargo run --locked -p cgp-concurrency --no-default-features --example partition_articles` |
 | [Publish revisions](crates/main/cgp-concurrency/examples/publish_revisions.rs) | Send drafts to review and partition approved revisions by article while both stages run. | `cargo run --locked -p cgp-concurrency --no-default-features --example publish_revisions` |
 | [ForEach](crates/main/cgp-concurrency/examples/for_each/main.rs) | Limit active notifications and report every failed recipient by position. | `cargo run --locked -p cgp-concurrency --no-default-features --example for_each` |
-| [Graph validation](crates/main/cgp-concurrency/examples/validate_graph.rs) | Validate dependencies and catch a cycle before starting any handler. | `cargo run --locked -p cgp-concurrency --no-default-features --example validate_graph` |
-| [Graph](crates/main/cgp-concurrency/examples/run_graph.rs) | Run dependencies with a configured provider and collect typed outputs. | `cargo run --locked -p cgp-concurrency --no-default-features --example run_graph` |
-| [Graph cancellation](crates/main/cgp-concurrency/examples/cancel_graph.rs) | Signal a waiting sibling and recover the first handler error. | `cargo run --locked -p cgp-concurrency --no-default-features --example cancel_graph` |
-| [Two-root graph](crates/main/cgp-concurrency/examples/graph_checks.rs) | Start smoke before the policy arrives, scan the same build and publish after both checks pass. | `cargo run --locked -p cgp-concurrency --no-default-features --example graph_checks` |
-| [Graph stage](crates/main/cgp-concurrency/examples/graph_stage.rs) | Use the same graph in a handler pipeline and as a nested node. | `cargo run --locked -p cgp-concurrency --no-default-features --example graph_stage` |
-| [Parallel graph](crates/main/cgp-concurrency/examples/parallel_graph.rs) | Verify two siblings run simultaneously on distinct worker threads on Tokio and Smol. | `cargo run --locked -p cgp-concurrency --features tokio,smol --example parallel_graph` |
-| [Three executor bindings](crates/main/cgp-concurrency/examples/graph_registration.rs) | Run the same nested graph inline, in local tasks and on workers with Tokio and Smol. | `cargo run --locked -p cgp-concurrency --features tokio,smol --example graph_registration` |
-| [Hypershell](crates/main/cgp-concurrency/examples/hypershell.rs) | Share a hostname between two inline commands. | `cargo run --locked -p cgp-concurrency --no-default-features --example hypershell` |
 | [Container release](crates/main/cgp-concurrency/examples/build/README.md) | Check, sign and publish one image to a local registry. Follow the setup in the guide. | `cargo run --locked -p cgp-concurrency --features smol --example build` |
 | [Unblock](crates/main/cgp-concurrency/examples/unblock.rs) | Offload a file read and preserve its I/O error. | `cargo run --locked -p cgp-concurrency --features smol --example unblock -- Cargo.toml` |
 
@@ -287,9 +285,9 @@ Run these from the workspace root.
 
 | Crate | Provides |
 | --- | --- |
-| [`cgp-concurrency`](crates/main/cgp-concurrency/README.md#handler-traits) | Handler groups, cancellation, joins, bounded batches and dependency graphs |
+| [`cgp-concurrency`](crates/main/cgp-concurrency/README.md#handler-traits) | Handler groups, cancellation, joins and bounded batches |
+| [`cgp-graph`](crates/main/cgp-graph/README.md) | Declare edges with `Graph!` and check the handlers with `DagHandlers`. Enable `execution` to run them. |
 | [`cgp-handler-extra`](crates/main/cgp-handler-extra/README.md) | General CGP handler extensions that run in the calling task |
-| [`cgp-concurrency-macros`](crates/macros/cgp-concurrency-macros) | Compile Hypershell graph definitions through the facade's `#[graph]` attribute |
 | [`cgp-concurrency-runtime`](crates/rtes/cgp-concurrency-runtime/README.md#runtime-consumer-traits) | Runtime selection, spawning, blocking, cancellation, and outcomes |
 | [`cgp-concurrency-tokio`](crates/rtes/cgp-concurrency-tokio/README.md) | Local tasks on a `LocalSet`, worker tasks through a `Handle` |
 | [`cgp-concurrency-smol`](crates/rtes/cgp-concurrency-smol/README.md) | Local tasks on a `LocalExecutor`, worker tasks on an `Executor` |

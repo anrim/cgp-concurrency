@@ -29,6 +29,12 @@ use crate::executor::{BindBranches, StartBranch};
 /// Local tasks can hold owned `Rc` values across awaits. A spawned task failure
 /// yields an application error for that item and the map continues.
 ///
+/// For a graph, `Map::<Release>::stream(&app, tag, source)` watches the
+/// graph’s cancellation token. Cancellation wakes an idle reader and
+/// stops new reads. Keep polling to drain admitted requests. Generic
+/// calls through `StreamPipeline` and maps of ordinary handlers keep
+/// their source's intake rules.
+///
 /// Adjacent maps in a `PipeHandlers` stream each use their own limit. The
 /// handoff releases an upstream slot and occupies a downstream slot. The next
 /// handler receives the whole `Result` under the original tag, including

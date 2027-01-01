@@ -273,4 +273,4 @@ macro_rules! file_cases {
     };
 }
 
-crate::graph_executors::graph_executors!(file_cases);
+crate::bindings::all_executors!(file_cases);

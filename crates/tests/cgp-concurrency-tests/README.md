@@ -4,7 +4,7 @@ Downstream tests exercise the facade on Tokio and Smol. Shared executor and wake
 live in `src/`. Keep scenario-specific gates and handlers beside their tests.
 
 The v0.10 acceptance tests exercise the three-source caller, the live HTTP
-preview, the finite report and agreement on the optional leading header. The `dispatch`, `graphs` and other feature suites
+preview, the finite report and agreement on the optional leading header. The `dispatch` and other feature suites
 cover scheduling, ownership, cancellation and compatibility. List the release cases with
 `cargo test --locked -p cgp-concurrency-tests --all-features --test acceptance -- --list`.
 The [coverage guide](../../../docs/TESTING.md#caller-coverage) links each workflow
@@ -25,16 +25,13 @@ cargo test --locked -p cgp-concurrency-tests --no-default-features --example pub
 ## Run the caller workflows
 
 The log collector retries a rejected entry and groups file contents in source
-order. The graph examples share a parsed record and reuse an endpoint lookup.
-Both examples run inline. The file service keeps answering requests during a
+order inline. The file service keeps answering requests during a
 blocked read on Tokio and Smol.
 
 ```rust
 # extern crate cgp_core as cgp;
 # mod log_collector { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/examples/log_collector.rs")); }
-# mod graph_workflows { include!(concat!(env!("CARGO_MANIFEST_DIR"), "/examples/graph_workflows.rs")); }
 log_collector::main();
-graph_workflows::main();
 ```
 
 ```rust
@@ -182,8 +179,7 @@ cargo nextest run --locked -p cgp-concurrency-tests --all-features --test fork_h
 ```
 
 The parallel tests check when a mapped group releases its slot.
-The composition tests run one pipe in a batch,
-a dependency graph and owned tasks. Other targets cover public imports, task
+The composition tests run one pipe in a batch and in owned tasks. Other targets cover public imports, task
 ownership, typed joins, forked groups and blocking. Run the portable blocking tests with
 `cargo test --locked -p cgp-concurrency-tests --no-default-features --test blocking`.
 [Testing strategy](../../../docs/TESTING.md) · [Benchmark commands and baselines](benches/README.md)

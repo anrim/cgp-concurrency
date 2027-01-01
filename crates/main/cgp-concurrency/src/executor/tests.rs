@@ -30,7 +30,7 @@ impl Handler<Publish, &Rc<str>> for App {
     }
 }
 
-// A stage can dispatch one item without graph storage, a batch limit or an output vector.
+// A stage can dispatch one item without a batch limit or an output vector.
 async fn select<Exec>(app: App, title: Rc<str>) -> Option<Rc<str>>
 where
     Exec: BindBranches<App> + StartBranch<App, Publish, Keep<PromoteRef<Matches>>, Rc<str>>,

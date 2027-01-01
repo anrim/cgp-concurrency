@@ -173,7 +173,7 @@ check it with the feature that introduces it.
   remaining compatibility risk in the PR. Leave implementation of later features
   with their roadmap tasks.
 
-The composable concurrency review traces [one graph across executor bindings](DESIGN.md#design-goals)
+The composable concurrency review traces [one pipeline across executor bindings](DESIGN.md#design-goals)
 and checks how [handler extensions compose with concurrency](DESIGN.md#planned-packages).
 It also exercises a [borrowed predicate](DESIGN.md#borrowing-errors-and-worker-boundaries)
 and distinguishes [queue capacity from retained results](DESIGN.md#extending-beyond-finite-batches).
@@ -244,9 +244,11 @@ the [matrix](TRACEABILITY.md#requirements-traceability).
    ```
 
 5. Check out the signed tag with `git switch --detach "$tag"`. Publish
-   `cgp-handler-extra`, the portable runtime and `cgp-concurrency-macros`
+   `cgp-handler-extra` and the portable runtime
    before the facade. Publish the runtime providers after the portable runtime.
-   Publish the facade last. Wait for dependencies to appear in the registry
+   Publish the facade and `cgp-graph-macros` before `cgp-graph`. The graph
+   crate uses the macro helper in every build and the facade with `execution`.
+   Wait for dependencies to appear in the registry
    before publishing their consumers. Verify the published crates and docs.
    Ship corrections in a new release.
 6. Publish a GitHub release for the signed tag. Check for an existing release

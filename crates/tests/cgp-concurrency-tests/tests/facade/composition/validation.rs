@@ -1,7 +1,7 @@
-//! Validate a port once before either a parallel group or a dependency graph.
+//! Validate a port once before a parallel group.
 
-use core::convert::Infallible;
 use core::fmt::Debug;
+use core::ops::Deref;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
@@ -11,15 +11,13 @@ use cgp_handler::{Computer, ComputerComponent, PipeHandlers, Promote, PromoteAsy
 use cgp_handler_extra::Validate;
 use futures_lite::future::block_on;
 
-// Every provider accepts only this tag, including both branches and graph nodes.
+// Every provider accepts only this tag, including both branches.
 struct Configure;
 type Check = Validate<PromoteRef<Promote<PromoteAsync<Present>>>, RejectEmpty>;
 type Parallel = PipeHandlers<Product![Check, ParallelHandlers<Product![Spelling, Parse]>]>;
-type Graph = PipeHandlers<Product![Check, GraphHandlers<PortGraph>]>;
 
 #[derive(Default)]
 struct Calls {
-    registrations: AtomicUsize,
     handlers: AtomicUsize,
     used_runtime: AtomicBool,
 }
@@ -27,8 +25,7 @@ struct Calls {
 impl Calls {
     // Each pipe has finished before we inspect its counts. Branch order is irrelevant.
     #[track_caller]
-    fn assert_and_reset(&self, registrations: usize, handlers: usize, used_runtime: bool) {
-        assert_eq!(self.registrations.swap(0, Ordering::Relaxed), registrations);
+    fn assert_and_reset(&self, handlers: usize, used_runtime: bool) {
         assert_eq!(self.handlers.swap(0, Ordering::Relaxed), handlers);
         assert_eq!(
             self.used_runtime.swap(false, Ordering::Relaxed),
@@ -37,17 +34,21 @@ impl Calls {
     }
 }
 
-#[derive(Clone, HasField)]
+#[derive(Clone)]
 struct App<R> {
     runtime: R,
-    graph_scope: GraphScope,
-    limit: usize,
     calls: Arc<Calls>,
 }
 
-delegate_components! {
-    <R> App<R> {
-        HandlerGraphRunnerComponent: WithGraphScope<RunDependencyGraph>,
+// UseRuntime looks up the executor before it can submit even an unpolled job.
+impl<Owner> HasRuntime for App<Owner>
+where
+    Self: HasRuntimeType,
+    Owner: Deref<Target = RuntimeOf<Self>>,
+{
+    fn runtime(&self) -> &RuntimeOf<Self> {
+        self.calls.used_runtime.store(true, Ordering::Relaxed);
+        &self.runtime
     }
 }
 
@@ -57,18 +58,11 @@ delegate_components! { App<()> { AsyncExecutorComponent: InlineExecution } }
 enum Error {
     Missing,
     InvalidPort,
-    Graph(GraphRunError<Infallible>),
     Task(TaskFailure),
 }
 
 impl<R> HasErrorType for App<R> {
     type Error = Error;
-}
-
-impl<R> CanRaiseError<GraphRunError<Infallible>> for App<R> {
-    fn raise_error(error: GraphRunError<Infallible>) -> Error {
-        Error::Graph(error)
-    }
 }
 
 impl<R> CanRaiseError<TaskFailure> for App<R> {
@@ -124,61 +118,25 @@ impl<R, T: AsRef<str>> Handler<Configure, T> for App<R> {
     }
 }
 
-struct PortGraph;
-
-impl<R, T: AsRef<str>> DefineGraph<App<R>, Configure, T> for PortGraph
-where
-    App<R>: HasAsyncExecutor,
-    Supplied<T>: RegisterNode<App<R>, Configure, Spelling, Output = T>,
-    OutputOf<App<R>, T>: RegisterNode<App<R>, Configure, Parse, Output = T>,
-{
-    type Requests = OutputOf<App<R>, (T, u16)>;
-
-    fn register<'g>(
-        app: &'g App<R>,
-        graph: &mut HandlerGraph<'g, App<R>, Configure>,
-        text: T,
-    ) -> (usize, Self::Requests)
-    where
-        T: 'g,
-    {
-        app.calls.registrations.fetch_add(1, Ordering::Relaxed);
-        let spelling = graph.root::<Spelling, _>(text);
-        (app.limit, graph.then::<Parse, _>(spelling))
-    }
-}
-
 async fn check<R, T>(runtime: R, [empty, valid, invalid]: [T; 3], expect_spawn: bool)
 where
-    T: AsRef<str> + Clone + Debug + PartialEq,
+    T: AsRef<str> + Clone + Debug,
     Parallel: Handler<App<R>, Configure, T, Output = Product![T, (T, u16)]>,
-    Graph: Handler<App<R>, Configure, T, Output = (T, u16)>,
 {
-    let mut app = App {
+    let app = App {
         runtime,
-        graph_scope: GraphScope::default(),
-        limit: 1,
         calls: Arc::default(),
     };
     let tag = PhantomData::<Configure>;
     assert_eq!(
-        crate::first_response(cgp_concurrency::stream::once(empty.clone()), |input| {
+        crate::first_response(cgp_concurrency::stream::once(empty), |input| {
             Parallel::handle(&app, tag, input)
         })
         .await
         .unwrap_err(),
         Error::Missing
     );
-    app.calls.assert_and_reset(0, 0, false);
-    assert_eq!(
-        crate::first_response(cgp_concurrency::stream::once(empty), |input| Graph::handle(
-            &app, tag, input
-        ))
-        .await,
-        Err(Error::Missing)
-    );
-    app.calls.assert_and_reset(0, 0, false);
-
+    app.calls.assert_and_reset(0, false);
     let product![original, (parsed, port)] =
         crate::first_response(cgp_concurrency::stream::once(valid.clone()), |input| {
             Parallel::handle(&app, tag, input)
@@ -188,34 +146,14 @@ where
     assert!(core::ptr::eq(original.as_ref(), valid.as_ref()));
     assert!(core::ptr::eq(parsed.as_ref(), valid.as_ref()));
     assert_eq!(port, 443);
-    app.calls.assert_and_reset(0, 2, expect_spawn);
+    app.calls.assert_and_reset(2, expect_spawn);
 
-    assert_eq!(
-        crate::first_response(cgp_concurrency::stream::once(valid.clone()), |input| {
-            Graph::handle(&app, tag, input)
-        })
-        .await,
-        Ok((valid.clone(), 443))
-    );
-    app.calls.assert_and_reset(1, 2, expect_spawn);
-    assert_eq!(
-        crate::first_response(cgp_concurrency::stream::once(invalid), |input| {
-            Graph::handle(&app, tag, input)
-        })
-        .await,
-        Err(Error::InvalidPort)
-    );
-    app.calls.assert_and_reset(1, 2, expect_spawn);
-
-    app.limit = 0;
-    assert_eq!(
-        crate::first_response(cgp_concurrency::stream::once(valid), |input| Graph::handle(
-            &app, tag, input
-        ))
-        .await,
-        Err(Error::Graph(GraphRunError::Invalid(GraphError::ZeroLimit)))
-    );
-    app.calls.assert_and_reset(1, 0, false);
+    let invalid = crate::first_response(cgp_concurrency::stream::once(invalid), |input| {
+        Parallel::handle(&app, tag, input)
+    })
+    .await;
+    assert_eq!(invalid.unwrap_err(), Error::InvalidPort);
+    app.calls.assert_and_reset(2, expect_spawn);
 }
 
 #[test]
@@ -226,7 +164,6 @@ fn inline_borrows_the_configuration() {
 
 #[cfg(any(feature = "tokio", feature = "smol"))]
 mod owned {
-    use core::ops::Deref;
     use std::rc::Rc;
 
     use super::*;
@@ -244,18 +181,6 @@ mod owned {
             AsyncExecutorComponent: WorkerExecution,
             RuntimeTypeProviderComponent: UseType<R>,
             TaskSpawnerComponent: UseRuntime,
-        }
-    }
-
-    // UseRuntime looks up the executor before it can submit even an unpolled job.
-    impl<Owner> HasRuntime for App<Owner>
-    where
-        Self: HasRuntimeType,
-        Owner: Deref<Target = RuntimeOf<Self>>,
-    {
-        fn runtime(&self) -> &RuntimeOf<Self> {
-            self.calls.used_runtime.store(true, Ordering::Relaxed);
-            &self.runtime
         }
     }
 

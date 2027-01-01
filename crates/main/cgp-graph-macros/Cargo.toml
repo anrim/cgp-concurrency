@@ -1,0 +1,23 @@
+[package]
+name = "cgp-graph-macros"
+version = { workspace = true }
+edition = { workspace = true }
+rust-version = { workspace = true }
+license = { workspace = true }
+repository = { workspace = true }
+homepage = { workspace = true }
+authors = { workspace = true }
+description = "Procedural macro support for cgp-graph."
+
+[lib]
+proc-macro = true
+
+[dependencies]
+cgp-macro-core = { workspace = true }
+proc-macro-crate = "3"
+proc-macro2 = "1"
+quote = "1"
+syn = { version = "2", features = ["full"] }
+
+[lints]
+workspace = true

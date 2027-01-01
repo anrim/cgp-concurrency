@@ -504,4 +504,4 @@ macro_rules! cases {
 }
 
 #[cfg(any(feature = "tokio", feature = "smol"))]
-crate::graph_executors::spawned_executors!(cases);
+crate::bindings::spawned_executors!(cases);

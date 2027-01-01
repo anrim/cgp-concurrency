@@ -5,13 +5,12 @@ extern crate cgp_core as cgp;
 mod requests;
 use requests::first_response;
 
+mod bindings;
 mod connection;
+mod dag;
 #[cfg(any(feature = "tokio", feature = "smol"))]
 mod executor;
-mod graph_executors;
-mod graph_runs;
 mod input_combinators;
-mod mapped_graphs;
 mod routing;
 mod stream_map;
 mod workflows;

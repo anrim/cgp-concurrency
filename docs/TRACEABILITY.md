@@ -21,10 +21,10 @@ Only passing evidence for the relevant commit and modes meets the
 
 - **Handlers and streams** — [Pipeline](#pipeline) · [Routing](#routing) · [Open stream](#open-stream) · [Parallel checks](#parallel-checks) · [Live results](#live-results) · [Ordered report](#ordered-report) · [Search](#search) · [Grouping](#grouping) · [Summary](#summary) · [Send recovery](#send-recovery) · [Connected stages](#connected-stages) · [Type-level queue](#stream-queue) · [Borrowed promotions](#borrowed-promotions) · [Ordered matching](#ordered-match) · [Stream routing](#stream-routing) · [Partitions](#stream-partition)
 - **Execution** — [Runtime choice](#runtime-choice) · [Placement](#execution-placement) · [Policy](#execution-policy) · [Blocking work](#blocking-work) · [Task ownership](#owned-task) · [Worker pool](#worker-pool) · [Stream load balancing](#stream-balance) · [Job group](#job-group)
-- **Graphs** — [Validation](#graph-validation) · [Execution](#graph-execution) · [Reuse](#graph-reuse) · [Concurrent requests](#concurrent-graphs) · [Shutdown](#graph-shutdown)
+- **Graphs** — [Stream stage](#graph-stage) · [Topology](#graph-topology) · [Indexed nodes](#graph-generics) · [Typed inputs](#graph-signatures) · [Branches](#graph-branches) · [Package](#graph-boundary)
 - **Service instances** — [Durable queue](#durable-queue) · [Remote retry](#remote-retry) · [Remote workers](#remote-workers) · [Partition handoff](#partition-handoff)
 - **Measurement** — [Capacity](#destination-capacity) · [Load](#destination-load) · [Stage counts](#stream-observation) · [Diagnostics](#diagnostics) · [Performance](#performance)
-- **Independent proposals** — [Conversion](#conversion) · [Image approval](#build-approval) · [Build requests](#build-requests) · [Run history and recovery](#workflow-recovery)
+- **Independent proposals** — [Named results](#named-results) · [Conversion](#conversion) · [Image approval](#build-approval) · [Build requests](#build-requests) · [Run history and recovery](#workflow-recovery)
 
 ## Pipeline {.traceability}
 
@@ -69,7 +69,7 @@ Only passing evidence for the relevant commit and modes meets the
 
 ## Parallel checks {.traceability}
 
-[Run independent checks together](REQUIREMENTS.md#need-parallel-checks) · [Caller workflow](TESTING.md#case-parallel-checks "Validates") · [v0.2.0](../CHANGELOG.md#join-handlers-inline "Addresses")
+[Run independent checks together](REQUIREMENTS.md#need-parallel-checks) · [Caller workflow](TESTING.md#case-parallel-checks "Validates") · [Planned feed](TESTING.md#parallel-stream-checks "Validates") · [v0.2.0](../CHANGELOG.md#join-handlers-inline "Addresses")
 
 | Requirement | Design | Task or implementation | Verification | Status |
 | --- | --- | --- | --- | --- |
@@ -79,9 +79,18 @@ Only passing evidence for the relevant commit and modes meets the
 | [Complete an empty join](REQUIREMENTS.md#req-complete-an-empty-join) | [Branch execution] | [Join] | [Join checks] | Documented |
 | [Release a dropped join](REQUIREMENTS.md#req-release-a-dropped-join) | [Branch execution] | [Join] | [Join ordering] | Documented |
 | [Report the first listed branch error](REQUIREMENTS.md#req-report-the-first-listed-branch-error) | [Pipe handoff] | [Parallel group] · [v0.7.0] | [Branch errors], [Parallel cases] | Documented |
+| [Run parallel checks on a feed](REQUIREMENTS.md#req-parallel-feed) | [Parallel streams] | [Attach a parallel group] | [Parallel stream checks] | Planned |
+| [Read one request per group](REQUIREMENTS.md#req-parallel-demand) | [Parallel streams] | [Attach a parallel group] | [Parallel stream checks] | Planned |
+| [Compose parallel stream stages](REQUIREMENTS.md#req-parallel-pipe) | [Parallel streams] | [Pipe graphs through a group] | [Parallel stream checks] | Planned |
+| [Drain a parallel stage after a graph](REQUIREMENTS.md#req-parallel-drain) | [Parallel streams] | [Pipe graphs through a group] | [Parallel stream checks] | Planned |
 | [Limit copies when starting branches](REQUIREMENTS.md#req-limit-copies-when-starting-branches) | [Pipe handoff] | [Parallel group] · [v0.7.0] | [Parallel cases] | Documented |
 | [Bound application copies](REQUIREMENTS.md#req-bound-application-copies) | [Map admission] | [Context binding], [Owned map][Live dispatcher], [Queue provider] | [Borrowed and moved applications][Application clones], [Queue owner checks], [Worker source], [Non-cloneable application][Map checks] | Documented |
 | [Bound the size of an inline join](REQUIREMENTS.md#req-bound-the-size-of-an-inline-join) | [Branch execution] | [Join] · [v0.4.0] | [Join checks] | Documented |
+
+[Parallel streams]: DESIGN.md#parallel-stream-design "Realizes"
+[Parallel stream checks]: TESTING.md#parallel-stream-checks "Verifies"
+[Attach a parallel group]: ROADMAP.md#stream-parallel-handlers "Addresses"
+[Pipe graphs through a group]: ROADMAP.md#pipe-parallel-graphs "Addresses"
 
 ## Live results {.traceability}
 
@@ -355,7 +364,7 @@ The publisher lends a named receiver to a partition with all five upstream bindi
 | --- | --- | --- | --- | --- |
 | [Poll borrowed work inline](REQUIREMENTS.md#req-poll-borrowed-work-inline) | [Execution policy] | [Executors] · [v0.8.0], [v0.4.0], [v0.2.0] | [Executor type checks], [Join ordering] | Documented |
 | [Run owned work on a local executor](REQUIREMENTS.md#req-run-owned-work-on-a-local-executor) | [Execution policy] | [Executors] · [v0.8.0], [v0.1.0] | [Executor type checks], [Local tasks] | Documented |
-| [Run independent work on worker threads](REQUIREMENTS.md#req-run-independent-work-on-worker-threads) | [Task ownership] | [Executors] · [v0.8.0], [v0.3.0], [v0.1.0] | [Executor type checks], [Worker overlap], [Parallel graph] | Documented |
+| [Run independent work on worker threads](REQUIREMENTS.md#req-run-independent-work-on-worker-threads) | [Task ownership] | [Executors] · [v0.8.0], [v0.3.0], [v0.1.0] | [Executor type checks], [Worker overlap] | Documented |
 | [Require transferable worker inputs](REQUIREMENTS.md#req-require-transferable-worker-inputs) | [Map admission] | [Worker handlers] | [Executor type checks] | Documented |
 | [Allow exclusive access on workers](REQUIREMENTS.md#req-allow-exclusive-access-on-workers) | [Worker transfers] | [Owned predicate] | [Worker branches] | Documented |
 
@@ -365,7 +374,7 @@ The publisher lends a named receiver to a partition with all five upstream bindi
 
 | Requirement | Design | Task or implementation | Verification | Status |
 | --- | --- | --- | --- | --- |
-| [Replace a group or graph runner](REQUIREMENTS.md#req-replace-a-group-or-graph-runner) | [Provider contracts] | [Parallel policy], [Graph runner] · [v0.8.0], [v0.7.0] | [Policy selection], [Custom runner] | Documented |
+| [Replace a group provider](REQUIREMENTS.md#req-replace-a-group-or-graph-runner) | [Provider contracts] | [Parallel policy] · [v0.8.0], [v0.7.0] | [Policy selection] | Documented |
 | [Reject an incompatible execution choice](REQUIREMENTS.md#req-reject-an-incompatible-execution-choice) | [Group selection] | [Parallel policy] | [Policy type checks], [Result type] | Documented |
 | [Choose where to submit a group](REQUIREMENTS.md#req-choose-where-to-submit-a-group) | [Forking] | [Group admission] · [v0.7.0], [v0.4.0] | [Admission cases] | Documented |
 | [Use an ordered group result in generic code](REQUIREMENTS.md#req-use-an-ordered-group-result-in-generic-code) | [Group selection] | [Fork] | [Generic outcomes] | Documented |
@@ -403,26 +412,28 @@ The publisher lends a named receiver to a partition with all five upstream bindi
 | [Distinguish task outcomes](REQUIREMENTS.md#req-distinguish-task-outcomes) | [Task outcomes] | [Task outcome] · [v0.5.0], [v0.1.0] | [Owner scenarios], [Executor loss] | Documented |
 | [Preserve the original panic](REQUIREMENTS.md#req-preserve-the-original-panic) | [Task outcomes] | [Task completion] | [Owner scenarios] | Documented |
 | [Report a spawned handler failure](REQUIREMENTS.md#req-report-a-spawned-handler-failure) | [Task ownership] | [Task dispatch] · [v0.8.0] | [Branch errors] | Documented |
-| [Propagate an inline panic](REQUIREMENTS.md#req-propagate-an-inline-panic) | [Task outcomes] | [Inline dispatch] | [Inline panic], [Graph lifecycle], [Queue handler failure] | Documented |
+| [Propagate an inline panic](REQUIREMENTS.md#req-propagate-an-inline-panic) | [Task outcomes] | [Inline dispatch] | [Inline panic], [Queue handler failure] | Documented |
 
 ## Destination capacity {.traceability}
 
-[See which destinations have room](REQUIREMENTS.md#need-destination-capacity) · [Inspect a queue and a route](TESTING.md#capacity-checks "Validates") · [Final counts](TESTING.md#final-counts "Validates") · [Queue ownership](TESTING.md#observer-bindings "Validates")
+[See which destinations have room](REQUIREMENTS.md#need-destination-capacity) · [Inspect a queue and a route](TESTING.md#capacity-checks "Validates") · [Output lookup](TESTING.md#observed-output-identity "Validates") · [Final counts](TESTING.md#final-counts "Validates") · [Queue ownership](TESTING.md#observer-bindings "Validates")
 
 | Requirement | Design | Task or implementation | Verification | Status |
 | --- | --- | --- | --- | --- |
-| [Read available queue capacity](REQUIREMENTS.md#req-read-queue-space) | [Observation wiring], [Capacity observation] | [Read capacity], [Measure route] | [Observer bindings], [Queue space checks] | Planned |
-| [Read bounded queue estimates](REQUIREMENTS.md#req-capacity-snapshot) | [Capacity observation] | [Read capacity], [Measure route], [Observe closure] | [Queue space checks], [Concurrent accounting] | Planned |
-| [Locate a pending send](REQUIREMENTS.md#req-observe-destination) | [Capacity observation] | [Measure route] | [Queue space checks] | Planned |
-| [Clear a waiting send](REQUIREMENTS.md#req-clear-pending-send) | [Capacity observation] | [Read capacity], [Measure route], [Observe closure] | [Queue space checks], [Concurrent accounting] | Planned |
-| [Distinguish closed and full](REQUIREMENTS.md#req-observe-closed) | [Capacity observation] | [Observe closure] | [Queue space checks], [Concurrent accounting] | Planned |
-| [Inspect without taking ownership](REQUIREMENTS.md#req-observe-passively) | [Capacity observation] | [Read capacity], [Observe closure] | [Queue space checks] | Planned |
-| [Read settled values without further activity](REQUIREMENTS.md#req-observation-progress) | [Capacity observation], [Load measurement] | [Read capacity], [Measure load] | [Queue space checks], [Load checks] | Planned |
-| [Keep views specific to a run](REQUIREMENTS.md#req-type-observation) | [Observation wiring] | [Read capacity], [Measure route] | [Queue space checks], [Observer bindings] | Planned |
-| [Preserve observed queue ownership](REQUIREMENTS.md#req-observed-owner) | [Observation wiring] | [Read capacity] | [Observer bindings] | Planned |
-| [Count routed reads once](REQUIREMENTS.md#req-route-delivery-count) | [Stream reuse], [Capacity observation], [Terminal accounting] | [Measure route] | [Queue space checks] | Planned |
-| [Account for every accepted queue item](REQUIREMENTS.md#req-queue-terminal) | [Capacity observation], [Terminal accounting], [Typed route] | [Read capacity], [Measure route], [Observe closure] | [Queue space checks], [Receiver disposal], [Final counts] | Planned |
-| [Recognize final queue counts](REQUIREMENTS.md#req-final-queue-counts) | [Capacity observation], [Terminal accounting] | [Observe closure] | [Final count probe], [Final counts], [Queue space checks] | Planned |
+| [Read available queue capacity](REQUIREMENTS.md#req-read-queue-space) | [Observation wiring], [Capacity observation] | [Read capacity], [Measure route], [Measure partitions] | [Observation baseline], [Observer bindings], [Queue space checks], [Output checks] | Planned |
+| [Read bounded queue estimates](REQUIREMENTS.md#req-capacity-snapshot) | [Capacity observation] | [Read capacity], [Measure route], [Measure partitions] | [Queue space checks], [Concurrent accounting] | Planned |
+| [Locate a pending send](REQUIREMENTS.md#req-observe-destination) | [Capacity observation] | [Queue wait], [Measure route], [Measure partitions] | [Queue space checks], [Output checks] | Planned |
+| [Clear a waiting send](REQUIREMENTS.md#req-clear-pending-send) | [Capacity observation] | [Queue wait], [Measure route], [Measure partitions] | [Queue space checks], [Concurrent accounting], [Output checks] | Planned |
+| [Distinguish closed and full](REQUIREMENTS.md#req-observe-closed) | [Capacity observation] | [Read capacity], [Measure route], [Measure partitions] | [Queue space checks], [Concurrent accounting], [Output checks] | Planned |
+| [Inspect without taking ownership](REQUIREMENTS.md#req-observe-passively) | [Capacity observation] | [Read capacity], [Measure route], [Measure partitions], [Record queue] | [Queue space checks], [Observer bindings], [Output checks] | Planned |
+| [Read settled values without further activity](REQUIREMENTS.md#req-observation-progress) | [Capacity observation], [Load measurement] | [Read capacity], [Queue wait], [Measure route], [Measure partitions], [Measure load], [Compare consumers] | [Queue space checks], [Load checks] | Planned |
+| [Keep views specific to a run](REQUIREMENTS.md#req-type-observation) | [Observation wiring] | [Read capacity], [Record queue], [Measure route], [Measure partitions], [Count jobs] | [Queue space checks], [Observer bindings], [Output checks] | Planned |
+| [Keep output readings tied to their destination](REQUIREMENTS.md#req-stable-output-view) | [Output identity] | [Measure route], [Measure partitions] | [Observation baseline], [Output checks] | Planned |
+| [Check a partition against this run](REQUIREMENTS.md#req-observed-partition-range) | [Output identity] | [Measure partitions] | [Output checks] | Planned |
+| [Preserve observed queue ownership](REQUIREMENTS.md#req-observed-owner) | [Observation wiring] | [Read capacity], [Record queue] | [Observer bindings] | Planned |
+| [Count routed reads once](REQUIREMENTS.md#req-route-delivery-count) | [Stream reuse], [Capacity observation], [Terminal accounting] | [Count route reads] | [Queue space checks], [Output checks] | Planned |
+| [Account for every accepted queue item](REQUIREMENTS.md#req-queue-terminal) | [Capacity observation], [Terminal accounting], [Typed route] | [Observe closure], [Count route reads] | [Queue space checks], [Receiver disposal], [Final counts] | Planned |
+| [Recognize final queue counts](REQUIREMENTS.md#req-final-queue-counts) | [Capacity observation], [Terminal accounting] | [Observe closure], [Count route reads], [Record queue] | [Final count probe], [Final counts], [Queue space checks] | Planned |
 
 ## Destination load {.traceability}
 
@@ -430,39 +441,40 @@ The publisher lends a named receiver to a partition with all five upstream bindi
 
 | Requirement | Design | Task or implementation | Verification | Status |
 | --- | --- | --- | --- | --- |
-| [Estimate outstanding work](REQUIREMENTS.md#req-compare-outstanding) | [Observation wiring], [Load measurement], [Connection delivery] | [Measure load] | [Load checks] | Planned |
-| [Account for an early exit](REQUIREMENTS.md#req-finish-before-confirmation) | [Load measurement], [Terminal accounting] | [Measure load] | [Load checks], [Queue space checks] | Planned |
-| [Distinguish running from outstanding](REQUIREMENTS.md#req-observe-running) | [Load measurement] | [Measure load] | [Load checks] | Planned |
+| [Estimate outstanding work](REQUIREMENTS.md#req-compare-outstanding) | [Observation wiring], [Load measurement], [Connection delivery] | [Measure load], [Compare consumers] | [Load checks] | Planned |
+| [Account for an early exit](REQUIREMENTS.md#req-finish-before-confirmation) | [Load measurement], [Terminal accounting] | [Measure load], [Compare consumers] | [Load checks], [Queue space checks] | Planned |
+| [Distinguish running from outstanding](REQUIREMENTS.md#req-observe-running) | [Load measurement] | [Measure load], [Compare consumers] | [Load checks] | Planned |
 | [Read load across a handoff](REQUIREMENTS.md#req-load-snapshot) | [Load measurement] | [Measure load], [Compare consumers] | [Load checks], [Concurrent accounting] | Planned |
-| [Compare load locally](REQUIREMENTS.md#req-local-load) | [Observation wiring], [Load measurement] | [Compare consumers] | [Load checks], [Observer bindings] | Planned |
-| [Measure one job per input](REQUIREMENTS.md#req-measured-consumer) | [Observation wiring], [Load measurement], [Connection delivery] | [Measure load], [Count jobs] | [Load checks], [Observer bindings] | Planned |
+| [Compare load locally](REQUIREMENTS.md#req-local-load) | [Observation wiring], [Load measurement] | [Measure load], [Compare consumers] | [Load checks], [Observer bindings] | Planned |
+| [Measure one job per input](REQUIREMENTS.md#req-measured-consumer) | [Observation wiring], [Load measurement], [Connection delivery] | [Measure load], [Compare consumers], [Count jobs], [Count skips] | [Load checks], [Observer bindings] | Planned |
 
 ## Stream observation {.traceability}
 
-[Explain why a stream stopped reading](REQUIREMENTS.md#need-stream-observation) · [Explain a stalled report](TESTING.md#stream-observation "Validates") · [Stage and reader deliveries](TESTING.md#delivery-boundaries "Validates") · [Handler completions](TESTING.md#completion-origin "Validates") · [Final counts](TESTING.md#final-counts "Validates") · [Nested progress](TESTING.md#observer-bindings "Validates")
+[Explain why a stream stopped reading](REQUIREMENTS.md#need-stream-observation) · [Stage accounting](TESTING.md#stream-observation "Validates") · [Resume a report](TESTING.md#observed-report "Validates") · [Stage and reader deliveries](TESTING.md#delivery-boundaries "Validates") · [Handler completions](TESTING.md#completion-origin "Validates") · [Final counts](TESTING.md#final-counts "Validates") · [Nested progress](TESTING.md#observer-bindings "Validates")
 
 | Requirement | Design | Task or implementation | Verification | Status |
 | --- | --- | --- | --- | --- |
-| [Reuse a stage with an observer](REQUIREMENTS.md#req-compose-observed-stage) | [Observation wiring] | [Read capacity], [Count jobs], [Count skips] | [Observer bindings] | Planned |
-| [Retain the observed result](REQUIREMENTS.md#req-observe-result) | [Observation wiring] | [Read capacity], [Measure route], [Count jobs] | [Observer bindings], [Queue space checks] | Planned |
-| [Settle an unattached observation](REQUIREMENTS.md#req-unattached-view) | [Observation wiring], [Terminal accounting] | [Observe closure], [Count exits] | [Observer bindings], [Final counts] | Planned |
+| [Reuse a stage with an observer](REQUIREMENTS.md#req-compose-observed-stage) | [Observation wiring] | [Read capacity], [Record queue], [Count jobs], [Count skips] | [Observer bindings] | Planned |
+| [Retain the observed result](REQUIREMENTS.md#req-observe-result) | [Observation wiring] | [Read capacity], [Measure route], [Measure partitions], [Count jobs], [Count skips] | [Observer bindings], [Queue space checks] | Planned |
+| [Capture a view during setup](REQUIREMENTS.md#req-observer-setup) | [Observation wiring] | [Record queue], [Measure route], [Measure partitions], [Count jobs], [Count skips] | [Observer bindings] | Planned |
+| [Settle an unattached observation](REQUIREMENTS.md#req-unattached-view) | [Observation wiring], [Terminal accounting] | [Record queue], [Count exits], [Count skips] | [Observer bindings], [Final counts] | Planned |
 | [Read processing progress](REQUIREMENTS.md#req-read-stage-progress) | [Observation wiring], [Map slots], [Terminal accounting] | [Count jobs], [Count exits], [Count skips] | [Observer bindings], [Observation checks], [Final counts] | Planned |
-| [Observe borrowed and local work](REQUIREMENTS.md#req-observe-local-work) | [Observation wiring] | [Read capacity], [Count jobs] | [Observer bindings] | Planned |
-| [Identify which limit stopped intake](REQUIREMENTS.md#req-identify-which-limit-stopped-intake) | [Observation] | [Count jobs], [Identify limits] | [Observation checks] | Planned |
-| [Count each admission once](REQUIREMENTS.md#req-count-each-admission-once) | [Observation], [Terminal accounting] | [Measure load], [Count jobs] | [Observer bindings], [Load checks], [Observation checks] | Planned |
-| [Account for every delivery](REQUIREMENTS.md#req-account-for-every-delivery) | [Observation wiring], [Map slots], [Connection delivery], [Terminal accounting] | [Count jobs], [Count exits], [Count skips], [Identify limits] | [Observer bindings], [Observation checks], [Delivery boundaries] | Planned |
-| [Account for connection output](REQUIREMENTS.md#req-connection-output) | [Observation wiring], [Map slots], [Terminal accounting] | [Observe closure], [Identify limits] | [Delivery boundaries], [Final counts] | Planned |
-| [Remove exited jobs from running counts](REQUIREMENTS.md#req-remove-exited-jobs-from-running-counts) | [Observation], [Load measurement] | [Measure load], [Count jobs], [Count exits] | [Load checks], [Observation checks] | Planned |
-| [Count handler returns independently of delivery](REQUIREMENTS.md#req-handler-completions) | [Outcome origin], [Map slots] | [Count exits] | [Completion origin], [Observation checks] | Planned |
-| [Account for discarded work](REQUIREMENTS.md#req-account-for-discarded-work) | [Outcome origin], [Map slots], [Terminal accounting] | [Count exits], [Count skips], [Identify limits] | [Completion origin], [Observation checks], [Delivery boundaries], [Final counts] | Planned |
+| [Observe borrowed and local work](REQUIREMENTS.md#req-observe-local-work) | [Observation wiring] | [Read capacity], [Record queue], [Count jobs], [Count skips] | [Observer bindings] | Planned |
+| [Identify which limit stopped intake](REQUIREMENTS.md#req-identify-which-limit-stopped-intake) | [Observation] | [Read capacity], [Queue wait], [Count jobs], [Read delivery], [Identify limits] | [Queue space checks], [Observation checks], [Delivery boundaries], [Report checks] | Planned |
+| [Count each admission once](REQUIREMENTS.md#req-count-each-admission-once) | [Observation], [Terminal accounting] | [Count jobs], [Count skips] | [Observer bindings], [Load checks], [Observation checks] | Planned |
+| [Account for every delivery](REQUIREMENTS.md#req-account-for-every-delivery) | [Observation wiring], [Map slots], [Connection delivery], [Terminal accounting] | [Count jobs], [Count exits], [Count skips], [Read delivery] | [Observer bindings], [Observation checks], [Delivery boundaries] | Planned |
+| [Account for connection output](REQUIREMENTS.md#req-connection-output) | [Observation wiring], [Map slots], [Terminal accounting] | [Read delivery], [Identify limits] | [Delivery boundaries], [Final counts], [Report checks] | Planned |
+| [Remove exited jobs from running counts](REQUIREMENTS.md#req-remove-exited-jobs-from-running-counts) | [Observation], [Load measurement] | [Measure load], [Compare consumers], [Count jobs], [Count exits], [Count skips] | [Load checks], [Observation checks] | Planned |
+| [Count handler returns independently of delivery](REQUIREMENTS.md#req-handler-completions) | [Outcome origin], [Map slots] | [Count exits], [Count skips] | [Completion origin], [Observation checks] | Planned |
+| [Account for discarded work](REQUIREMENTS.md#req-account-for-discarded-work) | [Outcome origin], [Map slots], [Terminal accounting] | [Count exits], [Count skips] | [Completion origin], [Observation checks], [Delivery boundaries], [Final counts] | Planned |
 | [Recognize final processing counts](REQUIREMENTS.md#req-final-stage-counts) | [Terminal accounting], [Map slots] | [Count exits], [Count skips] | [Final count probe], [Final counts], [Observation checks] | Planned |
 | [Count intentional skips separately](REQUIREMENTS.md#req-count-intentional-skips-separately) | [Observation], [Terminal accounting] | [Count skips] | [Observation checks], [Final counts] | Planned |
-| [Isolate application counts](REQUIREMENTS.md#req-isolate-application-counts) | [Observation wiring], [Observation] | [Read capacity], [Compare consumers], [Count jobs], [Count exits] | [Observer bindings], [Observation checks] | Planned |
-| [Observe a run without changing its results](REQUIREMENTS.md#req-observe-a-run-without-changing-its-results) | [Observation wiring], [Observation] | [Read capacity], [Count jobs], [Observation cost] | [Observer bindings], [Observation checks] | Planned |
-| [Preserve cleanup under observation](REQUIREMENTS.md#req-preserve-cleanup-under-observation) | [Observation], [Terminal accounting] | [Count exits], [Observation cost] | [Observation checks], [Final counts] | Planned |
-| [Preserve zero-allocation workloads with observation disabled](REQUIREMENTS.md#req-preserve-zero-allocation-workloads-with-observation-disabled) | [Observation] | [Observation cost] | [Observation checks], [Observation costs] | Planned |
-| [Compare queue observation costs](REQUIREMENTS.md#req-queue-observation-cost) | [Capacity observation], [Load measurement], [Terminal accounting] | [Observation cost] | [Concurrent accounting], [Final count cost], [Observation costs] | Planned |
-| [Bound destination labels](REQUIREMENTS.md#req-bound-observation-labels) | [Capacity observation] | [Identify limits] | [Observation checks] | Planned |
+| [Isolate application counts](REQUIREMENTS.md#req-isolate-application-counts) | [Observation wiring], [Observation] | [Read capacity], [Record queue], [Measure route], [Compare consumers], [Count jobs], [Count exits] | [Observer bindings], [Observation checks] | Planned |
+| [Observe a run without changing its results](REQUIREMENTS.md#req-observe-a-run-without-changing-its-results) | [Observation wiring], [Observation] | [Read capacity], [Record queue], [Measure route], [Measure load], [Count jobs], [Identify limits] | [Observer bindings], [Observation checks], [Report checks] | Planned |
+| [Preserve cleanup under observation](REQUIREMENTS.md#req-preserve-cleanup-under-observation) | [Observation], [Terminal accounting] | [Observe closure], [Count route reads], [Count exits], [Read delivery] | [Observation checks], [Final counts], [Delivery boundaries] | Planned |
+| [Preserve zero-allocation workloads with observation disabled](REQUIREMENTS.md#req-preserve-zero-allocation-workloads-with-observation-disabled) | [Observation] | [Read capacity], [Measure route], [Measure load], [Count jobs], [Read delivery] | [Observation checks], [Observation costs] | Planned |
+| [Compare queue observation costs](REQUIREMENTS.md#req-queue-observation-cost) | [Capacity observation], [Load measurement], [Terminal accounting] | [Read capacity], [Queue wait], [Observe closure], [Record queue], [Measure route], [Count route reads], [Measure load], [Count jobs], [Count exits], [Read delivery] | [Concurrent accounting], [Final count cost], [Observation costs] | Planned |
+| [Bound destination labels](REQUIREMENTS.md#req-bound-observation-labels) | [Capacity observation], [Output identity] | [Measure route], [Measure partitions] | [Output checks], [Observation checks] | Planned |
 
 ## Worker pool {.traceability}
 
@@ -563,76 +575,160 @@ The publisher lends a named receiver to a partition with all five upstream bindi
 | [Submit a group after cancellation](REQUIREMENTS.md#req-submit-a-group-after-cancellation) | [Forking] | [Fork] | [Admission cases], [Pre-cancelled submission](TESTING.md#tagged-calls-and-group-shutdown "Verifies") | Documented |
 | [Drop a group independently](REQUIREMENTS.md#req-drop-a-group-independently) | [Forking] | [Fork] | [Group cancellation] | Documented |
 
-## Graph validation {.traceability}
+## Graph stage {#graph-stage .traceability}
 
-[Catch invalid dependencies before work starts](REQUIREMENTS.md#need-graph-validation) · [Caller workflow](TESTING.md#case-graph-validation "Validates")
-
-| Requirement | Design | Task or implementation | Verification | Status |
-| --- | --- | --- | --- | --- |
-| [Check graph input types](REQUIREMENTS.md#req-check-graph-input-types) | [Graph edges] | [Graph builder] · [v0.6.0] | [Graph type checks] | Documented |
-| [Prevent a second move](REQUIREMENTS.md#req-prevent-a-second-move) | [Graph edges] | [Graph builder] · [v0.6.0] | [Graph type checks] | Documented |
-| [Reject invalid graphs before execution](REQUIREMENTS.md#req-reject-invalid-graphs-before-execution) | [Scheduling] | [Graph builder], [Graph runner] · [v0.6.0] | [Direct runs], [Generated graphs] | Documented |
-| [Validate the whole graph](REQUIREMENTS.md#req-validate-the-whole-graph) | [Scheduling] | [Graph runner] | [Direct runs], [Generated graphs] | Documented |
-| [Validate before cancellation](REQUIREMENTS.md#req-validate-before-cancellation) | [Graph failure] | [Graph runner] | [Direct runs] | Documented |
-
-## Graph execution {.traceability}
-
-[Run steps when their dependencies are ready](REQUIREMENTS.md#need-graph-execution) · [Caller workflow](TESTING.md#case-graph-execution "Validates") · [Log report](../crates/tests/cgp-concurrency-tests/examples/graph_workflows.rs "Validates") · [Workflow runs] · [v0.6.0](../CHANGELOG.md#graph-handlers "Addresses")
+[Attach one graph to one request or a feed](REQUIREMENTS.md#need-graph-stage) · [Single revision and open feed](TESTING.md#graph-stage-checks "Validates") · [Owned joins](TESTING.md#graph-owned-checks "Validates") · [Overlapping requests](TESTING.md#dag-admission-checks "Validates")
 
 | Requirement | Design | Task or implementation | Verification | Status |
 | --- | --- | --- | --- | --- |
-| [Start steps with satisfied prerequisites](REQUIREMENTS.md#req-start-steps-with-satisfied-prerequisites) | [Scheduling] | [Graph runner] · [v0.7.0], [v0.6.0] | [Graph schedules], [Executor cases] | Documented |
-| [Order steps without passing data](REQUIREMENTS.md#req-order-steps-without-passing-data) | [Graph edges] | [Graph runner] | [Graph schedules] | Documented |
-| [Respect the graph step limit](REQUIREMENTS.md#req-respect-the-graph-step-limit) | [Scheduling] | [Graph runner] | [Graph schedules] | Documented |
-| [Move or share graph outputs](REQUIREMENTS.md#req-move-or-share-graph-outputs) | [Graph edges] | [Graph builder] · [v0.8.0], [v0.6.0] | [Direct runs] | Documented |
-| [Release a shared result after its last read](REQUIREMENTS.md#req-release-a-shared-result-after-its-last-read) | [Graph edges] | [Shared storage] | [Direct runs] | Documented |
-| [Return requested outputs in caller order](REQUIREMENTS.md#req-return-requested-outputs-in-caller-order) | [Scheduling] | [Graph outputs] · [v0.6.0] | [Graph schedules], [Executor cases] | Documented |
-| [Run unrequested steps](REQUIREMENTS.md#req-run-unrequested-steps) | [Scheduling] | [Graph runner], [Worker graphs] | [Direct runs], [Unread worker output] | Documented |
+| [Attach without consuming](REQUIREMENTS.md#req-attach-graph-lazily) | [One stream driver] | [Graph intake] | [Graph stage checks], [Owned DAG checks] | Documented |
+| [Compose a prepared graph stage](REQUIREMENTS.md#req-graph-stage-pipe) | [One stream driver], [DAG lifecycle] | [Stream adapters], [Forwarding stage], [Pipe setup], [Graph intake] | [Stage contracts], [Graph stage checks], [Forwarded graph results], [Owned DAG checks] | Documented |
+| [Reuse the attached topology](REQUIREMENTS.md#req-dag-stage-reuse) | [DAG wiring] | [Graph intake], [Job binding], [Graph jobs], [Graph values] | [Graph stage checks], [Owned DAG checks] | Documented |
+| [Limit direct graph intake](REQUIREMENTS.md#req-graph-stage-demand) | [DAG lifecycle] | [Graph intake] | [Graph stage checks], [Owned DAG checks] | Documented |
+| [Settle one graph per item](REQUIREMENTS.md#req-settle-graph-item) | [DAG lifecycle] | [Graph intake], [Graph request] | [Graph stage checks], [Owned DAG checks], [DAG admission checks] | Documented |
+| [Use the same stage for a direct call](REQUIREMENTS.md#req-graph-one-path) | [One stream driver] | [Graph intake] | [Graph stage checks], [Owned DAG checks] | Documented |
+| [Keep the singleton adapter lightweight](REQUIREMENTS.md#req-graph-singleton-cost) | [One stream driver] | [Graph intake], [Graph jobs], [Graph values] | [Graph baseline], [Graph singleton checks] | Documented |
+| [Keep a pending graph with the stage](REQUIREMENTS.md#req-graph-stage-owner) | [DAG lifecycle] | [Graph intake] | [Graph stage checks], [Owned DAG checks], [DAG admission checks] | Documented |
+| [Wake an idle DAG on cancellation](REQUIREMENTS.md#req-dag-idle-cancel) | [DAG lifecycle] | [Graph intake], [Stream admission] | [Graph stage checks], [Owned DAG checks], [DAG admission checks], [Mapped intake example] | Documented |
+| [Account for a request racing cancellation](REQUIREMENTS.md#req-dag-admission-cutoff) | [DAG lifecycle] | [Graph intake], [Stream admission], [Graph request] | [Graph stage checks], [Owned DAG checks], [DAG admission checks] | Documented |
+| [Preserve the first terminal cause](REQUIREMENTS.md#req-dag-terminal-order) | [DAG lifecycle] | [Stream adapters], [Stream admission], [Live dispatcher], [Graph intake], [Graph request], [Graph jobs] | [Stage contracts], [Graph stage checks], [DAG admission checks] | Documented |
+| [Keep overlapping requests independent](REQUIREMENTS.md#req-dag-revision-isolation) | [DAG lifecycle] | [Graph intake], [Graph request] | [DAG admission checks] | Documented |
 
-## Graph reuse {.traceability}
+[One stream driver]: DESIGN.md#graph-stream-driver "Realizes"
+[DAG wiring]: DESIGN.md#dag-stream-wiring "Realizes"
+[DAG lifecycle]: DESIGN.md#dag-stream-lifecycle "Realizes"
+[Graph stage checks]: TESTING.md#graph-stage-checks "Verifies"
+[Graph singleton checks]: TESTING.md#graph-singleton-checks "Verifies"
+[Graph retirement checks]: TESTING.md#graph-retirement-checks "Verifies"
+[Graph baseline]: TESTING.md#graph-baseline "Verifies"
+[Owned DAG checks]: TESTING.md#graph-owned-checks "Verifies"
+[DAG admission checks]: TESTING.md#dag-admission-checks "Verifies"
+[Forwarded graph results]: ../crates/tests/cgp-concurrency-tests/tests/dispatch/dag/borrowed_error.rs "Verifies"
+[Mapped intake example]: ../crates/main/cgp-graph/src/docs/examples.md "Verifies"
+[Graph intake]: ../crates/main/cgp-graph/src/execution/mod.rs "Implements"
+[Stage contracts]: ../crates/main/cgp-graph/src/docs/contracts.md "Verifies"
 
-[Reuse a graph in a pipeline or another graph](REQUIREMENTS.md#need-graph-reuse) · [Caller workflow](TESTING.md#case-graph-reuse "Validates") · [Endpoint lookup](../crates/tests/cgp-concurrency-tests/examples/graph_workflows.rs "Validates") · [Workflow runs] · [v0.6.0](../CHANGELOG.md#graph-handlers "Addresses")
+## Graph topology {#graph-topology .traceability}
 
-| Requirement | Design | Task or implementation | Verification | Status |
-| --- | --- | --- | --- | --- |
-| [Reuse a graph as one operation](REQUIREMENTS.md#req-reuse-a-graph-as-one-operation) | [Graph handlers] | [Graph adapter] · [v0.8.0], [v0.6.0] | [Nested graphs] | Documented |
-| [Choose steps for each request](REQUIREMENTS.md#req-choose-steps-for-each-request) | [Graph handlers] | [Graph adapter] | [Request-specific steps], [Mapped requests] | Documented |
-| [Hold a parent slot for a nested graph](REQUIREMENTS.md#req-hold-a-parent-slot-for-a-nested-graph) | [Limit scope] | [Graph adapter] · [v0.6.0] | [Nested graphs], [Spawned nesting] | Documented |
-| [Select graph outputs in Rust and Hypershell](REQUIREMENTS.md#req-select-graph-outputs-in-rust-and-hypershell) | [Hypershell] | [Graph commands] · [v0.8.0] | [Command graphs] | Documented |
-| [Reject invalid command references](REQUIREMENTS.md#req-reject-invalid-command-references) | [Hypershell] | [Command parser] | [Invalid edges] | Documented |
-| [Set one limit per graph run](REQUIREMENTS.md#req-set-one-limit-per-graph-run) | [Hypershell] | [Graph commands] · [v0.6.0] | [Command graphs] | Documented |
-| [Reject incomplete graph runs](REQUIREMENTS.md#req-reject-incomplete-graph-runs) | [Scheduling] | [Graph runner] · [v0.6.0] | [Direct runs] | Documented |
-
-## Concurrent graphs {.traceability}
-
-[Run the same graph for several requests at once](REQUIREMENTS.md#need-concurrent-graphs) · [Caller workflow](TESTING.md#case-concurrent-graphs "Validates") · [v0.11.0](../CHANGELOG.md#run-more-than-one-request-at-once "Addresses")
-
-| Requirement | Design | Task or implementation | Verification | Status |
-| --- | --- | --- | --- | --- |
-| [Match a direct graph call](REQUIREMENTS.md#req-match-a-direct-graph-call) | [Graph handlers] | [Mapped graphs] | [Mapped requests] | Documented |
-| [Deliver a ready peer](REQUIREMENTS.md#req-deliver-a-ready-peer) | [Graph handlers] | [Mapped graphs] | [Mapped requests] | Documented |
-| [Isolate overlapping graph requests](REQUIREMENTS.md#req-isolate-overlapping-graph-requests) | [Graph handlers] | [Mapped graphs] · [v0.11.0] | [Mapped requests] | Documented |
-| [Bound graph requests and steps independently](REQUIREMENTS.md#req-bound-graph-requests-and-steps-independently) | [Limit scope] | [Mapped graphs] · [v0.11.0] | [Mapped requests] | Documented |
-| [Run separate graphs on separate workers](REQUIREMENTS.md#req-run-separate-graphs-on-separate-workers) | [Graph handlers] | [Worker graphs] | [Worker overlap] | Documented |
-| [Resume a read with active graphs](REQUIREMENTS.md#req-resume-a-read-with-active-graphs) | [Graph handlers] | [Mapped graphs] | [Mapped requests] | Documented |
-| [Drain accepted requests after input closes](REQUIREMENTS.md#req-drain-accepted-requests-after-input-closes) | [Graph handlers] | [Mapped graphs] · [v0.11.0] | [Mapped requests] | Documented |
-| [Cancel overlapping graphs together](REQUIREMENTS.md#req-cancel-overlapping-graphs-together) | [Graph handlers] | [Graph scope] · [v0.11.0] | [Mapped requests] | Documented |
-| [Stop graph intake on an open feed](REQUIREMENTS.md#req-stop-graph-intake-on-an-open-feed) | [Graph handlers] | [Graph scope] | [Graph intake], [Mapped requests] | Documented |
-| [Drop a stream of active graphs](REQUIREMENTS.md#req-drop-a-stream-of-active-graphs) | [Graph handlers] | [Mapped graphs] · [v0.11.0] | [Mapped requests], [Mapped cleanup] | Documented |
-
-## Graph shutdown {.traceability}
-
-[Stop a graph and keep the original error](REQUIREMENTS.md#need-graph-shutdown) · [Caller workflow](TESTING.md#case-graph-shutdown "Validates")
+[Connect handlers by explicit dependencies](REQUIREMENTS.md#need-graph-topology) · [Stream feature](ROADMAP.md#stream-graph-stage) · [Workflow](TESTING.md#explicit-provider-checks "Validates") · [Role selection](TESTING.md#graph-role-checks "Validates")
 
 | Requirement | Design | Task or implementation | Verification | Status |
 | --- | --- | --- | --- | --- |
-| [Drain active steps after failure](REQUIREMENTS.md#req-drain-active-steps-after-failure) | [Graph failure] | [Graph runner] · [v0.8.0], [v0.6.0] | [Graph lifecycle] | Documented |
-| [Drain a graph after a task failure](REQUIREMENTS.md#req-drain-a-graph-after-a-task-failure) | [Graph failure] | [Graph runner] | [Graph lifecycle], [Panic cleanup](TESTING.md#graph-panic-cleanup "Verifies") | Documented |
-| [Keep cancellation under caller control](REQUIREMENTS.md#req-keep-cancellation-under-caller-control) | [Graph failure] | [Graph scope] | [Graph lifecycle] | Documented |
-| [Determine when a parallel step fails](REQUIREMENTS.md#req-determine-when-a-parallel-step-fails) | [Graph failure] | [Graph runner] | [Parallel failure] | Documented |
-| [Cancel a graph scope](REQUIREMENTS.md#req-cancel-a-graph-scope) | [Graph failure] | [Graph scope] · [v0.8.0], [v0.6.0] | [Nested scopes] | Documented |
-| [Await a cancelled graph](REQUIREMENTS.md#req-await-a-cancelled-graph) | [Graph failure] | [Graph runner] | [Graph lifecycle], [Nested scopes] | Documented |
-| [Release a dropped graph run](REQUIREMENTS.md#req-release-a-dropped-graph-run) | [Graph failure] | [Graph runner] · [v0.6.0] | [Graph lifecycle] | Documented |
+| [Keep both products reusable](REQUIREMENTS.md#req-retain-graph-products) | [Graph declaration] | [Graph lookup], [Graph macro] | [Declaration checks] | Documented |
+| [Require unique endpoints](REQUIREMENTS.md#req-reject-graph-keys) | [Graph declaration] | [Graph lookup], [Graph macro], [Product search], [Indexed edges] | [Declaration checks] | Documented |
+| [Size ordinary graph queries](REQUIREMENTS.md#req-graph-query-capacity) | [Graph declaration] | [Graph lookup], [Graph macro], [Product search] | [Declaration checks] | Documented |
+| [Choose producers in edge order](REQUIREMENTS.md#req-order-graph-edges) | [DAG provider] | [Explicit wiring], [Incoming edges], [Node inputs], [Graph values] | [Explicit graph checks], [Explicit provider checks] | Documented |
+| [Reject invalid DAG wiring](REQUIREMENTS.md#req-check-graph-edges) | [DAG provider] | [Explicit wiring], [Incoming edges], [Node inputs] | [Explicit graph checks] | Documented |
+| [Delegate directly to a graph](REQUIREMENTS.md#req-delegate-dag) | [DAG provider] | [Graph intake] | [Explicit provider checks] | Documented |
+| [Compose a graph as a handler](REQUIREMENTS.md#req-compose-dag) | [DAG provider] | [Graph macro], [Index attribute], [Graph lookup], [Graph intake], [Worker DAG] | [Explicit provider checks] | Documented. Pipes and parallel groups in all five modes. |
+| [Reuse explicit edges on a feed](REQUIREMENTS.md#req-stream-explicit-dag) | [DAG provider] | [Graph intake], [Graph jobs] | [Explicit provider checks] | Documented |
+| [Choose a provider for each role](REQUIREMENTS.md#req-bind-graph-roles) | [DAG provider] | [Explicit wiring], [Graph intake], [Worker DAG] | [Graph role checks] | Documented |
+
+[Graph declaration]: DESIGN.md#graph-topology-plan "Realizes"
+[DAG provider]: DESIGN.md#dag-handler-plan "Realizes"
+[Graph lookup]: ../crates/main/cgp-graph/src/topology/mod.rs "Implements"
+[Product search]: ../crates/main/cgp-graph/src/topology/search.rs "Implements"
+[Indexed edges]: ../crates/main/cgp-graph/src/topology/indexed.rs "Implements"
+[Graph macro]: ../crates/main/cgp-graph-macros/src/lib.rs "Implements"
+[Declaration checks]: TESTING.md#graph-declaration-checks "Verifies"
+[Explicit wiring]: ../crates/main/cgp-graph/src/handlers/mod.rs "Implements"
+[Incoming edges]: ../crates/main/cgp-graph/src/handlers/dependencies.rs "Implements"
+[Node inputs]: ../crates/main/cgp-graph/src/handlers/inputs.rs "Implements"
+[Graph role checks]: TESTING.md#graph-role-checks "Verifies"
+[Explicit graph checks]: TESTING.md#graph-edge-checks "Verifies"
+[Explicit provider checks]: TESTING.md#explicit-provider-checks "Verifies"
+
+## Indexed graph nodes {#graph-generics .traceability}
+
+[Reuse indexed nodes across graphs](REQUIREMENTS.md#need-graph-generics) · [Stream feature](ROADMAP.md#stream-graph-stage) · [Downstream workflow](TESTING.md#graph-generic-checks "Validates")
+
+| Requirement | Design | Task or implementation | Verification | Status |
+| --- | --- | --- | --- | --- |
+| [Find a node by type](REQUIREMENTS.md#req-index-graph-nodes) | [Node index] | [Index attribute], [Node table] | [Node index checks] | Documented |
+| [Recover the original node product](REQUIREMENTS.md#req-indexed-graph-items) | [Node index] | [Index attribute], [Node table] | [Node index checks] | Documented |
+| [Select the index automatically](REQUIREMENTS.md#req-select-graph-index) | [Node index] | [Graph lookup], [Node table], [Indexed edges] | [Indexed graph checks] | Documented |
+| [Resolve every indexed edge](REQUIREMENTS.md#req-indexed-graph-capacity) | [Node index] | [Graph lookup], [Index attribute], [Indexed edges] | [Indexed graph checks] | Documented |
+| [Check open provider types](REQUIREMENTS.md#req-open-graph-bounds) | [Generic declaration] | [Index attribute], [Graph macro] | [Generic graph checks] | Documented |
+| [Resolve each actual edge product](REQUIREMENTS.md#req-resolve-generic-edges) | [Generic declaration] | [Graph macro], [Graph lookup], [Indexed edges] | [Generic graph checks] | Documented |
+| [Export a generic graph provider](REQUIREMENTS.md#req-reuse-generic-graph) | [Generic declaration] | [Index attribute], [Graph macro], [Graph lookup], [Indexed edges] | [Generic graph checks] | Documented. Downstream delegation, pipe and parallel group inline. |
+
+[Node index]: DESIGN.md#graph-index-plan "Realizes"
+[Generic declaration]: DESIGN.md#graph-generic-plan "Realizes"
+[Index attribute]: ../crates/main/cgp-graph-macros/src/index.rs "Implements"
+[Node table]: ../crates/main/cgp-graph/src/index.rs "Implements"
+[Node index checks]: TESTING.md#graph-index-checks "Verifies"
+[Indexed graph checks]: TESTING.md#graph-indexed-edge-checks "Verifies"
+[Generic graph checks]: TESTING.md#graph-generic-checks "Verifies"
+
+## Graph signatures {#graph-signatures .traceability}
+
+[Supply inputs to graph handlers](REQUIREMENTS.md#need-graph-signatures) · [Owned joins](TESTING.md#graph-owned-checks "Validates") · [Job limits](TESTING.md#dag-admission-checks "Validates") · [Shared readers pending](TESTING.md#graph-type-checks "Validates")
+
+| Requirement | Design | Task or implementation | Verification | Status |
+| --- | --- | --- | --- | --- |
+| [Connect a product of handlers](REQUIREMENTS.md#req-infer-graph-inputs) | [Input resolution], [DAG wiring] | [Explicit wiring], [Graph intake], [Node inputs], [Graph jobs] | [Graph package checks], [Graph stage checks], [Owned DAG checks], [Explicit provider checks] | Documented |
+| [Distribute the request to its roots](REQUIREMENTS.md#req-graph-root-ownership) | [Input resolution] | [Explicit wiring], [Node inputs], [Graph values] | [Owned DAG checks], [Stage contracts], [Explicit provider checks] | Documented |
+| [Bound ready jobs across one request](REQUIREMENTS.md#req-dag-node-capacity) | [DAG wiring] | [Graph request] | [DAG admission checks] | Documented |
+| [Give free slots to ready jobs](REQUIREMENTS.md#req-dag-slot-progress) | [DAG wiring] | [Graph request], [Graph jobs] | [DAG admission checks] | Documented |
+| [Use a fixed application command](REQUIREMENTS.md#req-graph-fixed-command) | [Input resolution] | [Explicit wiring], [Graph intake] | [Graph package checks], [Graph stage checks], [Owned DAG checks], [Explicit provider checks] | Documented |
+| [Return the selected result after drain](REQUIREMENTS.md#req-graph-final-output) | [Input resolution], [DAG wiring] | [Explicit wiring], [Graph jobs], [Graph request] | [Graph contracts], [Owned DAG checks], [DAG admission checks] | Documented |
+| [Start each reader on its own inputs](REQUIREMENTS.md#req-dag-independent-readers) | [DAG wiring], [Borrowed results] | [Share graph results] | [Graph signature checks] | Planned |
+| [Reject unresolved input types](REQUIREMENTS.md#req-reject-graph-sources) | [Input resolution] | [Explicit wiring], [Node inputs] | [Explicit graph checks] | Documented |
+| [Keep reader signatures stable](REQUIREMENTS.md#req-borrow-graph-output) | [Borrowed results] | [Borrow one result], [Share graph results] | [Graph signature checks] | Planned |
+| [Join borrowed results in edge order](REQUIREMENTS.md#req-borrow-graph-join) | [Borrowed results] | [Share graph results], [Transfer graph results] | [Graph signature checks] | Planned |
+| [Reject conflicting ownership](REQUIREMENTS.md#req-check-graph-lifetimes) | [Input resolution], [Borrowed results] | [Explicit wiring], [Borrow one result], [Share graph results], [Node inputs] | [Graph contracts], [Graph signature checks] | Partial. Double moves rejected. Borrow checks pending. |
+| [Release one shared result](REQUIREMENTS.md#req-release-graph-value) | [Borrowed results] | [Borrow one result], [Share graph results] | [Graph signature checks] | Planned |
+| [Check transfer at worker submission](REQUIREMENTS.md#req-graph-worker-transfer) | [Borrowed results] | [Transfer graph results] | [Graph signature checks] | Planned |
+
+[Borrowed results]: DESIGN.md#borrow-plain-results "Realizes"
+
+[Input resolution]: DESIGN.md#graph-signature-plan "Realizes"
+[Graph signature checks]: TESTING.md#graph-type-checks "Verifies"
+[Graph jobs]: ../crates/main/cgp-graph/src/execution/jobs.rs "Implements"
+[Graph request]: ../crates/main/cgp-graph/src/execution/request.rs "Implements"
+[Graph values]: ../crates/main/cgp-graph/src/execution/values.rs "Implements"
+[Worker DAG]: ../crates/main/cgp-graph/src/execution/worker.rs "Implements"
+[Job binding]: ../crates/main/cgp-concurrency/src/executor/mod.rs "Implements"
+[Borrow one result]: ROADMAP.md#borrow-graph-input "Addresses"
+[Share graph results]: ROADMAP.md#share-graph-inputs "Addresses"
+[Transfer graph results]: ROADMAP.md#transfer-graph-inputs "Addresses"
+
+## Graph branches {#graph-branches .traceability}
+
+[Reuse checks in nested branches](REQUIREMENTS.md#need-graph-branches) · [Planned workflow](TESTING.md#graph-branch-checks "Validates")
+
+| Requirement | Design | Task or implementation | Verification | Status |
+| --- | --- | --- | --- | --- |
+| [Keep branch intermediates private](REQUIREMENTS.md#req-hide-graph-locals) | [Branch visibility] | [Scope graph products] | [Graph branch checks] | Partial. Nested calls work. Check privacy under a shared limit. |
+| [Read a branch before its sibling finishes](REQUIREMENTS.md#req-graph-branch-progress) | [Branch visibility] | [Scope graph products] | [Graph branch checks] | Partial. Check sibling progress under a shared limit. |
+| [Read an export before its scope drains](REQUIREMENTS.md#req-dag-early-export) | [Branch visibility] | [Read branch export] | [Graph branch checks] | Planned |
+| [Stop nested work on the first failure](REQUIREMENTS.md#req-nested-dag-drain) | [Branch visibility] | [Scope graph products], [Read branch export] | [Graph branch checks] | Planned |
+| [Share the graph limit across scopes](REQUIREMENTS.md#req-share-graph-budget) | [Branch visibility] | [Scope graph products] | [Graph branch checks] | Planned |
+| [Publish matching verdicts only](REQUIREMENTS.md#req-separate-graph-revisions) | [Branch visibility] | [Read branch export] | [Graph branch checks] | Planned |
+
+[Branch visibility]: DESIGN.md#graph-product-scopes "Realizes"
+[Graph branch checks]: TESTING.md#graph-branch-checks "Verifies"
+[Read branch export]: ROADMAP.md#consume-dag-export "Addresses"
+[Scope graph products]: ROADMAP.md#scope-graph-inputs "Addresses"
+
+## Graph package {#graph-boundary .traceability}
+
+[Choose graph planning and execution independently](REQUIREMENTS.md#need-graph-boundary) · [Facade isolation](TESTING.md#graph-retirement-checks "Validates") · [Standalone and executable consumers](TESTING.md#graph-package-checks "Validates")
+
+| Requirement | Design | Task or implementation | Verification | Status |
+| --- | --- | --- | --- | --- |
+| [Check the graph without a runtime](REQUIREMENTS.md#req-graph-pure-plan) | [Graph dependency direction] | [Explicit wiring], [Graph manifest] | [Consumer builds], [Graph package checks] | Documented |
+| [Enable graph execution separately](REQUIREMENTS.md#req-graph-execution-option) | [Graph dependency direction] | [Graph manifest], [Graph intake] | [Consumer builds], [Graph package checks] | Documented |
+| [Execute a fixed DAG without a graph scheduler](REQUIREMENTS.md#req-dag-no-runner) | [Graph dependency direction], [DAG wiring] | [Graph intake], [Job binding], [Graph jobs], [Graph values] | [Graph package checks], [Owned DAG checks], [DAG admission checks] | Documented |
+| [Exclude dynamic graphs from every build](REQUIREMENTS.md#req-graph-registration-choice) | [Graph dependency direction] | [Facade features], [Facade exports] | [Consumer builds], [Graph retirement checks] | Documented |
+| [Retain ownership across the package boundary](REQUIREMENTS.md#req-graph-extracted-owner) | [Graph dependency direction], [DAG lifecycle] | [Graph intake], [Job binding], [Transfer graph results], [Graph jobs], [Graph request] | [Graph stage checks], [Owned DAG checks], [DAG admission checks], [Graph signature checks] | Partial. Shared readers pending. |
+| [Use concurrency independently](REQUIREMENTS.md#req-graph-free-facade) | [Graph dependency direction] | [Facade features] | [Consumer builds], [Graph retirement checks] | Documented |
+
+[Graph dependency direction]: DESIGN.md#graph-extraction "Realizes"
+[Graph package checks]: TESTING.md#graph-package-checks "Verifies"
+[Graph manifest]: ../crates/main/cgp-graph/Cargo.toml "Implements"
+[Graph contracts]: ../crates/main/cgp-graph/src/docs/handlers.md "Verifies"
+[Facade exports]: ../crates/main/cgp-concurrency/src/lib.rs "Implements"
 
 ## Durable queue {.traceability}
 
@@ -742,10 +838,23 @@ The publisher lends a named receiver to a partition with all five upstream bindi
 
 | Requirement | Design | Task or implementation | Verification | Status |
 | --- | --- | --- | --- | --- |
-| [Measure the cost of a single graph request](REQUIREMENTS.md#req-measure-the-cost-of-a-single-graph-request) | [Cost comparisons] | [Graph workload] · [v0.11.0] | [Singleton timings] | Documented |
+| [Measure the cost of a single graph request](REQUIREMENTS.md#req-measure-the-cost-of-a-single-graph-request) | [Cost comparisons] | [Graph workload] · [v0.11.0] | [Singleton timings] | Partial. v0.13.0 timings only. Repeat for `DagHandlers`. |
 | [Compare throughput and memory use](REQUIREMENTS.md#req-compare-throughput-and-memory-use) | [Cost comparisons] | [Stream workload] · [v0.3.0] | [Stream comparison], [Measurement method](TESTING.md#compare-stream-costs "Verifies") | Documented |
-| [Compare graph concurrency limits](REQUIREMENTS.md#req-compare-graph-concurrency-limits) | [Cost comparisons] | [Graph workload] · [v0.11.0] | [Overlap timings] | Documented |
+| [Compare graph concurrency limits](REQUIREMENTS.md#req-compare-graph-concurrency-limits) | [Cost comparisons] | [Graph workload] · [v0.11.0] | [Overlap timings] | Partial. v0.13.0 timings only. Repeat for `DagHandlers`. |
 | [Measure group overhead](REQUIREMENTS.md#req-measure-group-overhead) | [Cost comparisons] | [Group workload] | [Fork baseline] | Documented |
+
+## Named results {#named-results .traceability}
+
+[Adapt results to named fields](REQUIREMENTS.md#need-named-results) · [Proposed workflow](TESTING.md#named-result-checks "Validates")
+
+| Requirement | Design | Task or implementation | Verification | Status |
+| --- | --- | --- | --- | --- |
+| [Select equal results by role](REQUIREMENTS.md#req-label-graph-outputs) | [Named result adapter] | [Name graph results] | [Named result checks] | Planned |
+| [Reject a missing or ambiguous field](REQUIREMENTS.md#req-reject-graph-fields) | [Named result adapter] | [Name graph results] | [Named result checks] | Planned |
+
+[Named result adapter]: DESIGN.md#named-result-adapter "Realizes"
+[Named result checks]: TESTING.md#named-result-checks "Verifies"
+[Name graph results]: ROADMAP.md#name-graph-results "Addresses"
 
 ## Conversion {.traceability}
 
@@ -822,7 +931,7 @@ The publisher lends a named receiver to a partition with all five upstream bindi
 [v0.1.0]: ../CHANGELOG.md#spawn-and-cancel-tasks "Delivers"
 [Queue release]: ../CHANGELOG.md#declare-a-reusable-pipeline "Delivers"
 
-[Workflow runs]: TESTING.md#log-file-and-graph-workflows "Validates"
+[Workflow runs]: TESTING.md#log-and-file-workflows "Validates"
 
 [Admission]: DESIGN.md#admit-individual-stream-items "Realizes"
 [Batch drop]: DESIGN.md#stop-consuming-a-stream-of-batches "Realizes"
@@ -839,6 +948,7 @@ The publisher lends a named receiver to a partition with all five upstream bindi
 [Route outcome]: DESIGN.md#route-outcome "Realizes"
 [Route composition]: DESIGN.md#route-composition "Realizes"
 [Typed partitions]: DESIGN.md#typed-partitions "Realizes"
+[Output identity]: DESIGN.md#observed-output-identity "Realizes"
 [Capacity observation]: DESIGN.md#capacity-observation "Realizes"
 [Observation wiring]: DESIGN.md#observation-wiring "Realizes"
 [Worker selection]: DESIGN.md#worker-selection "Realizes"
@@ -864,11 +974,7 @@ The publisher lends a named receiver to a partition with all five upstream bindi
 [Drain]: DESIGN.md#reading-and-waiting "Realizes"
 [Execution policy]: DESIGN.md#choosing-execution-policy "Realizes"
 [Forking]: DESIGN.md#fork-owned-tasks "Realizes"
-[Graph edges]: DESIGN.md#edges-and-ownership "Realizes"
-[Graph failure]: DESIGN.md#failure-cancellation-and-drop "Realizes"
-[Graph handlers]: DESIGN.md#use-a-graph-as-a-handler "Realizes"
 [Group selection]: DESIGN.md#selecting-execution-for-a-parallel-group "Realizes"
-[Hypershell]: DESIGN.md#hypershell-graph-definitions "Realizes"
 [Image providers]: DESIGN.md#image-approval "Realizes"
 [Limit scope]: DESIGN.md#scope-of-concurrency-limits "Realizes"
 [Map admission]: DESIGN.md#admission-errors-and-drop "Realizes"
@@ -884,7 +990,6 @@ The publisher lends a named receiver to a partition with all five upstream bindi
 [Publishing]: DESIGN.md#publish-into-a-stream-or-router "Realizes"
 [Queue recovery]: DESIGN.md#durable-queue-recovery "Realizes"
 [Run history]: DESIGN.md#workflow-history "Realizes"
-[Scheduling]: DESIGN.md#validation-and-scheduling "Realizes"
 [Sequential operations]: DESIGN.md#combining-inputs-searching-and-running-effects "Realizes"
 [Proxy composition]: DESIGN.md#proxy-composition "Realizes"
 [Service boundaries]: DESIGN.md#work-across-service-instances "Realizes"
@@ -903,7 +1008,11 @@ The publisher lends a named receiver to a partition with all five upstream bindi
 
 [Count exits]: ROADMAP.md#count-exits "Addresses"
 [Count skips]: ROADMAP.md#count-skips "Addresses"
-[Observation cost]: ROADMAP.md#observation-cost "Addresses"
+[Queue wait]: ROADMAP.md#queue-wait "Addresses"
+[Record queue]: ROADMAP.md#record-queue "Addresses"
+[Measure partitions]: ROADMAP.md#measure-partitions "Addresses"
+[Count route reads]: ROADMAP.md#count-route-reads "Addresses"
+[Read delivery]: ROADMAP.md#read-delivery "Addresses"
 [Read capacity]: ROADMAP.md#read-capacity "Addresses"
 [Observe closure]: ROADMAP.md#observe-closure "Addresses"
 [Compare consumers]: ROADMAP.md#compare-consumers "Addresses"
@@ -970,7 +1079,6 @@ The publisher lends a named receiver to a partition with all five upstream bindi
 [Blocking pool]: ../crates/rtes/cgp-concurrency-runtime/src/blocking_executor.rs "Implements"
 [Borrowed adapters]: ../crates/main/cgp-handler-extra/src/borrowed.rs "Implements"
 [Branch]: ../crates/main/cgp-handler-extra/src/branch.rs "Implements"
-[Command parser]: ../crates/macros/cgp-concurrency-macros/src/lib.rs "Implements"
 [Connection binding]: ../crates/main/cgp-concurrency/src/stream/connection/execution.rs "Implements"
 [Context binding]: ../crates/main/cgp-concurrency/src/executor/context.rs "Implements"
 [Dual input]: ../crates/tests/cgp-concurrency-tests/examples/stream_fold/main.rs "Implements"
@@ -981,13 +1089,7 @@ The publisher lends a named receiver to a partition with all five upstream bindi
 [For each]: ../crates/main/cgp-concurrency/examples/for_each/main.rs "Implements"
 [Fork]: ../crates/main/cgp-concurrency/src/fork/mod.rs "Implements"
 [Fork admission]: ../crates/main/cgp-concurrency/src/fork/tasks.rs "Implements"
-[Graph adapter]: ../crates/main/cgp-concurrency/src/graph/composite.rs "Implements"
-[Graph builder]: ../crates/main/cgp-concurrency/src/graph/mod.rs "Implements"
-[Graph commands]: ../crates/main/cgp-concurrency/src/hypershell.rs "Implements"
-[Graph outputs]: ../crates/main/cgp-concurrency/src/graph/outputs.rs "Implements"
-[Graph runner]: ../crates/main/cgp-concurrency/src/graph/runner.rs "Implements"
-[Graph scope]: ../crates/main/cgp-concurrency/src/graph/scope.rs "Implements"
-[Graph workload]: ../crates/tests/cgp-concurrency-tests/benches/mapped_graphs.rs "Implements"
+[Graph workload]: https://github.com/anrim/cgp-concurrency/blob/4a43d9e7122ef0c324e8834f0d84a7444d78b03f/crates/tests/cgp-concurrency-tests/benches/mapped_graphs.rs "Implements"
 [Group admission]: ../crates/main/cgp-concurrency/src/fork/spawn.rs "Implements"
 [Group workload]: ../crates/tests/cgp-concurrency-tests/benches/task_batches.rs "Implements"
 [Handler crate]: ../crates/main/cgp-handler-extra/Cargo.toml "Implements"
@@ -1000,7 +1102,6 @@ The publisher lends a named receiver to a partition with all five upstream bindi
 [Queue provider]: ../crates/main/cgp-concurrency/src/stream/queue.rs "Implements"
 [Log command]: ../crates/tests/cgp-concurrency-tests/examples/http_logs/command.rs "Implements"
 [Macro exports]: ../crates/main/cgp-concurrency/src/lib.rs "Implements"
-[Mapped graphs]: ../crates/main/cgp-concurrency/examples/graph_checks.rs "Implements"
 [Match cases]: ../crates/main/cgp-handler-extra/src/match_handlers.rs "Implements"
 [Keyed partition]: ../crates/main/cgp-concurrency/src/stream/partition.rs "Implements"
 [Revision publisher]: ../crates/main/cgp-concurrency/examples/publish_revisions.rs "Implements"
@@ -1016,8 +1117,10 @@ The publisher lends a named receiver to a partition with all five upstream bindi
 [Prelude]: ../crates/main/cgp-concurrency/src/prelude.rs "Implements"
 [Publishing fixture]: ../crates/tests/cgp-concurrency-tests/tests/dispatch/input_combinators/publishing.rs "Implements"
 [Search]: ../crates/main/cgp-handler-extra/src/search.rs "Implements"
-[Shared storage]: ../crates/main/cgp-concurrency/src/graph/storage.rs "Implements"
 [Stream adapters]: ../crates/main/cgp-handler-extra/src/stream.rs "Implements"
+[Forwarding stage]: ../crates/main/cgp-handler-extra/src/stream/forward.rs "Implements"
+[Pipe setup]: ../crates/main/cgp-handler-extra/src/stream/pipe.rs "Implements"
+[Stream admission]: ../crates/main/cgp-concurrency/src/stream/admission.rs "Implements"
 [Stream workload]: ../crates/tests/cgp-concurrency-tests/benches/stream_reports.rs "Implements"
 [Task completion]: ../crates/rtes/cgp-concurrency-runtime/src/completion.rs "Implements"
 [Task control]: ../crates/rtes/cgp-concurrency-runtime/src/control.rs "Implements"
@@ -1026,7 +1129,6 @@ The publisher lends a named receiver to a partition with all five upstream bindi
 [Task spawners]: ../crates/rtes/cgp-concurrency-runtime/src/spawn.rs "Implements"
 [Token]: ../crates/rtes/cgp-concurrency-runtime/src/cancellation.rs "Implements"
 [Validate]: ../crates/main/cgp-handler-extra/src/validate.rs "Implements"
-[Worker graphs]: ../crates/main/cgp-concurrency/src/graph/worker.rs "Implements"
 [Worker handlers]: ../crates/main/cgp-concurrency/src/send_handler.rs "Implements"
 [Zip]: ../crates/main/cgp-concurrency/examples/zip/main.rs "Implements"
 
@@ -1045,7 +1147,6 @@ The publisher lends a named receiver to a partition with all five upstream bindi
 [Collection cases]: ../crates/tests/cgp-concurrency-tests/tests/map_collections.rs "Verifies"
 [Command calls]: ../crates/tests/cgp-concurrency-tests/examples/http_logs/tests/command.rs "Verifies"
 [Command doctests]: ../crates/tests/cgp-concurrency-tests/README.md#dispatch-a-raw-log-command "Verifies"
-[Command graphs]: ../crates/tests/cgp-concurrency-tests/tests/graphs/hypershell.rs "Verifies"
 [Compiler matrix]: ../.github/workflows/tests.yml "Verifies"
 [Compose streams]: ../crates/tests/cgp-concurrency-tests/tests/dispatch/stream_map/composition.rs "Verifies"
 [Composed search]: ../crates/tests/cgp-concurrency-tests/tests/dispatch/input_combinators/search.rs "Verifies"
@@ -1053,11 +1154,8 @@ The publisher lends a named receiver to a partition with all five upstream bindi
 [Consumer builds]: ../scripts/check-facade-features.sh "Verifies"
 [Consumer checks]: TESTING.md#consumer-exit "Verifies"
 [Conversion checks]: TESTING.md#conversion "Verifies"
-[Custom runner]: ../crates/tests/cgp-concurrency-tests/tests/dispatch/graph_runs.rs "Verifies"
 [Destination checks]: TESTING.md#build-destinations "Verifies"
-[Direct runs]: ../crates/tests/cgp-concurrency-tests/tests/dispatch/graph_runs.rs "Verifies"
 [Dual source]: ../crates/tests/cgp-concurrency-tests/examples/stream_fold/tests.rs "Verifies"
-[Executor cases]: ../crates/tests/cgp-concurrency-tests/tests/dispatch/executor.rs "Verifies"
 [Executor loss]: ../crates/tests/cgp-concurrency-tests/tests/task_ownership/executor_loss.rs "Verifies"
 [Executor type checks]: ../crates/main/cgp-concurrency/src/executor/mod.rs "Verifies"
 [Facade folds]: ../crates/tests/cgp-concurrency-tests/tests/facade/accumulate.rs "Verifies"
@@ -1069,12 +1167,7 @@ The publisher lends a named receiver to a partition with all five upstream bindi
 [Fork baseline]: ../crates/tests/cgp-concurrency-tests/benches/README.md#fork-handlers-baseline "Verifies"
 [Fork cases]: ../crates/tests/cgp-concurrency-tests/tests/fork_handlers.rs "Verifies"
 [Fork unit tests]: ../crates/main/cgp-concurrency/src/fork/tests.rs "Verifies"
-[Generated graphs]: ../crates/tests/cgp-concurrency-tests/tests/graphs/graph/properties.rs "Verifies"
 [Generic outcomes]: ../crates/tests/cgp-concurrency-tests/README.md#check-the-forkoutcomes-boundary "Verifies"
-[Graph intake]: ../crates/tests/cgp-concurrency-tests/tests/dispatch/stream_map/ownership/mapped_graphs.rs "Verifies"
-[Graph lifecycle]: ../crates/tests/cgp-concurrency-tests/tests/dispatch/graph_runs/lifecycle.rs "Verifies"
-[Graph schedules]: ../crates/tests/cgp-concurrency-tests/tests/graphs/graph.rs "Verifies"
-[Graph type checks]: ../crates/main/cgp-concurrency/src/graph/mod.rs "Verifies"
 [Group cancellation]: ../crates/tests/cgp-concurrency-tests/tests/fork_handlers/cancellation.rs "Verifies"
 [Group positions]: ../crates/main/cgp-concurrency/examples/partition/tests.rs "Verifies"
 [Handoff checks]: TESTING.md#test-partition-handoff "Verifies"
@@ -1084,7 +1177,6 @@ The publisher lends a named receiver to a partition with all five upstream bindi
 [Independent build]: TESTING.md#handler-extension-checks "Verifies"
 [Inline checks]: ../crates/tests/cgp-concurrency-tests/tests/dispatch/connection.rs "Verifies"
 [Inline panic]: ../crates/tests/cgp-concurrency-tests/tests/typed_join.rs "Verifies"
-[Invalid edges]: ../crates/macros/cgp-concurrency-macros/src/lib.rs "Verifies"
 [Join checks]: ../crates/main/cgp-concurrency/src/join.rs "Verifies"
 [Join ordering]: ../crates/tests/cgp-concurrency-tests/tests/typed_join.rs "Verifies"
 [Live map cases]: ../crates/tests/cgp-concurrency-tests/tests/dispatch/stream_map.rs "Verifies"
@@ -1092,29 +1184,24 @@ The publisher lends a named receiver to a partition with all five upstream bindi
 [Loss checks]: TESTING.md#test-remote-workers "Verifies"
 [Map checks]: TESTING.md#map-limits-and-delivery "Verifies"
 [Map ownership]: ../crates/tests/cgp-concurrency-tests/tests/dispatch/stream_map/ownership.rs "Verifies"
-[Mapped cleanup]: ../crates/tests/cgp-concurrency-tests/tests/dispatch/stream_map/ownership/mapped_graphs.rs "Verifies"
-[Mapped requests]: TESTING.md#mapped-graph-requests "Verifies"
 [Migration cases]: TESTING.md#stream-migration-coverage "Verifies"
 [Native control]: ../crates/tests/cgp-concurrency-tests/tests/task_ownership/native_control.rs "Verifies"
-[Nested graphs]: ../crates/tests/cgp-concurrency-tests/tests/graphs/graph_stage.rs "Verifies"
 [Nested limits]: ../crates/tests/cgp-concurrency-tests/tests/map_collections/admission.rs "Verifies"
-[Nested scopes]: ../crates/tests/cgp-concurrency-tests/tests/dispatch/graph_runs/nested.rs "Verifies"
 [Observer bindings]: TESTING.md#observer-bindings "Verifies"
 [Concurrent accounting]: TESTING.md#concurrent-accounting "Verifies"
 [Observation costs]: TESTING.md#compare-stream-costs "Verifies"
 [Completion origin]: TESTING.md#completion-origin "Verifies"
+[Report checks]: TESTING.md#observed-report "Verifies"
 [Observation checks]: TESTING.md#stream-observation "Verifies"
 [Final count probe]: TESTING.md#final-count-probe "Verifies"
 [Final count cost]: TESTING.md#final-count-cost "Verifies"
 [Final counts]: TESTING.md#final-counts "Verifies"
 [Delivery boundaries]: TESTING.md#delivery-boundaries "Verifies"
-[Overlap timings]: ../crates/tests/cgp-concurrency-tests/benches/README.md#overlapping-approvals "Verifies"
+[Overlap timings]: https://github.com/anrim/cgp-concurrency/blob/4a43d9e7122ef0c324e8834f0d84a7444d78b03f/crates/tests/cgp-concurrency-tests/benches/README.md#overlapping-approvals "Verifies"
 [Owned checks]: ../crates/tests/cgp-concurrency-tests/tests/dispatch/connection/owned.rs "Verifies"
 [Owned handoff]: ../crates/main/cgp-concurrency/src/stream/connection/owned.rs "Verifies"
 [Owner scenarios]: ../crates/tests/cgp-concurrency-tests/tests/task_ownership/scenarios.rs "Verifies"
 [Parallel cases]: ../crates/tests/cgp-concurrency-tests/tests/parallel.rs "Verifies"
-[Parallel failure]: ../crates/tests/cgp-concurrency-tests/tests/dispatch/graph_runs/parallel.rs "Verifies"
-[Parallel graph]: ../crates/main/cgp-concurrency/examples/parallel_graph.rs "Verifies"
 [Policy selection]: ../crates/tests/cgp-concurrency-tests/tests/parallel.rs "Verifies"
 [Policy type checks]: ../crates/main/cgp-concurrency/src/parallel.rs "Verifies"
 [Pool lifecycle]: ../crates/tests/cgp-concurrency-tests/tests/blocking/lifecycle.rs "Verifies"
@@ -1159,7 +1246,6 @@ The publisher lends a named receiver to a partition with all five upstream bindi
 [Rejected input]: ../crates/tests/cgp-concurrency-tests/tests/facade/composition/validation.rs "Verifies"
 [Replay checks]: TESTING.md#workflow-checkpoints "Verifies"
 [Report doctest]: ../crates/main/cgp-concurrency/src/join.rs "Verifies"
-[Request-specific steps]: ../crates/tests/cgp-concurrency-tests/tests/dispatch/mapped_graphs.rs "Verifies"
 [Restart checks]: TESTING.md#durable-queue-recovery "Verifies"
 [Result type]: ../crates/main/cgp-concurrency/src/group/handlers.rs "Verifies"
 [Proxy checks]: TESTING.md#proxy-checks "Verifies"
@@ -1199,6 +1285,8 @@ The publisher lends a named receiver to a partition with all five upstream bindi
 [Layout setup]: TESTING.md#layout-setup "Verifies"
 [Shared assignment]: TESTING.md#shared-assignment "Verifies"
 [Assignment transfer]: TESTING.md#assignment-transfer "Verifies"
+[Observation baseline]: TESTING.md#observation-baseline "Verifies"
+[Output checks]: TESTING.md#observed-output-identity "Verifies"
 [Queue space checks]: TESTING.md#capacity-checks "Verifies"
 [Policy checks]: TESTING.md#policy-checks "Verifies"
 [Ranking samples]: TESTING.md#ranking-samples "Verifies"
@@ -1226,18 +1314,16 @@ The publisher lends a named receiver to a partition with all five upstream bindi
 [Selection cases]: ../crates/tests/cgp-concurrency-tests/tests/dispatch/stream_map/selection.rs "Verifies"
 [Send ownership]: TESTING.md#case-send-recovery "Verifies"
 [Shared slots]: ../crates/tests/cgp-concurrency-tests/tests/blocking/offload.rs "Verifies"
-[Singleton timings]: ../crates/tests/cgp-concurrency-tests/benches/README.md#singleton-approval "Verifies"
+[Singleton timings]: https://github.com/anrim/cgp-concurrency/blob/4a43d9e7122ef0c324e8834f0d84a7444d78b03f/crates/tests/cgp-concurrency-tests/benches/README.md#singleton-approval "Verifies"
 [Source forms]: ../crates/tests/cgp-concurrency-tests/tests/acceptance/stream_inputs.rs "Verifies"
 [Spawned batches]: ../crates/tests/cgp-concurrency-tests/tests/dispatch/executor/ordered_batches.rs "Verifies"
-[Spawned nesting]: ../crates/tests/cgp-concurrency-tests/tests/dispatch/executor/nested_limit.rs "Verifies"
 [Storage checks]: TESTING.md#check-stream-storage "Verifies"
 [Stream comparison]: ../crates/tests/cgp-concurrency-tests/benches/README.md#bounded-map-comparison "Verifies"
 [Two feeds]: ../crates/main/cgp-concurrency/examples/drain_feeds.rs "Verifies"
-[Unread worker output]: ../crates/tests/cgp-concurrency-tests/tests/dispatch/executor/parallel.rs "Verifies"
 [Validation tests]: ../crates/main/cgp-handler-extra/tests/validate.rs "Verifies"
 [Waits]: TESTING.md#interrupted-waits "Verifies"
 [Worker branches]: ../crates/tests/cgp-concurrency-tests/tests/dispatch/executor/combinators.rs "Verifies"
-[Worker overlap]: ../crates/tests/cgp-concurrency-tests/tests/dispatch/executor/parallel.rs "Verifies"
+[Worker overlap]: ../crates/tests/cgp-concurrency-tests/tests/dispatch/executor/parallel/overlap.rs "Verifies"
 [Worker source]: ../crates/tests/cgp-concurrency-tests/tests/dispatch/executor/stream_map.rs "Verifies"
 [Yielding]: ../crates/tests/cgp-concurrency-tests/tests/facade/accumulate/yielding.rs "Verifies"
 [Zip checks]: ../crates/main/cgp-concurrency/examples/zip/tests.rs "Verifies"

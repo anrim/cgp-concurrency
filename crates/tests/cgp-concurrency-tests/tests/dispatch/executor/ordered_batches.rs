@@ -6,11 +6,11 @@ type Items = CollectMap<Check>;
 type Batches = CollectMap<Promote<Items>>;
 type Report = Vec<Result<Vec<Result<char, String>>, String>>;
 
-impl_send_handler!([R: CanSpawnTask + Send + Sync + 'static] (Worker<R>, (), Receiver<Node>) for Promote<Items>);
+impl_send_handler!([R: CanSpawnTask + Send + Sync + 'static] (Worker<R>, (), Receiver<CheckInput>) for Promote<Items>);
 
 async fn ordered_report(
     worker: bool,
-    collect: impl AsyncFnOnce(Receiver<Receiver<Node>>) -> Report,
+    collect: impl AsyncFnOnce(Receiver<Receiver<CheckInput>>) -> Report,
 ) {
     let (send, events) = unbounded();
     let (submit, batches) = bounded(3);
@@ -86,4 +86,4 @@ macro_rules! cases {
     };
 }
 
-crate::graph_executors::spawned_executors!(cases);
+crate::bindings::spawned_executors!(cases);
