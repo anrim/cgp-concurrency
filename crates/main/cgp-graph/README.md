@@ -86,18 +86,34 @@ within each request. Worker jobs also need `SendHandler`.
 
 Import `cgp_handler::CanHandle` for `handle` and
 `cgp_concurrency::StreamPipeline` for `Release::stream`.
-Call `Map::<Release>::stream` directly for automatic cancellation.
-Generic calls through `StreamPipeline` and maps inside a pipe keep
-the upstream stage’s intake rules.
+A graph inside `Map`, `Map::owned` or `ParallelHandlers` watches
+`app.cancel`. Keep polling to drain accepted work. A single pipe
+carries this policy across stages automatically.
+
+If you attach a live producer separately, use
+`PipeHandlers<Product![stream::DrainResults, Next]>` for the consumer.
+The producer must share the token, stop its own input and finish draining.
+A raw stream can lose a pending read on cancellation, even if it shares
+the token. Use raw input only when discarding that read is safe.
 
 ### Compose stages
 
 `PipeHandlers<Product![First, Second]>` passes the first graph’s result
 to the second. In a stream, the next stage receives the whole item,
 including the `Result` wrapper. `ParallelHandlers<Product![First, Second]>`
-gives both graphs the same input.
+gives both graphs the same input. In `PipeHandlers<Product![First, Checks, Second]>`,
+`Checks` can be a parallel group. Its branches receive the whole result
+of `First`. `Second` receives one result for the group.
 
-An existing `AttachStream<S>` stage can feed a graph unchanged.
+Before the first graph or parallel group, bind
+`stream::StreamCancellationComponent` on each custom prepared input.
+Choose `stream::Interruptible` if a pending read can safely be dropped.
+For a stage that buffers requests or owns active work, choose
+`stream::Propagate` and implement `stream::ForwardStop`. Forward the
+signal to the input, skip queued calls and let started calls finish.
+The crate’s **Execution checks** show a complete source binding with
+`execution` enabled.
+
 Between two graphs, a generic stage like `Fuse` can keep
 `Previous: AttachStream<S>` and `type Item = Previous::Item`. It can require
 `Previous::Item: Clone` for cloneable results. Forward every item, including
@@ -111,19 +127,26 @@ To attach immediately, import `cgp_handler::Computer` and
 If `&App` delegates `ComputerComponent` to `Feed`, use `CanCompute`
 and call `(&app).compute(tag, ()).attach(source)`.
 
-In longer pipes, direct attachment can need an explicit hint. Use
-`cgp_concurrency::stream::Forwarded` for maps after a graph, as in
-`PipeHandlers<Product![First, Fuse, Forwarded<Map<Inspect>>, Fuse, Second]>`.
-The same applies to `Filter` and `FilterMap`.
+A prepared `stream::Queue` of maps or filters can precede a graph or group.
+It stops reading at the source and drains accepted items. Maps, filters
+and groups restore forwarding on both attachment paths. For example, use
+`PipeHandlers<Product![First, Fuse, Map<Inspect>, Fuse, Second]>`.
+Bind `StreamLifecycleComponent` to `FromStage<P>` on the prepared adapter
+that wraps `P` and to `Inherit` on ordinary jobs such as `Inspect`.
 
 For a logger `Log` that accepts only results, declare `type Item = Result<T, E>`
-and carry `Mode` and `Via` in `AttachStream<S, Mode, Via>`. When `Log` feeds `Fuse`, use
+and carry `Mode` and `Via` in `AttachStream<S, Mode, Via>`. Implement
+`stream::AttachWithMode` and forward the mode to the input with
+`attach_mode` so cancellation reaches an earlier group. When `Log` feeds `Fuse`, use
 `PipeHandlers<Product![First, Forwarded<Log>, Fuse, Second]>` with either
 attachment method. With `Fuse` first, plain `Log` works.
 
-A map or filter can handle ordinary errors as data.
+A parallel group, map or filter can handle ordinary errors as data.
 On cancellation, running calls finish. Each queued item skips the handler
-and returns its original error or a cancellation error.
+and returns its original error or a cancellation error. This also applies
+to maps, filters and groups before the first graph. Cancellation stops
+intake and lets active checks finish. The default join keeps the first branch failure it observed
+before cancellation. Otherwise the graph reports cancellation.
 
 ### Errors and cancellation
 

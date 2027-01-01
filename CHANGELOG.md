@@ -42,8 +42,7 @@ Piped graphs wait for active jobs and report the first cause once
 per request, even through a map or filter.
 Cancellation skips queued calls and lets running calls finish.
 Inline graphs can return borrowed errors.
-Existing [`AttachStream<S>`](crates/main/cgp-handler-extra/README.md#build-a-native-stream)
-implementations can feed a graph unchanged. A generic stage can
+A generic stage can
 [forward results between graphs](crates/main/cgp-graph/README.md#compose-stages)
 with an `Item: Clone` bound when the result is cloneable.
 If a result-only logger precedes a generic stage, use
@@ -54,6 +53,32 @@ with `Feed::compute(&&app, tag, ()).attach(source)`.
 [**Run parallel checks on a feed**](crates/main/cgp-concurrency/README.md#run-checks-on-a-feed)
 with `ParallelHandlers::stream`. Each item yields one ordered product or
 one error. Use `Map<Checks>` to overlap requests and receive ready results first.
+Put a group before or after a graph in `PipeHandlers`. After a graph, each
+branch receives its whole result, including ordinary errors. Cancellation
+stops intake through maps and generic adapters, waits for active branches
+and keeps the first observed cause.
+
+**Breaking for custom stream stages.** Bind `StreamLifecycleComponent`
+to `Inherit` on ordinary live `Map`, `Map::owned` and `FilterMap` jobs and
+parallel branches. A generic
+adapter that forwards its prepared input `P` uses `FromStage<P>`.
+Graphs propagate cancellation through maps, groups and queues of maps
+or filters on both attachment paths.
+
+For a separately attached producer that stops its own intake, start the
+next pipe with `PipeHandlers<Product![stream::DrainResults, Next]>`.
+A raw source can be interrupted even when it shares the cancellation token.
+
+An inline `Queue` can run a parallel group on either side. Let Rust infer
+the attachment path. Callers that specify every type argument to
+`Queue::start` need one more trailing `_`.
+
+Before a graph or parallel group,
+[declare how a prepared input handles cancellation](crates/main/cgp-graph/README.md#compose-stages).
+Bind `StreamCancellationComponent` to `Interruptible` for a source or
+to `Propagate` and implement `ForwardStop` for a stage that holds work.
+Typed result adapters that pass a group's signal upstream implement
+`AttachWithMode`. Standalone maps still work without a token.
 
 ### Removed
 

@@ -8,7 +8,7 @@ use cgp::field::impls::UseField;
 use cgp::field::traits::HasField;
 use cgp::prelude::*;
 use cgp_concurrency::prelude::*;
-use cgp_concurrency::stream::AttachStream;
+use cgp_concurrency::stream::{AttachStream, FromStage, Inherit, StreamLifecycleComponent};
 use cgp_concurrency_tests::{prefilled_inbox, try_finish};
 use cgp_handler::{Computer, ComputerComponent, HandlerRef, HandlerRefComponent, PipeHandlers};
 use futures_util::stream::{self, Stream, StreamExt};
@@ -87,6 +87,8 @@ impl HasErrorType for App<'_> {
 
 delegate_components! { <'a> App<'a> { AsyncExecutorComponent: InlineExecution } }
 
+delegate_components! { Approved { StreamLifecycleComponent: Inherit } }
+
 #[cgp_impl(new Approved)]
 impl HandlerRef<Review, Row> for App<'_> {
     type Output = bool;
@@ -95,6 +97,8 @@ impl HandlerRef<Review, Row> for App<'_> {
         row.1.recv().await
     }
 }
+
+delegate_components! { RecordDecision { StreamLifecycleComponent: Inherit } }
 
 #[cgp_impl(new RecordDecision)]
 impl Handler<Review, Decision> for App<'_> {
@@ -111,6 +115,8 @@ impl Handler<Review, Decision> for App<'_> {
 }
 
 // Count at the stream boundary, including when a completed result is an error or a rejection.
+delegate_components! { <'a, P> Handoffs<'a, P> { StreamLifecycleComponent: FromStage<P> } }
+
 struct Handoffs<'a, Previous>(&'a Counts, Previous);
 
 #[cgp_impl(new CountHandoffs)]

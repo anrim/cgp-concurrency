@@ -25,6 +25,8 @@ struct Document<'a> {
     draft: bool,
 }
 
+delegate_components! { Ready { stream::StreamLifecycleComponent: stream::Inherit } }
+
 #[cgp_impl(new Ready)]
 impl<'a> Handler<Publish, &Document<'a>> for App {
     type Output = bool;

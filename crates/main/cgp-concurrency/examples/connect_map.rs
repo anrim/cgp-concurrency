@@ -25,6 +25,8 @@ impl HasErrorType for App {
     type Error = &'static str;
 }
 
+delegate_components! { Status { stream::StreamLifecycleComponent: stream::Inherit } }
+
 #[cgp_impl(new Status)]
 impl Handler<Log, &'static str> for App {
     type Output = u16;

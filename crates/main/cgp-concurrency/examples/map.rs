@@ -6,6 +6,7 @@ use std::io::ErrorKind;
 use cgp::prelude::*;
 use cgp_concurrency::prelude::*;
 use cgp_concurrency::stream;
+use cgp_concurrency::stream::{Inherit, StreamLifecycleComponent};
 use futures_lite::StreamExt;
 use futures_lite::future::block_on;
 use futures_lite::io::{AsyncRead, AsyncReadExt};
@@ -20,6 +21,8 @@ delegate_components! { Runner { AsyncExecutorComponent: InlineExecution } }
 impl HasErrorType for Runner {
     type Error = ErrorKind;
 }
+
+delegate_components! { CountLogLines { StreamLifecycleComponent: Inherit } }
 
 #[cgp_impl(new CountLogLines)]
 impl<R: AsyncRead + Unpin> Handler<(), R> for Runner {

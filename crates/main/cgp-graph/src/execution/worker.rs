@@ -7,15 +7,13 @@ use cgp::prelude::*;
 use cgp_concurrency::runtime::{CanSpawnTask, CancellationToken, Cancelled, TaskFailure};
 use cgp_concurrency::{HasAsyncExecutor, Join, SendHandler, WorkerExecution};
 use cgp_handler::{AsyncComputer, Computer, Handler};
-use futures_util::future::join;
 use futures_util::stream::once;
 
-use super::jobs::Run;
+use super::jobs::{Run, join_branch};
 use super::request::{JobLimit, Request};
-use super::values::{Pull, Roots, Store, handoff};
+use super::values::{Pull, Roots, Store};
 use super::{NonEmpty, single_result};
-use crate::handlers::inputs::Unused;
-use crate::handlers::{CheckedJob, Wiring};
+use crate::handlers::{CheckedJob, Unused, Wiring};
 
 #[cgp::macros::blanket_trait]
 trait WorkerApp:
@@ -96,9 +94,7 @@ where
         let (slot, publish) = Use::connect();
         let job = request.dispatch(inputs, |input| worker_job::<App, Code, Job, _>(app, input));
         let next = core::pin::pin!(Cons::<Next, Tail>::run(app, Cons(slot, rest), request));
-        let (status, output) = join(handoff(job, &publish), next).await;
-        status?;
-        output
+        join_branch(job, &publish, next).await
     }
 }
 

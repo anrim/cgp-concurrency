@@ -5,6 +5,7 @@ use core::num::NonZeroUsize;
 use cgp::prelude::*;
 use cgp_concurrency::prelude::*;
 use cgp_concurrency::stream;
+use cgp_concurrency::stream::{Inherit, StreamLifecycleComponent};
 use futures_lite::StreamExt;
 use futures_lite::future::block_on;
 
@@ -22,6 +23,8 @@ impl HasErrorType for Limits {
 }
 
 // Rust checks each implicit field's name and type when the handler is used.
+delegate_components! { CheckBytes { StreamLifecycleComponent: Inherit } }
+
 #[cgp_impl(new CheckBytes)]
 #[use_type(HasErrorType.Error = &'static str)]
 impl Handler<(), &str> {
@@ -39,6 +42,8 @@ impl Handler<(), &str> {
             .ok_or("too many bytes")
     }
 }
+
+delegate_components! { CheckLines { StreamLifecycleComponent: Inherit } }
 
 #[cgp_impl(new CheckLines)]
 #[use_type(HasErrorType.Error = &'static str)]

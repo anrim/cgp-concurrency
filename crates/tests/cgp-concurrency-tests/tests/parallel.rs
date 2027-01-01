@@ -9,6 +9,7 @@ use cgp::prelude::*;
 use cgp::types::TypeProviderComponent;
 use cgp_concurrency::prelude::*;
 use cgp_concurrency::stream;
+use cgp_concurrency::stream::{Inherit, StreamLifecycleComponent};
 use cgp_handler::{CanCompute, Computer, ComputerComponent, PipeHandlers};
 use futures_lite::StreamExt;
 use futures_lite::future::{block_on, poll_once};
@@ -94,14 +95,22 @@ fn a_map_slot_stays_occupied_until_all_parallel_branches_finish() {
 const _: () = {
     struct Owned;
     type Feed = futures_util::stream::Empty<Owned>;
-    const fn check<P, Output>()
+    const fn check<P, Output, Mode, Via>()
     where
-        P: for<'a> StreamPipeline<'a, ErrorOnly<()>, Run, Feed, Item = Result<Output, ()>>,
+        P: for<'a> StreamPipeline<
+                'a,
+                ErrorOnly<()>,
+                Run,
+                Feed,
+                Mode,
+                Via,
+                Item = Result<Output, ()>,
+            >,
     {
     }
 
-    check::<ParallelHandlers<Product![]>, Product![]>();
-    check::<ParallelHandlers<Product![ReturnInput]>, Product![Owned]>();
+    check::<ParallelHandlers<Product![]>, Product![], _, _>();
+    check::<ParallelHandlers<Product![ReturnInput]>, Product![Owned], _, _>();
 };
 
 #[test]
@@ -196,6 +205,8 @@ fn context_selects_by_job_list_even_when_tag_inputs_and_outputs_match() {
     impl HasErrorType for Context {
         type Error = u8;
     }
+
+    delegate_components! { <const ID: u8> Check<ID> { StreamLifecycleComponent: Inherit } }
 
     struct Check<const ID: u8>;
 

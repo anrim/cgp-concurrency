@@ -491,6 +491,42 @@ The direct stream needs no map limit. It yields one `Result` per document,
 then waits for the next read. An error leaves the feed open. A following
 stream stage receives the whole `Result`.
 
+In `PipeHandlers<Product![Read, Checks, Save]>`, `Read` and `Save` can be
+graphs. Each check receives the whole result of `Read`. If you cancel
+while `Read` drains, the pipe skips `Checks` and keeps the first error.
+If the checks have started, the pipe waits for both. The default join
+preserves a branch error observed before cancellation. This also applies
+when `Checks` feeds the first graph. If a map or filter comes first,
+it stops pulling at the source, skips queued calls and drains started
+calls. Keep polling to receive their outcomes.
+
+The same first-cause rule applies to `Map<Checks>` in a graph pipe.
+For a separately attached producer that owns intake and drains on the
+same token, start the next pipe with `stream::DrainResults`.
+
+Declare the lifecycle once for a custom `Map` or `FilterMap` job or
+parallel branch. The binding also covers `Map::owned`.
+A graph already selects `WatchCancellation`. An ordinary job needs no token.
+
+```rust
+extern crate cgp_core as cgp;
+use cgp::prelude::*;
+use cgp_concurrency::stream::{FromStage, Inherit, StreamLifecycleComponent};
+
+struct Read;
+struct Logged<P>(P);
+delegate_components! { Read { StreamLifecycleComponent: Inherit } }
+delegate_components! { <P> Logged<P> { StreamLifecycleComponent: FromStage<P> } }
+```
+
+`Logged<P>` forwards its predecessor’s items unchanged. A graph inside a
+map or group stops intake on `app.cancel` and drains active work.
+
+A generic adapter after
+`Checks` can keep its `Previous: AttachStream<S>` bound on both paths.
+A [custom input](../cgp-graph/README.md#compose-stages) before the group
+binds `stream::StreamCancellationComponent` on its prepared type.
+
 With `map_limit` set to two, up to four checks can run. The second document
 can finish first. Its result still lists bytes before lines. A worker map
 also needs `impl_send_handler!` for the whole group.

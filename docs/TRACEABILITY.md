@@ -81,16 +81,15 @@ Only passing evidence for the relevant commit and modes meets the
 | [Report the first listed branch error](REQUIREMENTS.md#req-report-the-first-listed-branch-error) | [Pipe handoff] | [Parallel group] · [v0.7.0] | [Branch errors], [Parallel cases] | Documented |
 | [Run parallel checks on a feed](REQUIREMENTS.md#req-parallel-feed) | [Parallel streams] | [Parallel stream stage], [Parallel group] | [Parallel stream checks] | Documented |
 | [Read one request per group](REQUIREMENTS.md#req-parallel-demand) | [Parallel streams] | [Parallel stream stage] | [Parallel stream checks] | Documented |
-| [Compose parallel stream stages](REQUIREMENTS.md#req-parallel-pipe) | [Parallel streams] | [Parallel stream stage], [Pipe graphs through a group] | [Parallel stream checks], [Parallel cases] | Partial. A group can feed a graph. Graph input remains open. |
-| [Drain a parallel stage after a graph](REQUIREMENTS.md#req-parallel-drain) | [Parallel streams] | [Pipe graphs through a group] | [Parallel stream checks] | Planned |
+| [Compose parallel stream stages](REQUIREMENTS.md#req-parallel-pipe) | [Parallel streams] | [Parallel stream stage], [Graph intake] | [Parallel stream checks], [Parallel cases] | Documented |
+| [Drain a parallel stage in a graph pipe](REQUIREMENTS.md#req-parallel-drain) | [Parallel streams] | [Parallel stream stage], [Stream lifecycle], [Map dispatch], [Stream cancellation], [Stream admission], [Forwarding stage], [Live dispatcher], [Graph intake] | [Parallel stream checks] | Documented |
 | [Limit copies when starting branches](REQUIREMENTS.md#req-limit-copies-when-starting-branches) | [Pipe handoff] | [Parallel group] · [v0.7.0] | [Parallel cases] | Documented |
 | [Bound application copies](REQUIREMENTS.md#req-bound-application-copies) | [Map admission] | [Context binding], [Owned map][Live dispatcher], [Queue provider] | [Borrowed and moved applications][Application clones], [Queue owner checks], [Worker source], [Non-cloneable application][Map checks] | Documented |
 | [Bound the size of an inline join](REQUIREMENTS.md#req-bound-the-size-of-an-inline-join) | [Branch execution] | [Join] · [v0.4.0] | [Join checks] | Documented |
 
 [Parallel streams]: DESIGN.md#parallel-stream-design "Realizes"
 [Parallel stream checks]: TESTING.md#parallel-stream-checks "Verifies"
-[Parallel stream stage]: ../crates/main/cgp-concurrency/src/stream.rs "Implements"
-[Pipe graphs through a group]: ROADMAP.md#pipe-parallel-graphs "Addresses"
+[Parallel stream stage]: ../crates/main/cgp-concurrency/src/stream/parallel.rs "Implements"
 
 ## Live results {.traceability}
 
@@ -586,12 +585,12 @@ The publisher lends a named receiver to a partition with all five upstream bindi
 | [Reuse the attached topology](REQUIREMENTS.md#req-dag-stage-reuse) | [DAG wiring] | [Graph intake], [Job binding], [Graph jobs], [Graph values] | [Graph stage checks], [Owned DAG checks] | Documented |
 | [Limit direct graph intake](REQUIREMENTS.md#req-graph-stage-demand) | [DAG lifecycle] | [Graph intake] | [Graph stage checks], [Owned DAG checks] | Documented |
 | [Settle one graph per item](REQUIREMENTS.md#req-settle-graph-item) | [DAG lifecycle] | [Graph intake], [Graph request] | [Graph stage checks], [Owned DAG checks], [DAG admission checks] | Documented |
-| [Use the same stage for a direct call](REQUIREMENTS.md#req-graph-one-path) | [One stream driver] | [Graph intake] | [Graph stage checks], [Owned DAG checks] | Documented |
+| [Use the same stage for a direct call](REQUIREMENTS.md#req-graph-one-path) | [One stream driver] | [Graph handler], [Graph intake] | [Graph stage checks], [Owned DAG checks] | Documented |
 | [Keep the singleton adapter lightweight](REQUIREMENTS.md#req-graph-singleton-cost) | [One stream driver] | [Graph intake], [Graph jobs], [Graph values] | [Graph baseline], [Graph singleton checks] | Documented |
 | [Keep a pending graph with the stage](REQUIREMENTS.md#req-graph-stage-owner) | [DAG lifecycle] | [Graph intake] | [Graph stage checks], [Owned DAG checks], [DAG admission checks] | Documented |
-| [Wake an idle DAG on cancellation](REQUIREMENTS.md#req-dag-idle-cancel) | [DAG lifecycle] | [Graph intake], [Stream admission] | [Graph stage checks], [Owned DAG checks], [DAG admission checks], [Mapped intake example] | Documented |
+| [Wake an idle DAG on cancellation](REQUIREMENTS.md#req-dag-idle-cancel) | [DAG lifecycle] | [Graph handler], [Graph intake], [Stream lifecycle], [Stream cancellation], [Stream admission] | [Graph stage checks], [Owned DAG checks], [DAG admission checks], [Parallel stream checks], [Mapped intake example] | Documented |
 | [Account for a request racing cancellation](REQUIREMENTS.md#req-dag-admission-cutoff) | [DAG lifecycle] | [Graph intake], [Stream admission], [Graph request] | [Graph stage checks], [Owned DAG checks], [DAG admission checks] | Documented |
-| [Preserve the first terminal cause](REQUIREMENTS.md#req-dag-terminal-order) | [DAG lifecycle] | [Stream adapters], [Stream admission], [Live dispatcher], [Graph intake], [Graph request], [Graph jobs] | [Stage contracts], [Graph stage checks], [DAG admission checks] | Documented |
+| [Preserve the first terminal cause](REQUIREMENTS.md#req-dag-terminal-order) | [DAG lifecycle] | [Stream adapters], [Stream cancellation], [Stream admission], [Live dispatcher], [Graph intake], [Graph request], [Graph jobs] | [Stage contracts], [Graph stage checks], [DAG admission checks], [Parallel stream checks] | Documented |
 | [Keep overlapping requests independent](REQUIREMENTS.md#req-dag-revision-isolation) | [DAG lifecycle] | [Graph intake], [Graph request] | [DAG admission checks] | Documented |
 
 [One stream driver]: DESIGN.md#graph-stream-driver "Realizes"
@@ -605,7 +604,8 @@ The publisher lends a named receiver to a partition with all five upstream bindi
 [DAG admission checks]: TESTING.md#dag-admission-checks "Verifies"
 [Forwarded graph results]: ../crates/tests/cgp-concurrency-tests/tests/dispatch/dag/borrowed_error.rs "Verifies"
 [Mapped intake example]: ../crates/main/cgp-graph/src/docs/examples.md "Verifies"
-[Graph intake]: ../crates/main/cgp-graph/src/execution/mod.rs "Implements"
+[Graph handler]: ../crates/main/cgp-graph/src/execution/mod.rs "Implements"
+[Graph intake]: ../crates/main/cgp-graph/src/execution/stream.rs "Implements"
 [Stage contracts]: ../crates/main/cgp-graph/src/docs/contracts.md "Verifies"
 
 ## Graph topology {#graph-topology .traceability}
@@ -619,10 +619,10 @@ The publisher lends a named receiver to a partition with all five upstream bindi
 | [Size ordinary graph queries](REQUIREMENTS.md#req-graph-query-capacity) | [Graph declaration] | [Graph lookup], [Graph macro], [Product search] | [Declaration checks] | Documented |
 | [Choose producers in edge order](REQUIREMENTS.md#req-order-graph-edges) | [DAG provider] | [Explicit wiring], [Incoming edges], [Node inputs], [Graph values] | [Explicit graph checks], [Explicit provider checks] | Documented |
 | [Reject invalid DAG wiring](REQUIREMENTS.md#req-check-graph-edges) | [DAG provider] | [Explicit wiring], [Incoming edges], [Node inputs] | [Explicit graph checks] | Documented |
-| [Delegate directly to a graph](REQUIREMENTS.md#req-delegate-dag) | [DAG provider] | [Graph intake] | [Explicit provider checks] | Documented |
-| [Compose a graph as a handler](REQUIREMENTS.md#req-compose-dag) | [DAG provider] | [Graph macro], [Index attribute], [Graph lookup], [Graph intake], [Worker DAG] | [Explicit provider checks] | Documented. Pipes and parallel groups in all five modes. |
+| [Delegate directly to a graph](REQUIREMENTS.md#req-delegate-dag) | [DAG provider] | [Graph handler] | [Explicit provider checks] | Documented |
+| [Compose a graph as a handler](REQUIREMENTS.md#req-compose-dag) | [DAG provider] | [Graph macro], [Index attribute], [Graph lookup], [Graph handler], [Worker DAG] | [Explicit provider checks] | Documented. Pipes and parallel groups in all five modes. |
 | [Reuse explicit edges on a feed](REQUIREMENTS.md#req-stream-explicit-dag) | [DAG provider] | [Graph intake], [Graph jobs] | [Explicit provider checks] | Documented |
-| [Choose a provider for each role](REQUIREMENTS.md#req-bind-graph-roles) | [DAG provider] | [Explicit wiring], [Graph intake], [Worker DAG] | [Graph role checks] | Documented |
+| [Choose a provider for each role](REQUIREMENTS.md#req-bind-graph-roles) | [DAG provider] | [Explicit wiring], [Graph handler], [Graph intake], [Worker DAG] | [Graph role checks] | Documented |
 
 [Graph declaration]: DESIGN.md#graph-topology-plan "Realizes"
 [DAG provider]: DESIGN.md#dag-handler-plan "Realizes"
@@ -670,7 +670,7 @@ The publisher lends a named receiver to a partition with all five upstream bindi
 | [Distribute the request to its roots](REQUIREMENTS.md#req-graph-root-ownership) | [Input resolution] | [Explicit wiring], [Node inputs], [Graph values] | [Owned DAG checks], [Stage contracts], [Explicit provider checks] | Documented |
 | [Bound ready jobs across one request](REQUIREMENTS.md#req-dag-node-capacity) | [DAG wiring] | [Graph request] | [DAG admission checks] | Documented |
 | [Give free slots to ready jobs](REQUIREMENTS.md#req-dag-slot-progress) | [DAG wiring] | [Graph request], [Graph jobs] | [DAG admission checks] | Documented |
-| [Use a fixed application command](REQUIREMENTS.md#req-graph-fixed-command) | [Input resolution] | [Explicit wiring], [Graph intake] | [Graph package checks], [Graph stage checks], [Owned DAG checks], [Explicit provider checks] | Documented |
+| [Use a fixed application command](REQUIREMENTS.md#req-graph-fixed-command) | [Input resolution] | [Explicit wiring], [Graph handler], [Graph intake] | [Graph package checks], [Graph stage checks], [Owned DAG checks], [Explicit provider checks] | Documented |
 | [Return the selected result after drain](REQUIREMENTS.md#req-graph-final-output) | [Input resolution], [DAG wiring] | [Explicit wiring], [Graph jobs], [Graph request] | [Graph contracts], [Owned DAG checks], [DAG admission checks] | Documented |
 | [Start each reader on its own inputs](REQUIREMENTS.md#req-dag-independent-readers) | [DAG wiring], [Borrowed results] | [Share graph results] | [Graph signature checks] | Planned |
 | [Reject unresolved input types](REQUIREMENTS.md#req-reject-graph-sources) | [Input resolution] | [Explicit wiring], [Node inputs] | [Explicit graph checks] | Documented |
@@ -1120,7 +1120,10 @@ The publisher lends a named receiver to a partition with all five upstream bindi
 [Stream adapters]: ../crates/main/cgp-handler-extra/src/stream.rs "Implements"
 [Forwarding stage]: ../crates/main/cgp-handler-extra/src/stream/forward.rs "Implements"
 [Pipe setup]: ../crates/main/cgp-handler-extra/src/stream/pipe.rs "Implements"
+[Stream cancellation]: ../crates/main/cgp-concurrency/src/stream/cancellation.rs "Implements"
 [Stream admission]: ../crates/main/cgp-concurrency/src/stream/admission.rs "Implements"
+[Map dispatch]: ../crates/main/cgp-concurrency/src/stream/dispatch.rs "Implements"
+[Stream lifecycle]: ../crates/main/cgp-concurrency/src/stream/lifecycle.rs "Implements"
 [Stream workload]: ../crates/tests/cgp-concurrency-tests/benches/stream_reports.rs "Implements"
 [Task completion]: ../crates/rtes/cgp-concurrency-runtime/src/completion.rs "Implements"
 [Task control]: ../crates/rtes/cgp-concurrency-runtime/src/control.rs "Implements"

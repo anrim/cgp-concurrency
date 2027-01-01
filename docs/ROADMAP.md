@@ -48,8 +48,8 @@ Run one request or a live feed. Use a graph for explicit dependencies and a para
 
 - [x] [**P1 Run one group per request.**]{#stream-parallel-handlers .task} *S*
   [`ParallelHandlers::stream`](TESTING.md#parallel-stream-checks) finishes one group before pulling again. Use `Map` to overlap requests.
-- [ ] [**P2 Pipe graphs through a parallel group.**]{#pipe-parallel-graphs .task} *M*
-  Put a group before or after a graph. On cancellation, skip queued calls, drain active work and preserve the first cause.
+- [x] [**P2 Pipe graphs through a parallel group.**]{#pipe-parallel-graphs .task} *M*
+  [Pipe a group before or after a graph](TESTING.md#parallel-stream-checks). Cancellation skips queued calls, drains active work and keeps the first cause.
 
 ### Share DAG results between handlers {#typed-graph}
 

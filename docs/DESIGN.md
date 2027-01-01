@@ -275,11 +275,21 @@ Graphs used as branches run once per item. Each graph, including a nested
 graph, has its own job limit. The group waits for one result per branch.
 [Sharing a limit across nested graphs](ROADMAP.md#scoped-graph) is planned.
 
-**Planned graph input.** [P2](ROADMAP.md#pipe-parallel-graphs) will let a
-graph feed the group. Preserve the upstream
-[cancellation mode](#graph-stream-driver). Once the graph starts draining,
-skip new groups, finish started work and forward the first terminal cause
-once per admitted request. An ordinary feed needs no token.
+In `PipeHandlers<Product![Read, Checks, Save]>`, the parallel group `Checks`
+keeps the [cancellation mode](#graph-stream-driver) of the `Read` graph.
+Cancel while `Read` is running and the pipe skips both checks, reporting
+the graph's first error or cancellation once. If the checks have started,
+`Save` waits for them to finish. The default join remembers the first failing
+branch it observes before cancellation, even when the next branch
+cancels during the same poll. On cancellation it
+returns that error, or cancellation if no failure was observed yet. Without
+cancellation, the first listed error still wins.
+
+In `Checks → Save`, the graph's stop signal reaches the input of `Checks`.
+An idle read ends immediately. A group already running drains and preserves
+the first cause in the same way. `GroupMode<E, Previous>` carries the stop
+signal and the conversion to the application's error type. An ordinary
+feed needs no token.
 
 #### When a graph adds something {.design}
 
@@ -461,8 +471,9 @@ Result<(AOut, BOut), E>
 Parentheses stand for typed products. If B fails first and A fails later,
 the provider returns `(Err(a), Err(b))` and the stage returns `Err(a)`.
 
-The selector uses CGP's `TypeProvider`. Its default, `UseType<Join<Jobs>>`,
-selects the join directly. The join still reads the application’s executor binding.
+The selector uses CGP's `TypeProvider`. The default runs `Join<Jobs>`
+and can observe each branch during cancellation. An explicitly selected
+provider exposes its final product and controls its own executor requirements.
 Set `Select` to `UseContext` to look up the group provider on the application. The [parallel example](../crates/main/cgp-concurrency/examples/parallel.rs)
 uses the same pipe on two editors.
 
@@ -777,7 +788,7 @@ prepares the stage immediately. The first poll attaches the source and
 binds the jobs once. Each request gets fresh values and error state.
 A following stream stage receives the whole `Result`.
 
-The [stage](../crates/main/cgp-graph/src/execution/mod.rs) uses
+The [stage](../crates/main/cgp-graph/src/execution/stream.rs) uses
 [`BindHandler`](../crates/main/cgp-concurrency/src/executor/mod.rs) for each job.
 It keeps the pinned source, bindings and channels across requests.
 `CooperativeReads` yields periodically when input is always ready.
@@ -817,30 +828,44 @@ inline, locally or on workers. Each worker job needs `SendHandler`.
 With `map_limit` and `max_parallelism` both set to two, four jobs can run.
 Either request can finish first. A join never mixes requests.
 
-`Map::<Release>::stream` stops intake on the graph's cancellation token.
-The [graph](../crates/main/cgp-graph/src/execution/mod.rs) delegates
-`CancellationToken` to `UseField<Symbol!("cancel")>`. This lets the
-[map](../crates/main/cgp-concurrency/src/stream/admission.rs) use the
-same input check as a direct graph, before bounded dispatch. An idle
-read wakes, queued requests stay unread and admitted requests drain.
+[StreamLifecycleComponent](../crates/main/cgp-concurrency/src/stream/lifecycle.rs)
+selects the policy at setup. A graph selects `WatchCancellation`.
+`Map`, `FilterMap`, groups and nested handler lists carry that choice to
+the input. Ordinary jobs select `Inherit` and need no token. An adapter selects
+`FromStage<P>` to keep the policy of its prepared predecessor `P`.
 
-Rust selects this method when the mapped handler declares the token field.
-Ordinary handlers and generic calls through `StreamPipeline` keep their
-existing intake rules. A map inside a pipe follows its upstream stage.
+The [input owner](../crates/main/cgp-concurrency/src/stream/cancellation.rs)
+stops before the next pull. A raw source may discard a pending read.
+For a separately attached producer, `DrainResults` tells the consumer
+to keep polling until the producer finishes. The producer must use the
+same token and stop its own input. A native adapter can change wakers
+or switch sources in one poll, so a waker cannot establish ownership.
+
+The same [dispatch policy](../crates/main/cgp-concurrency/src/stream/dispatch.rs)
+applies to borrowed, owned and queued maps. In a cancellable map, the
+default group holds its join in the map slot. Each branch runs on the
+selected executor. The join records the first failure it observes before
+cancellation and waits for every started branch. A custom provider exposes
+only its final product.
 
 Each stage reads `cancel: CancellationToken` at setup and uses
 `CanRaiseError<Cancelled>` to report cancellation. The first error or
 cancellation the graph observes stops new jobs for that request.
 It waits for active jobs before reporting that cause.
 
-In a pipe of graphs, only the [first graph](../crates/main/cgp-graph/src/execution/mod.rs)
+In a pipe of graphs, only the [first graph](../crates/main/cgp-graph/src/execution/stream.rs)
 interrupts an idle read. On cancellation, later graphs wait for the active
 graph to finish and forward its first cause without starting their own jobs.
 
 CGP's `Computer` and `PipeHandlers` prepare the stages.
 [`AttachStream<S, OnCancel = (), Via = ()>`](../crates/main/cgp-handler-extra/src/stream.rs)
-in `cgp-handler-extra` connects them to a Rust stream. The default allows
-an idle read to stop. A graph uses `Drain<E, Previous>` to preserve the
+in `cgp-handler-extra` connects them to a Rust stream. A prepared input before a graph or group selects a
+[cancellation provider](../crates/main/cgp-concurrency/src/stream/cancellation.rs)
+through `StreamCancellationComponent`. Only `Interruptible` can stop a
+pending read at that boundary. Maps, filters and queues of these stages select `Propagate`.
+Only the source stops reading. Queues drain items already accepted.
+They pass the signal to the preceding input before filling their own
+slots, then check it again on the first poll of each call. A graph uses `Drain<E, Previous>` to preserve the
 preceding mode and identify its error with CGP's `ErrorOnly<E>`.
 Rust infers the modes and checks that piped graphs agree on the error.
 Inline errors may borrow. During normal processing the next graph
@@ -854,13 +879,25 @@ the result supports them. The map passes the whole `Result`
 to its handler and tags the new output. The caller receives a plain
 `Result`. The stage must forward errors and end with its input.
 
-Use CGP’s `PipeHandlers` at every nesting level. `Feed::stream` knows the
-source type at setup, infers [forwarding](../crates/main/cgp-handler-extra/src/stream/pipe.rs)
-and attaches on the first poll. `Feed::compute(&&app, tag, ()).attach(source)`
-prepares the pipe before it knows the source and attaches immediately.
-In the example above, use `Forwarded<Map<Inspect>>` for direct attachment.
-The two `Fuse` stages hide the cancellation mode and the map changes the item type.
-`Forwarded` restores the tag on the new result. Both paths run setup once.
+CGP’s `Computer` prepares the same pipe for both entry points.
+`Feed::compute(&&app, tag, ()).attach(source)` attaches immediately.
+`Feed::stream` attaches on first poll. The [attachment component](../crates/main/cgp-handler-extra/src/stream/pipe.rs)
+forwards a group’s signal upstream. Maps, filters and groups restore the
+result tag automatically, including between two generic adapters.
+
+In `Checks, Fuse, Map<Inspect>, First`, the first graph passes its stop
+signal back through the map and the source that `Fuse` forwards. The
+group interrupts the idle read at its input. Cutting off the map's
+output would drop the group before its active branches could finish.
+The map checks the same signal before starting each queued call.
+A later graph uses the signal already present in the pipe.
+
+In `Map<Inspect>, Checks, First`, stopping at the map's output could
+discard a running call or let it pull another request. The map uses the
+same admission check in both positions. A custom stage that owns work
+implements `ForwardStop` and keeps its output open for the drain.
+A typed adapter that carries the group's signal must implement
+`AttachWithMode`. Its ordinary attachment alone cannot satisfy that bound.
 
 If a result-only logger `Log` feeds `Fuse` after a graph, use
 `Forwarded<Log>, Fuse` with either method. The logger sees a plain result
@@ -962,7 +999,7 @@ Only the `execution` feature depends on `cgp-concurrency`.
 | [`topology`](../crates/main/cgp-graph/src/topology/mod.rs) | `Graph!` finds each endpoint by [searching a product](../crates/main/cgp-graph/src/topology/search.rs) or [using its index](../crates/main/cgp-graph/src/topology/indexed.rs). |
 | [`index`](../crates/main/cgp-graph/src/index.rs) | `#[cgp_index]` maps types to positions. `IndexOf` looks up a position and `Items` recovers the original product. |
 | [`handlers`](../crates/main/cgp-graph/src/handlers/mod.rs) | `DagHandlers` groups [incoming edges](../crates/main/cgp-graph/src/handlers/dependencies.rs) and checks each job’s [inputs and ownership](../crates/main/cgp-graph/src/handlers/inputs.rs). |
-| [`execution`](../crates/main/cgp-graph/src/execution/mod.rs) | Runs the checked [jobs](../crates/main/cgp-graph/src/execution/jobs.rs) on a stream, passes [values](../crates/main/cgp-graph/src/execution/values.rs) between jobs and limits active work [per request](../crates/main/cgp-graph/src/execution/request.rs). |
+| [`execution`](../crates/main/cgp-graph/src/execution/mod.rs) | Runs the checked [jobs](../crates/main/cgp-graph/src/execution/jobs.rs) on a [stream](../crates/main/cgp-graph/src/execution/stream.rs), passes [values](../crates/main/cgp-graph/src/execution/values.rs) between jobs and limits active work [per request](../crates/main/cgp-graph/src/execution/request.rs). |
 
 `cgp-graph` uses `cgp-core` and `cgp-handler` types. Import `Graph!` and
 `#[cgp_index]` from `cgp-graph`. The [macro helper](../crates/main/cgp-graph-macros/src/lib.rs)

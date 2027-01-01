@@ -184,6 +184,8 @@ fn filter_map_reads_its_own_limit_once_and_refills_after_skips() {
         }
     }
 
+    delegate_components! { Read { stream::StreamLifecycleComponent: stream::Inherit } }
+
     #[cgp_impl(new Read)]
     impl Handler<Select, Receiver<Decision>> for Limits {
         type Output = Option<u8>;

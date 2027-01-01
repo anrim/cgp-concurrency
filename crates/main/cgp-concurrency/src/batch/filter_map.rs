@@ -25,7 +25,10 @@ use crate::executor::{BindBranches, StartBranch};
 /// Call `Self::stream(&app, tag, source)` with [`crate::StreamPipeline`] in scope
 /// for a live selection. It delivers matches and errors in readiness order,
 /// skips rejections and yields during long runs of immediately ready skips.
-/// Dropping the stream releases its source and cancels outstanding work.
+/// A graph job stops intake on its cancellation token. Bind
+/// [`crate::stream::StreamLifecycleComponent`] to [`crate::stream::Inherit`]
+/// for an ordinary live job. Dropping the stream releases its source and
+/// cancels outstanding work.
 ///
 /// For an input-ordered batch over an iterable, call [`Self::filter_map`] or bind [`AsyncComputerComponent`]
 /// for a custom tag. As with [`Map`](crate::Map), bind an [executor](crate::AsyncExecutorComponent)

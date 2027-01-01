@@ -8,6 +8,7 @@ use std::thread::{self, ThreadId};
 use async_channel::{Receiver, Sender, bounded, unbounded};
 use cgp::prelude::*;
 use cgp_concurrency::prelude::*;
+use cgp_concurrency::stream::{Inherit, StreamLifecycleComponent};
 use cgp_graph::{DagHandlers, Graph};
 use futures_lite::future::{or, poll_once, zip};
 use futures_util::{Stream, StreamExt};
@@ -341,28 +342,56 @@ async fn ready_join(read: impl Future<Output = Outcome>, probe: Probe, worker: b
 }
 
 #[test]
-fn cancelling_an_idle_outer_map_wakes_the_read_and_leaves_the_next_item_unread() {
+fn cancelling_an_idle_outer_stage_wakes_both_attachments_and_leaves_the_next_item_unread() {
+    use cgp_handler::{Computer, PipeHandlers};
+
     use super::{Preserve, ready, try_finish};
 
-    crate::bindings::inline(2, async |app| {
-        let (feed, source) = bounded(1);
-        let mut source = pin!(source);
-        {
-            let results = Map::<Preserve>::stream(&*app, PhantomData::<()>, source.as_mut());
-            let mut results = pin!(results);
-            let mut read = pin!(results.next());
-            let wake = try_finish(read.as_mut()).unwrap_err();
-            wake.assert_triggered_by(|| app.cancel.request_cancel());
-            feed.try_send(7).unwrap();
-            assert_eq!(ready(read), None);
-        }
-        assert_eq!(source.try_recv(), Ok(7));
-    });
+    type Piped = PipeHandlers<Product![Map<Preserve>]>;
+    type Group = ParallelHandlers<Product![Preserve]>;
+
+    macro_rules! idle {
+        ($stage:ty) => {
+            for direct in [true, false] {
+                crate::bindings::inline(2, async |app| {
+                    let (feed, source) = bounded(1);
+                    let mut source = pin!(source);
+                    {
+                        let tag = PhantomData::<()>;
+                        let results = if direct {
+                            <$stage as Computer<_, (), ()>>::compute(&&*app, tag, ())
+                                .attach(source.as_mut())
+                                .left_stream()
+                        } else {
+                            <$stage as StreamPipeline<_, (), _, _, _>>::stream(
+                                &*app,
+                                tag,
+                                source.as_mut(),
+                            )
+                            .right_stream()
+                        };
+                        let mut results = pin!(results);
+                        let mut read = pin!(results.next());
+                        let wake = try_finish(read.as_mut()).unwrap_err();
+                        wake.assert_triggered_by(|| app.cancel.request_cancel());
+                        feed.try_send(7).unwrap();
+                        assert_eq!(ready(read), None);
+                    }
+                    assert_eq!(source.try_recv(), Ok(7));
+                });
+            }
+        };
+    }
+
+    idle!(Map<Preserve>);
+    idle!(Piped);
+    idle!(Group);
+    idle!(ParallelHandlers<Product![ReturnInput, Preserve]>);
+    idle!(Map<Group>);
 }
 
 #[test]
 fn ordinary_maps_keep_reading_on_a_cancelled_graph_context() {
-    // PipeHandlers delegates every key, including CancellationToken.
     type Echo = cgp_handler::PipeHandlers<Product![ReturnInput, ReturnInput]>;
     crate::bindings::inline(2, async |app| {
         app.cancel.request_cancel();
@@ -581,6 +610,8 @@ mod scores {
     use super::*;
     use crate::dag::{ready, try_finish};
 
+    delegate_components! { <const N: u8> Score<N> { StreamLifecycleComponent: Inherit } }
+
     struct Score<const N: u8>;
 
     #[cgp_impl(Score<N>)]
@@ -692,208 +723,5 @@ mod scores {
         check::<Graph![Nodes, Reverse; nodes = 3, edges = 2]>(1, (8, 7));
     }
 
-    mod tasks {
-        use cgp::component::UseContext;
-        use cgp_handler::{ComputerComponent, PipeHandlers};
-
-        use super::*;
-        use crate::bindings::InlineApp;
-        #[cfg(any(feature = "tokio", feature = "smol"))]
-        use crate::executor::App as ExecutorApp;
-
-        #[cfg(any(feature = "tokio", feature = "smol"))]
-        impl_send_handler!([R: Send + Sync, const N: u8] (ExecutorApp<Arc<R>>, (), Input) for Score<N>);
-
-        // Only the selected jobs implement SendHandler. Roles carry no executor bounds.
-        struct Primary;
-        struct Backup;
-        struct Collect;
-
-        delegate_components! {
-            InlineApp {
-                Primary: Score<0>,
-                Backup: Score<1>,
-                Collect: ReturnInput,
-            }
-        }
-
-        #[cfg(any(feature = "tokio", feature = "smol"))]
-        delegate_components! {
-            <R> ExecutorApp<R> {
-                Primary: Score<0>,
-                Backup: Score<1>,
-                Collect: ReturnInput,
-            }
-        }
-
-        type Roles = Product![Primary, Backup, Collect];
-        type Edges = Product![(Primary, Collect), (Backup, Collect)];
-        type Echo =
-            DagHandlers<Graph![Product![Collect], Product![]; name = Symbol!("echo")], UseContext>;
-        type PrimaryFirst = DagHandlers<Graph![Roles, Edges; name = Symbol!("scores")], UseContext>;
-        type BackupFirst = DagHandlers<Graph![Nodes, Reverse]>;
-        type Pipe = PipeHandlers<Product![Echo, BackupFirst]>;
-        type Both = ParallelHandlers<Product![Echo, PrimaryFirst]>;
-        type Preview = PipeHandlers<Product![Both, Echo]>;
-        type Ratings = ParallelHandlers<Product![Score<0>, Score<1>]>;
-
-        check_components! {
-            #[check_providers(Both, Ratings)]
-            InlineApp { HandlerComponent: ((), Input) }
-            #[check_trait(CheckParallelStreams)]
-            #[check_providers(Both, Ratings, Preview)]
-            <'a> &'a InlineApp { ComputerComponent: ((), ()) }
-        }
-
-        // Map sends the whole group to a worker. Direct streams send only its jobs.
-        #[cfg(any(feature = "tokio", feature = "smol"))]
-        impl_send_handler!([R: CanSpawnTask + Send + Sync + 'static] (ExecutorApp<Arc<R>>, (), Input) for Ratings);
-
-        async fn start_scores(read: impl Future, probe: &Probe, worker: bool) -> (Start, Start) {
-            let mut read = pin!(read);
-            let a = during(read.as_mut(), probe.start(worker)).await;
-            let b = during(read.as_mut(), probe.start(worker)).await;
-            match (a.job, b.job) {
-                (0, 1) => (a, b),
-                (1, 0) => (b, a),
-                jobs => panic!("expected both score branches, got {jobs:?}"),
-            }
-        }
-
-        async fn finish_scores<T>(read: impl Future<Output = T>, probe: Probe, worker: bool) -> T {
-            let mut read = pin!(read);
-            let (first, second) = start_scores(read.as_mut(), &probe, worker).await;
-            // Finish in reverse order so a completion-ordered product would fail.
-            second.release.try_send(Ok(())).unwrap();
-            during(read.as_mut(), second.release.closed()).await;
-            first.finish(Ok(()));
-            let result = read.await;
-            probe.assert_drained(2);
-            result
-        }
-
-        macro_rules! compositions {
-            ($spawned:literal, $worker:literal) => {
-                #[test]
-                fn a_group_resumes_after_a_dropped_read_and_continues_after_an_error() {
-                    run(2, async |app| {
-                        let (feed, source) = bounded(2);
-                        let [a, b] = [7, 8].map(|id| enqueue(&feed, id));
-                        let mut rows = pin!(Ratings::stream(app, PhantomData::<()>, source));
-                        assert_eq!(feed.len(), 2);
-                        let (left, right) = start_scores(rows.next(), &a, $worker).await;
-                        assert_eq!(feed.len(), 1);
-                        right.release.try_send(Err("right".into())).unwrap();
-                        // Local tasks share the caller's thread but can finish without a read.
-                        if $spawned {
-                            right.release.closed().await;
-                        } else {
-                            assert!(!right.release.is_closed());
-                        }
-                        assert!(poll_once(rows.next()).await.is_none());
-                        assert!(right.release.is_closed());
-                        left.finish(Err("left"));
-                        assert_eq!(rows.next().await, Some(Err("left".into())));
-                        a.assert_drained(2);
-                        assert_eq!(feed.len(), 1);
-                        let result = finish_scores(rows.next(), b, $worker).await;
-                        assert_eq!(result, Some(Ok(product![8, 9])));
-                        drop(feed);
-                        assert!(rows.next().await.is_none());
-                    });
-                }
-
-                #[test]
-                fn dropping_the_group_releases_both_branches_and_leaves_the_next_input() {
-                    run(2, async |app| {
-                        let (feed, source) = bounded(2);
-                        let a = enqueue(&feed, 1);
-                        let _b = enqueue(&feed, 2);
-                        let mut source = pin!(source);
-                        let (first, second) = {
-                            let mut rows =
-                                pin!(Ratings::stream(app, PhantomData::<()>, source.as_mut()));
-                            start_scores(rows.next(), &a, $worker).await
-                        };
-                        zip(first.release.closed(), second.release.closed()).await;
-                        assert_eq!(source.try_recv().unwrap().revision, 2);
-                    });
-                }
-
-                #[test]
-                fn two_map_slots_can_run_four_checks_and_deliver_the_second_group_first() {
-                    run(2, async |app| {
-                        let (feed, source) = bounded(3);
-                        let [a, b, c] = [1, 2, 3].map(|id| enqueue(&feed, id));
-                        let mut rows = pin!(Map::<Ratings>::stream(app, PhantomData::<()>, source));
-                        let (first, second) = start_scores(rows.next(), &a, $worker).await;
-                        let result = finish_scores(rows.next(), b, $worker).await;
-                        assert_eq!(result, Some(Ok(product![2, 3])));
-                        assert_eq!(feed.len(), 1);
-                        drop(feed);
-                        let result = finish_scores(rows.next(), c, $worker).await;
-                        assert_eq!(result, Some(Ok(product![3, 4])));
-                        first.finish(Ok(()));
-                        second.finish(Ok(()));
-                        assert_eq!(rows.next().await, Some(Ok(product![1, 2])));
-                        a.assert_drained(2);
-                        assert!(rows.next().await.is_none());
-                    });
-                }
-
-                #[test]
-                fn parallel_branches_receive_the_same_request() {
-                    run(1, async |app| {
-                        app.max_parallelism = NonZeroUsize::new(2).unwrap();
-                        let (input, probe) = request(7);
-                        let read = async {
-                            let product![echo, scores] =
-                                Both::handle(app, PhantomData::<()>, input).await.unwrap();
-                            (echo.revision, scores)
-                        };
-                        assert_eq!(
-                            finish_scores(read, probe, $worker).await,
-                            (7, product![7, 8])
-                        );
-
-                        // The following graph receives the entire result of the group.
-                        let (feed, source) = bounded(1);
-                        let probe = enqueue(&feed, 9);
-                        let mut rows = pin!(Preview::stream(app, PhantomData::<()>, source));
-                        let read = async {
-                            let group = rows.next().await.unwrap().unwrap();
-                            let product![echo, scores] = group.unwrap();
-                            (echo.revision, scores)
-                        };
-                        assert_eq!(
-                            finish_scores(read, probe, $worker).await,
-                            (9, product![9, 10])
-                        );
-                    });
-                }
-
-                #[test]
-                fn a_pipe_and_an_open_feed_preserve_their_own_edge_order() {
-                    run(1, async |app| {
-                        app.max_parallelism = NonZeroUsize::new(2).unwrap();
-                        let tag = PhantomData::<()>;
-                        let (input, probe) = request(7);
-                        let read = Pipe::handle(app, tag, input);
-                        assert_eq!(
-                            finish_scores(read, probe, $worker).await,
-                            Ok(product![8, 7])
-                        );
-
-                        let (feed, source) = bounded(1);
-                        let probe = enqueue(&feed, 7);
-                        let mut results = pin!(PrimaryFirst::stream(app, tag, source));
-                        let result = finish_scores(results.next(), probe, $worker).await;
-                        assert_eq!(result, Some(Ok(product![7, 8])));
-                    });
-                }
-            };
-        }
-
-        crate::bindings::all_executors!(compositions);
-    }
+    mod composition;
 }

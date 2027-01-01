@@ -183,6 +183,8 @@ fn filter_reads_the_public_stage_limit_once_and_obeys_it_across_refills() {
         }
     }
 
+    delegate_components! { Wait { stream::StreamLifecycleComponent: stream::Inherit } }
+
     #[cgp_impl(new Wait)]
     impl Handler<Publish, &Receiver<()>> for Limits {
         type Output = bool;

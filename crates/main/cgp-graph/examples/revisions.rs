@@ -28,6 +28,8 @@ impl CanRaiseError<Cancelled> for App {
     }
 }
 
+delegate_components! { Validate { stream::StreamLifecycleComponent: stream::Inherit } }
+
 #[cgp_impl(new Validate)]
 impl Handler<Publish, u32> for App {
     type Output = u32;

@@ -122,6 +122,8 @@ where
     }
 }
 
+delegate_components! { PublishArticle { stream::StreamLifecycleComponent: stream::Inherit } }
+
 #[cgp_impl(new PublishArticle)]
 impl<History, Body> Handler<Publish, History> for Site
 where

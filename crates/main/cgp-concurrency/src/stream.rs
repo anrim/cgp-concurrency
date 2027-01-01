@@ -30,19 +30,33 @@ use cgp_handler_extra::stream::Native;
 #[doc(hidden)]
 pub use cgp_handler_extra::stream::forward;
 pub use cgp_handler_extra::stream::{
-    All, Any, AttachStream, CooperativeReads, Drain, Find, Fold, Forwarded, IntoStream, Reduce,
-    Stream, iter, once,
+    All, Any, AttachStream, AttachWithMode, CooperativeReads, Drain, Find, Fold, Forwarded,
+    IntoStream, Reduce, Stream, StreamMode, iter, once,
 };
 use futures_util::StreamExt;
 use futures_util::stream::BufferUnordered;
 use pin_project_lite::pin_project;
 
-use crate::executor::{BindBranches, BranchContext, StartBranch};
+use crate::executor::{BindBranches, BranchContext};
 use crate::{HasAsyncExecutor, Keep};
 
 mod admission;
 #[doc(hidden)]
-pub use admission::{OnCancel, UntilCancelled};
+pub use admission::{AttachInputs, OnCancel, PreparedCancellation};
+pub use admission::{DrainResults, GroupMode};
+mod cancellation;
+pub use cancellation::{
+    CanCancelStream, Cancellation, ForwardStop, Interruptible, Propagate, StreamCancellation,
+    StreamCancellationComponent,
+};
+mod dispatch;
+use dispatch::Dispatch;
+mod lifecycle;
+pub use lifecycle::{
+    CallHandler, Forward, FromStage, HasStreamLifecycle, Inherit, RunBranches, RunPipe,
+    StreamLifecycle, StreamLifecycleComponent, WatchCancellation,
+};
+use lifecycle::{Combine, Intake, Policy, Prepare};
 mod connection;
 mod parallel;
 mod partition;
@@ -69,7 +83,7 @@ pub use route::{
 
 /// Bounded [`crate::Map`] over a raw stream. Attach with [`crate::StreamPipeline`]
 /// for ready-order results or bind [`cgp_handler::AsyncComputer`] for input-order collection.
-/// After a graph, cancellation skips queued calls and lets running calls finish.
+/// In a graph pipe, cancellation skips queued calls and lets running calls finish.
 /// Each skipped item yields its original error or a cancellation error.
 pub type Map<Branch, Limit = cgp::field::impls::UseField<Symbol!("map_limit")>> =
     crate::Map<Branch, Limit, Native>;
@@ -79,7 +93,8 @@ pub use Map as CollectMap;
 
 /// A live map that owns its application. Build it with [`Map::owned`]
 /// and use [`AttachStream::attach`] on either side of a connection.
-pub struct OwnedMap<App, Code, Job> {
+pub struct OwnedMap<App, Code, Job, Previous = ()> {
+    previous: Previous,
     app: App,
     limit: NonZeroUsize,
     handler: PhantomData<fn() -> (Code, Job)>,
@@ -88,9 +103,24 @@ pub struct OwnedMap<App, Code, Job> {
 impl<App, Code, Job> OwnedMap<App, Code, Job> {
     fn new(app: App, limit: NonZeroUsize) -> Self {
         Self {
+            previous: (),
             app,
             limit,
             handler: PhantomData,
+        }
+    }
+
+    /// Keep polling a separately attached producer that owns its intake.
+    ///
+    /// Like [`DrainResults`], this requires a producer that wakes and finishes
+    /// on the same token. Use `map.drain_results().attach(producer)` to
+    /// preserve accepted errors while skipping new calls on cancellation.
+    pub fn drain_results(self) -> OwnedMap<App, Code, Job, DrainResults> {
+        OwnedMap {
+            previous: DrainResults,
+            app: self.app,
+            limit: self.limit,
+            handler: self.handler,
         }
     }
 }
@@ -99,6 +129,10 @@ impl<Job, Limit, Mode> crate::Map<Job, Limit, Mode> {
     /// Move the application into a live map so the stream can outlive the
     /// caller. The limit is read once. All admitted calls share this
     /// application and keep the original handler tag.
+    ///
+    /// The job selects the same [lifecycle](StreamLifecycleComponent) as
+    /// a borrowed map. A graph wakes an idle read on cancellation and drains
+    /// admitted calls. Ordinary jobs select [`Inherit`] and need no token.
     ///
     /// The source stays with the map coordinator. It can borrow data unless
     /// the coordinator itself is submitted to an executor. Use
@@ -122,18 +156,27 @@ impl<Job, Limit, Mode> crate::Map<Job, Limit, Mode> {
     }
 }
 
-impl<App, Code, Job, S> AttachStream<S> for OwnedMap<App, Code, Job>
+impl<App, Code, Job, S, P, Mode> AttachStream<S, Mode> for OwnedMap<App, Code, Job, P>
 where
     S: Stream,
     App: HasAsyncExecutor + HasErrorType,
-    Job: Handler<App, Code, S::Item>,
-    App::Executor: StartBranch<App, Code, Job, S::Item>,
+    P: AttachInputs<App, S, Mode, ()>,
+    Mode: OnCancel<App, P::Item>,
+    Job: Handler<App, Code, P::Item> + StreamLifecycle<App>,
+    Job::Lifecycle: Intake<App>,
+    Job::Dispatch: Dispatch<App, Code, Job, P::Item>,
 {
     type Item = Result<Job::Output, App::Error>;
 
     fn attach(self, source: S) -> impl Stream<Item = Self::Item> {
-        let calls = Calls(App::Executor::own(self.app), |app, item: S::Item| {
-            move || App::Executor::start(app, item)
+        let stop = Mode::cancellation(&self.app, None).or_else(|| Job::Lifecycle::stop(&self.app));
+        let source = self.previous.inputs(source, stop.clone());
+        let calls = Calls(App::Executor::own(self.app), move |app, item: P::Item| {
+            let stop = stop.clone();
+            move || async move {
+                let input = P::admit(stop.as_ref(), item)?;
+                Job::Dispatch::start(app, input, stop).await
+            }
         });
         let admission = BeforeAdmission {
             calls: calls.attach(source),
@@ -194,24 +237,6 @@ impl<S: Stream<Item = F>, F: FnOnce() -> Work, Work: Future> Stream
     }
 }
 
-impl<App, Code, Job> OwnedMap<App, Code, Job>
-where
-    App: HasAsyncExecutor + HasErrorType,
-{
-    fn dispatch<S: Stream>(self, source: S) -> impl Stream<Item = Result<Job::Output, App::Error>>
-    where
-        Job: Handler<App, Code, S::Item>,
-        App::Executor: StartBranch<App, Code, Job, S::Item>,
-    {
-        CooperativeReads.attach(dispatch_bounded(
-            App::Executor::own(self.app),
-            source,
-            self.limit,
-            App::Executor::start,
-        ))
-    }
-}
-
 /// Bounded [`crate::Filter`] over a raw stream. Attach with [`crate::StreamPipeline`]
 /// for ready-order results or bind [`cgp_handler::AsyncComputer`] for input-order collection.
 pub type Filter<P, Limit = cgp::field::impls::UseField<Symbol!("map_limit")>> =
@@ -224,7 +249,8 @@ pub type FilterMap<Branch, Limit = cgp::field::impls::UseField<Symbol!("map_limi
 
 /// The prepared output of a [`Map`] stage. [`crate::StreamPipeline::stream`]
 /// attaches its predecessor to the source and starts bounded item dispatch.
-pub struct PreparedMap<'a, App, Code, Job, Previous> {
+pub struct PreparedMap<'a, App, Code, Job, Previous, Gate = ()> {
+    gate: Gate,
     app: &'a App,
     previous: Previous,
     limit: NonZeroUsize,
@@ -236,40 +262,24 @@ impl<'a, App, Code, Job, Previous> PreparedMap<'a, App, Code, Job, Previous> {
         Self {
             app,
             previous,
+            gate: (),
             limit,
             handler: PhantomData,
         }
     }
+}
 
-    /// Connect a map directly to a source, including a custom stage after a graph.
-    pub fn attach<S: Stream, Mode, Via, T>(self, source: S) -> impl Stream<Item = T>
-    where
-        Self: forward::PrepareDirect<Output: AttachStream<S, Mode, (Via,), Item = T>>,
-    {
-        forward::PrepareDirect::prepare_direct(self).attach(source)
-    }
-
+impl<'a, App, Code, Job, Previous, G> PreparedMap<'a, App, Code, Job, Previous, G> {
     // Keep the limit read during setup when a stage moves into a task.
-    fn into_owned(self) -> (Previous, OwnedMap<App, Code, Job>)
+    fn into_owned(self) -> (Previous, OwnedMap<App, Code, Job>, G)
     where
         App: Clone,
     {
-        (self.previous, OwnedMap::new(self.app.clone(), self.limit))
-    }
-}
-
-impl<'a, App, Code, Job, Previous> forward::PrepareDirect
-    for PreparedMap<'a, App, Code, Job, Previous>
-{
-    type Output =
-        forward::DirectMap<PreparedMap<'a, App, Code, Job, forward::ForwardResults<Previous>>>;
-
-    fn prepare_direct(self) -> Self::Output {
-        forward::DirectMap(PreparedMap::new(
-            self.app,
-            forward::ForwardResults(self.previous),
-            self.limit,
-        ))
+        (
+            self.previous,
+            OwnedMap::new(self.app.clone(), self.limit),
+            self.gate,
+        )
     }
 }
 
@@ -277,47 +287,98 @@ impl<'a, App, Code, Job, Previous> forward::PrepareDirect
 impl<'a, App, Job, Limit, Mode, Code, Previous> Computer<Code, Previous> for &'a App
 where
     Limit: FieldGetter<App, crate::Map<Job, Limit, Mode>, Value = NonZeroUsize>,
+    Job: StreamLifecycle<App>,
+    Previous: StreamLifecycle<App>,
+    Job::Lifecycle: Combine<Previous::Lifecycle>,
+    Policy<App, Job, Previous>: Prepare<App, PreparedMap<'a, App, Code, Job, Previous>>,
 {
-    type Output = PreparedMap<'a, App, Code, Job, Previous>;
+    type Output = <Policy<App, Job, Previous> as Prepare<
+        App,
+        PreparedMap<'a, App, Code, Job, Previous>,
+    >>::Output;
 
     fn compute(&self, _: PhantomData<Code>, previous: Previous) -> Self::Output {
-        PreparedMap::new(self, previous, *Limit::get_field(self, PhantomData))
+        Policy::<App, Job, Previous>::prepare(
+            *self,
+            PreparedMap::new(self, previous, *Limit::get_field(self, PhantomData)),
+        )
     }
 }
 
-impl<J, L, M> forward::Transform for crate::Map<J, L, M> {}
-impl<J, L, M> forward::Transform for crate::FilterMap<J, L, M> {}
-impl<J, L, M> forward::Transform for crate::Filter<J, L, M> {}
-
-impl<App, Code, Job, Previous, S, Mode> AttachStream<S, Mode>
-    for PreparedMap<'_, App, Code, Job, Previous>
+impl<App, Code, Job, Previous, S, Mode, Via, G> AttachStream<S, Mode, Via>
+    for PreparedMap<'_, App, Code, Job, Previous, G>
 where
+    G: queue::Gate<Previous::Item, App::Error> + Clone,
     S: Stream,
-    Previous: forward::MapInput<S, Mode>,
-    Previous::OnCancel: OnCancel<App, Previous::Item>,
+    Previous: AttachStream<S, Mode, Via>,
+    Mode: StreamMode<S, Previous, Via> + OnCancel<App, Previous::Item>,
     App: HasAsyncExecutor + HasErrorType,
-    Job: Handler<App, Code, Previous::Item>,
-    App::Executor: BindBranches<App> + StartBranch<App, Code, Job, Previous::Item>,
+    Job: Handler<App, Code, Previous::Item> + StreamLifecycle<App>,
+    Job::Dispatch: Dispatch<App, Code, Job, Previous::Item>,
+    App::Executor: BindBranches<App>,
 {
-    type Item = Previous::Output<Result<Job::Output, App::Error>>;
+    type Item = Result<Job::Output, App::Error>;
 
     fn attach(self, source: S) -> impl Stream<Item = Self::Item> {
-        let token = Previous::OnCancel::token(self.app);
-        let inputs = self.previous.inputs(source);
-        CooperativeReads
-            .attach(dispatch_bounded(
-                App::Executor::bind(self.app),
-                inputs,
-                self.limit,
-                move |bound, item| async move {
-                    // Filling another slot can cancel the graph. Check on the
-                    // first poll, before dispatch, then let started work drain.
-                    let input = Previous::OnCancel::admit(token, item)?;
-                    App::Executor::start(bound, input).await
-                },
-            ))
-            .map(From::from)
+        <Self as AttachWithMode<S, Mode, Via>>::attach_mode(self, source, None)
     }
+}
+
+impl<App, Code, Job, Previous, S, Mode, Via, G> AttachWithMode<S, Mode, Via>
+    for PreparedMap<'_, App, Code, Job, Previous, G>
+where
+    G: queue::Gate<Previous::Item, App::Error> + Clone,
+    S: Stream,
+    Previous: AttachStream<S, Mode, Via>,
+    Mode: StreamMode<S, Previous, Via> + OnCancel<App, Previous::Item>,
+    App: HasAsyncExecutor + HasErrorType,
+    Job: Handler<App, Code, Previous::Item> + StreamLifecycle<App>,
+    Job::Dispatch: Dispatch<App, Code, Job, Previous::Item>,
+    App::Executor: BindBranches<App>,
+{
+    fn attach_mode(self, source: S, mode: Option<Mode>) -> impl Stream<Item = Self::Item> {
+        let cancellation = Mode::cancellation(self.app, mode.as_ref());
+        let inputs = Mode::connect(self.previous, source, mode);
+        map_calls::<App, Code, Job, _>(
+            self.app,
+            self.limit,
+            inputs,
+            cancellation,
+            Mode::admit,
+            self.gate,
+        )
+    }
+}
+
+fn map_calls<App, Code, Job, Item>(
+    app: &App,
+    limit: NonZeroUsize,
+    inputs: impl Stream<Item = Item>,
+    cancellation: Option<Cancellation<App::Error>>,
+    admit: impl Fn(Option<&Cancellation<App::Error>>, Item) -> Result<Item, App::Error> + Copy,
+    gate: impl queue::Gate<Item, App::Error> + Clone,
+) -> impl Stream<Item = Result<Job::Output, App::Error>>
+where
+    App: HasAsyncExecutor + HasErrorType,
+    Job: Handler<App, Code, Item> + StreamLifecycle<App>,
+    Job::Dispatch: Dispatch<App, Code, Job, Item>,
+    App::Executor: BindBranches<App>,
+{
+    CooperativeReads.attach(dispatch_bounded(
+        App::Executor::bind(app),
+        inputs,
+        limit,
+        move |bound, item| {
+            let cancellation = cancellation.clone();
+            let gate = gate.clone();
+            async move {
+                // Filling another slot can cancel the graph. Check on the
+                // first poll, before dispatch, then let started work drain.
+                let input = admit(cancellation.as_ref(), gate.check(item)?)?;
+                Job::Dispatch::start(bound, input, cancellation.or_else(|| gate.stop())).await
+            }
+        },
+    ))
 }
 
 /// Prepared bounded selection. A successful `None` releases its slot and
@@ -342,35 +403,66 @@ where
     }
 }
 
+impl<S, Stage, T, E, Mode, Via> AttachWithMode<S, Mode, Via> for PreparedSelection<Stage>
+where
+    S: Stream,
+    Stage: AttachWithMode<S, Mode, Via, Item = Result<Option<T>, E>>,
+{
+    fn attach_mode(self, source: S, mode: Option<Mode>) -> impl Stream<Item = Self::Item> {
+        selected(self.0.attach_mode(source, mode))
+    }
+}
+
 #[cgp_impl(crate::FilterMap<Job, Limit, Mode>)]
 impl<'a, App, Job, Limit, Mode, Code, Previous> Computer<Code, Previous> for &'a App
 where
     Limit: FieldGetter<App, crate::FilterMap<Job, Limit, Mode>, Value = NonZeroUsize>,
+    Job: StreamLifecycle<App>,
+    Previous: StreamLifecycle<App>,
+    Job::Lifecycle: Combine<Previous::Lifecycle>,
+    Policy<App, Job, Previous>:
+        Prepare<App, PreparedSelection<PreparedMap<'a, App, Code, Job, Previous>>>,
 {
-    type Output = PreparedSelection<PreparedMap<'a, App, Code, Job, Previous>>;
+    type Output = <Policy<App, Job, Previous> as Prepare<
+        App,
+        PreparedSelection<PreparedMap<'a, App, Code, Job, Previous>>,
+    >>::Output;
 
     fn compute(&self, _: PhantomData<Code>, previous: Previous) -> Self::Output {
-        PreparedSelection(PreparedMap::new(
-            self,
-            previous,
-            *Limit::get_field(self, PhantomData),
-        ))
+        Policy::<App, Job, Previous>::prepare(
+            *self,
+            PreparedSelection(PreparedMap::new(
+                self,
+                previous,
+                *Limit::get_field(self, PhantomData),
+            )),
+        )
     }
 }
 
-#[cgp_impl(crate::Filter<Job, Limit, Mode>)]
-impl<'a, App, Job, Limit, Mode, Code, Previous> Computer<Code, Previous> for &'a App
+// A filter is a filter-map with a borrowing predicate. Keep the original
+// field key even when the application configures separate limits by stage.
+#[doc(hidden)]
+pub struct PredicateLimit<Limit>(PhantomData<fn() -> Limit>);
+
+impl<App, Job, Limit, Mode>
+    FieldGetter<App, crate::FilterMap<Keep<Job>, PredicateLimit<Limit>, Mode>>
+    for PredicateLimit<Limit>
 where
     Limit: FieldGetter<App, crate::Filter<Job, Limit, Mode>, Value = NonZeroUsize>,
 {
-    type Output = PreparedSelection<PreparedMap<'a, App, Code, Keep<Job>, Previous>>;
+    type Value = NonZeroUsize;
+    fn get_field(
+        app: &App,
+        _: PhantomData<crate::FilterMap<Keep<Job>, Self, Mode>>,
+    ) -> &NonZeroUsize {
+        Limit::get_field(app, PhantomData)
+    }
+}
 
-    fn compute(&self, _: PhantomData<Code>, previous: Previous) -> Self::Output {
-        PreparedSelection(PreparedMap::new(
-            self,
-            previous,
-            *Limit::get_field(self, PhantomData),
-        ))
+delegate_components! {
+    <Job, Limit, Mode> crate::Filter<Job, Limit, Mode> {
+        ComputerComponent: crate::FilterMap<Keep<Job>, PredicateLimit<Limit>, Mode>,
     }
 }
 

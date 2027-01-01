@@ -13,6 +13,7 @@ use async_channel::bounded;
 use cgp::field::traits::FieldGetter;
 use cgp::prelude::*;
 use cgp_concurrency::prelude::*;
+use cgp_concurrency::stream::{Inherit, StreamLifecycleComponent};
 use cgp_handler::{HandlerRef, HandlerRefComponent, PipeHandlers, TryPromote};
 use futures_lite::future::{poll_once, zip};
 use futures_util::StreamExt;
@@ -65,6 +66,8 @@ where
     }
 }
 
+delegate_components! { Locate { StreamLifecycleComponent: Inherit } }
+
 #[cgp_impl(new Locate)]
 impl Handler<Submit, Revision>
 where
@@ -80,6 +83,8 @@ where
         Ok((revision, thread::current().id()))
     }
 }
+
+delegate_components! { Nonzero { StreamLifecycleComponent: Inherit } }
 
 #[cgp_impl(new Nonzero)]
 impl HandlerRef<Submit, usize>
@@ -149,6 +154,33 @@ where
 
 macro_rules! cases {
     ($spawned:tt, $worker:tt) => {
+        #[test]
+        fn terminal_stages_accept_a_mapped_graph_and_stop_before_the_tail() {
+            type GraphMap =
+                Map<cgp_graph::DagHandlers<cgp_graph::Graph![Product![ReturnInput], Product![]]>>;
+            run(1, async |app| {
+                let app = &*app;
+                drained(Terminal::<GraphMap>::start(app, TAG, stream::iter([1usize, 2]))).await;
+                let (tx, source) = bounded(1);
+                let mut source = pin!(source);
+                tx.try_send(Arc::new(1u8)).unwrap();
+                {
+                    let (owner, mut outputs) =
+                        Terminal::<GraphMap, Indexed>::start(app, TAG, &mut source);
+                    let mut reader = pin!(outputs.take(outputs.ids().next().unwrap()).unwrap());
+                    let mut owner = pin!(owner);
+                    let mut wait = pin!(owner.as_mut().wait());
+                    drive_until(wait.as_mut(), async {
+                        assert_eq!(reader.next().await, Some(Ok(Arc::new(1))));
+                    }).await;
+                    app.cancel.request_cancel();
+                    tx.try_send(Arc::new(2)).unwrap();
+                    assert!(matches!(wait.await, Some(RouteOutcome::Exhausted)));
+                }
+                assert_eq!(source.next().await, Some(Arc::new(2)));
+            });
+        }
+
         #[test]
         fn publisher_receives_upstream_work_on_the_configured_executor() {
             run(1, async |app| {

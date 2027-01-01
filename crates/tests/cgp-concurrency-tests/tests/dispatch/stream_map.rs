@@ -14,6 +14,7 @@ use cgp::component::UseContext;
 use cgp::field::traits::HasField;
 use cgp::prelude::*;
 use cgp_concurrency::prelude::*;
+use cgp_concurrency::stream::{Inherit, StreamLifecycleComponent};
 use cgp_concurrency_tests::{prefilled_inbox, try_finish};
 use futures_lite::future::{block_on, yield_now};
 use futures_util::stream::{self, Stream, StreamExt};
@@ -52,6 +53,8 @@ impl HasErrorType for App {
 }
 
 delegate_components! { App { AsyncExecutorComponent: InlineExecution } }
+
+delegate_components! { Job { StreamLifecycleComponent: Inherit } }
 
 #[cgp_impl(new Job)]
 impl Handler<Read, Receiver<u32>> for App {
@@ -225,6 +228,8 @@ fn an_empty_closed_source_ends_without_starting_a_job() {
 
 pub(super) type PlacementTag = Rc<()>;
 pub(super) type PlacementMap = Map<ReadOnThread>;
+
+delegate_components! { ReadOnThread { StreamLifecycleComponent: Inherit } }
 
 #[cgp_impl(new ReadOnThread)]
 impl<T> Handler<PlacementTag, Receiver<T>>

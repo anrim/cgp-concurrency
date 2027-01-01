@@ -1,6 +1,7 @@
 //! Exercise the prepared DAG through the same tagged APIs a downstream caller uses.
 mod admission;
 mod borrowed_error;
+mod cancellation;
 mod direct;
 mod owned;
 
@@ -13,6 +14,7 @@ use async_channel::{Receiver, Sender, bounded};
 use cgp::field::impls::UseField;
 use cgp::prelude::*;
 use cgp_concurrency::prelude::*;
+use cgp_concurrency::stream::{FromStage, Inherit, StreamLifecycleComponent};
 use cgp_concurrency_tests::try_finish;
 use cgp_graph::{DagHandlers, Graph};
 use cgp_handler::{Computer, ComputerComponent, PipeHandlers};
@@ -89,6 +91,8 @@ delegate_components! {
     App { AsyncExecutorComponent: InlineExecution }
 }
 
+delegate_components! { Validate { StreamLifecycleComponent: Inherit } }
+
 #[cgp_impl(new Validate)]
 impl Handler<Publish, Revision> for App {
     type Output = u16;
@@ -107,6 +111,8 @@ impl Handler<Publish, Revision> for App {
 }
 
 type AppRef<'a> = &'a App;
+delegate_components! { <'a> Prepared<'a> { StreamLifecycleComponent: Inherit } }
+
 struct Prepared<'a>(AppRef<'a>);
 
 #[cgp_impl(new Decode)]
@@ -117,6 +123,10 @@ impl<'a> Computer<Publish, ()> for AppRef<'a> {
         self.setup.set(self.setup.get() + 1);
         Prepared(self)
     }
+}
+
+delegate_components! {
+    <'a> Prepared<'a> { stream::StreamCancellationComponent: stream::Interruptible }
 }
 
 impl<S: Stream<Item = u16>> AttachStream<S> for Prepared<'_> {
@@ -133,6 +143,8 @@ impl<S: Stream<Item = u16>> AttachStream<S> for Prepared<'_> {
 
 // A custom stage using only the original, single-parameter contract.
 struct Fuse;
+delegate_components! { <P> Fused<P> { StreamLifecycleComponent: FromStage<P> } }
+
 struct Fused<P>(P);
 
 #[cgp_impl(Fuse)]
@@ -252,6 +264,8 @@ fn a_second_dag_receives_the_first_dags_entire_result() {
         [Ok(Err("malformed")), Ok(Ok(6))]
     );
 }
+
+delegate_components! { KeepValid { StreamLifecycleComponent: Inherit } }
 
 #[cgp_impl(new KeepValid)]
 impl Handler<Publish, Revision> for App {
@@ -406,7 +420,7 @@ fn cancel_during_job<T: core::fmt::Debug + PartialEq>(
     assert!(try_finish(pin!(results.next())).is_err());
     assert_eq!(app.starts.get(), 1);
     app.cancel.request_cancel();
-    let wake = try_finish(pin!(results.next())).expect_err("the first graph is still running");
+    let wake = try_finish(pin!(results.next())).expect_err("the admitted handler is still running");
     wake.assert_triggered_by(|| release.try_send(()).unwrap());
     assert_eq!(ready(results.next()), Some(Err("cancelled")));
     assert_eq!(ready(results.next()), None);

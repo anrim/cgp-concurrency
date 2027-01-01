@@ -107,6 +107,19 @@ where
     P::stream(app, tag, source)
 }
 
+// Both entry points must accept the same computer output, including borrows.
+fn attach_now<'a, P, S: Stream>(
+    app: &'a App,
+    tag: PhantomData<Read>,
+    source: S,
+) -> impl Stream<Item = P::Item>
+where
+    P: StreamPipeline<'a, App, Read, S>,
+{
+    let prepared: P::Output = P::Setup::compute(&app, tag, ());
+    prepared.attach(source)
+}
+
 fn build_stream<'a, P, S: Stream, T>(
     app: &'a App,
     tag: PhantomData<Read>,
@@ -166,6 +179,39 @@ fn composed_stages_read_only_on_demand_and_yield_an_application_borrow() {
         ]
     );
     assert_eq!(block_on(source.next()), Some(1));
+}
+
+#[test]
+fn both_paths_prepare_once_and_only_differ_in_attachment_time() {
+    let app = App {
+        labels: ["first".into(), "second".into()],
+        calls: RefCell::default(),
+    };
+    let tag = PhantomData::<Read>;
+    let direct = attach_now::<Pipeline, _>(&app, tag, stream::once(2));
+    assert_eq!(
+        app.calls.take(),
+        [
+            "build indices",
+            "build labels",
+            "attach indices",
+            "attach labels"
+        ]
+    );
+    let lazy = Pipeline::stream(&app, tag, stream::once(2));
+    assert_eq!(app.calls.take(), ["build indices", "build labels"]);
+    assert_eq!(block_on(first_item(direct)), Some("second"));
+    assert_eq!(app.calls.take(), ["index item", "label item"]);
+    assert_eq!(block_on(first_item(lazy)), Some("second"));
+    assert_eq!(
+        app.calls.take(),
+        [
+            "attach indices",
+            "attach labels",
+            "index item",
+            "label item"
+        ]
+    );
 }
 
 #[test]

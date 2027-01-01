@@ -24,6 +24,8 @@ impl HasErrorType for App {
     type Error = InvalidPort;
 }
 
+delegate_components! { ReadPort { stream::StreamLifecycleComponent: stream::Inherit } }
+
 #[cgp_impl(new ReadPort)]
 impl Handler<(), (usize, &str)> for App {
     type Output = Option<(usize, u16)>;

@@ -94,6 +94,7 @@ delegate_components! {
     <R> Worker<R> {
         RuntimeTypeProviderComponent: UseType<R>,
         AsyncExecutorComponent: WorkerExecution,
+        stream::StreamLifecycleComponent: stream::Inherit,
         TaskSpawnerComponent: UseRuntime,
         HandlerComponent: UseDelegate<new Commands {
             <const N: u8> Branch<N>: Meet,

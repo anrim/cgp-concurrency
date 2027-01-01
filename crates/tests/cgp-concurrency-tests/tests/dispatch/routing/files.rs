@@ -1,5 +1,6 @@
 //! The read keeps its input index. The router sees completions in arrival order.
 use async_channel::{Receiver, Sender, unbounded};
+use cgp_concurrency::stream::{Inherit, StreamLifecycleComponent};
 use futures_util::FutureExt;
 
 use super::*;
@@ -60,6 +61,8 @@ impl Gate {
         self.release.try_send(result).unwrap();
     }
 }
+
+delegate_components! { ReadFile { StreamLifecycleComponent: Inherit } }
 
 #[cgp_impl(new ReadFile)]
 impl Handler<Submit, File>

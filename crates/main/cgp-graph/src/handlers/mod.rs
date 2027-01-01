@@ -10,10 +10,13 @@ use cgp::types::{TypeProvider, UseDelegatedType};
 use cgp_handler::Handler;
 
 mod dependencies;
-pub(crate) mod inputs;
+mod inputs;
 
 use dependencies::{Incoming, Root};
-use inputs::{Inputs, Select, Unused, ValidUse};
+pub(crate) use inputs::Unused;
+use inputs::{Inputs, Select, ValidUse};
+#[cfg(feature = "execution")]
+pub(crate) use inputs::{Join, Moved, Single};
 
 use crate::topology::{Here, There, Topology};
 
