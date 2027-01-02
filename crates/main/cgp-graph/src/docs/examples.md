@@ -26,9 +26,8 @@ assert_eq!(results.next().await, Some(Ok(Receipt(2))));
 
 ### Cancel overlapping requests
 
-`Map::<Echo>::stream` watches the graph’s cancellation token. Once work
-starts, keep reading until admitted requests finish. Here we cancel
-before the first poll, so all three revision numbers stay unread.
+Cancel `Map::<Echo>::stream` before the first poll and all three revisions
+stay unread. If work has started, keep polling to drain admitted requests.
 
 ```rust
 # extern crate cgp_core as cgp;

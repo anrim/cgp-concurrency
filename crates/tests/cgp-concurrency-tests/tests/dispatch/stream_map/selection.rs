@@ -19,6 +19,8 @@ struct Ticket<'a> {
     decision: async_channel::Receiver<bool>,
 }
 
+delegate_components! { Accepted { stream::StreamLifecycleComponent: stream::Inherit } }
+
 #[cgp_impl(new Accepted)]
 impl<'a> Handler<Check, &Ticket<'a>>
 where
@@ -117,6 +119,8 @@ mod runtime {
 
     crate::bindings::spawned_executors!(cases);
 }
+
+delegate_components! { SelectLast { stream::StreamLifecycleComponent: stream::Inherit } }
 
 #[cgp_impl(new SelectLast)]
 impl Handler<Check, usize> for App {

@@ -5,6 +5,7 @@ use core::pin::pin;
 
 use cgp::prelude::*;
 use cgp_concurrency::prelude::*;
+use cgp_concurrency::stream::{Inherit, StreamLifecycleComponent};
 use cgp_handler::{PipeHandlers, TryPromote};
 use futures_lite::StreamExt;
 use futures_lite::future::block_on;
@@ -26,6 +27,8 @@ impl HasErrorType for App {
     type Error = &'static str;
 }
 
+delegate_components! { Decode { StreamLifecycleComponent: Inherit } }
+
 #[cgp_impl(new Decode)]
 impl Handler<Log, &str> for App {
     type Output = u16;
@@ -35,6 +38,8 @@ impl Handler<Log, &str> for App {
         status.parse().map_err(|_| "invalid status")
     }
 }
+
+delegate_components! { FormatStatus { StreamLifecycleComponent: Inherit } }
 
 #[cgp_impl(new FormatStatus)]
 impl Handler<Log, u16> for App {

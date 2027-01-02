@@ -1,32 +1,49 @@
 # cgp-concurrency
 
-CGP already runs `ComposeHandlers` and `PipeHandlers` inline. These providers
-from `cgp-handler` await successive stages in the calling task and need no
-executor binding.
+Run independent CGP handlers inline or as owned Tokio or Smol tasks.
+`PipeHandlers` sequences stages. The application chooses how each
+stage runs its branches.
 
-This crate lets independent branches make progress together. Use
-`InlineExecution` to poll them in the calling task, `LocalExecution` to
-spawn tasks that stay on the thread driving the local executor, or
-`WorkerExecution` to spawn tasks that can move between threads. Tokio and
-Smol support both spawning modes. You can also fork a whole pipeline or
-offload blocking work.
+[Operations](#choose-a-concurrency-operation) · [Executors](#choose-how-branches-run) ·
+[Parallel streams](#run-checks-on-a-feed) · [Queues](#direct-pipe-or-bounded-queue) ·
+[Task groups](#fork-handlers) · [API](#api-reference)
 
-The facade prelude supplies stream-native `Fold`, `Reduce`, `Find`, `Any`, `All`,
-`Map`, `Filter` and `FilterMap`. Bind `Fold<Step>` for a tagged report over
-`(seed, source)`. Use `source` directly for the other providers. For older pipes
-that accept an iterable, import the corresponding provider from the crate root.
-With `UseContext`, implement `HasField<Stage>` for the exact stage in the pipe.
-The prelude’s `CollectMap` and `Map` share that key. A crate-root
-`CollectMap` continues to use the corresponding crate-root `Map` key.
+## Installation
+
+From an application next to this checkout, add the facade with the runtime you use.
+
+```sh
+cargo add --path ../cgp-concurrency/crates/main/cgp-concurrency --features smol
+```
+
+Enable `smol`, `tokio`, or both for native executors. `Join`, `ParallelHandlers`,
+`Map`, `FilterMap`, `Filter` and `stream::connect` work
+without either feature. The examples use `cgp-core` for macros, `futures-lite`
+to drive futures and `futures-util` for stream adapters.
+Several examples import traits or providers such as `PromoteRef` from `cgp-handler`.
+Some use `async-channel` to pass inputs, publish results or coordinate tasks.
+
+```sh
+cargo add cgp-core@0.8 cgp-handler@0.8 futures-lite@2 futures-util@0.3 async-channel@2
+```
 
 ## Stream inputs
 
-Use `cgp_concurrency::stream::once(request)` for one invocation, or
-`stream::iter(requests)` for a finite iterable. A native stream can supply
-requests as they arrive. One item can be a whole article’s revision history.
-Import `StreamPipeline` and call `Map::<Job>::stream(&app, tag, source)`
-for bounded, ready-order results. `Map::<Job>::map(&app, requests)` collects
-finite results in input order. Both use the same executor and admission limit.
+Use `stream::once(request)` for one item, `stream::iter(requests)` for
+an iterable or a native stream for an open feed. One item can be a
+whole revision history.
+
+| Goal | Use |
+| --- | --- |
+| Read results as they finish | Import `StreamPipeline` and call `Map::<Job>::stream(&app, tag, source)`. |
+| Collect finite results in input order | `Map::<Job>::map(&app, requests)` uses the same executor and limit. |
+| Select items | `Filter` keeps matching inputs. `FilterMap` can transform them. Both retain errors. |
+| Fold or search in sequence | Pass `(seed, source)` to `Fold<Step>`. Pass the source directly to `Reduce`, `Find`, `Any` or `All`. |
+
+The prelude uses native streams. For iterable handlers, use crate-root
+imports. With `UseContext`, implement `HasField<Stage>` for the exact
+map in the pipe. Each `CollectMap` uses the key of the matching `Map`
+from the same import path.
 
 ### Route files while the feed stays open
 
@@ -144,27 +161,20 @@ the third type argument. For a lookup keyed by the full queue type, pass
 
 The first poll attaches both stages. Inline stages can borrow. Local
 and worker stages own their inputs and clone the application once per map.
-If a spawned map handler panics, its map returns an item error and can
-process the next record. If the task reading the feed fails, the stream
-ends just as it does on a clean drain.
-Collecting the items alone can leave a truncated feed undetected.
 
-To [check for a clean drain][queue], use `Logs::start(&app, tag, lines)`.
-Read to the end and check that `owner.wait().await` returns
-`Some(ConnectionOutcome::Drained)`. A spawned stage failure returns
-`TaskFailed` instead. The owner also supports cancellation. On local and
-worker executors it can outlive the original application. Keep the
-executor running until the stages exit.
+**Check for a clean drain.** A spawned handler panic becomes an item
+error and the map can continue. Failure of the task reading the feed
+looks like EOF to a stream reader. Use [`Logs::start(&app, tag, lines)`][queue]
+to distinguish the two. Read to the end and check `owner.wait().await`
+for `Some(ConnectionOutcome::Drained)` or a failure such as `TaskFailed`.
+The owner supports cancellation and can outlive the application in spawned
+modes. Keep the executor running through cleanup.
 
-To feed the queue from another stage and continue processing its output,
-put `Logs` in a `PipeHandlers` list. Each stage receives the complete
-result of the preceding stage, including any item error. Two compatible
-queues can run in sequence as `PipeHandlers<Product![First, Second]>`.
-Each uses its own capacity. Dropping the pipe stops both queues.
-For one outcome across both queues, define
-`type Reports = stream::Queue<Logs, Map<Publish>>;` and call
-`Reports::start(&app, tag, lines)`. The owner waits for every stage
-and reports a task failure even when it happens inside `Logs`.
+Inside `PipeHandlers`, `Logs` receives and forwards whole items, including
+errors. Two compatible queues in `PipeHandlers<Product![First, Second]>`
+keep separate capacities. Dropping the pipe stops both. For one outcome
+across stages, nest them as `type Reports = stream::Queue<Logs, Map<Publish>>;`
+and call `Reports::start(&app, tag, lines)`. Its wait includes inner failures.
 
 ### Connect custom streams
 
@@ -250,25 +260,6 @@ To collect matches and errors in input order, bind `stream::FilterMap<Job>` or
 `stream::Filter<Predicate>` as the async computer and pass the source directly.
 For one-at-a-time search use `Find::<Predicate>::find_stream`, which can
 return before EOF and leave the borrowed source ready for its next reader.
-
-## Installation
-
-From an application next to this checkout, add the facade with the runtime you use.
-
-```sh
-cargo add --path ../cgp-concurrency/crates/main/cgp-concurrency --features smol
-```
-
-Enable `smol`, `tokio`, or both for native executors. `Join`, `ParallelHandlers`,
-`Map`, `FilterMap`, `Filter` and `stream::connect` work
-without either feature. The examples use `cgp-core` for macros, `futures-lite`
-to drive futures and `futures-util` for stream adapters.
-Several examples import traits or providers such as `PromoteRef` from `cgp-handler`.
-Some use `async-channel` to pass inputs, publish results or coordinate tasks.
-
-```sh
-cargo add cgp-core@0.8 cgp-handler@0.8 futures-lite@2 futures-util@0.3 async-channel@2
-```
 
 ## Usage
 
@@ -476,13 +467,62 @@ input ----+        +--> wait for both --+
 If both branches fail, A's error wins even when B finishes first. Use
 [`Join`](#join-typed-handlers) when the caller needs both errors.
 
-The [provider selection example][provider_selection] maps two checks over
-documents. Each document holds one map slot until both checks finish. A limit
-of two documents allows up to four active checks.
+#### Run checks on a feed
 
-For nested pipes, see `examples/build/README.md`. Two container tests run
-alongside an upload. The next stage checks all three digests before the pipe
-signs and publishes the image.
+In the [document example][provider_selection], each document is one request.
+`Checks` runs two branches, `CheckBytes` and `CheckLines`. Import `StreamPipeline`
+from the prelude.
+
+| Stream | Documents in progress | Delivery order |
+| --- | --- | --- |
+| `Checks::stream(&limits, tag, stream::iter(documents))` | One | Input order |
+| `Map::<Checks>::stream(&limits, tag, stream::iter(documents))` | Up to `map_limit` | Ready order |
+
+A direct group needs no map limit. It returns one `Result` per document
+and waits for the next read. An error leaves the feed open. With two map
+slots, four checks can run. The second document can finish first, but
+bytes still precede lines in each result. A worker map also needs
+`impl_send_handler!` for the group.
+
+In `PipeHandlers<Product![Read, Checks, Save]>`, both checks receive
+the whole result of `Read`, including ordinary errors. When `Read` and
+`Save` are graphs, cancellation stops intake through maps and filters.
+Queued calls skip execution. Keep polling to drain started calls.
+
+- Cancel during `Read` to skip the checks and preserve the first cause.
+- Cancel during `Checks` to drain both branches. The default join keeps
+  a branch failure observed before cancellation. This also applies when
+  `Checks` precedes the first graph.
+
+The same first-cause rule applies to `Map<Checks>` in a graph pipe.
+For a separately attached producer that owns intake and drains on the
+same token, start the next pipe with `stream::DrainResults`. An owned map
+can make the same choice with `map.drain_results().attach(producer)`.
+With raw input, cancellation may discard a pending read.
+
+Declare the lifecycle once for a custom map job, filter predicate or
+parallel branch. The binding also covers `Map::owned`.
+A graph already selects `WatchCancellation`. An ordinary job needs no token.
+
+```rust
+extern crate cgp_core as cgp;
+use cgp::prelude::*;
+use cgp_concurrency::stream::{FromStage, Inherit, StreamLifecycleComponent};
+
+struct Read;
+struct Logged<P>(P);
+delegate_components! { Read { StreamLifecycleComponent: Inherit } }
+delegate_components! { <P> Logged<P> { StreamLifecycleComponent: FromStage<P> } }
+```
+
+`Logged<P>` forwards its predecessor’s items unchanged. A graph inside a
+map or group stops intake on `app.cancel` and drains active work.
+
+A generic adapter after `Checks` can keep `Previous: AttachStream<S>`.
+A [custom input](../cgp-graph/README.md#compose-stages) before the group
+binds `stream::StreamCancellationComponent` on its prepared type.
+For a nested pipe that checks three digests before signing, see
+`examples/build/README.md`.
 
 #### Choose how parallel branches run
 
@@ -1039,6 +1079,7 @@ The `runtime` module re-exports the full `cgp-concurrency-runtime` API.
 | Operation | Component | Provider |
 | --- | --- | --- |
 | `CanHandle::handle` | `HandlerComponent` | `PipeHandlers<Stages>` or `ParallelHandlers<Jobs>` |
+| `CanCompute::compute` on `&App` | `ComputerComponent` | Prepare `ParallelHandlers<Jobs>` or a stream pipe, then call `attach(source)` |
 | `HasAsyncExecutor::Executor` | `AsyncExecutorComponent` | `InlineExecution`, `LocalExecution` or `WorkerExecution` |
 | `CanComputeAsync::compute_async` | `AsyncComputerComponent` | `Join<Jobs>`, `CollectMap<Branch, Limit>`, `Map<Branch, Limit>`, `FilterMap<Branch, Limit>` or `Filter<P, Limit>` |
 | `HasForkConfig::fork_child` | `ForkConfigProviderComponent` | Application choice of group spawner and child context |

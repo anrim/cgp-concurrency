@@ -1,15 +1,16 @@
-Use a [`Graph!`](crate::Graph) as one CGP handler or stream stage.
+Use a [`Graph!`](crate::Graph) as a CGP handler or stream stage.
+[`Self::check`] verifies inputs, ownership and the final result without
+an executor. Enable `execution` to bind `HandlerComponent` or
+[run the graph](crate#publish-a-revision).
 
-[`Self::check`] follows the edges to check each handler’s inputs and the
-final result without an executor. Enable `execution` to bind the graph to
-`HandlerComponent` or [run it on a feed](crate#publish-a-revision).
-
-List each producer before its consumers. Each output can move once.
+List producers before consumers. Each output moves at most once.
 The last handler supplies the result.
 
-- A root takes the request.
-- One incoming edge passes the producer’s whole result.
-- Several edges form a `Product!` in edge order.
+| Incoming edges | Handler input |
+| --- | --- |
+| None | The request |
+| One | The producer’s whole result |
+| Several | A `Product!` in edge order |
 
 Here `Primary` and `Backup` both produce a `Score`. The edges tell `Compare`
 to take the backup score first.

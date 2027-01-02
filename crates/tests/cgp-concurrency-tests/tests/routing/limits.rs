@@ -7,6 +7,7 @@ use async_channel::{Receiver, bounded};
 use cgp::core::field::traits::FieldGetter;
 use cgp::prelude::*;
 use cgp_concurrency::prelude::*;
+use cgp_concurrency::stream::{Inherit, StreamLifecycleComponent};
 use cgp_concurrency_tests::try_finish;
 use cgp_handler::{HandlerRef, HandlerRefComponent, PipeHandlers};
 use futures_util::StreamExt;
@@ -44,6 +45,8 @@ impl<const I: usize, Stage> FieldGetter<App, Stage> for Limit<I> {
 
 type Row = Result<usize, ()>;
 
+delegate_components! { Load { StreamLifecycleComponent: Inherit } }
+
 #[cgp_impl(new Load)]
 impl Handler<Serve, usize> for App {
     type Output = usize;
@@ -55,6 +58,8 @@ impl Handler<Serve, usize> for App {
         Ok(id)
     }
 }
+
+delegate_components! { Consume { StreamLifecycleComponent: Inherit } }
 
 #[cgp_impl(new Consume)]
 impl Handler<Serve, Row> for App {

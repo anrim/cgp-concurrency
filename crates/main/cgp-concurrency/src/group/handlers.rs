@@ -18,7 +18,7 @@ use crate::runtime::TaskOutcome;
 /// but `ReturnInput` must return the original `u8`. A provider that substitutes
 /// a `bool` cannot run this stage.
 ///
-/// ```compile_fail,E0277
+/// ```compile_fail,E0271
 /// # extern crate cgp_core as cgp;
 /// # use cgp::prelude::*;
 /// # use cgp_concurrency::prelude::*;

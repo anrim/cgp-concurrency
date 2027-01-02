@@ -1,6 +1,12 @@
 # Task benchmarks
 
-Run benchmarks from the workspace root on an idle machine. Compare revisions with the same toolchain, executor configuration, and workload.
+Run from the workspace root on an idle machine. Keep the toolchain,
+executor and workload fixed across revisions. Use separate runs for
+timing and heap measurements.
+
+[Streams](#streams) · [Finite combinators](#finite-combinators) ·
+[Ordered maps](#ordered-map-results) · [Spawn and join](#spawn-and-join) ·
+[Large batches](#large-batches) · [Fork](#fork-handlers-baseline)
 
 ## Streams
 
@@ -9,20 +15,19 @@ cargo bench --locked -p cgp-concurrency-tests --bench streams
 cargo bench --locked -p cgp-concurrency-tests --features tokio,smol --bench stream_reports
 ```
 
-Add `--features heap-profile` to either command for allocation counts, peak
-heap and retained bytes. The [stream cases](streams.rs) compare singleton
-and large folds and bounded maps. Compare `owned_map` and `stream_map`
-at the same limit (1, 8 or 64) and input count. Both drain the same
-inline identity handler and check its sum. Use the median of the five
-samples. The owned case includes sharing the application and checking
-for cancellation between intake and dispatch.
-With `heap-profile`, the cases also compare
-[inline forwarding and ordered collection](../../../../docs/TESTING.md#bounded-processing-comparison)
-at 64 and 4,096 inputs. The [report cases](stream_reports.rs)
-compare one map and two named stages on the same HTTP records, including
-first delivery, full drain and paused intake. Use separate target directories
-for release comparisons. The measurements on `feat/stream-examples` at
-`ab3f0b4` describe the earlier implementation.
+Add `--features heap-profile` for allocation counts, peak heap and retained bytes.
+
+- [Streams](streams.rs) compare singleton and large folds and bounded maps.
+  Match input count and limit (1, 8 or 64) for `owned_map` and `stream_map`.
+  Both check the same inline identity sum. Use the median of five samples.
+  The owned case includes sharing the application and checking cancellation
+  between intake and dispatch.
+- With heap profiling, compare [inline forwarding and ordered collection](../../../../docs/TESTING.md#bounded-processing-comparison)
+  at 64 and 4,096 inputs.
+- [Reports](stream_reports.rs) compare first delivery, full drain and paused
+  intake for one and two stages on identical HTTP records. Use separate
+  target directories per release. Measurements at `ab3f0b4` on
+  `feat/stream-examples` describe the earlier implementation.
 
 ### Release series measurements
 

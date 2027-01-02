@@ -5,12 +5,12 @@ use async_channel::Sender;
 use cgp::base::types::{Cons, Nil};
 use cgp::prelude::HasErrorType;
 use cgp_concurrency::BindHandler;
+use futures_util::FutureExt;
 use futures_util::future::join;
 
 use super::request::Request;
 use super::values::{Pull, Store, handoff};
-use crate::handlers::CheckedJob;
-use crate::handlers::inputs::Unused;
+use crate::handlers::{CheckedJob, Unused};
 
 #[diagnostic::on_unimplemented(
     message = "cannot run the checked DAG on this executor",
@@ -40,6 +40,15 @@ struct Branch<Call, Slot, Value, Next, Input, Path> {
     marker: PhantomData<fn(Input, Path)>,
 }
 
+// Drain the tail even if this job failed. Request::dispatch retains only the first error.
+pub(super) fn join_branch<Value, Output, Error>(
+    job: impl Future<Output = Result<Option<Value>, Error>>,
+    publish: &Option<Sender<Option<Value>>>,
+    next: impl Future<Output = Result<Output, Error>>,
+) -> impl Future<Output = Result<Output, Error>> {
+    join(handoff(job, publish), next).map(|(status, output)| status.and(output))
+}
+
 impl<Values, Output, Error, Call, Input, Path> Run<Values, Output, Error>
     for Final<Call, Input, Path>
 where
@@ -66,9 +75,7 @@ where
         let job = request.dispatch(inputs, |input| (self.call)(input));
         // Pin the tail here to keep one future layer per node in long chains.
         let next = core::pin::pin!(self.next.run(Cons(self.slot.clone(), rest), request));
-        let (status, output) = join(handoff(job, &self.publish), next).await;
-        status?;
-        output
+        join_branch(job, &self.publish, next).await
     }
 }
 

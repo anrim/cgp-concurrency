@@ -8,7 +8,7 @@ use std::rc::Rc;
 use async_channel::{Receiver, Sender, TryRecvError, bounded};
 use cgp::prelude::*;
 use cgp_concurrency::prelude::*;
-use cgp_concurrency::stream::AttachStream;
+use cgp_concurrency::stream::{AttachStream, Inherit, StreamLifecycleComponent};
 use cgp_concurrency_tests::{join_notification, prefilled_inbox, try_finish};
 use cgp_handler::Computer;
 use futures_lite::future::block_on;
@@ -45,6 +45,8 @@ fn job(id: u8) -> (GatedItem, Probe) {
     )
 }
 
+delegate_components! { WaitForRelease { StreamLifecycleComponent: Inherit } }
+
 #[cgp_impl(new WaitForRelease)]
 impl Handler<(), GatedItem>
 where
@@ -62,6 +64,8 @@ where
         Ok(input.value)
     }
 }
+
+delegate_components! { SelectReleased { StreamLifecycleComponent: Inherit } }
 
 #[cgp_impl(new SelectReleased)]
 impl Handler<(), GatedItem>

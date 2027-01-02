@@ -39,15 +39,19 @@ must also be `Send`. Accepted work can run before the handle is polled.
 
 ## Cancellation and outcomes
 
-Create a token with `CancellationToken::new()` and give a clone to the work submitted
-with `try_spawn_local_task` or `try_spawn_task`. A prior request rejects admission with
-`SpawnError::Cancelled`. After admission, `request_cancel()` on the token or owner signals every clone.
-Use `child_token()` for a one-way link. The child observes a request on any ancestor,
-including a request made before the child was created. A child request affects its own subtree.
-`is_cancelled()` stays true and `cancelled().await` yields `Cancelled`, including for
-later waiters. The task can clean up and return `Err(Cancelled)` or finish with `Ok(value)`.
-With ordinary `spawn_task` or `spawn_local_task`, returning `Err(Cancelled)` yields
-`TaskOutcome::Completed(Err(Cancelled))`. Both methods preserve the entire return value.
+Pass a clone of `CancellationToken::new()` to work submitted with
+`try_spawn_local_task` or `try_spawn_task`.
+
+- **Before admission**, a prior request yields `SpawnError::Cancelled`.
+- **After admission**, `request_cancel()` on the owner or token signals
+  every clone. The task can clean up and return `Err(Cancelled)` or finish
+  with `Ok(value)`.
+- **Child tokens** inherit past and future ancestor requests. Cancelling
+  a `child_token()` affects only its subtree. Once requested, `is_cancelled()`
+  stays true and even late waiters receive `Cancelled` from `cancelled().await`.
+
+Ordinary `spawn_task` and `spawn_local_task` preserve the entire return
+value. Returning `Err(Cancelled)` yields `TaskOutcome::Completed(Err(Cancelled))`.
 
 | `TaskOutcome<T>` | Meaning |
 | --- | --- |
@@ -56,17 +60,14 @@ With ordinary `spawn_task` or `spawn_local_task`, returning `Err(Cancelled)` yie
 | `Panicked(Option<String>)` | The task unwound. String payloads retain their message. |
 | `RuntimeFailure` | The executor discarded accepted work before it produced an outcome. |
 
-Call `outcome.into_result()` to propagate a `TaskFailure` with `?`. For a task that
-returns `Result<T, E>`, the conversion yields `Result<Result<T, E>, TaskFailure>`, so
-the caller can handle an application error separately from a failed task.
+`outcome.into_result()` separates task failure from application failure.
+For a task returning `Result<T, E>`, it yields `Result<Result<T, E>, TaskFailure>`.
 
-For spawned futures, `abort()` stops pending work at a poll boundary. For blocking work,
-abort can prevent startup. A running closure keeps its slot through exit. Dropping a pending
-owner requests abort. Keep the executor running for cleanup. Dropping a pending `drain()`
-preserves the owner for another wait. Each owner yields one terminal outcome.
-Call `outcome.discard()` for an unwanted result or `discard(value)` for an unused input.
-With `std` and unwinding enabled, each call contains a panic from dropping that value so
-cleanup can continue.
+| Action | Effect |
+| --- | --- |
+| Drop a pending `drain()` | The owner remains available for another wait. Each owner yields one outcome. |
+| Call `abort()` or drop a pending owner | Request abort at a poll boundary. A blocking call can be prevented from starting. A running closure keeps its slot until exit. Drive the executor through cleanup. |
+| Call `outcome.discard()` or `discard(value)` | Release an unwanted result or input. With `std` and unwinding, a panic during drop is contained so cleanup can continue. |
 
 ## Implementing a provider
 

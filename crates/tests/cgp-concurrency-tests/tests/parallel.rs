@@ -9,7 +9,8 @@ use cgp::prelude::*;
 use cgp::types::TypeProviderComponent;
 use cgp_concurrency::prelude::*;
 use cgp_concurrency::stream;
-use cgp_handler::PipeHandlers;
+use cgp_concurrency::stream::{Inherit, StreamLifecycleComponent};
+use cgp_handler::{CanCompute, Computer, ComputerComponent, PipeHandlers};
 use futures_lite::StreamExt;
 use futures_lite::future::{block_on, poll_once};
 
@@ -90,24 +91,69 @@ fn a_map_slot_stays_occupied_until_all_parallel_branches_finish() {
     assert_eq!(block_on(run), [Err(0), Err(0)]);
 }
 
-#[test]
-fn empty_and_singleton_groups_accept_non_clone_inputs() {
+// The two-branch case requires Clone and is checked in ParallelHandlers' rustdoc.
+const _: () = {
     struct Owned;
-    let app = ErrorOnly::<()>::default();
-    let tag = PhantomData::<Run>;
+    type Feed = futures_util::stream::Empty<Owned>;
+    const fn check<P, Output, Mode, Via>()
+    where
+        P: for<'a> StreamPipeline<
+                'a,
+                ErrorOnly<()>,
+                Run,
+                Feed,
+                Mode,
+                Via,
+                Item = Result<Output, ()>,
+            >,
+    {
+    }
+
+    check::<ParallelHandlers<Product![]>, Product![], _, _>();
+    check::<ParallelHandlers<Product![ReturnInput]>, Product![Owned], _, _>();
+};
+
+#[test]
+fn empty_groups_yield_to_the_executor_and_report_every_request() {
     type Empty = ParallelHandlers<Product![]>;
-    type One = ParallelHandlers<Product![ReturnInput]>;
-    let product![] = block_on(
-        core::pin::pin!(stream::once(Owned).then(|request| Empty::handle(&app, tag, request)))
-            .next(),
-    )
-    .expect("one group")
-    .unwrap();
-    let product![Owned] = block_on(
-        core::pin::pin!(stream::once(Owned).then(|request| One::handle(&app, tag, request))).next(),
-    )
-    .expect("one group")
-    .unwrap();
+    let app = ErrorOnly::<()>::default();
+    let rows = Empty::stream(&app, PhantomData::<Run>, stream::iter(0..1024));
+    let mut drain = core::pin::pin!(rows.collect::<Vec<_>>());
+
+    // No branch can suspend this stream. It must still give other work a turn.
+    let wake = cgp_concurrency_tests::join_notification(&mut drain);
+    assert_eq!(wake.try_recv(), Ok(()));
+    assert_eq!(block_on(drain), vec![Ok(product![]); 1024]);
+}
+
+#[test]
+fn a_delegated_group_reads_on_demand_and_releases_its_owned_source() {
+    struct App;
+    impl HasErrorType for App {
+        type Error = ();
+    }
+
+    type AppRef<'a> = &'a App;
+    type Both = ParallelHandlers<Product![ReturnInput, ReturnInput]>;
+    delegate_components! { App { AsyncExecutorComponent: InlineExecution } }
+    delegate_and_check_components! {
+        <'a> AppRef<'a> {
+            #[check_params((Run, ()))]
+            ComputerComponent: Both,
+        }
+    }
+
+    let app = App;
+    let (feed, source) = bounded(2);
+    feed.try_send(7).unwrap();
+    feed.try_send(8).unwrap();
+    {
+        let mut rows = core::pin::pin!((&app).compute(PhantomData::<Run>, ()).attach(source));
+        assert_eq!(feed.len(), 2);
+        assert_eq!(block_on(rows.next()), Some(Ok(product![7, 7])));
+        assert_eq!(feed.len(), 1);
+    }
+    assert!(feed.is_closed());
 }
 
 #[test]
@@ -135,7 +181,7 @@ fn only_extra_branches_clone_and_the_last_receives_the_original() {
         original: true,
     };
     let app = ErrorOnly::<()>::default();
-    let groups = stream::once(input).then(|input| Three::handle(&app, PhantomData::<Run>, input));
+    let groups = Three::stream(&app, PhantomData::<Run>, stream::once(input));
     let product![product![first], second, last] = block_on(core::pin::pin!(groups).next())
         .expect("one group")
         .unwrap();
@@ -159,6 +205,8 @@ fn context_selects_by_job_list_even_when_tag_inputs_and_outputs_match() {
     impl HasErrorType for Context {
         type Error = u8;
     }
+
+    delegate_components! { <const ID: u8> Check<ID> { StreamLifecycleComponent: Inherit } }
 
     struct Check<const ID: u8>;
 
@@ -208,12 +256,9 @@ fn context_selects_by_job_list_even_when_tag_inputs_and_outputs_match() {
     let app = Context::default();
     let tag = PhantomData::<Run>;
     assert_eq!(
-        block_on(
-            core::pin::pin!(stream::once(()).then(|request| Joined::handle(&app, tag, request)))
-                .next()
-        )
-        .expect("one group")
-        .unwrap_err(),
+        block_on(core::pin::pin!(Joined::stream(&app, tag, stream::once(()))).next())
+            .expect("one group")
+            .unwrap_err(),
         1
     );
     // The default join is free to poll either job first.
@@ -221,28 +266,58 @@ fn context_selects_by_job_list_even_when_tag_inputs_and_outputs_match() {
 
     // Check 1 fails first. Check 2 owns the first declared result slot.
     assert_eq!(
-        block_on(
-            core::pin::pin!(
-                stream::once(()).then(|request| SecondFirst::handle(&app, tag, request))
-            )
-            .next()
-        )
-        .expect("one group")
-        .unwrap_err(),
+        block_on(core::pin::pin!(SecondFirst::stream(&app, tag, stream::once(()))).next())
+            .expect("one group")
+            .unwrap_err(),
         2
     );
     assert_eq!(app.calls.take(), [Call::Custom, Call::Job(1), Call::Job(2)]);
 
-    // The same provider can be selected directly for the same declared jobs.
+    // Both branches of the next stage receive the error under the original tag.
     type Explicit = ParallelHandlers<Reversed, UseType<RunSecondFirst>>;
+    type Report = PipeHandlers<
+        Product![
+            Explicit,
+            ParallelHandlers<Product![ReturnInput, ReturnInput]>
+        ],
+    >;
     assert_eq!(
-        block_on(
-            core::pin::pin!(stream::once(()).then(|request| Explicit::handle(&app, tag, request)))
-                .next()
-        )
-        .expect("one group")
-        .unwrap_err(),
-        2
+        block_on(core::pin::pin!(Report::stream(&app, tag, stream::once(()))).next()),
+        Some(Ok(product![Err(2), Err(2)]))
     );
     assert_eq!(app.calls.take(), [Call::Custom, Call::Job(1), Call::Job(2)]);
+}
+
+#[test]
+fn a_custom_provider_can_stream_without_an_executor() {
+    struct App;
+    impl HasErrorType for App {
+        type Error = ();
+    }
+
+    type Jobs = Product![ReturnInput];
+    type Checks = ParallelHandlers<Jobs, UseType<RunHere>>;
+    impl ExecutesHandlers<Jobs> for RunHere {}
+
+    #[cgp_impl(new RunHere)]
+    impl AsyncComputer<Run, Product![u8]> for App {
+        type Output = Product![Result<u8, ()>];
+
+        async fn compute_async(
+            &self,
+            tag: PhantomData<Run>,
+            product![input]: Product![u8],
+        ) -> Self::Output {
+            product![ReturnInput::handle(self, tag, input).await]
+        }
+    }
+
+    let tag = PhantomData::<Run>;
+    let expected = block_on(Checks::handle(&App, tag, 7));
+    let prepared = <Checks as Computer<&App, Run, ()>>::compute(&&App, tag, ());
+    let direct = prepared.attach(stream::once(7_u8));
+    let lazy = Checks::stream(&App, tag, stream::once(7_u8));
+    let expected = [expected];
+    assert_eq!(block_on(direct.collect::<Vec<_>>()), expected);
+    assert_eq!(block_on(lazy.collect::<Vec<_>>()), expected);
 }

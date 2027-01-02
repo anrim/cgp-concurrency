@@ -6,6 +6,7 @@ use core::num::NonZeroUsize;
 use cgp::prelude::*;
 use cgp_concurrency::prelude::*;
 use cgp_concurrency::stream;
+use cgp_concurrency::stream::{Inherit, StreamLifecycleComponent};
 use cgp_handler::{ComposeHandlers, Promote};
 use futures_lite::future::block_on;
 use futures_util::StreamExt;
@@ -22,6 +23,8 @@ impl HasErrorType for App {
 }
 
 // Keep the borrowed log intact until its lines can go straight into the output.
+delegate_components! { ReadLog { StreamLifecycleComponent: Inherit } }
+
 #[cgp_impl(new ReadLog)]
 impl<'a, Read: Future<Output = Result<&'a str, &'static str>>> Handler<(), Read> for App {
     type Output = &'a str;

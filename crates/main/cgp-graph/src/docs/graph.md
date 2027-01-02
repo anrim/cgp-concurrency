@@ -1,10 +1,8 @@
-Declare a graph from a product of nodes and a product of edges.
+Declare a graph from node and edge products. `Graph!` resolves endpoints
+to node positions at compile time, without handlers or an executor.
 
-`Graph!` resolves each endpoint to its position in the node product at
-compile time. It needs no handler implementations or executor.
-
-An edge `(From, To)` sends the result of `From` to `To`. Here `Inspect`
-needs only `Build`. `Approve` takes the report first and the policy second.
+An edge `(From, To)` sends `From`’s result to `To`. Here `Inspect` needs
+only `Build`. `Approve` receives the report first and the policy second.
 
 ```
 # extern crate cgp_core as cgp;

@@ -1,11 +1,11 @@
 # cgp-concurrency-tokio
 
-Run local and worker tasks on a Tokio runtime through the portable task traits.
+Enable the facade’s `tokio` feature and import from `cgp_concurrency::tokio`.
 
 ## Quick start
 
-Inside an existing Tokio application, call `cgp_concurrency::tokio::spawn`. It submits
-to the entered runtime and returns an owner that requests abort on drop.
+Inside an entered runtime, `cgp_concurrency::tokio::spawn` returns an
+owner that requests abort on drop.
 
 ```rust
 use cgp_concurrency_tokio::{runtime::TaskOutcome, spawn};
@@ -21,7 +21,6 @@ assert_eq!(outcomes.collect::<Vec<_>>().await,
 From synchronous code, use `Executor::new()?` for `Send` tasks or `LocalExecutor::new()?`
 for tasks that hold local state. Both create a current-thread runtime. Use
 `Executor::from(runtime)` or `LocalExecutor::from(runtime)` with your own Tokio configuration.
-With the facade's `tokio` feature, import these types from `cgp_concurrency::tokio`.
 
 ```rust
 use cgp_concurrency_tokio::{LocalExecutor, runtime::TaskOutcome};

@@ -28,7 +28,7 @@ delegate_components! {
 }
 
 #[test]
-fn direct_identity_stays_within_the_v013_allocation_budget() {
+fn ready_identity_calls_keep_the_singleton_allocation_count() {
     type Identity = DagHandlers<Graph![Product![ReturnInput], Product![]]>;
     let app = App {
         cancel: CancellationToken::new(),
@@ -42,8 +42,6 @@ fn direct_identity_stays_within_the_v013_allocation_budget() {
     (0..1024).for_each(run);
     let count = HEAP.snapshot().alloc_count - before;
     println!("{count} allocations");
-    assert!(
-        count <= 19_456,
-        "v0.13.0 used 19,456 allocations for 1,024 calls"
-    );
+    // The ready source never needs to allocate a cancellation waiter.
+    assert!(count <= 3_072, "{count} allocations for 1,024 ready calls");
 }

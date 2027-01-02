@@ -9,7 +9,7 @@ use cgp::base::types::{Cons, Nil};
 use futures_util::future::{Join as Joined, Map, join};
 use futures_util::{FutureExt, Stream};
 
-use crate::handlers::inputs::{Join, Moved, Single, Unused};
+use crate::handlers::{Join, Moved, Single, Unused};
 use crate::topology::{Here, There};
 
 // The graph identifies inputs by position. Moving a result leaves () in

@@ -7,9 +7,6 @@ use core::marker::PhantomData;
 use core::pin::Pin;
 use core::task::{Context, Poll};
 
-use cgp::component::DelegateComponent;
-use cgp::field::impls::IsPresent;
-use cgp::field::traits::MapType;
 use cgp_handler::Computer;
 pub use futures_lite::stream::{Stream, iter, once};
 use futures_util::future::{FutureExt, lazy};
@@ -19,6 +16,8 @@ pub mod forward;
 #[doc(inline)]
 pub use forward::Forwarded;
 mod pipe;
+#[doc(hidden)]
+pub use pipe::{PassMode, StreamAttachment, StreamAttachmentComponent, StreamMode};
 
 /// A source that can produce a native stream on demand.
 ///
@@ -58,20 +57,28 @@ pub type Drain<E, Previous = ()> = (cgp::error::ErrorOnly<E>, Previous);
 /// a graph, use [`Forwarded`] on the result-only provider.
 ///
 /// ```rust
-/// use cgp_handler_extra::stream::{AttachStream, Stream};
+/// use cgp_handler_extra::stream::{AttachStream, AttachWithMode, Stream};
 /// use futures_lite::StreamExt;
 ///
 /// struct LogErrors<P>(P);
 ///
-/// impl<S, P, Mode, Via, T, E> AttachStream<S, Mode, Via> for LogErrors<P>
+/// impl<S: Stream, P, Mode, Via, T, E> AttachStream<S, Mode, Via> for LogErrors<P>
 /// where
-///     S: Stream,
-///     P: AttachStream<S, Mode, Via, Item = Result<T, E>>,
+///     P: AttachWithMode<S, Mode, Via, Item = Result<T, E>>,
 /// {
 ///     type Item = Result<T, E>;
 ///
 ///     fn attach(self, source: S) -> impl Stream<Item = Self::Item> {
-///         self.0.attach(source).inspect(|item| {
+///         self.attach_mode(source, None)
+///     }
+/// }
+///
+/// impl<S: Stream, P, Mode, Via, T, E> AttachWithMode<S, Mode, Via> for LogErrors<P>
+/// where
+///     P: AttachWithMode<S, Mode, Via, Item = Result<T, E>>,
+/// {
+///     fn attach_mode(self, source: S, mode: Option<Mode>) -> impl Stream<Item = Self::Item> {
+///         self.0.attach_mode(source, mode).inspect(|item| {
 ///             if item.is_err() {
 ///                 eprintln!("request failed");
 ///             }
@@ -87,6 +94,14 @@ pub trait AttachStream<S: Stream, OnCancel = (), Via = ()> {
     fn attach(self, source: S) -> impl Stream<Item = Self::Item>;
 }
 
+/// Forward a downstream signal to the stage that controls intake.
+/// A typed adapter must implement this when the mode carries a signal.
+/// Generic item-preserving adapters already forward it in their source.
+pub trait AttachWithMode<S: Stream, Mode, Via = ()>: AttachStream<S, Mode, Via> {
+    /// Stop new reads and keep yielding outcomes for work already accepted.
+    fn attach_mode(self, source: S, mode: Option<Mode>) -> impl Stream<Item = Self::Item>;
+}
+
 /// The initial stage passes each request through intact.
 impl<S: Stream> AttachStream<S> for () {
     type Item = S::Item;
@@ -96,8 +111,6 @@ impl<S: Stream> AttachStream<S> for () {
     }
 }
 
-type Computed<'a, Provider, App, Code> = <Provider as Computer<&'a App, Code, ()>>::Output;
-
 /// Build a native stream from a tagged [`Computer`] or a pipe of computers.
 ///
 /// Calling `Pipeline::stream(&app, tag, source)` runs setup immediately with
@@ -105,7 +118,7 @@ type Computed<'a, Provider, App, Code> = <Provider as Computer<&'a App, Code, ()
 /// first poll and then calls [`AttachStream::attach`] on the prepared output.
 /// Dropping the stream before that poll drops both values without attaching.
 /// To attach immediately, call `Pipeline::compute(&&app, tag, ()).attach(source)`.
-/// See [`Forwarded`] for maps between custom stages after a graph.
+/// Both calls use the same prepared output. See [`Forwarded`] for generic adapters.
 /// For a plain `P: StreamPipeline<'a, App, Code, S>`, `P::Item` is the
 /// same type as `<P::Output as AttachStream<S>>::Item`.
 /// The computer runs on `&'a App` so its output can borrow application data.
@@ -132,24 +145,17 @@ type Computed<'a, Provider, App, Code> = <Provider as Computer<&'a App, Code, ()
 /// ```rust
 #[doc = include_str!("../examples/log_preview.rs")]
 /// ```
-pub trait StreamPipeline<
-    'a,
-    App: ?Sized + 'a,
-    Code,
-    S: Stream,
-    OnCancel = (),
-    Via = (),
-    Path: MapType = IsPresent,
->: Computer<&'a App, Code, (), Output = Path::Map<Computed<'a, Self::Setup, App, Code>>>
+pub trait StreamPipeline<'a, App: ?Sized + 'a, Code, S: Stream, OnCancel = (), Via = ()>:
+    Computer<&'a App, Code, (), Output: AttachStream<S, OnCancel, Via, Item = Self::Item>>
 {
     /// One output from the attached pipeline.
     type Item;
-    /// CGP computer that prepares the stages for this source.
-    type Setup: Computer<&'a App, Code, (), Output: AttachStream<S, OnCancel, Via, Item = Self::Item>>;
+    /// The pipeline computer. Both entry points use its prepared output.
+    type Setup: Computer<&'a App, Code, (), Output = Self::Output>;
 
     /// Prepare the stages now and attach the source once, on the first poll.
     fn stream(app: &'a App, tag: PhantomData<Code>, source: S) -> impl Stream<Item = Self::Item> {
-        let plan = Self::Setup::compute(&app, tag, ());
+        let plan = Self::compute(&app, tag, ());
         lazy(move |_| plan.attach(source)).flatten_stream()
     }
 }
@@ -158,7 +164,6 @@ impl<'a, App: ?Sized + 'a, Code, S: Stream, Pipeline, OnCancel, Via>
     StreamPipeline<'a, App, Code, S, OnCancel, Via> for Pipeline
 where
     Pipeline: Computer<&'a App, Code, (), Output: AttachStream<S, OnCancel, Via>>,
-    forward::AttachmentPath: DelegateComponent<(S, OnCancel, Via, Pipeline::Output)>,
 {
     type Item = <Pipeline::Output as AttachStream<S, OnCancel, Via>>::Item;
     type Setup = Pipeline;

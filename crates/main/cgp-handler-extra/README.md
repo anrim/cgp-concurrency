@@ -1,14 +1,15 @@
 # cgp-handler-extra
 
-This crate extends upstream `cgp-handler` with reusable handler providers
-and stream construction for `Computer` pipelines. The providers use CGP
-contracts directly and are candidates for upstream contribution. Each runs
-in the calling task, forwards the code tag and needs no executor binding.
-The library uses `cgp-core`, `cgp-handler` and the native stream
-adapters in `futures-lite` with default features disabled.
+Extend `cgp-handler` with providers that run in the calling task, preserve
+the code tag and need no executor. Import them from `cgp_handler_extra`.
+For bounded batches, parallel groups and task ownership, use `cgp-concurrency`.
 
-Import these providers from `cgp_handler_extra`. For bounded batches, parallel
-groups or task ownership, use `cgp-concurrency`. It builds on this crate.
+[Borrow a check](#reuse-a-borrowed-check) · [Match](#choose-the-first-matching-handler) ·
+[Validate](#validate-before-starting-work) · [Build a stream](#build-a-native-stream) ·
+[Accumulate](#accumulate-in-order) · [Search](#search-in-order)
+
+The library uses `cgp-core`, `cgp-handler` and `futures-lite` with default
+features disabled.
 
 ## Reuse a borrowed check
 
@@ -183,14 +184,17 @@ report a final `Result<T, E>`. The pipeline infers the mode.
 
 A generic stage that forwards each graph result can keep
 `Previous: AttachStream<S>` and `type Item = Previous::Item`.
-The pipe infers the graph's cancellation mode.
+The pipe infers the graph's cancellation mode. A typed adapter that
+carries a downstream stop signal implements `AttachWithMode` and calls
+`previous.attach_mode(source, mode)` as shown in the `AttachStream` example. This lets a downstream signal
+stop intake while the upstream stage finishes work it has accepted.
 
 Use `cgp_handler::PipeHandlers` for nested pipes. With `cgp_handler::Computer`
 and `AttachStream` in scope, call `Feed::compute(&&app, tag, ()).attach(source)`
-to attach immediately. The first poll starts reading. In longer pipes, use
-`stream::Forwarded<Map<H>>` for maps after a graph. `Feed::stream` infers this step.
-For either attachment method, use `stream::Forwarded<Log>` if a logger
-accepts only results and the next stage accepts any item via `AttachStream<S>`.
+to attach immediately. `Feed::stream` attaches the same plan on first poll.
+Maps and filters in `cgp-concurrency` forward the cancellation mode.
+Use `stream::Forwarded<Log>` when a result-only logger feeds an adapter
+that accepts any item via `AttachStream<S>`.
 
 For a custom stage with an always-ready source, import
 `cgp_handler_extra::stream::{AttachStream, CooperativeReads}` and call

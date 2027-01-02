@@ -1,6 +1,6 @@
 use core::future::Ready;
 
-use cgp_concurrency::stream::AttachStream;
+use cgp_concurrency::stream::{AttachStream, FromStage, StreamLifecycleComponent};
 use cgp_handler::{Computer, ComputerComponent, PipeHandlers};
 
 use super::*;
@@ -77,6 +77,8 @@ impl<'row, S: Stream<Item = &'row str>> Computer<Measure, S> for Session<'_> {
 }
 
 struct Observe<Stage, const INDEX: usize>(PhantomData<Stage>);
+delegate_components! { <'a, P> Built<'a, P> { StreamLifecycleComponent: FromStage<P> } }
+
 struct Built<'a, Stage>(&'a Cell<usize>, Stage);
 
 #[cgp_impl(Observe<Stage, INDEX>)]

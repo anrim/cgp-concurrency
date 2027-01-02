@@ -259,6 +259,8 @@ impl<R> App<R> {
     }
 }
 
+delegate_components! { Select { stream::StreamLifecycleComponent: stream::Inherit } }
+
 // The tag selects this operation, but only the input and context survive dispatch.
 #[cgp_impl(new Select)]
 impl<R, T: core::ops::Deref<Target = u8>> Handler<LocalTag, T> for App<R> {

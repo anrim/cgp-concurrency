@@ -306,7 +306,7 @@ where
 ///         app, PhantomData::<()>, stream::once(revision));
 /// }
 /// ```
-pub trait StartRoute<'a, App: 'a, Code, S: Stream> {
+pub trait StartRoute<'a, App: 'a, Code, S: Stream, Mode = (), Via = ()> {
     /// The terminal result of driving this route.
     type Outcome;
     /// The collection of receivers for this run.
@@ -324,12 +324,12 @@ pub trait StartRoute<'a, App: 'a, Code, S: Stream> {
     );
 }
 
-impl<'a, App: 'a, Code, S, Pipeline, Plan, Outcome, Outputs> StartRoute<'a, App, Code, S>
-    for Pipeline
+impl<'a, App: 'a, Code, S, Pipeline, Plan, Outcome, Outputs, Mode, Via>
+    StartRoute<'a, App, Code, S, Mode, Via> for Pipeline
 where
     S: Stream,
     Pipeline: Computer<&'a App, Code, (), Output = Plan>,
-    Plan: StartPrepared<Code, S, Outcome = Outcome, Outputs = Outputs>,
+    Plan: StartPrepared<Code, S, Mode, Via, Outcome = Outcome, Outputs = Outputs>,
 {
     type Outcome = Outcome;
     type Outputs = Outputs;
@@ -344,7 +344,7 @@ where
 }
 
 // Dispatch on the terminal plan, including when a pipe produced it.
-pub(super) trait StartPrepared<Code, S> {
+pub(super) trait StartPrepared<Code, S, Mode, Via> {
     type Outcome;
     type Outputs;
 
@@ -358,12 +358,12 @@ pub(super) trait StartPrepared<Code, S> {
     );
 }
 
-impl<App, Code, S, Previous, Selector, Head, Tail> StartPrepared<Code, S>
+impl<App, Code, S, Previous, Selector, Head, Tail, Mode, Via> StartPrepared<Code, S, Mode, Via>
     for PreparedRoute<'_, App, Previous, Selector>
 where
     App: HasErrorType,
     S: Stream,
-    Previous: AttachStream<S>,
+    Previous: AttachStream<S, Mode, Via>,
     Selector: HandlerRef<App, Code, Previous::Item, Output: HasFields<Fields = Either<Head, Tail>>>,
     Either<Head, Tail>: Variants<Selector::Output>,
 {

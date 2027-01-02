@@ -1,5 +1,8 @@
 ## Execution checks
 
+Check the handler under its command, then attach the prepared pipe to a
+source. Attachment checks the branch inputs and the stream’s output type.
+
 <details>
 <summary>Check a graph and bind roles in one declaration</summary>
 
@@ -208,8 +211,55 @@ fn attach(app: &App) {
 # }
 ```
 
-A map also receives the whole result. `Validate` accepts a bare `u32`,
-so it cannot consume `Check`'s output.
+</details>
+
+<details>
+<summary>Pass the graph result to a parallel group or map</summary>
+
+Under `Publish`, each branch receives the whole `Result`.
+
+```rust
+# extern crate cgp_core as cgp;
+# mod contract {
+# include!(concat!(env!("CARGO_MANIFEST_DIR"), "/examples/revisions.rs"));
+use cgp_handler::{Computer, ComputerComponent, PipeHandlers};
+
+type Revision = Result<u32, &'static str>;
+type Copies = ParallelHandlers<Product![ReturnInput, ReturnInput]>;
+type Feed = PipeHandlers<Product![Check, Copies]>;
+check_components! {
+    #[check_trait(CheckCopies)]
+    #[check_providers(Copies)]
+    App { HandlerComponent: (Publish, Revision) }
+    #[check_trait(CheckFeed)]
+    #[check_providers(Feed)]
+    <'a> &'a App { ComputerComponent: (Publish, ()) }
+}
+
+type Row = Result<Product![Revision, Revision], &'static str>;
+fn attach(app: &App) -> impl stream::Stream<Item = Row> {
+    Feed::compute(&app, TAG, ()).attach(stream::once(1_u32))
+}
+# }
+```
+
+`Validate` accepts a bare `u32`. It cannot consume `Check`'s output
+as a parallel branch or a map handler.
+
+```compile_fail,E0277
+# extern crate cgp_core as cgp;
+# mod contract {
+# include!(concat!(env!("CARGO_MANIFEST_DIR"), "/examples/revisions.rs"));
+# use cgp_handler::{Computer, PipeHandlers};
+type Checks = ParallelHandlers<Product![ReturnInput, Validate]>;
+type Feed = PipeHandlers<Product![Check, Checks]>;
+# fn require_input<S: stream::Stream, Mode, Via>(_: S, _: impl AttachStream<S, Mode, Via>) {}
+fn attach(app: &App) {
+    let prepared = Feed::compute(&app, TAG, ());
+    require_input(stream::once(1_u32), prepared);
+}
+# }
+```
 
 ```compile_fail,E0277
 # extern crate cgp_core as cgp;
@@ -230,6 +280,87 @@ type Recheck = PipeHandlers<Product![Check, Map<Validate, One>]>;
 
 fn attach(app: &App) {
     let prepared = Recheck::compute(&app, TAG, ());
+    require_input(stream::once(1_u32), prepared);
+}
+# }
+```
+
+</details>
+
+<details>
+<summary>Declare how a source or adapter handles cancellation</summary>
+
+Before a graph or group, bind the source to `Interruptible` only when a
+pending read can be dropped safely. The stream type stays unchanged.
+
+```rust
+# extern crate cgp_core as cgp;
+# mod contract {
+# include!(concat!(env!("CARGO_MANIFEST_DIR"), "/examples/revisions.rs"));
+use cgp_handler::Computer;
+struct Input;
+impl<S: stream::Stream> AttachStream<S> for Input {
+    type Item = S::Item;
+    fn attach(self, source: S) -> impl stream::Stream<Item = Self::Item> { source }
+}
+delegate_and_check_components! {
+    Input {
+        #[check_params((futures_lite::stream::Once<u32>, &'static str, ()))]
+        stream::StreamCancellationComponent: stream::Interruptible,
+    }
+}
+fn attach(app: &App) -> impl stream::Stream<Item = Result<u32, &'static str>> {
+    Check::compute(&app, TAG, Input).attach(stream::once(1_u32))
+}
+# }
+```
+
+Without a cancellation provider, setup can succeed but attaching the
+same source must fail.
+
+```compile_fail,E0277
+# extern crate cgp_core as cgp;
+# mod contract {
+# include!(concat!(env!("CARGO_MANIFEST_DIR"), "/examples/revisions.rs"));
+# use cgp_handler::Computer;
+struct Input;
+impl<S: stream::Stream> AttachStream<S> for Input {
+    type Item = S::Item;
+    fn attach(self, source: S) -> impl stream::Stream<Item = Self::Item> { source }
+}
+# fn require_input<S: stream::Stream, Mode, Via>(_: S, _: impl AttachStream<S, Mode, Via>) {}
+fn attach(app: &App) {
+    let prepared = Check::compute(&app, TAG, Input);
+    require_input(stream::once(1_u32), prepared);
+}
+# }
+```
+
+A typed adapter between a group and the first graph must implement
+`AttachWithMode` to forward the stop signal. Here `Log` can attach an
+ordinary stream but has no way to pass cancellation to the group.
+
+```compile_fail,E0277
+# extern crate cgp_core as cgp;
+# mod contract {
+# include!(concat!(env!("CARGO_MANIFEST_DIR"), "/examples/revisions.rs"));
+use cgp_handler::Computer;
+struct Log<P>(P);
+impl<S: stream::Stream, P, Mode, Via, T, E> AttachStream<S, Mode, Via> for Log<P>
+where
+    P: AttachStream<S, Mode, Via, Item = Result<T, E>>,
+{
+    type Item = Result<T, E>;
+    fn attach(self, source: S) -> impl stream::Stream<Item = Self::Item> {
+        self.0.attach(source)
+    }
+}
+# fn require_input<S: stream::Stream, Mode, Via>(_: S, _: impl AttachStream<S, Mode, Via>) {}
+fn attach(app: &App) {
+    type Copies = ParallelHandlers<Product![ReturnInput]>;
+    type Echo = DagHandlers<Graph![Product![ReturnInput], Product![]]>;
+    let group = Copies::compute(&app, TAG, ());
+    let prepared = Echo::compute(&app, TAG, Log(group));
     require_input(stream::once(1_u32), prepared);
 }
 # }

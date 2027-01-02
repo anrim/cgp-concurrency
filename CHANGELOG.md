@@ -28,28 +28,50 @@ const _: () = Release::check::<App, Publish, Revision, Receipt>();
   with `#[cgp_index]` to remove both limits and
   [export generic graphs](crates/main/cgp-graph/README.md#export-a-generic-graph).
 
-Enable [`cgp-graph/execution`](crates/main/cgp-graph/examples/publish.rs)
-and bind `HandlerComponent: Release`. Choose an `AsyncExecutorComponent`,
+Enable [`cgp-graph/execution`](crates/main/cgp-graph/examples/publish.rs).
+Bind `HandlerComponent: Release`, choose an `AsyncExecutorComponent`,
 provide `cancel: CancellationToken` and implement `CanRaiseError<Cancelled>`.
-Worker jobs need `SendHandler`.
+Worker jobs need `SendHandler`. Inline errors may borrow.
 
-For multiple jobs, set `max_parallelism: NonZeroUsize` per request.
-`Map::<Release>::stream` runs up to `map_limit` requests at once. On
-cancellation it stops reading. Keep polling to finish admitted requests.
-Graphs compose with `PipeHandlers` and `ParallelHandlers`.
-The first error or cancellation stops new jobs for that request.
-Piped graphs wait for active jobs and report the first cause once
-per request, even through a map or filter.
-Cancellation skips queued calls and lets running calls finish.
-Inline graphs can return borrowed errors.
-Existing [`AttachStream<S>`](crates/main/cgp-handler-extra/README.md#build-a-native-stream)
-implementations can feed a graph unchanged. A generic stage can
-[forward results between graphs](crates/main/cgp-graph/README.md#compose-stages)
-with an `Item: Clone` bound when the result is cloneable.
-If a result-only logger precedes a generic stage, use
-`Forwarded<Log>` to carry cancellation through both stages.
-Use CGP’s `PipeHandlers` for nested stages. Attach a source directly
-with `Feed::compute(&&app, tag, ()).attach(source)`.
+- Set `max_parallelism: NonZeroUsize` for multiple jobs per request.
+  Use `Map::<Release>::stream` to overlap up to `map_limit` requests.
+- A job failure or cancellation stops new jobs for that request.
+  Keep polling to drain active work and receive the first cause once.
+- [Compose stages](crates/main/cgp-graph/README.md#compose-stages) with
+  `PipeHandlers`. Attach directly with `Feed::compute(&&app, tag, ()).attach(source)`.
+  Generic adapters can require `Item: Clone` for cloneable results.
+  Use `Forwarded<Log>` before a generic adapter for a result-only logger.
+
+[**Run parallel checks on a feed**](crates/main/cgp-concurrency/README.md#run-checks-on-a-feed)
+with `ParallelHandlers::stream`. Each item yields one ordered product or
+one error. Use `Map<Checks>` to overlap requests and read ready results first.
+
+A group can precede or follow a graph. Each branch receives the whole
+upstream item, including ordinary errors. Cancellation in a graph pipe
+stops intake, skips queued calls and drains active branches. The default
+join preserves a branch failure observed before cancellation.
+
+**Breaking for custom stream stages.** Bind `StreamLifecycleComponent`
+to `Inherit` on ordinary live map jobs, filter predicates and parallel
+branches. For a predicate wrapped in `PromoteRef`, bind the inner handler.
+A generic adapter that forwards its prepared input `P` uses `FromStage<P>`.
+Mapped graphs can feed routes, partitions or either side of a queue.
+
+For a separately attached producer that stops its own intake, start the
+next pipe with `PipeHandlers<Product![stream::DrainResults, Next]>`.
+For an owned map use `map.drain_results().attach(producer)`. A raw source
+can be interrupted even when it shares the cancellation token.
+
+An inline `Queue` can run a parallel group on either side. Let Rust infer
+the attachment path. Callers that specify every type argument to
+`Queue::start` need one more trailing `_`.
+
+Before a graph or parallel group,
+[declare a cancellation policy](crates/main/cgp-graph/README.md#compose-stages)
+on the prepared input. Bind `StreamCancellationComponent` to `Interruptible`
+for disposable reads. For buffered or active work, use `Propagate` and
+implement `ForwardStop`. Typed adapters forwarding a group’s signal need
+`AttachWithMode`. Standalone maps still need no token.
 
 ### Removed
 

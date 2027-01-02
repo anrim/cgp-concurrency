@@ -142,6 +142,28 @@ where
     }
 }
 
+// Only the default selection observes individual branch slots. Keep the
+// empty and nonempty products disjoint from external execution providers.
+pub struct ObservedJoin;
+
+impl<App, Code> crate::parallel::RunGroup<App, Code, Nil, Nil, Nil> for ObservedJoin
+where
+    App: HasAsyncExecutor,
+    App::Executor: BindBranches<App>,
+{
+    type Provider = Join<Nil>;
+}
+
+impl<App, Code, Head, Tail, Inputs, Results>
+    crate::parallel::RunGroup<App, Code, Cons<Head, Tail>, Inputs, Results> for ObservedJoin
+where
+    App: HasAsyncExecutor,
+    App::Executor: BindBranches<App>,
+    Cons<Head, Tail>: StartList<App::Executor, App, Code, Inputs, Output = Results>,
+{
+    type Provider = Join<Cons<Head, Tail>>;
+}
+
 // Fork also checks the list shape, but owns its child and selects its own spawner.
 trait StartList<Exec: BranchContext, App, Code, Inputs>: HandlerList<App, Code, Inputs> {
     fn branches(app: &Exec::Context<App>, inputs: Inputs)

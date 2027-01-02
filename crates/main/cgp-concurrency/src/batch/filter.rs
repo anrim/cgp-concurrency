@@ -25,6 +25,9 @@ use crate::{HasAsyncExecutor, Keep};
 /// Call `Self::stream(&app, tag, source)` with [`crate::StreamPipeline`] in scope
 /// for a live selection. It delivers matches and errors in readiness order,
 /// skips rejections and yields during long runs of immediately ready skips.
+/// A live filter inherits the predicate's lifecycle. Bind
+/// [`crate::stream::StreamLifecycleComponent`] to [`crate::stream::Inherit`]
+/// on ordinary predicates. [`cgp_handler::PromoteRef`] preserves this choice.
 /// Dropping the stream releases its source and cancels outstanding work.
 ///
 /// For an ordered batch over an iterable, call [`Self::filter`] or bind [`AsyncComputerComponent`] for

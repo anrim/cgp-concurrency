@@ -237,12 +237,12 @@ where
     }
 }
 
-impl<App, Code, S, Previous, Group, Assignment> StartPrepared<Code, S>
+impl<App, Code, S, Previous, Group, Assignment, Mode, Via> StartPrepared<Code, S, Mode, Via>
     for PreparedPartition<'_, App, Previous, Group, Assignment>
 where
     App: HasErrorType,
     S: Stream,
-    Previous: AttachStream<S>,
+    Previous: AttachStream<S, Mode, Via>,
     for<'a> Assignment: Handler<App, Code, (&'a Previous::Item, Layout), Output = usize>,
 {
     type Outcome = RouteOutcome<Previous::Item, PartitionId<Group>, PartitionError<App::Error>>;

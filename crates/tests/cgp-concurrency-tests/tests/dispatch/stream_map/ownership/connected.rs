@@ -8,7 +8,9 @@ use cgp::field::impls::UseField;
 use cgp::field::traits::FieldGetter;
 use cgp::prelude::*;
 use cgp_concurrency::prelude::*;
-use cgp_concurrency::stream::{AttachStream, ConnectionOutcome, StageSender, Stream};
+use cgp_concurrency::stream::{
+    AttachStream, ConnectionOutcome, Inherit, StageSender, Stream, StreamLifecycleComponent,
+};
 use cgp_concurrency_tests::{join_notification, try_finish};
 use cgp_handler::{HandlerRef, HandlerRefComponent, PipeHandlers, TryPromote};
 use futures_lite::future::poll_once;
@@ -29,6 +31,8 @@ impl<App, Job> FieldGetter<App, Map<Job, OneAtATime>> for OneAtATime {
     }
 }
 
+delegate_components! { Read { StreamLifecycleComponent: Inherit } }
+
 #[cgp_impl(new Read)]
 impl Handler<Log, GatedItem>
 where
@@ -47,6 +51,8 @@ where
 }
 
 type Record = Result<u8, String>;
+
+delegate_components! { IsError { StreamLifecycleComponent: Inherit } }
 
 #[cgp_impl(new IsError)]
 impl HandlerRef<Log, Record>

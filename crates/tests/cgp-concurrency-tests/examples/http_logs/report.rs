@@ -8,6 +8,7 @@ use std::io;
 
 use cgp::prelude::*;
 use cgp_concurrency::prelude::*;
+use cgp_concurrency::stream::{Inherit, StreamLifecycleComponent};
 use cgp_handler::{PipeHandlers, TryPromote};
 use futures_util::Stream;
 
@@ -29,6 +30,8 @@ pub enum Issue {
     Malformed,
 }
 
+delegate_components! { ReadLine { StreamLifecycleComponent: Inherit } }
+
 #[cgp_impl(new ReadLine)]
 impl<'a, F: Future<Output = io::Result<&'a str>>> Handler<Measure, F>
 where
@@ -48,6 +51,8 @@ pub struct Request<'a> {
     status: u16,
     latency_ms: u32,
 }
+
+delegate_components! { Parse { StreamLifecycleComponent: Inherit } }
 
 #[cgp_impl(new Parse)]
 impl<'a> Handler<Measure, &'a str>
@@ -85,6 +90,8 @@ pub struct Sample {
     pub latency_ms: u32,
     server_error: bool,
 }
+
+delegate_components! { SampleRequest { StreamLifecycleComponent: Inherit } }
 
 #[cgp_impl(new SampleRequest)]
 impl Handler<Measure, Request<'_>>

@@ -208,7 +208,18 @@ async fn branch_result<App: HasErrorType + CanRaiseError<TaskFailure>, T>(
         .unwrap_or_else(|error| Err(App::raise_error(error)))
 }
 
-impl<App, Code, H, Input> StartBranch<App, Code, H, Input> for WorkerExecution
+// A worker queue moves its entire driver between threads. Keep the
+// transfer proof for each pending submission available to that driver.
+pub(crate) trait StartWorker<App: HasErrorType, Code, H: Handler<App, Code, Input>, Input>:
+    BranchContext
+{
+    fn submit(
+        app: impl Borrow<Self::Context<App>>,
+        input: Input,
+    ) -> impl Future<Output = Result<H::Output, App::Error>> + Send;
+}
+
+impl<App, Code, H, Input> StartWorker<App, Code, H, Input> for WorkerExecution
 where
     App: HasErrorType + CanSpawnTask + CanRaiseError<TaskFailure> + Send + Sync + 'static,
     App::Error: Send + 'static,
@@ -216,12 +227,26 @@ where
     Input: Send + 'static,
     H::Output: Send + 'static,
 {
+    fn submit(
+        app: impl Borrow<Arc<App>>,
+        input: Input,
+    ) -> impl Future<Output = Result<H::Output, App::Error>> + Send {
+        let app = app.borrow();
+        let work = worker_handler_task::<H, Code, App, _>(app.clone(), input);
+        branch_result::<App, _>(app.spawn_task(work))
+    }
+}
+
+impl<App, Code, H, Input> StartBranch<App, Code, H, Input> for WorkerExecution
+where
+    App: HasErrorType,
+    H: Handler<App, Code, Input>,
+    Self: StartWorker<App, Code, H, Input>,
+{
     fn start(
         app: impl Borrow<Arc<App>>,
         input: Input,
     ) -> impl Future<Output = Result<H::Output, App::Error>> {
-        let app = app.borrow();
-        let work = worker_handler_task::<H, Code, App, _>(app.clone(), input);
-        branch_result::<App, _>(app.spawn_task(work))
+        Self::submit(app, input)
     }
 }

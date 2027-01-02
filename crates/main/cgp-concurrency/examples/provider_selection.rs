@@ -5,6 +5,8 @@ use core::num::NonZeroUsize;
 use cgp::prelude::*;
 use cgp_concurrency::prelude::*;
 use cgp_concurrency::stream;
+use cgp_concurrency::stream::{Inherit, StreamLifecycleComponent};
+use futures_lite::StreamExt;
 use futures_lite::future::block_on;
 
 #[derive(HasField)]
@@ -21,6 +23,8 @@ impl HasErrorType for Limits {
 }
 
 // Rust checks each implicit field's name and type when the handler is used.
+delegate_components! { CheckBytes { StreamLifecycleComponent: Inherit } }
+
 #[cgp_impl(new CheckBytes)]
 #[use_type(HasErrorType.Error = &'static str)]
 impl Handler<(), &str> {
@@ -38,6 +42,8 @@ impl Handler<(), &str> {
             .ok_or("too many bytes")
     }
 }
+
+delegate_components! { CheckLines { StreamLifecycleComponent: Inherit } }
 
 #[cgp_impl(new CheckLines)]
 #[use_type(HasErrorType.Error = &'static str)]
@@ -76,6 +82,15 @@ fn main() {
         max_lines: 1,
     };
     let documents = ["draft", "first\nsecond", "a longer draft"];
+    let tag = PhantomData::<()>;
+
+    // Run both checks on one document at a time, then overlap two documents.
+    let one = Checks::stream(&limits, tag, stream::iter(documents));
+    let two = Map::<Checks>::stream(&limits, tag, stream::iter(documents));
+    let ordered = block_on(one.collect::<Vec<_>>());
+    let ready = block_on(two.collect::<Vec<_>>());
+    assert_eq!(ready.len(), documents.len());
+    assert!(ordered.iter().all(|result| ready.contains(result)));
 
     // Only the direct caller needs to name Review.
     let direct = block_on(Review::compute_async(
@@ -93,6 +108,7 @@ fn main() {
         ]
     );
     assert_eq!(delegated, direct);
+    assert_eq!(ordered, direct);
     for (text, result) in documents.into_iter().zip(delegated) {
         match result {
             Ok(product![bytes, lines]) => {

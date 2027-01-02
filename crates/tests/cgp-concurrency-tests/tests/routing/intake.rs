@@ -6,6 +6,7 @@ use core::task::Poll;
 
 use cgp::prelude::*;
 use cgp_concurrency::prelude::*;
+use cgp_concurrency::stream::{Inherit, StreamLifecycleComponent};
 use cgp_concurrency_tests::{join_notification, try_finish};
 use cgp_handler::{
     Computer, ComputerComponent, HandlerRef, HandlerRefComponent, PipeHandlers, PromoteRef,
@@ -74,6 +75,8 @@ impl Computer<Serve, Inbox> for stream::Layout {
 
 type Indexed = Partition<(), ByKey<PromoteRef<Select>, OnlyIndex>>;
 
+delegate_components! { <'a> Prepared<'a> { StreamLifecycleComponent: Inherit } }
+
 struct Prepared<'a>(&'a RefCell<Vec<&'static str>>);
 
 #[cgp_impl(new Observe)]
@@ -94,6 +97,8 @@ impl<S: Stream> AttachStream<S> for Prepared<'_> {
         source
     }
 }
+
+delegate_components! { Read { StreamLifecycleComponent: Inherit } }
 
 #[cgp_impl(new Read)]
 impl Handler<Serve, usize> for App<'_> {
