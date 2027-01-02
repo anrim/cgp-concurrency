@@ -1,5 +1,8 @@
 ## Execution checks
 
+Check the handler under its command, then attach the prepared pipe to a
+source. Attachment checks the branch inputs and the stream’s output type.
+
 <details>
 <summary>Check a graph and bind roles in one declaration</summary>
 
@@ -208,9 +211,12 @@ fn attach(app: &App) {
 # }
 ```
 
-Check the group against the graph's whole result under `Publish`.
-The computer prepares the pipe. Attaching a source checks the item
-each branch receives and the product the pipe returns.
+</details>
+
+<details>
+<summary>Pass the graph result to a parallel group or map</summary>
+
+Under `Publish`, each branch receives the whole `Result`.
 
 ```rust
 # extern crate cgp_core as cgp;
@@ -279,9 +285,13 @@ fn attach(app: &App) {
 # }
 ```
 
-A custom source before a graph or parallel group declares how it handles
-cancellation. Use `Interruptible` only if dropping a pending read is safe.
-The source still receives its original stream type.
+</details>
+
+<details>
+<summary>Declare how a source or adapter handles cancellation</summary>
+
+Before a graph or group, bind the source to `Interruptible` only when a
+pending read can be dropped safely. The stream type stays unchanged.
 
 ```rust
 # extern crate cgp_core as cgp;

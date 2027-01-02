@@ -1,13 +1,11 @@
 # Preview a site for publication
 
-A site has sections. Each section contains articles, and each article can
-have several revisions. This example picks the newest approved revision
-of each article and prints the pages and problems in a section report.
-The ordered preview submits all sections as one site request with
-`stream::once`. An open stream of site requests can receive each site's
-ordered reports before the source closes. Everything runs in memory. “Published” counts pages that rendered successfully.
+Select the newest approved revision of each article and report pages
+and issues by section. “Published” means rendered in memory.
 
-Run from the workspace root. The example needs no network connection or runtime features.
+`stream::once` submits the whole site as one request. An open feed can
+return each site’s ordered report before closure. Run from the workspace
+root without network access or runtime features.
 
 ```sh
 cargo run --locked -p cgp-concurrency-tests --no-default-features --example publish_site
@@ -26,9 +24,8 @@ revisions newest first. The example reads them in that order without sorting.
 | `help` | Revision 1 is approved and has a title. The earlier FAQ error does not stop this article. | Render `help@1` as plain text. |
 | `news` | The approval status of revision 2 is unavailable. The search stops before revision 1. | Record the problem with `news@2`. |
 
-The difference between `start` and `faq` matters. A draft lets the search
-continue. Once a revision is approved, a later failure never silently
-publishes an older version.
+A draft continues the search. Approval ends it, even if rendering later
+fails. The preview never falls back to an older approved revision.
 
 ## Expected output
 

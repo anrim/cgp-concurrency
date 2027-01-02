@@ -1,14 +1,13 @@
 # cgp-concurrency-tests
 
-Downstream tests exercise the facade on Tokio and Smol. Shared executor and wake fixtures
-live in `src/`. Keep scenario-specific gates and handlers beside their tests.
+Exercise the public facade inline and on Tokio and Smol. Shared executors
+and wake fixtures live in `src/`. Keep gates and handlers beside each scenario.
 
-The v0.10 acceptance tests exercise the three-source caller, the live HTTP
-preview, the finite report and agreement on the optional leading header. The `dispatch` and other feature suites
-cover scheduling, ownership, cancellation and compatibility. List the release cases with
-`cargo test --locked -p cgp-concurrency-tests --all-features --test acceptance -- --list`.
-The [coverage guide](../../../docs/TESTING.md#caller-coverage) links each workflow
-to its requirements, execution modes and checks.
+- [Caller workflows](#run-the-caller-workflows) cover source conversion,
+  live previews, finite reports and header handling. List them with
+  `cargo test --locked -p cgp-concurrency-tests --all-features --test acceptance -- --list`.
+- [Integration tests](#run-the-integration-tests) cover scheduling, ownership,
+  cancellation and compatibility. See [coverage by requirement](../../../docs/TESTING.md#caller-coverage).
 
 ## Publish without a runtime
 

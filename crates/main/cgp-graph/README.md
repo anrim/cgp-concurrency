@@ -1,8 +1,12 @@
 # cgp-graph
 
-`Graph!` describes which nodes depend on each other. `DagHandlers` checks
-that the handlers fit those connections. Enable `execution` to run the
-same graph on one request or a stream.
+Declare dependencies with `Graph!` and check handler signatures with
+`DagHandlers`. Enable `execution` to run the same graph on one request
+or a stream.
+
+[Check a graph](#check-explicit-dependencies) · [Run it](#run-one-request-or-a-stream) ·
+[Compose stages](#compose-stages) · [Cancellation](#errors-and-cancellation) ·
+[Generic graphs](#export-a-generic-graph)
 
 ## Declare nodes and edges
 
@@ -69,102 +73,91 @@ const _: () = Echo::check::<ErrorOnly<()>, (), u32, u32>();
 
 ## Run one request or a stream
 
-Enable `cgp-graph/execution`. For `app.handle`, bind `HandlerComponent: Release`.
-Bind `AsyncExecutorComponent` to `InlineExecution`, `LocalExecution`
-or `WorkerExecution`.
-Provide `cancel: CancellationToken` and implement `CanRaiseError<Cancelled>`.
-Inline graphs can return errors that borrow from the application.
-For two or more jobs, `max_parallelism: NonZeroUsize` limits active jobs
-within each request. Worker jobs also need `SendHandler`.
+Enable `cgp-graph/execution`. Bind `AsyncExecutorComponent` to
+`InlineExecution`, `LocalExecution` or `WorkerExecution`. Provide
+`cancel: CancellationToken` and implement `CanRaiseError<Cancelled>`.
+For multiple jobs, set `max_parallelism: NonZeroUsize` per request.
+Inline errors may borrow from the application. Worker jobs need `SendHandler`.
 
-- **One request.** `app.handle(tag, revision).await` runs a one-item stream.
-- **A feed.** `Release::stream(&app, tag, revisions)` binds the jobs on the
-  first poll. It yields one `Result` before reading the next revision.
-  The [revision example][revisions] shows how to resume a pending read.
-- **Overlapping requests.** `Map::<Release>::stream(&app, tag, revisions)`
-  runs up to `map_limit` requests at once. Each gets its own job limit.
+| Call | Behavior |
+| --- | --- |
+| `app.handle(tag, revision).await` | One request through a singleton stream. Bind `HandlerComponent: Release` and import `cgp_handler::CanHandle`. |
+| `Release::stream(&app, tag, revisions)` | Bind jobs on first poll. Return one `Result` before pulling again. Import `cgp_concurrency::StreamPipeline`. |
+| `Map::<Release>::stream(&app, tag, revisions)` | Overlap up to `map_limit` requests, each with its own job limit. Deliver ready results first. |
 
-Import `cgp_handler::CanHandle` for `handle` and
-`cgp_concurrency::StreamPipeline` for `Release::stream`.
+The [revision example][revisions] shows how to resume an interrupted read.
+
+### Compose stages
+
+In a stream pipe, the next stage receives the whole item, including
+ordinary errors. In `PipeHandlers<Product![First, Checks, Second]>`,
+each branch of `Checks` receives `First`’s `Result`. `Second` receives
+one group result. Use `ParallelHandlers<Product![First, Second]>` to
+give two graphs the same input.
+
+Use `cgp_handler::PipeHandlers` at every nesting level.
+
+| Attachment | Call |
+| --- | --- |
+| First poll | `Feed::stream(&app, tag, source)` |
+| Immediate | Import `cgp_handler::Computer` and `cgp_concurrency::stream::AttachStream`. Call `Feed::compute(&&app, tag, ()).attach(source)`. |
+| Delegated | Bind `ComputerComponent` on `&App` to `Feed`. Import `CanCompute` and call `(&app).compute(tag, ()).attach(source)`. |
+
+**Before a graph or parallel group**, bind `stream::StreamCancellationComponent`
+on each custom prepared input. The execution checks show the source binding.
+
+- Choose `stream::Interruptible` if a pending read can safely be dropped.
+- For buffered or active work, choose `stream::Propagate` and implement
+  `stream::ForwardStop`. Pass the signal upstream and drain started calls.
+- A `stream::Queue` of maps or filters stops reading at the source and
+  drains accepted items before a graph or group.
+
+**Between graphs**, a generic adapter such as `Fuse` can keep
+`Previous: AttachStream<S>` and `type Item = Previous::Item`. Require
+`Previous::Item: Clone` only for cloneable results. Forward every item,
+including the final error, and end with the input.
+
+Both attachment methods use the same pipe. Maps, filters, groups and
+graphs pass results to each other directly. Use `stream::Forwarded` when
+a result-only logger feeds a generic adapter. Bind `StreamLifecycleComponent`
+to `FromStage<P>` on a prepared adapter that forwards `P` unchanged and to
+`Inherit` on ordinary map jobs, filter predicates and parallel branches.
+
+| Stages | Why |
+| --- | --- |
+| `Checks, Map<H>, FilterMap<F>, Second` | Each stage carries the cancellation mode. |
+| `First, Fuse, Map<Inspect>, Fuse, Second` | The map restores the mode for the second `Fuse`. |
+| `First, Forwarded<Log>, Fuse, Second` | The logger sees the whole result. In reverse order, use `Fuse, Log`. |
+
+For `Log`, declare `type Item = Result<T, E>`. Carry `Mode` and `Via` in
+`AttachStream<S, Mode, Via>`. Implement `stream::AttachWithMode` and
+forward the mode with `attach_mode` so cancellation reaches an earlier group.
+
+### Errors and cancellation
+
+The first job failure or cancellation stops new jobs for that request.
+Even an unused job can fail the request. Keep polling until active jobs
+finish and the first cause is reported once.
+
+| Event | Result |
+| --- | --- |
+| Ordinary error | The next request can succeed. A following map, filter or group may handle the error as data. |
+| `app.cancel.request_cancel()` | `Release::stream` and `Map::<Release>::stream` wake idle readers and stop intake. A pre-cancelled feed reads nothing. A pre-cancelled direct call returns cancellation. |
+| Cancellation during a pull | The item gets a cancellation error without starting its job. Later items stay upstream. |
+| Cancellation in a graph pipe | Maps, filters and groups on either side drain started calls. Queued calls preserve an earlier error or return cancellation. Later graphs skip execution. The default join preserves the first branch failure observed before cancellation. |
+| Dropped read | Resume the same request on the next read. |
+| Dropped stream | Release inline work and request abort of spawned tasks. Drive the executor through cleanup. |
+
 A graph inside `Map`, `Map::owned` or `ParallelHandlers` watches
 `app.cancel`. Keep polling to drain accepted work. A single pipe
 carries this policy across stages automatically.
 
 If you attach a live producer separately, use
-`PipeHandlers<Product![stream::DrainResults, Next]>` for the consumer.
+`PipeHandlers<Product![stream::DrainResults, Next]>` for the consumer
+or `map.drain_results().attach(producer)` for an owned map.
 The producer must share the token, stop its own input and finish draining.
 A raw stream can lose a pending read on cancellation, even if it shares
 the token. Use raw input only when discarding that read is safe.
-
-### Compose stages
-
-`PipeHandlers<Product![First, Second]>` passes the first graph’s result
-to the second. In a stream, the next stage receives the whole item,
-including the `Result` wrapper. `ParallelHandlers<Product![First, Second]>`
-gives both graphs the same input. In `PipeHandlers<Product![First, Checks, Second]>`,
-`Checks` can be a parallel group. Its branches receive the whole result
-of `First`. `Second` receives one result for the group.
-
-Before the first graph or parallel group, bind
-`stream::StreamCancellationComponent` on each custom prepared input.
-Choose `stream::Interruptible` if a pending read can safely be dropped.
-For a stage that buffers requests or owns active work, choose
-`stream::Propagate` and implement `stream::ForwardStop`. Forward the
-signal to the input, skip queued calls and let started calls finish.
-The crate’s **Execution checks** show a complete source binding with
-`execution` enabled.
-
-Between two graphs, a generic stage like `Fuse` can keep
-`Previous: AttachStream<S>` and `type Item = Previous::Item`. It can require
-`Previous::Item: Clone` for cloneable results. Forward every item, including
-the final error, and finish when the input ends.
-
-Use `cgp_handler::PipeHandlers` at every nesting level.
-`Feed::stream(&app, tag, source)` infers map forwarding and attaches on the first poll.
-To attach immediately, import `cgp_handler::Computer` and
-`cgp_concurrency::stream::AttachStream`, then call
-`Feed::compute(&&app, tag, ()).attach(source)`.
-If `&App` delegates `ComputerComponent` to `Feed`, use `CanCompute`
-and call `(&app).compute(tag, ()).attach(source)`.
-
-A prepared `stream::Queue` of maps or filters can precede a graph or group.
-It stops reading at the source and drains accepted items. Maps, filters
-and groups restore forwarding on both attachment paths. For example, use
-`PipeHandlers<Product![First, Fuse, Map<Inspect>, Fuse, Second]>`.
-Bind `StreamLifecycleComponent` to `FromStage<P>` on the prepared adapter
-that wraps `P` and to `Inherit` on ordinary jobs such as `Inspect`.
-
-For a logger `Log` that accepts only results, declare `type Item = Result<T, E>`
-and carry `Mode` and `Via` in `AttachStream<S, Mode, Via>`. Implement
-`stream::AttachWithMode` and forward the mode to the input with
-`attach_mode` so cancellation reaches an earlier group. When `Log` feeds `Fuse`, use
-`PipeHandlers<Product![First, Forwarded<Log>, Fuse, Second]>` with either
-attachment method. With `Fuse` first, plain `Log` works.
-
-A parallel group, map or filter can handle ordinary errors as data.
-On cancellation, running calls finish. Each queued item skips the handler
-and returns its original error or a cancellation error. This also applies
-to maps, filters and groups before the first graph. Cancellation stops
-intake and lets active checks finish. The default join keeps the first branch failure it observed
-before cancellation. Otherwise the graph reports cancellation.
-
-### Errors and cancellation
-
-The first error or cancellation stops new jobs for that request.
-The graph waits for active jobs to finish, then returns that first cause.
-Even a job whose output goes unused can fail the request.
-
-- After an error, the feed can process the next request.
-- If you cancel while the first graph is running, the pipe waits for
-  active jobs, skips the next graph and reports the first cause once.
-- The next read resumes an interrupted request. Dropping the stream
-  releases inline work and requests abort of spawned tasks. Keep driving
-  the executor until cleanup finishes.
-- For both `Release::stream` and `Map::<Release>::stream`,
-  `app.cancel.request_cancel()` stops reads and wakes an idle reader.
-  Keep polling until admitted requests finish. A request pulled during
-  cancellation gets a cancellation error. If already cancelled, a feed
-  reads nothing and a direct call returns the cancellation error.
 
 ## Select handlers by role
 

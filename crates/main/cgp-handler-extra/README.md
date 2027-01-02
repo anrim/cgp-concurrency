@@ -1,14 +1,15 @@
 # cgp-handler-extra
 
-This crate extends upstream `cgp-handler` with reusable handler providers
-and stream construction for `Computer` pipelines. The providers use CGP
-contracts directly and are candidates for upstream contribution. Each runs
-in the calling task, forwards the code tag and needs no executor binding.
-The library uses `cgp-core`, `cgp-handler` and the native stream
-adapters in `futures-lite` with default features disabled.
+Extend `cgp-handler` with providers that run in the calling task, preserve
+the code tag and need no executor. Import them from `cgp_handler_extra`.
+For bounded batches, parallel groups and task ownership, use `cgp-concurrency`.
 
-Import these providers from `cgp_handler_extra`. For bounded batches, parallel
-groups or task ownership, use `cgp-concurrency`. It builds on this crate.
+[Borrow a check](#reuse-a-borrowed-check) · [Match](#choose-the-first-matching-handler) ·
+[Validate](#validate-before-starting-work) · [Build a stream](#build-a-native-stream) ·
+[Accumulate](#accumulate-in-order) · [Search](#search-in-order)
+
+The library uses `cgp-core`, `cgp-handler` and `futures-lite` with default
+features disabled.
 
 ## Reuse a borrowed check
 

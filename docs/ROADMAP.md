@@ -1,17 +1,24 @@
 # Roadmap
 
-[v0.14 Graphs and parallel streams](#v0.14.0-run-dependency-graphs-on-streams){#release-roadmap} ·
-[v0.15 Metrics](#v0.15.0-observe-admission-capacity-and-workload) ·
-[v0.16 Worker pools](#v0.16.0-balance-jobs-across-a-shared-worker-pool) ·
-[v0.17 Diagnostics](#v0.17.0-diagnose-failures-and-trace-work-across-tasks) ·
-[Backlog](#independent-work-by-package) · [Changelog](../CHANGELOG.md#changelog)
-
 [Features]{#feature-outcomes} appear in [dependency order]{#release-dependencies}.
-*S* extends existing behavior. *M* adds logic or integrates components. Both include tests and docs.
+A checked task records implementation. See the [changelog](../CHANGELOG.md#changelog)
+for shipped changes. *S* extends existing behavior. *M* adds logic or
+integrates components. Both include tests and docs.
+
+| Release | Caller outcome |
+| --- | --- |
+| [v0.14](#v0.14.0-run-dependency-graphs-on-streams){#release-roadmap} | Run graphs and parallel checks on a feed. |
+| [v0.15](#v0.15.0-observe-admission-capacity-and-workload) | Find stalls and account for accepted items. |
+| [v0.16](#v0.16.0-balance-jobs-across-a-shared-worker-pool) | Share workers across callers and preserve key order. |
+| [v0.17](#v0.17.0-diagnose-failures-and-trace-work-across-tasks) | Trace failures and cleanup across tasks. |
+| [Backlog](#independent-work-by-package) | Explore unscheduled proposals. |
 
 ## v0.14.0 — Run dependency graphs and parallel handlers on streams {#v0.14.0-run-dependency-graphs-on-streams}
 
-Run one request or a live feed. Use a graph for explicit dependencies and a parallel group for branches that share an input.
+[Declare a graph](#stream-graph-stage) for explicit dependencies or
+[run a parallel group](#parallel-streams) for checks on the same input.
+Follow-up work covers [shared results](#typed-graph) and
+[one limit across nested graphs](#scoped-graph).
 
 ### Declare, check and run DAGs of handlers {#stream-graph-stage}
 

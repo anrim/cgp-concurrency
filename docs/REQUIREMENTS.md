@@ -2,39 +2,57 @@
 
 ## Purpose
 
-This document describes what callers need from CGP Concurrency and the behavior they can expect for each need.
+Use these scenarios to decide whether a change preserves caller-visible behavior.
 
 ## Scope
 
-The requirements cover streams, batches, dependency graphs, coordination within and across services, and visibility into progress and resource use. The [matrix](TRACEABILITY.md#requirements-traceability) distinguishes current checks from planned work, including proposals for the build application and workflow recovery.
+These requirements cover local pipelines and proposed coordination across
+services. The [matrix](TRACEABILITY.md#requirements-traceability) identifies
+existing checks and gaps. See the [roadmap](ROADMAP.md#release-roadmap) for
+planned work and the [changelog](../CHANGELOG.md#changelog) for releases.
 
 ## Intended use
 
-CGP Concurrency is a stream-native asynchronous framework for building distributed streaming applications in Rust. Callers combine handlers into pipelines, limit concurrent work and read results while input is still arriving. The same pipeline can process a live feed, a batch or a single request.
-
-Callers can [define a bounded stream pipeline once](#need-stream-queue)
-and let each application choose where it runs and how many results can
-wait between stages.
-
-A directed acyclic graph (DAG) lets callers connect the producers and consumers of each result. Independent steps can run concurrently. Several requests can follow the same graph at once, with separate limits on active requests and on steps within each request.
+Compose Rust handlers for one request, a batch or a live feed. Use a
+[bounded pipeline](#need-stream-queue) to control how far stages run ahead.
+Use a [dependency graph](#need-graph-topology) when a step can start as soon
+as its inputs arrive. Limit concurrent requests and jobs per request separately.
 
 ## User needs
 
-Each need has an acceptance scenario and a table of requirements. Functional requirements (FR) describe what callers can do and observe. Non-functional requirements (NFR) specify constraints on resource use, responsiveness and compatibility.
+Each **Acceptance** scenario gives a condition and an observable outcome.
+Functional requirements (**FR**) specify behavior. Non-functional requirements
+(**NFR**) constrain resource use, responsiveness or compatibility.
+
+| Topic | Design and implementation | Caller workflows |
+| --- | --- | --- |
+| [Handlers and results](#handlers-and-results) | [Matrix](TRACEABILITY.md#handlers-and-results) | [Coverage](TESTING.md#handlers-and-results) |
+| [Queues and routing](#queues-and-routing) | [Matrix](TRACEABILITY.md#queues-and-routing) | [Coverage](TESTING.md#queues-and-routing) |
+| [Execution and ownership](#execution-and-ownership) | [Matrix](TRACEABILITY.md#execution-and-ownership) | [Coverage](TESTING.md#execution-and-ownership) |
+| [Capacity and worker pools](#capacity-and-worker-pools) | [Matrix](TRACEABILITY.md#capacity-and-worker-pools) | [Coverage](TESTING.md#capacity-and-worker-pools) |
+| [Dependency graphs](#dependency-graphs) | [Matrix](TRACEABILITY.md#dependency-graphs) | [Coverage](TESTING.md#dependency-graphs) |
+| [Service coordination](#service-coordination) | [Matrix](TRACEABILITY.md#service-coordination) | [Coverage](TESTING.md#service-coordination) |
+| [Diagnostics and performance](#diagnostics-and-performance) | [Matrix](TRACEABILITY.md#diagnostics-and-performance) | [Coverage](TESTING.md#diagnostics-and-performance) |
+| [Other proposals](#other-proposals) | [Matrix](TRACEABILITY.md#other-proposals) | [Coverage](TESTING.md#other-proposals) |
+
+## Handlers and results
 
 ### Pass one handler’s result to the next {#need-pipeline .need}
 
-**Acceptance.** Given server A and port text `443`, the report shows A and the number 443. Given A and `invalid`, it still shows A and leaves the port blank.
+**Acceptance.** For server A, `443` produces the number 443 and `invalid` leaves the port blank.
+Both reports retain A.
 
 | Requirement | Type | Expected behavior |
 | --- | --- | --- |
-| [Feed typed results into the next handler]{#req-feed-typed-results-into-the-next-handler .requirement satisfies="need-pipeline"} | FR | The next handler receives the previous handler’s successful output with its declared type. |
-| [Keep individual results available]{#req-keep-individual-results-available .requirement satisfies="need-pipeline"} | FR | When a stage returns individual results as data, the next stage can inspect each value or error. |
+| [Feed typed results into the next handler]{#req-feed-typed-results-into-the-next-handler .requirement satisfies="need-pipeline"} | FR | On success, pass the output to the next handler with its declared type. |
+| [Keep individual results available]{#req-keep-individual-results-available .requirement satisfies="need-pipeline"} | FR | A stage that returns results as data lets its successor inspect each value or error. |
 | [Stop a pipeline on a stage error]{#req-stop-a-pipeline-on-a-stage-error .requirement satisfies="need-pipeline"} | FR | A failed stage returns its error to the caller and skips every later stage. |
 
 ### Choose a handler or reject an item {#need-routing .need}
 
-**Acceptance.** A log collector sends an error entry to the alert service and a routine entry to storage. An oversized error entry reaches neither. The collector recovers it, raises the size limit and retries. The alert service receives it once and storage receives no copy.
+**Acceptance.** Route an error to alerts and a routine entry to storage. Reject an oversized
+error before either handler runs. Recover it, raise the limit and retry. Only the alert service
+receives it, once.
 
 | Requirement | Type | Expected behavior |
 | --- | --- | --- |
@@ -48,16 +66,17 @@ Each need has an acceptance scenario and a table of requirements. Functional req
 
 ### Process records as they arrive on an open stream {#need-open-stream .need}
 
-**Acceptance.** A log viewer displays a warning as it arrives. After the viewer pauses and resumes, it displays the next warning once, without replaying the first or waiting for the feed to close.
+**Acceptance.** Display the first warning on an open feed. Pause and resume. Display the next
+warning once, without replay or waiting for closure.
 
 | Requirement | Type | Expected behavior |
 | --- | --- | --- |
-| [Accept a native stream]{#req-accept-a-native-stream .requirement satisfies="need-open-stream"} | FR | A caller can pass a Rust stream directly. Each item is one request, even when the item is a whole batch. |
-| [Choose how to read a dual source]{#req-choose-how-to-read-a-dual-source .requirement satisfies="need-open-stream"} | FR | When a source supports iteration and streaming, the caller can choose either sequence. An iterable input uses iteration by default. |
-| [Connect a custom stage]{#req-connect-a-custom-stage .requirement satisfies="need-open-stream"} | FR | A caller can feed a named source through a custom stage and read its output. |
-| [Attach the source on first poll]{#req-attach-the-source-on-first-poll .requirement satisfies="need-open-stream"} | FR | The source is attached once, on the first read attempt, even if the reader must wait and retry. |
-| [Release an unread pipeline]{#req-release-an-unread-pipeline .requirement satisfies="need-open-stream"} | FR | Dropping the output before the first read releases the owned source and stages without opening or reading the source. |
-| [Keep a borrowed source with the caller]{#req-keep-a-borrowed-source-with-the-caller .requirement satisfies="need-open-stream"} | FR | A caller may lend the pipeline a source that stays on the caller’s thread while workers process its items. |
+| [Accept a native stream]{#req-accept-a-native-stream .requirement satisfies="need-open-stream"} | FR | Accept a Rust stream directly. Each item is one request, even a whole batch. |
+| [Choose how to read a dual source]{#req-choose-how-to-read-a-dual-source .requirement satisfies="need-open-stream"} | FR | For a source supporting both protocols, default to iteration and allow explicit streaming. |
+| [Connect a custom stage]{#req-connect-a-custom-stage .requirement satisfies="need-open-stream"} | FR | Accept a named source and expose the custom stage’s output. |
+| [Attach the source on first poll]{#req-attach-the-source-on-first-poll .requirement satisfies="need-open-stream"} | FR | Attach once on the first read attempt, even if it returns `Pending`. |
+| [Release an unread pipeline]{#req-release-an-unread-pipeline .requirement satisfies="need-open-stream"} | FR | Dropping an unread pipeline releases the owned source and stages without opening or reading the source. |
+| [Keep a borrowed source with the caller]{#req-keep-a-borrowed-source-with-the-caller .requirement satisfies="need-open-stream"} | FR | A borrowed source stays on the caller’s thread while workers process its items. |
 | [Read and compose a live output stream]{#req-read-and-compose-a-live-output-stream .requirement satisfies="need-open-stream"} | FR | The output can feed another stage or stream adapter before the input closes. |
 | [Wake a waiting stream reader]{#req-wake-a-waiting-stream-reader .requirement satisfies="need-open-stream"} | FR | New input wakes a waiting reader while the feed is still open. |
 | [Avoid extra storage when adapting a source]{#req-avoid-extra-storage-when-adapting-a-source .requirement satisfies="need-open-stream"} | NFR (resource use) | Adapting an owned native stream for pass-through adds no heap allocations through the first read attempt. |
@@ -65,27 +84,29 @@ Each need has an acceptance scenario and a table of requirements. Functional req
 
 ### Run independent checks together {#need-parallel-checks .need}
 
-**Acceptance.** A log reader starts a timestamp check and a byte count on the same entry. The count finishes while the timestamp check waits. The report still shows the timestamp first and the count second. On a feed, a failed entry yields one error and the next entry can still succeed.
+**Acceptance.** Check a timestamp and count bytes on the same log entry. The count finishes
+first but appears second. On a feed, one entry fails once and the next succeeds.
 
 | Requirement | Type | Expected behavior |
 | --- | --- | --- |
 | [Overlap independent branches]{#req-overlap-independent-branches .requirement satisfies="need-parallel-checks"} | FR | With room for both checks, one can finish while the other is still waiting. |
-| [Join results in branch order]{#req-join-results-in-branch-order .requirement satisfies="need-parallel-checks"} | FR | With one matching input per branch, a join returns every value or error in the order the branches were listed. |
-| [Check branch inputs]{#req-check-branch-inputs .requirement satisfies="need-parallel-checks"} | FR | The compiler rejects an input list that does not match the branches. |
+| [Join results in branch order]{#req-join-results-in-branch-order .requirement satisfies="need-parallel-checks"} | FR | Given one matching input per branch, return every value or error in declaration order. |
+| [Check branch inputs]{#req-check-branch-inputs .requirement satisfies="need-parallel-checks"} | FR | Reject mismatched branch inputs at compile time. |
 | [Complete an empty join]{#req-complete-an-empty-join .requirement satisfies="need-parallel-checks"} | FR | Joining zero branches returns an empty result on the first poll. |
 | [Release a dropped join]{#req-release-a-dropped-join .requirement satisfies="need-parallel-checks"} | FR | Dropping a join releases retained results and inline work immediately and requests abort of unfinished spawned branches. |
-| [Report the first listed branch error]{#req-report-the-first-listed-branch-error .requirement satisfies="need-parallel-checks"} | FR | By default, checks on one input return the first error in the listed order only after all checks finish. That failure stops a single-request handler pipe. |
+| [Report the first listed branch error]{#req-report-the-first-listed-branch-error .requirement satisfies="need-parallel-checks"} | FR | By default, wait for every check on the shared input, then report the first listed error. It stops a single-request handler pipe. |
 | [Run parallel checks on a feed]{#req-parallel-feed .requirement satisfies="need-parallel-checks"} | FR | Each input yields one ordered product or one error without closing the feed. A direct group needs no map limit. |
-| [Read one request per group]{#req-parallel-demand .requirement satisfies="need-parallel-checks"} | FR | Pull only on demand. After a dropped read, resume the same group. The next request stays upstream until the caller asks again. Dropping the stream releases the source and stops unfinished branches. |
-| [Compose parallel stream stages]{#req-parallel-pipe .requirement satisfies="need-parallel-checks"} | FR | A graph can precede or follow a parallel group or run as a branch. Direct and lazy attachment pass the whole item, including ordinary errors, under the same command. |
-| [Drain a parallel stage in a graph pipe]{#req-parallel-drain .requirement satisfies="need-parallel-checks"} | FR | On cancellation, skip queued calls and drain started checks before or after a graph, including groups inside maps. Report the first terminal cause once per admitted request and leave the next input unread. |
-| [Limit copies when starting branches]{#req-limit-copies-when-starting-branches .requirement satisfies="need-parallel-checks"} | NFR (resource use) | Each additional branch needs one copy of the shared input. The last branch receives the original. Zero or one branch accepts an input that cannot be copied. |
-| [Bound application copies]{#req-bound-application-copies .requirement satisfies="need-parallel-checks"} | NFR (resource use) | With a borrowed application, an inline join or map uses the original and a spawned join or map clones it once per run. A map that takes ownership shares the supplied application without cloning it. Refilling a slot makes no further application copy. |
+| [Read one request per group]{#req-parallel-demand .requirement satisfies="need-parallel-checks"} | FR | Pull on demand. Resume the same group after an interrupted read. Leave the next request upstream until asked. Dropping the stream releases the source and stops unfinished branches. |
+| [Compose parallel stream stages]{#req-parallel-pipe .requirement satisfies="need-parallel-checks"} | FR | A graph can run before, after or inside a group. Direct and lazy attachment pass the whole item, including ordinary errors, under the same command. |
+| [Drain a parallel stage in a graph pipe]{#req-parallel-drain .requirement satisfies="need-parallel-checks"} | FR | On cancellation, skip queued calls and drain started checks before or after a graph, including nested groups and groups inside mapped pipes. Report the first terminal cause once per admitted request and leave the next input unread. |
+| [Limit copies when starting branches]{#req-limit-copies-when-starting-branches .requirement satisfies="need-parallel-checks"} | NFR (resource use) | Give the last branch the original input and each additional branch one copy. Zero or one branch accepts non-cloneable inputs. |
+| [Bound application copies]{#req-bound-application-copies .requirement satisfies="need-parallel-checks"} | NFR (resource use) | For a borrowed application, inline joins and maps use the original. Spawned joins and maps clone it once per run. An owned map shares its application without cloning. Refills add no clones. |
 | [Bound the size of an inline join]{#req-bound-the-size-of-an-inline-join .requirement satisfies="need-parallel-checks"} | NFR (resource use) | For 1 KiB results, doubling an inline join from 4 to 8 or 8 to 16 branches increases its size by a factor of at most 2.5. |
 
 ### Read results as they become ready {#need-live-results .need}
 
-**Acceptance.** With two log reads pending, a monitor displays the second request’s latency before the feed closes. When the first read later fails, the monitor reports that error once.
+**Acceptance.** Start two log reads. Display the second request’s latency while the first waits
+and the feed stays open. Report the first read’s later failure once.
 
 | Requirement | Type | Expected behavior |
 | --- | --- | --- |
@@ -106,7 +127,8 @@ Each need has an acceptance scenario and a table of requirements. Functional req
 
 ### Get a report in input order {#need-ordered-report .need}
 
-**Acceptance.** An analyst reads files A, B and C concurrently. C and B finish before A fails. The report lists A’s error, then B’s lines and C’s lines, each once.
+**Acceptance.** Read files A, B and C concurrently. C and B finish before A fails. Report A’s
+error, B’s lines and C’s lines once, in that order.
 
 | Requirement | Type | Expected behavior |
 | --- | --- | --- |
@@ -121,11 +143,12 @@ Each need has an acceptance scenario and a table of requirements. Functional req
 
 ### Stop reading once the answer is known {#need-search .need}
 
-**Acceptance.** An operator searches an open log containing a warning followed by two errors. The first search returns the first error while the log is open. A second search starts at the second error.
+**Acceptance.** Search an open log with one warning followed by two errors. Return the first
+error immediately. Resume at the second error.
 
 | Requirement | Type | Expected behavior |
 | --- | --- | --- |
-| [Stop at the decisive item]{#req-stop-at-the-decisive-item .requirement satisfies="need-search"} | FR | A first-match or any-match search stops on the first match. An all-match search stops on the first mismatch. The decisive item is consumed and the next stays unread. |
+| [Stop at the decisive item]{#req-stop-at-the-decisive-item .requirement satisfies="need-search"} | FR | First-match and any-match consume the first match. All-match consumes the first mismatch. Leave the next item unread. |
 | [Stop a search on error]{#req-stop-a-search-on-error .requirement satisfies="need-search"} | FR | If a check returns an error, the search returns that error and leaves the next item unread. |
 | [Interrupt a pending search]{#req-interrupt-a-pending-search .requirement satisfies="need-search"} | FR | While a check waits, the search leaves the next item unread even if the caller abandons the search. |
 | [Interrupt a ready search]{#req-interrupt-a-ready-search .requirement satisfies="need-search"} | NFR (responsiveness) | With 16,384 immediately ready nonmatches, the caller can interrupt a first-match search after it makes progress and before it reads the last item. The borrowed source resumes at the first unread item. |
@@ -134,7 +157,9 @@ Each need has an acceptance scenario and a table of requirements. Functional req
 
 ### Pair, expand or group items and trace failures {#need-grouping .need}
 
-**Acceptance.** An analyst pairs file names with their contents, expands each file into lines and separates warnings from other entries. Both lists preserve input order. A failed file is identifiable by its original position, even if a later file finished first.
+**Acceptance.** Pair file names with contents, expand files into lines and separate warnings.
+Preserve input order in both lists. Identify a failed file by its original position even if a
+later file finished first.
 
 | Requirement | Type | Expected behavior |
 | --- | --- | --- |
@@ -147,7 +172,8 @@ Each need has an acceptance scenario and a table of requirements. Functional req
 
 ### Summarize a stream {#need-summary .need}
 
-**Acceptance.** A batch report and a live report over the same six HTTP log entries each count one malformed entry and four groups. Both report two requests to `GET /cart` totaling 200 ms in the same minute.
+**Acceptance.** Process six HTTP entries as a batch and a live feed. Both reports show one
+malformed entry, four groups and two `GET /cart` requests totaling 200 ms in the same minute.
 
 | Requirement | Type | Expected behavior |
 | --- | --- | --- |
@@ -160,9 +186,12 @@ Each need has an acceptance scenario and a table of requirements. Functional req
 | [Yield during long folds]{#req-yield-during-long-folds .requirement satisfies="need-summary"} | NFR (responsiveness) | With 16,384 immediately ready items and steps, each poll processes fewer than 8,192 items. Every pause follows progress and wakes the caller. Resuming without new input gives the same total as an uninterrupted fold. |
 | [Bound array storage for a fold]{#req-bound-array-storage-for-a-fold .requirement satisfies="need-summary"} | NFR (resource use) | For an owned array of 4,096 signed 32-bit integers, the direct fold future occupies less than the equivalent stream fold future plus 8,192 bytes. Both use the same accumulator and step. |
 
+## Queues and routing
+
 ### Recover an item when its receiver closes {#need-send-recovery .need}
 
-**Acceptance.** An inbox closes with A queued, B waiting for space and C unread. The receiver can read A once. The sender gets B back and can resume the batch at C.
+**Acceptance.** Close an inbox with A queued, B waiting and C unread. The receiver drains A
+once. The sender recovers B and resumes at C.
 
 | Requirement | Type | Expected behavior |
 | --- | --- | --- |
@@ -172,7 +201,9 @@ Each need has an acceptance scenario and a table of requirements. Functional req
 
 ### Finish or stop connected stages together {#need-connected-stages .need}
 
-**Acceptance.** A reader gets one item from each of two open feeds. With owned stages, the reader pauses while both feeds fill their queues. Closing the left feed drains its queued records once, and a new right-hand record still arrives. If either stage on the right fails, the reader keeps that record. The caller can interrupt the wait for shutdown, resume it and receive the original error once both stages exit.
+**Acceptance.** Read once from each of two open feeds. Pause while both owned queues fill. Close
+and drain the left feed once. Keep the next right record even if either right stage then fails.
+Interrupt and resume the shutdown wait. Receive the original error after both stages exit.
 
 | Requirement | Type | Expected behavior |
 | --- | --- | --- |
@@ -180,48 +211,45 @@ Each need has an acceptance scenario and a table of requirements. Functional req
 | [Stop waiting for unread output]{#req-stop-waiting-for-unread-output .requirement satisfies="need-connected-stages"} | FR | A normal shutdown wait stays pending while output remains unread. The caller can keep reading to finish or cancel to release the unread output and await both exits. |
 | [Drain feeds independently]{#req-drain-feeds-independently .requirement satisfies="need-connected-stages"} | FR | A reader can drain one closed feed and continue reading the other. Merging preserves the order each feed emits and ends only after both drain. |
 | [Select connection execution]{#req-select-connection-execution .requirement satisfies="need-connected-stages"} | FR | Changing the application’s executor binding runs the same connection inline, on a local executor or on a worker without changing the stage definitions. A nested map can use a different context. |
-| [Advance owned stages while reading pauses]{#req-advance-owned-stages-while-reading-pauses .requirement satisfies="need-connected-stages"} | FR | Once started on a running executor, both owned stages can advance without the caller polling the reader or the shutdown wait. Each stops when it needs input or reaches its limit and can resume when input or capacity becomes available. |
+| [Advance owned stages while reading pauses]{#req-advance-owned-stages-while-reading-pauses .requirement satisfies="need-connected-stages"} | FR | On a running executor, owned stages progress without reader or shutdown polls. Each pauses for missing input or capacity and can resume when it returns. |
 | [Wake the peer after a stage fails]{#req-wake-the-peer-after-a-stage-fails .requirement satisfies="need-connected-stages"} | FR | A stage failure wakes its blocked peer without a separate signal from the caller. |
 | [Release pending work after producer failure]{#req-release-pending-work-after-producer-failure .requirement satisfies="need-connected-stages"} | FR | If the producer fails, the connection stops taking input and releases queued items and unfinished or undelivered work once. Readers and external destinations keep what they already received. |
 | [Report early consumer exit]{#req-report-early-consumer-exit .requirement satisfies="need-connected-stages"} | FR | If the consumer finishes successfully with input outstanding, the producer wakes. If this exit starts shutdown, the caller receives a distinct downstream-closed outcome after both stages exit. |
-| [Recover from an abandoned connection]{#req-recover-from-an-abandoned-connection .requirement satisfies="need-connected-stages"} | FR | Dropping the consumer’s input releases queued items immediately, even if the consumer still has a final result to deliver. Consumer failure or early exit also releases any remaining input. Awaiting a failed send returns the unsent item. Dropping the send releases it. A borrowed source resumes at the first unread item. |
+| [Recover from an abandoned connection]{#req-recover-from-an-abandoned-connection .requirement satisfies="need-connected-stages"} | FR | Dropping the consumer input releases queued items immediately, even with a final result pending. Failure or early exit releases remaining input. Await a failed send to recover its item. Dropping the send releases it. Resume a borrowed source at the first unread item. |
 | [Resume interrupted forwarding]{#req-resume-interrupted-forwarding .requirement satisfies="need-connected-stages"} | FR | Dropping a forward while its send is blocked releases the pending item once. Accepted items stay queued. The producer can reuse the same sender and resume the borrowed source at its first unread item. |
 | [Bound the queue between stages]{#req-bound-the-queue-between-stages .requirement satisfies="need-connected-stages"} | NFR (resource use) | A positive queue limit counts successful sends until receipt. At capacity a serial producer may hold one unsent item and must leave the next input unread. |
 | [Yield during continuous forwarding]{#req-yield-during-continuous-forwarding .requirement satisfies="need-connected-stages"} | NFR (responsiveness) | With 16,384 ready inputs, room for all of them and a paused consumer, inline forwarding yields and wakes the caller after progress and before exhausting the source. Stopping leaves the borrowed source at its first unread item. |
-| [Bound adjacent stages independently]{#req-bound-adjacent-stages-independently .requirement satisfies="need-connected-stages"} | NFR (resource use) | Each map counts a job from admission, even before it starts, until the map yields its result, observes a skip or discards the job. A pending send, accepted queue entries and unread connection output count separately from each map’s limit. |
+| [Bound adjacent stages independently]{#req-bound-adjacent-stages-independently .requirement satisfies="need-connected-stages"} | NFR (resource use) | Each map counts a job from admission through yield, skip or discard, including time before it starts. Count pending sends, queued items and unread connection output separately. |
 | [Pause a producer with a result waiting]{#req-pause-a-producer-with-a-result-waiting .requirement satisfies="need-connected-stages"} | NFR (resource use) | When the output queue is full, a producer may hold one result outside the processing limit. It takes no further results until that send completes. |
 | [Resume a connection read]{#req-resume-a-connection-read .requirement satisfies="need-connected-stages"} | FR | Dropping a pending read leaves the connection usable. Its next item can still be read once. |
 | [Resume a connection shutdown wait]{#req-resume-a-connection-shutdown-wait .requirement satisfies="need-connected-stages"} | FR | Interrupting the wait for shutdown leaves the owner able to resume it and receive the same terminal outcome once. |
 | [Stop a blocked connection]{#req-stop-a-blocked-connection .requirement satisfies="need-connected-stages"} | FR | When cancellation starts shutdown, the connection stops intake and wakes blocked senders and receivers. The caller’s wait completes only after both stages exit. |
 | [Account for items after cancellation]{#req-account-for-items-after-cancellation .requirement satisfies="need-connected-stages"} | FR | Records already delivered to a reader or accepted by a caller-owned destination stay with the recipient. When cancellation starts shutdown, it releases the connection’s queued items, pending sends, outstanding results and occupied slots. The next input stays unread. |
 | [Release a dropped connection]{#req-release-a-dropped-connection .requirement satisfies="need-connected-stages"} | FR | Dropping the owner releases inline work immediately and requests abort of spawned work. Spawned cleanup completes as the executor runs. |
-| [Report the first terminal cause]{#req-report-the-first-terminal-cause .requirement satisfies="need-connected-stages"} | FR | The first cause the connection records determines the outcome, whether it is a stage error, early consumer exit or cancellation. After both stages exit, the caller receives that outcome unchanged, including the original error if a stage failed first. |
+| [Report the first terminal cause]{#req-report-the-first-terminal-cause .requirement satisfies="need-connected-stages"} | FR | After both stages exit, report the first recorded stage error, early consumer exit or cancellation unchanged. |
 | [Continue past a connected item error]{#req-continue-past-a-connected-item-error .requirement satisfies="need-connected-stages"} | FR | An item error occupies a map slot until the map yields or discards it. The next stage receives the complete result, including the error. The caller can still receive later items on the same connection. |
 
 ### Define a bounded stream pipeline once {#need-stream-queue .need}
 
-**Acceptance.** A log reader declares
-`type Logs = stream::Queue<Map<Decode>, Map<Report>>;`.
-With one queue slot, a malformed line produces an item error.
-The next valid line produces `HTTP 200` before the feed closes. After
-closure the reader drains the feed and gets one successful outcome.
+**Acceptance.** Declare `type Logs = stream::Queue<Map<Decode>, Map<Report>>;`
+with one queue slot. Read an error for a malformed line, then `HTTP 200`
+before closure. Drain the feed and receive one successful shutdown outcome.
 
 The [connection rules](#need-connected-stages) govern execution, ordering,
 backpressure and shutdown for this pipeline.
 
 | Requirement | Type | Expected behavior |
 | --- | --- | --- |
-| [Declare queued stages at the type level]{#req-declare-queued-stages .requirement satisfies="need-stream-queue"} | FR | A caller names two stream stages and their bounded handoff in one CGP provider type. Either stage can be a `Map`, `Filter` or `FilterMap` that accepts its input type. Both stages receive the caller’s code tag. The same type works across application executor bindings. |
+| [Declare queued stages at the type level]{#req-declare-queued-stages .requirement satisfies="need-stream-queue"} | FR | One CGP provider names two compatible `Map`, `Filter` or `FilterMap` stages and their bounded handoff. Both receive the caller’s tag. Changing executor bindings preserves the type. |
 | [Configure a stream queue]{#req-configure-a-stream-queue .requirement satisfies="need-stream-queue"} | FR | Setup reads one positive capacity from the application for the run. The caller can use the default field or supply a getter keyed by the queue type. Changing capacity leaves both map limits unchanged. |
-| [Start a queue with a connection owner]{#req-start-a-stream-queue .requirement satisfies="need-stream-queue"} | FR | `Logs::start(&app, tag, lines)` returns one owner. The caller can read results, wait for both stages to finish or cancel without draining unread output. Inline stages can borrow the application. After starting local or worker stages the caller can drop the setup application while the executor keeps running. |
-| [Compose a queue in a stream pipeline]{#req-compose-a-stream-queue .requirement satisfies="need-stream-queue"} | FR | Inside `PipeHandlers`, `Logs` receives the previous stage’s output and passes its results to the next stage, which can be another queue. The first poll starts reading. Dropping the pipe stops source reads and releases both queues. With nested queues, the outer owner can cancel all stages. Its wait reports the first cause, including an inner task failure, once all stages exit. |
+| [Start a queue with a connection owner]{#req-start-a-stream-queue .requirement satisfies="need-stream-queue"} | FR | `Logs::start(&app, tag, lines)` returns one owner for reads, waits and cancellation without draining unread output. Inline stages can borrow `app`. Local and worker stages can outlive it on a running executor. |
+| [Compose a queue in a stream pipeline]{#req-compose-a-stream-queue .requirement satisfies="need-stream-queue"} | FR | In `PipeHandlers`, `Logs` starts reading its predecessor on first poll and feeds the next stage, including another queue. Drop stops reads and releases both queues. The outer owner can cancel all stages. After all exit, its wait reports the first cause, including inner task failure. |
 
 ### Reuse a check without giving up the input {#need-borrowed-promotions .need}
 
-**Acceptance.** A gateway gets the same destination from a borrowed check
-and its async form. Propagate a missing-path error. On a separate call,
-inspect the error as data and explicitly choose a producer default.
-Correct the original request and retry.
+**Acceptance.** A gateway’s borrowed check and its async form choose the same destination.
+Propagate a missing-path error on one call. On another, inspect it as data and select a producer
+default. Correct the original request and retry.
 
 Each conversion uses a provider type in `cgp-handler-extra`. Propagating
 a `Result<T, E>` requires the application's error type `E`.
@@ -247,13 +275,11 @@ a `Result<T, E>` requires the application's error type `E`.
 
 ### Choose the first matching handler {#need-ordered-match .need}
 
-**Acceptance.** Rollback and preview both apply. Select rollback without
-checking preview. Disable rollback, then try a preview and an ordinary
-request. Declare the policy in Rust and HyperShell. Both forms give
-the same type and agree with a native `match` in all three cases.
-If the preview guard or arm fails, return its error without running the
-default. The caller can reuse the request. For a boolean decision, use
-the same rules to keep an item or choose which handler receives it.
+**Acceptance.** When rollback and preview match, rollback wins without checking preview. Disable
+rollback and try preview and ordinary requests. Rust and HyperShell produce the same type and
+agree with native `match` in all three cases. A failed preview guard or arm returns its error,
+skips the default and leaves the request reusable. Reuse a boolean policy for selection and
+routing.
 
 | Requirement | Type | Expected behavior |
 | --- | --- | --- |
@@ -277,13 +303,14 @@ the same rules to keep an item or choose which handler receives it.
 
 ### Route an open feed to bounded outputs {#need-stream-routing .need}
 
-**Acceptance.** A collector uses [ordered matching](#need-ordered-match) in a typed route with overlapping rules
-and a catch-all. Read from two named outputs before closing the feed.
-With A queued, fail selection for B or close its destination. Recover B
-with its error. Cancelling while B waits releases it instead. In each
-case drain accepted entries, including A, and restart on the same input
-at C. Separately drop the receiver and see A released while the sender
-is still live. On normal closure with C buffered, receive A, B and C once in order.
+**Acceptance.** Read two named outputs on an open feed using
+[ordered matching](#need-ordered-match), overlapping rules and a default.
+
+- With A queued, fail selection for B or close its destination. Recover B
+  with its error. Cancellation while B waits releases it. In all three
+  cases drain A and resume at C.
+- Drop the receiver while the sender lives. A is released.
+- Close normally with C buffered. Receive A, B and C once in order.
 
 | Requirement | Type | Expected behavior |
 | --- | --- | --- |
@@ -295,7 +322,7 @@ is still live. On normal closure with C buffered, receive A, B and C once in ord
 | [Compose a terminal route]{#req-compose-stream-route .requirement satisfies="need-stream-routing"} | FR | End a tagged pipe of compatible maps, filters, filter-maps or queues with a route. The selector receives each complete yielded item, including item errors. Each output is a native stream usable by Rust adapters or another map. |
 | [Configure bounded outputs]{#req-configure-route-capacity .requirement satisfies="need-stream-routing"} | FR | Read one positive capacity per run from the application at setup. Every output gets that many slots. Changing it leaves map limits and intermediate queues unchanged. |
 | [Deliver while the feed stays open]{#req-live-route .requirement satisfies="need-stream-routing"} | FR | Polling the owner alongside the readers delivers a selected item without waiting for another input or input closure. |
-| [Start routing on demand]{#req-route-lazy-start .requirement satisfies="need-stream-routing"} | FR | Prepare a standalone route or terminal pipe once. Attach once on the first input poll. If the first wait poll observes all readers closed, finish without attachment, upstream starts or reads. Cancellation or drop before polling closes the outputs without attachment. |
+| [Start routing on demand]{#req-route-lazy-start .requirement satisfies="need-stream-routing"} | FR | Prepare a route or terminal pipe once. Attach once on first input poll. If the first wait poll finds all readers closed, finish without attachment, starts or reads. Pre-poll cancellation or drop closes outputs without attachment. |
 | [Take a named receiver once]{#req-take-route-output .requirement satisfies="need-stream-routing"} | FR | A caller can take each receiver by destination in any order. Taking it again yields no receiver. |
 | [Resume after an output search]{#req-route-search .requirement satisfies="need-stream-routing"} | FR | A match or search error on a lent output leaves the next unread item with the reader. The caller can resume or close and drain it. A search error alone never fails the router. |
 | [Hold an untaken receiver]{#req-untaken-output .requirement satisfies="need-stream-routing"} | FR | An untaken receiver can buffer up to its configured capacity. Taking and draining it permits the blocked send to finish. |
@@ -304,11 +331,11 @@ is still live. On normal closure with C buffered, receive A, B and C once in ord
 | [Deliver each item to its selected output]{#req-deliver-each-item-to-its-selected-output .requirement satisfies="need-stream-routing"} | FR | Invoke the chosen policy once per item. A blocked send keeps its destination. Acceptance transfers the original item to that output. A retained receiver can read it exactly once even after the router stops. |
 | [Report a routing check failure]{#req-report-a-routing-check-failure .requirement satisfies="need-stream-routing"} | FR | A failed guard or selector stops routing and returns the exact item yielded to the router, including any upstream error, separately from the selection error. No output receives that item and the next router input stays unread. |
 | [Keep each output in arrival order]{#req-keep-each-output-in-arrival-order .requirement satisfies="need-stream-routing"} | FR | Each output preserves the order of items arriving at the router, including across keys. A preceding concurrent stage can change that arrival order. |
-| [Drain routed outputs after input closes]{#req-drain-routed-outputs-after-input-closes .requirement satisfies="need-stream-routing"} | FR | When the source closes normally, the router waits for space to send the pending item, routes any remaining input and closes its outputs to further sends. Readers receive each item once in arrival order, then see the end of their output. |
-| [Pause intake at a full output]{#req-pause-intake-at-a-full-output .requirement satisfies="need-stream-routing"} | NFR (resource use) | With capacity one, A queued, B waiting and C available, the router holds at most one item across selection and sending. The next input stays unread while other outputs can drain. While routing continues, freeing a slot delivers the waiting item once. |
+| [Drain routed outputs after input closes]{#req-drain-routed-outputs-after-input-closes .requirement satisfies="need-stream-routing"} | FR | On normal closure, wait for room, send the pending item, route the remaining input and close outputs. Readers drain each item once in arrival order, then see EOF. |
+| [Pause intake at a full output]{#req-pause-intake-at-a-full-output .requirement satisfies="need-stream-routing"} | NFR (resource use) | With one slot, A queued and B waiting, hold at most one item (B) across selection and sending. Leave C unread. Other outputs can drain. If routing continues, freeing a slot delivers B once. |
 | [Account for a router item at shutdown]{#req-account-for-a-router-item-at-shutdown .requirement satisfies="need-stream-routing"} | FR | If cancellation wins, release the pending item once and close all sending endpoints before the cancellation call returns, even when idle or never polled again. Dropping the owner has the same effect. Leave the next input unread. |
 | [Report destination closure]{#req-report-destination-closure .requirement satisfies="need-stream-routing"} | FR | When the chosen output refuses a send, return the original item and its selected destination once, even after a policy change. Leave the next input unread. Closing one unselected output leaves other outputs usable. |
-| [Finish when all outputs close]{#req-idle-outputs-closed .requirement satisfies="need-stream-routing"} | FR | Once every receiver closes or drops, wake the idle router without another input. Closure observed before a read wins even with a ready item. A suspended selection keeps its item until it resolves or the caller cancels or drops the owner. |
+| [Finish when all outputs close]{#req-idle-outputs-closed .requirement satisfies="need-stream-routing"} | FR | Closing or dropping the last receiver wakes an idle router. Closure observed before a read wins over ready input. A suspended selection retains its item until resolution, cancellation or owner drop. |
 | [Settle a read racing the last output closure]{#req-route-poll-close .requirement satisfies="need-stream-routing"} | FR | If the last output closes during an input poll, select a yielded item once and return it with the selection error or refused destination. Honor EOF as exhaustion. After a pending poll, report closure without a second read. |
 | [Stop during a long filter scan]{#req-route-skip-yield .requirement satisfies="need-stream-routing"} | NFR (responsiveness) | Close the last output on the first of 4,096 ready skips in an inline `FilterMap` at limit one. Yield before scanning the whole prefix. After yielding, finish without another raw read or a selector call. |
 | [Release a panicking selection]{#req-route-unwind .requirement satisfies="need-stream-routing"} | FR | A selector panic unwinds on the caller. Dropping the owner releases the held item and senders. Retained readers can drain accepted items. No item or outcome is returned for the panic. |
@@ -320,13 +347,10 @@ is still live. On normal closure with C buffered, receive A, B and C once in ord
 
 ### Keep related items on one partition {#need-stream-partition .need}
 
-**Acceptance.** Interleave revisions of three articles over two bounded
-partitions. Read one before input closes. Pause one partition, then
-resume. Each article stays on one partition and both readers see their
-assigned revisions in arrival order, including two articles sharing a
-partition. Change the configured seed mid-run and keep the original
-assignments. Start a smaller run and reject an old index outside its
-range. Apply the [router shutdown rules](#need-stream-routing).
+**Acceptance.** Interleave three articles on two bounded partitions. Read before closure, pause
+one partition and resume. Keep each article on one partition and preserve arrival order even for
+colliding keys. Changing the seed leaves this run unchanged. A smaller run rejects a stale
+out-of-range index. Apply the [router shutdown rules](#need-stream-routing).
 
 | Requirement | Type | Expected behavior |
 | --- | --- | --- |
@@ -340,9 +364,12 @@ range. Apply the [router shutdown rules](#need-stream-routing).
 | [Wait for the assigned partition]{#req-partition-full .requirement satisfies="need-stream-partition"} | FR | When the chosen partition is full the pending item stays assigned to it, even with other slots free. Preserve arrival order across colliding keys. |
 | [Settle a stopped partitioned feed]{#req-partition-stop .requirement satisfies="need-stream-partition"} | FR | Extraction errors and invalid assignments stop the run and return the original item. Distinguish the extraction error from an out-of-range index with its configured count. Partitions share the routing shutdown rules. |
 
+## Execution and ownership
+
 ### Build with the runtimes the application uses {#need-runtime-choice .need}
 
-**Acceptance.** A log parser builds with handler extensions alone. A service using only Tokio can add concurrency with no Smol dependency. The same choice works for a Smol service without Tokio.
+**Acceptance.** Build a log parser with handler extensions alone, a Tokio service without Smol
+and a Smol service without Tokio.
 
 | Requirement | Type | Expected behavior |
 | --- | --- | --- |
@@ -353,7 +380,9 @@ range. Apply the [router shutdown rules](#need-stream-routing).
 
 ### Choose where work runs {#need-execution-placement .need}
 
-**Acceptance.** Given one 40 ms HTTP request, the same report returns one request totaling 40 ms inline and on both local and worker executors for Tokio and Smol. The borrowed source stays on the caller’s thread in all five cases.
+**Acceptance.** One 40 ms HTTP record yields one request totaling 40 ms inline and on Tokio and
+Smol local and worker executors. The borrowed source stays on the caller’s thread in all five
+modes.
 
 | Requirement | Type | Expected behavior |
 | --- | --- | --- |
@@ -365,7 +394,8 @@ range. Apply the [router shutdown rules](#need-stream-routing).
 
 ### Change how an application runs the same pipeline {#need-execution-policy .need}
 
-**Acceptance.** A developer runs the same two-word report with ordinary execution and with group counting enabled. Both return the same report and count two words. The second run records exactly one group.
+**Acceptance.** Run the same two-word report with and without group counting. Both reports count
+two words. Only the instrumented run records one group.
 
 | Requirement | Type | Expected behavior |
 | --- | --- | --- |
@@ -380,7 +410,8 @@ range. Apply the [router shutdown rules](#need-stream-routing).
 
 ### Run blocking work without tying up the executor {#need-blocking-work .need}
 
-**Acceptance.** While a file read is blocked, the service completes another request. After the read resumes, the caller gets the byte count. A read of a missing file returns the original file error.
+**Acceptance.** Complete another request during a blocked file read. Resume the read and return
+the byte count. Preserve the original error for a missing file.
 
 | Requirement | Type | Expected behavior |
 | --- | --- | --- |
@@ -395,7 +426,8 @@ range. Apply the [router shutdown rules](#need-stream-routing).
 
 ### Own a task and await its outcome {#need-owned-task .need}
 
-**Acceptance.** A service starts a log watcher and asks it to stop. While the watcher is still closing its log, the wait stays pending. The service can interrupt the wait, resume it and receive the watcher’s final outcome once.
+**Acceptance.** Ask a log watcher to stop. The wait stays pending while it closes the log.
+Interrupt and resume the wait. Receive the final outcome once.
 
 | Requirement | Type | Expected behavior |
 | --- | --- | --- |
@@ -409,21 +441,39 @@ range. Apply the [router shutdown rules](#need-stream-routing).
 | [Report a spawned handler failure]{#req-report-a-spawned-handler-failure .requirement satisfies="need-owned-task"} | FR | A task failure in a spawned handler reaches the caller as an application error. |
 | [Propagate an inline panic]{#req-propagate-an-inline-panic .requirement satisfies="need-owned-task"} | FR | With unwinding enabled, a panic in an inline handler reaches the caller. Dropping the interrupted operation releases its work. |
 
+### Account for every job in a group at shutdown {#need-job-group .need}
+
+**Acceptance.** Stop the log and metrics groups with one request. The log group finishes while a
+metrics job is stopping. Each wait returns one outcome per job in declaration order.
+
+| Requirement | Type | Expected behavior |
+| --- | --- | --- |
+| [Collect each job outcome]{#req-collect-each-job-outcome .requirement satisfies="need-job-group"} | FR | Waiting for a group returns one outcome per job in the listed order even if one job panics. |
+| [Wait after the submitter exits]{#req-wait-after-the-submitter-exits .requirement satisfies="need-job-group"} | FR | A caller can await a group after its submitter exits, including when a job runs an entire pipeline. |
+| [Accept an empty group]{#req-accept-an-empty-group .requirement satisfies="need-job-group"} | FR | An empty group succeeds with zero outcomes even if cancellation was already requested. |
+| [Defer group submission]{#req-defer-group-submission .requirement satisfies="need-job-group"} | FR | Fallible submission offers jobs in the listed order beginning on the first poll. Dropping it earlier submits none. |
+| [Clean up a partially accepted group]{#req-clean-up-a-partially-accepted-group .requirement satisfies="need-job-group"} | FR | Refusal stops submission and requests abort of accepted jobs. Awaiting the refusal waits for their exits. Dropping the submission during cleanup releases the remaining handles without waiting for those exits. |
+| [Stop a group of jobs]{#req-stop-a-group-of-jobs .requirement satisfies="need-job-group"} | FR | One request signals all groups sharing a cancellation signal immediately. Groups are independent by default. Callers wait for each group separately. |
+| [Submit a group after cancellation]{#req-submit-a-group-after-cancellation .requirement satisfies="need-job-group"} | FR | With an already signalled token, unconditional submission lets the jobs observe cancellation. Fallible submission rejects a nonempty group before any job starts. |
+| [Drop a group independently]{#req-drop-a-group-independently .requirement satisfies="need-job-group"} | FR | Dropping a group or its owning wait requests abort only for that group’s unfinished jobs. The shared signal stays unchanged. |
+
+## Capacity and worker pools
+
+Planned for [v0.15](ROADMAP.md#v0.15.0-observe-admission-capacity-and-workload)
+and [v0.16](ROADMAP.md#v0.16.0-balance-jobs-across-a-shared-worker-pool).
+
 ### See which destinations have room {#need-destination-capacity .need}
 
-**Acceptance.** Start two observed queues with one slot and the same tag.
-Fill one. Its peer stays empty. On spawned executors, drop the setup
-application before draining either. Close the full queue and take its
-item. See one free slot and closed admission. Both owners retain their
-usual shutdown results.
+**Acceptance.** Start two one-slot queues under one tag. Fill one and leave
+its peer empty. In spawned modes drop the setup application. Close and
+drain the full queue. Observe one free slot, closed admission and unchanged
+shutdown outcomes for both owners.
 
-Repeat with a publishing output. Take another reader first. Locate A
-queued and B blocked at the original destination. Take A. Before the
-sender runs again, see a free slot and B still waiting. Once the refill
-settles, see B queued and no pending send.
-Close admission. See provisional totals while B is buffered. Drain B
-and see two final takes while the other output stays open. Repeat with
-an early take. Totals stay provisional until the sender records success.
+On a publishing output, take another reader first. Locate A queued and
+B waiting. Taking A frees a slot while B still waits. After refill, B
+is queued with no pending send. Close admission. Totals remain provisional
+until B drains, then show two takes even with the peer open. An early
+take stays provisional until the sender records success.
 
 | Requirement | Type | Expected behavior |
 | --- | --- | --- |
@@ -440,17 +490,16 @@ an early take. Totals stay provisional until the sender records success.
 | [Preserve observed queue ownership]{#req-observed-owner .requirement satisfies="need-destination-capacity"} | NFR (compatibility) | A spawned queue owner and its views can outlive the setup application. Observation adds no application clones. Retained views keep neither the application nor the recorder alive. |
 | [Count routed reads once]{#req-route-delivery-count .requirement satisfies="need-destination-capacity"} | FR | Every successful read from a routed output counts once, through direct polling, a Rust stream adapter or a downstream map. Pending reads, interrupted waits, closure and EOF count zero. |
 | [Account for every accepted queue item]{#req-queue-terminal .requirement satisfies="need-destination-capacity"} | FR | Exact totals count each accepted item once as taken or discarded while queued. Closure alone, refusal and withdrawal change none of these totals. |
-| [Recognize final queue counts]{#req-final-queue-counts .requirement satisfies="need-destination-capacity"} | FR | Final totals are unavailable until the queue or output closes, drains or disposes of its contents and finishes recording every handoff. The next and all later reads return identical totals, even with a retained sender, a pending refusal or another output open. |
+| [Recognize final queue counts]{#req-final-queue-counts .requirement satisfies="need-destination-capacity"} | FR | Finalize only after closure, drain or disposal of all items, and recording every handoff. Subsequent totals stay identical despite retained senders, pending refusals or other open outputs. |
 
 ### Compare unfinished work across consumers {#need-destination-load .need}
 
-**Acceptance.** Two consumers have empty queues. One is processing a
-revision and the other is idle. A third has one running and four queued.
-Hold those states with export disabled. Read estimates of one, zero
-and five. Finish A's job with another revision queued. See one
-outstanding while its result waits for the reader. Read the result
-and let the next job start. After drain and exit, all three return to zero.
-Use the [capacity view](#need-destination-capacity) to see which have room.
+**Acceptance.** Disable export. Compare three consumers with one running job,
+no work, and one running plus four queued jobs. Expect loads of 1, 0 and 5.
+Check room separately in the [capacity view](#need-destination-capacity).
+Queue another revision on the first consumer. After its first job finishes,
+the unread result leaves one outstanding job. Read the result and start
+the next job. All loads reach zero after drain and exit.
 
 | Requirement | Type | Expected behavior |
 | --- | --- | --- |
@@ -463,18 +512,17 @@ Use the [capacity view](#need-destination-capacity) to see which have room.
 
 ### Explain why a stream stopped reading {#need-stream-observation .need}
 
-**Acceptance.** A map with two slots holds one running job and one ready
-result. A queue upstream is full. Read the counts, deliver the result and
-see intake resume. Separately let the input queue finish with a map
-result unread. Cancel and check the retained view. See one map
-delivery, zero reader deliveries and one connection discard.
-Deliver identical errors from a returned item error and a spawned
-panic before return. See two deliveries and one handler completion.
-Separately fail cleanup after return. See one completion and one
-delivered task error.
-Drop a map with work pending. Use the retained view to tell when cleanup
-has finished and account for every admission. Drop a separate pipeline
-before its first poll and see final zeros without starting work.
+**Acceptance.** Fill the input queue. Hold one running job and one ready
+result in a two-slot map. Read both counts. Deliver the result and observe
+intake resume. Check the retained view in these cases.
+
+- Cancel after the queue finishes with a map result unread. Count one
+  map delivery, zero reader deliveries and one connection discard.
+- Return an item error and panic before another return, both producing
+  the same error. Count two deliveries and one handler completion.
+  A cleanup failure after return gives one completion and one task error.
+- Drop a busy map and account for every admission after cleanup.
+  Drop an unpolled pipe and see final zeros with no starts.
 
 | Requirement | Type | Expected behavior |
 | --- | --- | --- |
@@ -482,7 +530,7 @@ before its first poll and see final zeros without starting work.
 | [Retain the observed result]{#req-observe-result .requirement satisfies="need-stream-observation"} | FR | Starting an observed stage pairs its normal stream, connection or route result with a per-run view. Nested stages preserve the original item type. |
 | [Capture a view during setup]{#req-observer-setup .requirement satisfies="need-stream-observation"} | FR | A configured recorder receives one typed setup event per observed stage and run, including a nested stage that never attaches. The event lets it retain that stage's view. Disabling events leaves the directly returned view usable. |
 | [Settle an unattached observation]{#req-unattached-view .requirement satisfies="need-stream-observation"} | FR | Before attachment a prepared stage's view has no final counts. Dropping the unpolled pipeline leaves stable final zeros with no attachment, source read or job start. |
-| [Read processing progress]{#req-read-stage-progress .requirement satisfies="need-stream-observation"} | FR | Read waiting, running and ready jobs and cumulative counts for one map, filter or filter-map without driving it. Live estimates settle after updates. A nested observer can retain its stage's view independently of other runs and stages sharing the tag. |
+| [Read processing progress]{#req-read-stage-progress .requirement satisfies="need-stream-observation"} | FR | Read waiting, running, ready and cumulative counts for a map, filter or filter-map without driving it. Estimates settle after updates. Retain nested views independently across runs and stages sharing a tag. |
 | [Observe borrowed and local work]{#req-observe-local-work .requirement satisfies="need-stream-observation"} | NFR | Inline observers may borrow. Local observers can use `Rc`. Only state that crosses a worker boundary requires transfer. |
 | [Identify which limit stopped intake]{#req-identify-which-limit-stopped-intake .requirement satisfies="need-stream-observation"} | FR | With intake paused, distinguish queued items, pending sends, admitted jobs waiting to start, running jobs and results waiting for delivery without consuming a result. |
 | [Count each admission once]{#req-count-each-admission-once .requirement satisfies="need-stream-observation"} | FR | Each item accepted for processing counts as one admission. Interrupting and resuming a read does not count that item again. |
@@ -502,31 +550,28 @@ before its first poll and see final zeros without starting work.
 
 ### Share a bounded worker pool {#need-worker-pool .need}
 
-**Acceptance.** Drop one submission unpolled. Close a separate pool
-before polling another and recover the job. Neither calls the key
-extractor. With the [partition layout](#req-keep-a-key-on-one-output)
-and mapping unchanged, direct and feed submissions for the same key
-choose the partition's index. Let both see the last queue slot there.
-One job is accepted and the other is withdrawn. When a worker takes the
-accepted job, a follow-up for the same key can queue. A peer finishes
-unrelated work. The first job fails after its submitter leaves. The
-same worker runs the follow-up, even after a job panic with runtime
-`std` and unwinding. Check a custom executor with both bundled
-providers disabled.
-Await graceful close with a claim in progress. Collect one outcome
-per accepted job after close returns. Separately drop a queued job's
-waiter and see the job finish once. Repeat the claim with owner
-drop and with an abandoned close. Recover each pending
-job or collect its pool outcome exactly once unless withdrawn.
-Stop the pool with a submitter blocked on a worker lock. Recover its
-job while the lock is still held. Force repeated lost claims and
-withdraw at a yield with both locks free. Give a worker a backlog of
-ready jobs and stop between jobs. Lose a worker during startup and
-recover the cause after rollback. Separately lose an idle worker
-during admission. Recover the unsent job or collect the accepted
-job's outcome. Close reports the failure after its peer finishes. In a separate run
-let an accepted handler call another pool during drain. Keep that
-pool available until the caller finishes.
+**Acceptance.** Direct and feed submissions for one key use the same
+[partition index](#req-keep-a-key-on-one-output) with a fixed layout and
+mapping. Both see the last slot. Accept one job and withdraw the other.
+When the worker takes the job, queue a follow-up. A peer finishes unrelated
+work. The first job fails after its submitter leaves. The same worker
+runs the follow-up, even after a panic with `std` and unwinding.
+Include a custom executor with both bundled providers disabled.
+
+- **Admission.** Drop one submission unpolled. Close another pool before
+  polling and recover the job. Neither case calls the key extractor.
+- **Close.** Close during a claim. After close, collect one outcome per
+  accepted job. Dropping a queued job’s waiter still lets it finish once.
+  Repeat with owner drop and abandoned close. Recover each pending job or
+  collect its outcome once unless withdrawn.
+- **Progress.** Stop during a worker lock wait and recover the job before
+  unlock. After repeated lost claims, withdraw at a yield with both locks
+  free. Stop between ready jobs in a backlog.
+- **Worker loss.** Recover a startup failure after rollback. Lose an idle
+  worker during admission. Recover the unsent job or collect its outcome.
+  Close reports the failure after its peer finishes.
+- **Drain.** Let an accepted handler call another pool during drain.
+  Keep that pool available until the caller finishes.
 
 | Requirement | Type | Expected behavior |
 | --- | --- | --- |
@@ -539,7 +584,7 @@ pool available until the caller finishes.
 | [Identify a startup failure]{#req-startup-cause .requirement satisfies="need-worker-pool"} | FR | Distinguish invalid settings, a refused spawn and loss of an admitted worker. For the latter two return the worker ID and original cause. Preserve an early worker failure through later refusal or rollback. |
 | [Abandon pool startup]{#req-startup-drop .requirement satisfies="need-worker-pool"} | FR | Dropping an unpolled start spawns nothing. Dropping during rollback leaves admission closed and releases each worker's resources once as the executor runs. |
 | [Start submission on demand]{#req-submit-start .requirement satisfies="need-worker-pool"} | FR | Dropping an unpolled submission releases the job once. A first poll that observes stop or closure returns the original job with its refusal. Neither invokes a policy, claims a slot or consumes a turn. |
-| [Claim a slot once]{#req-pool-claim .requirement satisfies="need-worker-pool"} | FR | Direct and feed submissions recheck admission, worker health, queue space and any required turn before enqueue. Only successful enqueue transfers the job. The next competing claim sees the committed turn even if the worker has already finished. A lost claim retains the job for retry or refusal. |
+| [Claim a slot once]{#req-pool-claim .requirement satisfies="need-worker-pool"} | FR | Before enqueue, direct and feed submissions recheck admission, worker health, space and any required turn. Success transfers the job and commits the turn, visible even after completion. A lost claim retains the job for retry or refusal. |
 | [Yield during repeated lost claims]{#req-yield-claim-retries .requirement satisfies="need-worker-pool"} | NFR (responsiveness) | With 4,096 consecutive immediately retryable losses, direct and feed submissions yield and arrange a wake before exhausting the losses. Release all locks and retain the same job without spending a turn. Allow withdrawal or closure before retry. |
 | [Wake a parked worker]{#req-pool-worker-wake .requirement satisfies="need-worker-pool"} | FR | While the pool stays open, an accepted job reaches a waiting worker without another submission. If an active worker takes it before the submitter resumes, a later wake cannot duplicate the job or its outcome. |
 | [Share admission capacity]{#req-share-admission-capacity .requirement satisfies="need-worker-pool"} | NFR (resource use) | Keyed and balanced submissions share each worker’s queue limit. Only one job can claim the last available slot, even when several callers submit at once. |
@@ -565,7 +610,7 @@ pool available until the caller finishes.
 | [Resolve worker loss racing stop]{#req-loss-stop-order .requirement satisfies="need-worker-pool"} | FR | If owner stop is visible when worker loss is recorded, cancel that worker's unresolved jobs. Loss recorded first preserves their task failures through later owner drop. Preserve actual results and cleanup panics in either order. |
 | [Choose a worker with room]{#req-choose-a-worker-with-room .requirement satisfies="need-worker-pool"} | FR | Unkeyed round robin skips ineligible workers, waits when all are full and includes a worker again when space opens. Competing callers have no guaranteed turn order. |
 | [Keep a key on its assigned worker]{#req-keep-a-key-on-its-assigned-worker .requirement satisfies="need-worker-pool"} | FR | Affinity submissions wait for space on the assigned worker even when another worker has room. |
-| [Reuse a partition assignment for affinity]{#req-share-assignment .requirement satisfies="need-worker-pool"} | FR | With equal keys, count and seed, the same mapping picks the same index for partitions and affinity jobs submitted directly or by feed. A mapped pool fixes the assignment at startup. After the initial open check, resolve it once across retries. On extraction or range failure return the unsent job and cause without consuming a turn. |
+| [Reuse a partition assignment for affinity]{#req-share-assignment .requirement satisfies="need-worker-pool"} | FR | For the same key, count and seed, one mapping selects the same partition and worker index across direct and feed calls. Fix it at startup. Resolve once after the open check, across retries. Extraction or range errors return the unsent job and cause without taking a turn. |
 | [Serialize jobs for the same key]{#req-serialize-jobs-for-the-same-key .requirement satisfies="need-worker-pool"} | FR | Direct and feed affinity jobs with the same key on one pool start in acceptance order, each after its predecessor exits. Upstream reordering can change acceptance order. A rotating submission of that key may overlap them. |
 | [Submit from a handler]{#req-handler-submit .requirement satisfies="need-worker-pool"} | NFR (compatibility) | A local handler can submit local data. A worker handler can move a non-shareable job even when extraction holds a shareable field across suspension. Check transfer of the whole worker future, including captured tags and borrows. |
 | [Drain a handler that calls another pool]{#req-pool-dependency .requirement satisfies="need-worker-pool"} | FR | Closing a caller pool leaves an independent target pool available to accepted handlers. If the target closes before a child submission, the parent can recover the refused job. Progress requires that the child can run without waiting for the parent to exit. |
@@ -575,22 +620,21 @@ pool available until the caller finishes.
 ### Balance an open feed across workers {#need-stream-balance .need}
 
 **Acceptance.** Two feeds share a [bounded pool](#need-worker-pool).
-Report a preparation error and submit two valid revisions. Match
-their reversed outcomes to the two feed positions. Submit directly
-with the same policy and check the next turn.
-Give both workers queue space and hold the next worker in rotation
-busy. With steady [load estimates](#req-compare-outstanding), send
-the job to the idle peer. Repeat with both callers seeing one last
-slot there. Admit one and reconsider the other job without reading
-another input. Keep losing the slot and collect an earlier ready result
-while the retry is pending. Stop one feed. The other still submits and drains.
-Separately, block an affinity submission to A ahead of a job for B.
-Leave that job unread while a second feed finishes work on B.
-Start closing the pool while that feed awaits more input. Hold a claim
-open and make the next item ready. Leave it unread, drain accepted
-results and collect the feed outcome. Repeat with a lent route
-receiver. Recover a refused job, a queued revision and a blocked
-router send separately.
+Report one preparation error. Match two valid revisions to their feed
+positions despite reversed completion. Submit directly under the same
+policy and check the next turn.
+
+- **Load.** Both queues have space. With steady [estimates](#req-compare-outstanding),
+  prefer the idle peer over the busy worker next in rotation. Race for
+  its last slot. Admit one and retry the other without another read.
+  Deliver an earlier result despite repeated losses. Stop one feed while
+  the other continues to submit and drain.
+- **Affinity.** Block submission to A. Leave B unread on that feed while
+  another feed finishes work on B.
+- **Closure.** Close during an idle read. Hold a claim and make input ready.
+  Leave it unread, drain accepted results and collect the feed outcome.
+  With a lent route receiver, recover the refused job, queued revision
+  and blocked router send separately.
 
 | Requirement | Type | Expected behavior |
 | --- | --- | --- |
@@ -602,7 +646,7 @@ router send separately.
 | [Balance an existing pipeline]{#req-balance-pipeline .requirement satisfies="need-stream-balance"} | FR | The same start call accepts a native stream or a tagged stream pipe. No input reads before polling. Submit each complete yielded item, including item errors. Changing the feed limit leaves stage and pool limits intact. |
 | [Check the prepared job type]{#req-prepared-job .requirement satisfies="need-stream-balance"} | FR | The job handler and any key extractor must accept the actual feed item. Reject a plain revision consumer for a stream of results at compile time. A caller can report preparation errors upstream and keep submitting later valid revisions. |
 | [Select a balancing policy]{#req-declare-stream-balance .requirement satisfies="need-stream-balance"} | FR | Use the same typed policy for direct and feed submission. Switch between round robin, estimated load and affinity on one mapped pool without changing the handler or executor. Reject a foreign group or affinity without an assignment at compile time. |
-| [Make progress across affinity feeds]{#req-affinity-progress .requirement satisfies="need-stream-balance"} | FR | While A awaits acceptance, a later B stays unread on that feed even at limit two. A second feed or direct caller can finish on B's idle worker. After A is accepted, limit two allows B to finish first. Limit one waits for A's delivery before reading B. |
+| [Make progress across affinity feeds]{#req-affinity-progress .requirement satisfies="need-stream-balance"} | FR | While A awaits acceptance, B stays unread even at limit two. Another feed or direct caller can use B’s idle worker. After acceptance, limit two lets B finish first. Limit one waits for A’s delivery before reading B. |
 | [Collect identified job outcomes]{#req-live-worker-outcome .requirement satisfies="need-stream-balance"} | FR | Deliver ready outcomes while a later submission waits or repeatedly loses claims. Each carries its feed position and the same result or failure as direct submission. An application error or isolated job panic leaves intake open. Normal input closure drains accepted work before reporting completion. |
 | [Correlate results with feed positions]{#req-feed-position .requirement satisfies="need-stream-balance"} | FR | Number each run's immediate inputs from zero after upstream filtering and reordering. Return that position with every job outcome and any refusal, even for identical jobs completed out of order. |
 | [Stop before reusing a position]{#req-position-limit .requirement satisfies="need-stream-balance"} | FR | After accepting position `u64::MAX`, stop before another input read, drain accepted results and report the position limit unless another end was recorded first. The next item remains on a lent stream. |
@@ -616,7 +660,7 @@ router send separately.
 | [Resume the immediate input]{#req-resume-balanced-input .requirement satisfies="need-stream-balance"} | FR | After refusal the next item remains unread on a lent stream. Earlier stages may prefetch within their own limits. A retained connection owner still reports an upstream failure. |
 | [Recover a routed feed on pool closure]{#req-route-balance .requirement satisfies="need-stream-balance"} | FR | With a lent routed output, drain pool results and recover any pool refusal. Closing the retained reader preserves queued items and returns a blocked send through the router. No automatic replay or double delivery. |
 | [Resolve refusal and cancellation]{#req-balance-refusal-race .requirement satisfies="need-stream-balance"} | FR | Acceptance transfers ownership to the pool. Before acceptance, the first recorded cause wins. A recorded refusal preserves the job for return. Cancellation first withdraws it once without a return or start. |
-| [Stop one feed independently]{#req-withdraw-feed .requirement satisfies="need-stream-balance"} | FR | When cancellation wins, release the pending submission before the call returns, even without another poll. Repeated requests do nothing. A peer can use the next available slot while this feed drains accepted outcomes. Drop withdraws pending work and abandons unread results. Other callers and accepted jobs continue. |
+| [Stop one feed independently]{#req-withdraw-feed .requirement satisfies="need-stream-balance"} | FR | Winning cancellation releases the pending submission before returning, without repolling. Repeated requests do nothing. Peers can take the next slot while accepted results drain. Drop withdraws pending work and abandons unread results. Other callers and accepted jobs continue. |
 | [Configure initial worker health]{#req-configure-health .requirement satisfies="need-stream-balance"} | FR | At startup fix which workers require a first passing check. Reject invalid positions before spawning. Startup returns without awaiting checks, even when all workers require one. Default pools need no health configuration. |
 | [Publish health for a typed worker]{#req-publish-health .requirement satisfies="need-stream-balance"} | FR | Enumerate a pool's worker IDs and publish health in commit order. Reject a foreign group at compile time and an out-of-range ID at update. A publisher for a closed pool cannot affect its replacement. |
 | [Respect worker health checks]{#req-health-eligibility .requirement satisfies="need-stream-balance"} | FR | Workers without a check start healthy. A configured worker qualifies only after a passing result. Recheck health and capacity at acceptance. Later changes leave accepted jobs in place. |
@@ -624,43 +668,37 @@ router send separately.
 | [Preserve affinity through a health change]{#req-health-affinity .requirement satisfies="need-stream-balance"} | FR | A keyed submission waits for its assigned worker to recover and have space or for the pool to close. No peer accepts that job. |
 | [Choose by estimated load]{#req-least-outstanding .requirement satisfies="need-stream-balance"} | FR | Choose the first minimum in rotation order using one outstanding work estimate per eligible worker, even with export disabled. A stale estimate can favor a busier worker. Sample again after a lost claim. |
 
-### Account for every job in a group at shutdown {#need-job-group .need}
+## Dependency graphs
 
-**Acceptance.** A service sends one stop request to its log and metrics groups. The log group finishes while a metrics job is still stopping. Waiting for each group returns one outcome per job in its original position.
-
-| Requirement | Type | Expected behavior |
-| --- | --- | --- |
-| [Collect each job outcome]{#req-collect-each-job-outcome .requirement satisfies="need-job-group"} | FR | Waiting for a group returns one outcome per job in the listed order even if one job panics. |
-| [Wait after the submitter exits]{#req-wait-after-the-submitter-exits .requirement satisfies="need-job-group"} | FR | A caller can await a group after its submitter exits, including when a job runs an entire pipeline. |
-| [Accept an empty group]{#req-accept-an-empty-group .requirement satisfies="need-job-group"} | FR | An empty group succeeds with zero outcomes even if cancellation was already requested. |
-| [Defer group submission]{#req-defer-group-submission .requirement satisfies="need-job-group"} | FR | Fallible submission offers jobs in the listed order beginning on the first poll. Dropping it earlier submits none. |
-| [Clean up a partially accepted group]{#req-clean-up-a-partially-accepted-group .requirement satisfies="need-job-group"} | FR | Refusal stops submission and requests abort of accepted jobs. Awaiting the refusal waits for their exits. Dropping the submission during cleanup releases the remaining handles without waiting for those exits. |
-| [Stop a group of jobs]{#req-stop-a-group-of-jobs .requirement satisfies="need-job-group"} | FR | One request signals all groups sharing a cancellation signal immediately. Groups are independent by default. Callers wait for each group separately. |
-| [Submit a group after cancellation]{#req-submit-a-group-after-cancellation .requirement satisfies="need-job-group"} | FR | With an already signalled token, unconditional submission lets the jobs observe cancellation. Fallible submission rejects a nonempty group before any job starts. |
-| [Drop a group independently]{#req-drop-a-group-independently .requirement satisfies="need-job-group"} | FR | Dropping a group or its owning wait requests abort only for that group’s unfinished jobs. The shared signal stays unchanged. |
+Graphs currently move each result to one consumer. [Shared inputs](ROADMAP.md#typed-graph)
+and [one job limit across nested graphs](ROADMAP.md#scoped-graph) are planned.
 
 ### Attach one graph to one request or a feed {#need-graph-stage .need}
 
-**Acceptance.** A publisher checks one revision, then attaches the same typed declaration to an open feed. Interrupting a read preserves a failed revision’s outcome. The next revision succeeds before the feed closes.
+**Acceptance.** Check one revision, then use the same graph on an open feed. Interrupt and
+resume a read. Recover the failed revision’s outcome and process the next revision successfully
+before closure.
 
 | Requirement | Type | Expected behavior |
 | --- | --- | --- |
 | [Attach without consuming]{#req-attach-graph-lazily .requirement satisfies="need-graph-stage"} | FR | A graph accepts a native pinned source directly. Preparing and attaching it read no input. Empty input runs no steps. |
-| [Compose a prepared graph stage]{#req-graph-stage-pipe .requirement satisfies="need-graph-stage"} | FR | A graph runs alone or in a pipe. Setup runs once. First poll attaches the predecessor once, even across interrupted reads. A custom `AttachStream<S>` input declares how it handles cancellation before feeding a graph. A generic stage can forward results after a graph, map or filter. An adapter can require `Item: Clone` when the result implements `Clone`. A result-only logger and a generic adapter compose in either order with direct or lazy attachment. |
-| [Reuse the attached topology]{#req-dag-stage-reuse .requirement satisfies="need-graph-stage"} | NFR (resource use) | For 80 requests on one direct feed the stage wires each declared job once. Every admitted request starts with fresh intermediate values and error state. |
-| [Limit direct graph intake]{#req-graph-stage-demand .requirement satisfies="need-graph-stage"} | NFR (resource use) | The direct stage admits at most one request. It returns the settled outcome before asking its immediate predecessor for another item. An unpolled stage admits none. |
+| [Compose a prepared graph stage]{#req-graph-stage-pipe .requirement satisfies="need-graph-stage"} | FR | A graph runs alone or in a pipe. Set up once and attach the predecessor once on first poll, even across interrupted reads. Custom `AttachStream<S>` inputs declare a cancellation policy. Generic adapters can forward graph, map or filter results and require `Item: Clone` for cloneable results. A result-only logger and a generic adapter work in either order with direct or lazy attachment. |
+| [Reuse the attached topology]{#req-dag-stage-reuse .requirement satisfies="need-graph-stage"} | NFR (resource use) | For 80 requests on one direct feed, wire each job once. Start each request with fresh values and error state. |
+| [Limit direct graph intake]{#req-graph-stage-demand .requirement satisfies="need-graph-stage"} | NFR (resource use) | An unpolled graph admits nothing. A direct graph returns one settled result before asking its predecessor for another request. |
 | [Settle one graph per item]{#req-settle-graph-item .requirement satisfies="need-graph-stage"} | FR | A drained stage yields one result after cleanup for every admitted request. An application error leaves the next request usable. |
-| [Use the same stage for a direct call]{#req-graph-one-path .requirement satisfies="need-graph-stage"} | NFR (compatibility) | A direct call processes a singleton through the same stage with the original code tag and error mapping. The caller needs no map limit binding. |
+| [Use the same stage for a direct call]{#req-graph-one-path .requirement satisfies="need-graph-stage"} | NFR (compatibility) | Process a direct call as a singleton through the same stage. Preserve the tag and error mapping. Require no map limit. |
 | [Keep the singleton adapter lightweight]{#req-graph-singleton-cost .requirement satisfies="need-graph-stage"} | NFR (resource use) | Across 1,024 warmed direct calls to a one-node inline identity DAG, total allocations, queues and task submissions must each be no higher than for the same calls on v0.13.0. |
 | [Keep a pending graph with the stage]{#req-graph-stage-owner .requirement satisfies="need-graph-stage"} | FR | Dropping a read leaves the admitted request resumable. Dropping its stage stops intake and releases inline work or requests abort of spawned work. |
-| [Wake an idle DAG on cancellation]{#req-dag-idle-cancel .requirement satisfies="need-graph-stage"} | FR | Cancellation wakes an idle graph without admitting work. A pre-cancelled singleton starts no jobs. Direct and lazy attachment share that policy in maps, parallel branches and pipes. Owned maps follow the same rule. Stop at the source, drain accepted work through queues and leave later input unread. Ordinary jobs require no token. |
-| [Account for a request racing cancellation]{#req-dag-admission-cutoff .requirement satisfies="need-graph-stage"} | FR | Cancellation before a pull leaves the next item with the lender. If the pull yields an item and cancellation is visible before dispatch, return one cancellation error without starting the job. Drain work already started. Leave later items unread. A separately attached producer declared with `DrainResults` owns its intake until it finishes. |
-| [Preserve the first terminal cause]{#req-dag-terminal-order .requirement satisfies="need-graph-stage"} | FR | The first job failure or cancellation stops new jobs for that request. Drain active work and report the first cause once per accepted request, even if cleanup fails. On cancellation, maps and filters before or after a graph stop intake, skip queued calls, drain active calls, preserve upstream errors and leave later input unread. An inline pipe preserves an error borrowed from the application. |
-| [Keep overlapping requests independent]{#req-dag-revision-isolation .requirement satisfies="need-graph-stage"} | FR | With two requests allowed, a ready revision can finish before a blocked peer. Each request has its own node budget. Each outcome contains only that revision’s values. Failure in one leaves its peer usable. |
+| [Wake an idle DAG on cancellation]{#req-dag-idle-cancel .requirement satisfies="need-graph-stage"} | FR | Cancellation wakes an idle graph without admitting work. A pre-cancelled singleton starts no jobs. Direct, lazy and owned attachment stop at the source. Apply the same rule to graph predicates, parallel branches and mapped graphs feeding a route, a partition or either side of a queue. Drain accepted work and leave later input unread. Ordinary jobs require no token. |
+| [Account for a request racing cancellation]{#req-dag-admission-cutoff .requirement satisfies="need-graph-stage"} | FR | Cancellation before a pull leaves the item upstream. If cancellation is visible after the pull but before dispatch, return one cancellation error without starting the job. Drain started work and leave later items unread. A producer declared with `DrainResults` or `owned_map.drain_results()` owns intake until it finishes. |
+| [Preserve the first terminal cause]{#req-dag-terminal-order .requirement satisfies="need-graph-stage"} | FR | The first job failure or cancellation stops new jobs for that request. Drain active work and report that cause once, even if cleanup fails. On cancellation, maps and filters on either side stop reading, skip queued calls, drain active calls and preserve upstream errors. Inline pipes preserve borrowed application errors. |
+| [Keep overlapping requests independent]{#req-dag-revision-isolation .requirement satisfies="need-graph-stage"} | FR | With two slots, a ready revision can finish before a blocked peer. Each has its own job budget and results. A failure leaves its peer usable. |
 
 ### Connect handlers by explicit dependencies {#need-graph-topology .need}
 
-**Acceptance.** Two providers return different scores of the same type. The application binds the graph to its existing command. Reversing two edges swaps the scores at the join on both a direct call and a feed, regardless of completion order. The handler signatures stay unchanged.
+**Acceptance.** Bind the graph to an existing command. Two producers return distinct scores of
+the same type. Reversing their edges swaps the join inputs on a direct call and a feed,
+regardless of completion order. Signatures stay unchanged.
 
 | Requirement | Type | Expected behavior |
 | --- | --- | --- |
@@ -676,7 +714,9 @@ router send separately.
 
 ### Reuse indexed nodes across graphs {#need-graph-generics .need}
 
-**Acceptance.** A library adds `#[cgp_index]` to the node product shared by two graphs with different edges. Both graph declarations keep their original types. Two applications choose different providers for the same generic graph and can delegate and compose it without specifying search limits or node positions.
+**Acceptance.** Add `#[cgp_index]` to a node product shared by two graphs with different edges.
+Both retain their types. Two applications delegate and compose the same generic graph with
+different providers, without search limits or node positions.
 
 | Requirement | Type | Expected behavior |
 | --- | --- | --- |
@@ -723,7 +763,9 @@ router send separately.
 
 ### Choose graph planning and execution independently {#need-graph-boundary .need}
 
-**Acceptance.** One consumer checks a typed declaration without linking an executor. Another enables execution and runs that same declaration on a feed. A facade-only caller uses concurrency without graph dependencies. Even with all features enabled, the topology stays fixed during execution.
+**Acceptance.** Check a graph without an executor, then enable execution and run it on a feed.
+The topology stays fixed even with all features. A facade-only caller builds without graph
+dependencies.
 
 | Requirement | Type | Expected behavior |
 | --- | --- | --- |
@@ -734,9 +776,17 @@ router send separately.
 | [Retain ownership across the package boundary]{#req-graph-extracted-owner .requirement satisfies="need-graph-boundary"} | FR | The DAG stage retains ownership of every admitted job through completion, cancellation and drain. Dropping the owner releases inline work and requests abort of spawned tasks. |
 | [Use concurrency independently]{#req-graph-free-facade .requirement satisfies="need-graph-boundary"} | NFR (packaging) | A facade-only build includes neither the graph package nor the retired graph macro crate in its normal dependencies. |
 
+## Service coordination
+
+These [service contracts](DESIGN.md#work-across-service-instances) and the
+[proxy workflow](ROADMAP.md#proxy-work) are unscheduled.
+
 ### Recover queued work after a restart {#need-durable-queue .need}
 
-**Acceptance.** A log collector loses the reply to a submission, recovers the receipt by batch ID and releases its copy. The queue restarts with storage intact. A consumer saves the batch and crashes before confirming it. Its replacement recognizes the same ID at the destination, skips the duplicate write and confirms processing. After another restart the destination holds one batch, the queue has no outstanding copy and the slot is free.
+**Acceptance.** After a lost reply, recover the receipt by batch ID and release the producer’s
+copy. Restart with storage intact. Crash after saving the batch but before confirmation. The
+replacement consumer recognizes the ID, skips the write and confirms. After another restart,
+find one saved batch, no queued copy and one free slot.
 
 | Requirement | Type | Expected behavior |
 | --- | --- | --- |
@@ -760,21 +810,19 @@ router send separately.
 
 ### Proxy independent requests {#need-proxy .need}
 
-**Acceptance.** In an unscheduled application workflow, deny a forward
-target before lookup. Stop during a successful target check and
-observe zero lookups. Change the resolver answer after approval and
-connect to the approved endpoint. Cancel a queued request before dispatch and
-observe zero attempts. For reverse requests, stall Blue while Green
-finishes. Fail two requests with identical errors in reverse order
-and check each caller independently. Read the first chunk while the
-rest of the response is pending.
-Let the later of two independent requests acquire the only permit
-first. Finish its response so the earlier request can proceed.
-Disconnect and check when a new transfer can start. Shut down with
-two accepted requests, a third still unread, one transfer permit and
-the first reply unread. Finish or discard that reply and let the
-second request complete. Check that the third was never started.
-Also pause an upload and read an early response on the same exchange.
+**Acceptance.** Deny a forward target or stop during a successful check.
+Neither triggers lookup. Change the resolver answer after approval and
+connect to the approved endpoint. Cancel before dispatch with zero attempts.
+
+- **Isolation.** Stall Blue while Green finishes. Return identical failures
+  in reverse order to the correct callers.
+- **Streaming.** Read the first chunk before the rest is ready. Pause an
+  upload and read an early response on the same exchange.
+- **Capacity.** Let the later request acquire the only permit. Finish its
+  response to unblock the earlier request. Check reuse after disconnect.
+- **Shutdown.** With one permit, accept two requests and leave a third
+  unread. Finish or discard the unread first reply. The second completes
+  and the third never starts.
 
 | Requirement | Type | Expected behavior |
 | --- | --- | --- |
@@ -783,7 +831,7 @@ Also pause an upload and read an early response on the same exchange.
 | [Keep services independent]{#req-proxy-service .requirement satisfies="need-proxy"} | FR | With caller and transfer capacity available, a request to Green can finish while admission to Blue is blocked. |
 | [Honor the selected service]{#req-proxy-choice .requirement satisfies="need-proxy"} | FR | Choose once for a live reverse proxy request. Failed or cancelled selection skips submission. Wait for space in the selected pool or return its refusal on closure. Never fall through to a peer. |
 | [Withdraw a pending proxy request]{#req-proxy-withdraw .requirement satisfies="need-proxy"} | FR | A visible stop skips or interrupts target checks, service selection, lookup and submission. A stop during a successful check prevents the next operation even in the same poll. Cancellation wins a tie with available capacity. Accepted jobs stay with the pool. |
-| [Check cancellation before dispatch]{#req-proxy-dispatch .requirement satisfies="need-proxy"} | FR | Stop a permit wait without waiting for capacity. A peer can use the next permit while the cancelled caller's error report is blocked. A stop visible at the final dispatch check gives zero attempts and one application cancellation outcome. A later stop signals any live exchange and preserves completed results. Never replay automatically. |
+| [Check cancellation before dispatch]{#req-proxy-dispatch .requirement satisfies="need-proxy"} | FR | Stop a permit wait immediately. A peer can take the next permit despite blocked error reporting. A stop at final dispatch yields one cancellation and zero attempts. A later stop signals live exchanges and preserves completed results. Never replay automatically. |
 | [Return the matching response]{#req-proxy-response .requirement satisfies="need-proxy"} | FR | Each caller receives its own response or error, including identical errors returned out of order before dispatch. A body failure after delivery starts cannot produce a second response. |
 | [Handle a missing request report]{#req-proxy-report-loss .requirement satisfies="need-proxy"} | FR | When a request task fails without its normal report, interrupt only its unfinished exchange or preserve its completed response. Never replay or send a second reply based on that failure. |
 | [Drain a later response first]{#req-proxy-response-order .requirement satisfies="need-proxy"} | FR | When a later independent request holds the only exchange permit, its caller can consume or discard its body before an earlier request finishes. Collecting ordered reports must allow both transfers to complete. |
@@ -797,7 +845,9 @@ Also pause an upload and read an early response on the same exchange.
 
 ### Decide whether to retry a remote request {#need-remote-retry .need}
 
-**Acceptance.** A service accepts an order but its reply is lost. The caller sees the order ID, destination and an unknown outcome. Retrying the same order within the service’s retry window returns the completed result and leaves exactly one order. If the service refuses the request, the caller can correct it and resubmit it without duplicating the order.
+**Acceptance.** Lose the reply to an accepted order. Report its ID, destination and unknown
+outcome. Retry within the service’s window and recover the result with exactly one order.
+Correct and resubmit a refused request without duplication.
 
 | Requirement | Type | Expected behavior |
 | --- | --- | --- |
@@ -811,7 +861,9 @@ Also pause an upload and read an early response on the same exchange.
 
 ### Share worker capacity across gateways {#need-remote-workers .need}
 
-**Acceptance.** Two gateways compete for the last free slot on one worker. Only one job is accepted. The worker disappears before replying. Through the other gateway the caller can still identify the accepted job. A recorded result is returned unchanged. Without a result the caller sees that completion is unknown and no replacement job starts automatically.
+**Acceptance.** Two gateways compete for the last worker slot. Only one job enters. After worker
+loss, the other gateway identifies it and returns the recorded result unchanged. If none exists,
+report unknown completion without starting a replacement.
 
 | Requirement | Type | Expected behavior |
 | --- | --- | --- |
@@ -823,7 +875,9 @@ Also pause an upload and read an early response on the same exchange.
 
 ### Keep related work in order when its owner changes {#need-partition-handoff .need}
 
-**Acceptance.** Account A moves to a new worker while update A1 runs and A2 waits. B1 on another partition can finish during the move. A2 starts only after A1 is settled. A late reply from the previous worker leaves the recorded result intact.
+**Acceptance.** Move account A while A1 runs and A2 waits. B1 on another partition can finish
+during the move. A2 starts only after A1 settles. A late reply cannot overwrite the recorded
+result.
 
 | Requirement | Type | Expected behavior |
 | --- | --- | --- |
@@ -832,17 +886,22 @@ Also pause an upload and read an early response on the same exchange.
 | [Protect the new owner’s result]{#req-protect-the-new-owners-result .requirement satisfies="need-partition-handoff"} | FR | After handoff only the new owner can commit the next result. A late reply from the previous owner cannot overwrite a settled outcome. |
 | [Keep other keys moving]{#req-keep-other-keys-moving .requirement satisfies="need-partition-handoff"} | FR | While a key waits for its previous owner’s outcome, another key on an unaffected partition can finish if its worker has capacity. |
 
+## Diagnostics and performance
+
+[Diagnostics](ROADMAP.md#v0.17.0-diagnose-failures-and-trace-work-across-tasks)
+are planned. The [benchmark matrix](TRACEABILITY.md#performance) distinguishes
+current measurements from graph comparisons still using the v0.13 baseline.
+
 ### Diagnose failures and trace cleanup across tasks {#need-diagnostics .need}
 
-**Acceptance.** Two HTTP reports share a tag. Follow a read failure to
-one report, stage and item. Cancel the other and distinguish the request
-from cleanup. Enable export for only one application. Both reports
-retain their original outcomes and [stage counts](#need-stream-observation),
-including [handler completions](#req-handler-completions).
-Separately submit from two applications through one shared worker.
-Change the parent between constructing and first polling a submission.
-Attribute each job to its caller and verify which subscriber receives
-each feed and worker record.
+**Acceptance.** Two HTTP reports share a tag. Trace one read failure to
+its report, stage and item. Cancel the other and distinguish the request
+from cleanup. Export for one application only. Preserve both outcomes,
+[stage counts](#need-stream-observation) and [handler completions](#req-handler-completions).
+
+Submit from both applications to one worker. Change the parent before
+first poll. Attribute each job to its caller and check which subscriber
+gets each feed and worker record.
 
 | Requirement | Type | Expected behavior |
 | --- | --- | --- |
@@ -860,7 +919,9 @@ each feed and worker record.
 
 ### Measure the cost of concurrency {#need-performance .need}
 
-**Acceptance.** A maintainer runs the same 4,096 HTTP records with one processing stage and with two, allowing eight items per stage. Both produce the same report. For each run the maintainer can compare time to first result, records per second and peak heap use.
+**Acceptance.** Process the same 4,096 HTTP records with one stage and with two, allowing eight
+items per stage. Require identical reports. Compare time to first result, records per second and
+peak heap.
 
 | Requirement | Type | Expected behavior |
 | --- | --- | --- |
@@ -869,9 +930,12 @@ each feed and worker record.
 | [Compare graph concurrency limits]{#req-compare-graph-concurrency-limits .requirement satisfies="need-performance"} | FR | Callers can compare throughput at one and two concurrent graph requests with the same workload and account for every result. |
 | [Measure group overhead]{#req-measure-group-overhead .requirement satisfies="need-performance"} | FR | Callers can measure the cost of starting and waiting for a group at a given job count and execution setting. |
 
+## Other proposals
+
 ### Adapt results to named fields {#need-named-results .need}
 
-**Acceptance.** A report expects two equally typed verdicts in a different order from their producers. The caller selects them by name without changing either producer.
+**Acceptance.** Select two same-typed verdicts by name in reverse producer order without
+changing either producer.
 
 | Requirement | Type | Expected behavior |
 | --- | --- | --- |
@@ -880,7 +944,8 @@ each feed and worker record.
 
 ### Convert an input before handing it to a handler {#need-conversion .need}
 
-**Acceptance.** A caller passes a port number to a handler that accepts a narrower integer type. The handler receives 443 once. A value above the target range returns the conversion error without contacting the handler.
+**Acceptance.** Narrow a port number before dispatch. The handler receives 443 once. Overflow
+returns the conversion error without a call.
 
 | Requirement | Type | Expected behavior |
 | --- | --- | --- |
@@ -889,7 +954,8 @@ each feed and worker record.
 
 ### Approve the image built for this release {#need-build-approval .need}
 
-**Acceptance.** Two releases share a pool. The caller drops A during a tool call. B passes its checks and publishes its own signed image while A finishes cleanup. Repeating B with all receipts naming A’s image stops the release before signing.
+**Acceptance.** Drop release A during a tool call. B uses the shared pool to publish its own
+signed image during A’s cleanup. Repeat B with receipts for A’s image and stop before signing.
 
 | Requirement | Type | Expected behavior |
 | --- | --- | --- |
@@ -902,7 +968,9 @@ each feed and worker record.
 
 ### Choose the build profile and release destination {#need-build-requests .need}
 
-**Acceptance.** A caller submits Debug, local Release and published Release together. Debug finishes last. The caller gets the requested profiles in order, can verify the local artifact after cleanup and can verify the published tag. If the local build fails, only its result becomes an error.
+**Acceptance.** Submit Debug, local Release and published Release together. Debug finishes last.
+Return profiles in order. Verify the local artifact after cleanup and the published tag. A local
+failure affects only that result.
 
 | Requirement | Type | Expected behavior |
 | --- | --- | --- |
@@ -921,7 +989,9 @@ each feed and worker record.
 
 ### Track and resume a workflow across attempts {#need-workflow-recovery .need}
 
-**Acceptance.** Two runs overlap. One fails permanently. The other retries a transient failure and saves step A. After interruption, the caller resumes at B using A’s saved result. Each run has its own history and one final outcome.
+**Acceptance.** Overlap two runs. One fails permanently. The other retries a transient error,
+saves A and resumes at B after interruption. Keep separate histories and one final outcome per
+run.
 
 | Requirement | Type | Expected behavior |
 | --- | --- | --- |

@@ -1,11 +1,11 @@
 # cgp-concurrency-smol
 
-Run local and worker tasks on a Smol executor through the portable task traits.
+Enable the facade’s `smol` feature and import from `cgp_concurrency::smol`.
 
 ## Quick start
 
-Use `Executor::new()` for `Send` tasks or `LocalExecutor::new()` for tasks that hold local
-state. With the facade's `smol` feature, import these types from `cgp_concurrency::smol`.
+Use `Executor::new()` for `Send` tasks or `LocalExecutor::new()` for
+thread-local state such as `Rc`.
 
 ```rust
 use cgp_concurrency_smol::{LocalExecutor, runtime::TaskOutcome};

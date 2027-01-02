@@ -1,7 +1,13 @@
 # Release a Rust CLI locally
 
-Use Docker Buildx with the containerd image store, a POSIX shell, tar, jq, crane and
-Cosign 2 (tested with 2.6.1). The first build pulls the Rust Alpine development image.
+Build, test, sign and publish a single-platform OCI image to a disposable
+local registry. The command prints the verified image reference.
+
+## Run locally
+
+Use Docker Buildx with the containerd image store, a POSIX shell, tar,
+jq, crane and Cosign 2 (tested with 2.6.1). The first build pulls the
+Rust Alpine development image.
 
 Start an empty, disposable registry in one terminal.
 
@@ -15,23 +21,25 @@ From the workspace root in another terminal, run the release.
 cargo run --locked -p cgp-concurrency --features smol --example build
 ```
 
-Each stream item supplies one destination. The caller waits for the verified
-image reference for that release. The [pipeline](main.rs) builds a single-platform OCI image containing just the static
-executable. Two isolated containers exercise its default greeting and argument handling
-while a third branch uploads the image and reads back its digest. Three Smol blocking
-slots let the [tool commands](tools.sh) overlap.
+Each input names one destination. The [pipeline](main.rs) packages only
+the static executable. Three Smol blocking slots let the [commands](tools.sh)
+test the default greeting, test argument handling and upload the image
+concurrently.
 
-The approval handler compares both tested digests with the registry digest. Signing
-requires its approval value. Publication tags the signed manifest in the same repository,
-checks the tag's digest and verifies the signature again. The command prints that immutable
-reference. A failed run may leave a candidate. A final verification error can occur after
-the release tag has been written.
+Signing requires both tested digests to match the registry digest.
+Publication tags the signed manifest in the same repository and rechecks
+the digest and signature. A failed run can leave a candidate or, if final
+verification fails, a release tag.
+
+## Local signing and cleanup
 
 This demo uses a fresh temporary key, verifies with its public key, and disables public
 transparency logging for local signing. Use a trusted signing identity and your registry's
 verification policy for production. The loopback registry has no access control. Both tags
 are visible to local clients. Stop it with Ctrl-C to discard its contents. Docker retains
 the image and build cache.
+
+## Test the example
 
 The workspace suite checks the approval rule with matching and mismatched digests.
 That test runs without Docker. To exercise the two image checks on a smaller preview

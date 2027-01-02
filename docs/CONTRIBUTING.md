@@ -1,64 +1,63 @@
 # Contributing
 
+[Plan a change](#features-and-fixes) · [Link requirements](#linking-requirements) ·
+[Check compatibility](#forward-compatibility-review) · [Verify](#verification-and-validation) ·
+[Review](#final-independent-review) · [Approve](#merge-approval) · [Release](#release)
+
 ## Features and fixes
 
 **One feature, one branch, one PR. One commit per task.**
 
-Settle feature boundaries during grooming, before implementation starts.
-In the [roadmap](ROADMAP.md#feature-outcomes), name the workflow the release
-enables, what each feature lets the caller do and which tasks belong to it.
-Keep separate branches and PRs for distinct features even when they share a
-workflow or depend on each other. If a boundary needs to change, revisit it
-during grooming and update the roadmap before implementing the change.
+### Define the outcome
 
-1. Define the smallest observable outcome each task delivers. Give a
-   condition and expected result for each task. Compare it with the current public
-   API when planning and again after a prerequisite lands. Try the smallest caller
-   that could already succeed, including through generic composition. Name the
-   missing outcome in the task. Fold setup, failure handling and regression
-   checks into the change that needs them. If a prerequisite already delivers
-   the outcome, fold the checks into that task and keep its links working.
-   Keep a separate task only for a distinct outcome the caller still needs.
-   In the [requirements](REQUIREMENTS.md#user-needs-and-requirements), use the caller’s need as the heading. Give one
-   acceptance scenario with a condition and an observable outcome. Give each FR or NFR
-   its own row with a unique name, type and expected behavior. Split outcomes that can fail
-   independently, even when one test exercises both. Order needs by the caller’s workflow.
-   Keep decisions in the [design](DESIGN.md#composing-concurrent-handlers), checks in the
-   [testing guide](TESTING.md#testing) and release plans in the roadmap. Maintain
-   their links in the [traceability matrix](TRACEABILITY.md#requirements-traceability).
-   Use the scenario to decide which execution modes could change the answer.
-   If the wording permits different outcomes that matter to the caller,
-   settle the difference in the requirement and exercise it in the same feature.
-   When events compete, say which outcome wins and who keeps the item. Exercise
-   both orders. For a resource or responsiveness limit, specify the workload,
-   comparison baseline and observable bound.
-   [Link the documents by ID](#linking-requirements) so wording changes preserve the trace.
-   Add a crate only for a new public
-   boundary. Include a [forward compatibility review](#forward-compatibility-review).
-   If the feature has a GitHub issue, use it for the discussion and link the implementing PR.
-   A release milestone can group related issues and PRs. [GitHub issue links](https://docs.github.com/en/issues/tracking-your-work-with-issues/using-issues/linking-a-pull-request-to-an-issue) · [Milestones](https://docs.github.com/en/issues/using-labels-and-milestones-to-track-work/about-milestones)
-2. Fetch `origin` and start a short-lived `feat/<description>` or `fix/<description>` branch
-   from `origin/main`. If a task depends on an open PR, branch from its tip and rebase
-   onto `origin/main` after it merges. Use `docs/` or `chore/` for other changes.
-3. Work through the checklist in order, one commit per task. Use an imperative subject and
-   include the relevant tests and docs. In the [changelog](../CHANGELOG.md#changelog),
-   create `Unreleased` with the first entry. Summarize what changed for callers and
-   any migration steps or required provider bindings. Keep requirement IDs and links
-   in the [matrix](TRACEABILITY.md#requirements-traceability). Reserve version bumps
-   and dated notes for the release PR.
-4. Check that the branch covers only the agreed feature and that each
-   task maps to exactly one commit.
-   Finish [verification and validation](#verification-and-validation). Then run the
-   [final independent review](#final-independent-review) on the complete branch
+During grooming, name the release workflow, features and tasks in the
+[roadmap](ROADMAP.md#feature-outcomes). Keep distinct features separate
+even when they depend on each other. Revisit scope changes in grooming
+and update the roadmap before implementing them.
+
+1. Try the smallest caller against the current API, including generic
+   composition. Repeat after prerequisites land. Keep a task only for a
+   missing outcome. Fold setup, failures, docs and regression checks into
+   that task. If a prerequisite already delivers it, move the checks there
+   and preserve the links.
+2. Write each [need](REQUIREMENTS.md#user-needs-and-requirements) as a
+   caller goal in workflow order. Give one acceptance scenario with a
+   condition and observable outcome. Give each independent promise a
+   unique name, FR or NFR type and expected behavior.
+3. Identify the execution modes that can change the outcome. Settle
+   ambiguities in the requirement and test them in the same feature.
+   For competing events, specify the winner and item owner in both orders.
+   For a limit, specify workload, baseline and bound.
+4. Put decisions in [design](DESIGN.md#composing-concurrent-handlers),
+   checks in [testing](TESTING.md#testing) and [link them by ID](#linking-requirements)
+   in the [matrix](TRACEABILITY.md#requirements-traceability). Complete a
+   [forward compatibility review](#forward-compatibility-review).
+   Add a crate only for a new public boundary.
+
+### Deliver the change
+
+1. Fetch `origin`. Start a short-lived branch from `origin/main` using `feat/`, `fix/`,
+   `docs/` or `chore/`. For a dependency on an open PR, branch from its
+   tip and rebase onto `origin/main` after it merges.
+2. Follow the checklist in order. Use an imperative commit subject.
+   Add caller-visible changes, migrations and provider bindings to
+   [Unreleased](../CHANGELOG.md#changelog), creating it with the first
+   entry. Keep requirement IDs in the matrix. Reserve dates and version bumps for the release PR.
+3. Check scope and the one-to-one task and commit mapping. Complete
+   [verification and validation](#verification-and-validation), then
+   [review the full branch independently](#final-independent-review)
    before pushing or opening a PR.
-5. Push with `git push -u origin HEAD` and open a PR against `main`. Keep the description
-   short. Explain what changed and why it matters in plain language. Include a small example
-   when it helps readers see the change in use. Link the feature and its tasks,
-   report check results and identify risks. If you rebase, compare the series
-   with `git range-diff` and push with `--force-with-lease`.
-6. Resolve review comments and fold fixes into the affected task commits.
-   Obtain [merge approval](#merge-approval). Use a merge commit to preserve
-   the task history, then delete the branch.
+4. Push with `git push -u origin HEAD`. Open a PR against `main`.
+   Keep the description short. Explain the change and its value in plain language.
+   Include a small example when useful. Link the feature and tasks.
+   Report checks and risks. If an issue tracks the work, keep discussion
+   there and [link the PR](https://docs.github.com/en/issues/tracking-your-work-with-issues/using-issues/linking-a-pull-request-to-an-issue).
+   A [milestone](https://docs.github.com/en/issues/using-labels-and-milestones-to-track-work/about-milestones)
+   can group release work.
+5. Resolve comments and fold fixes into the affected commits. After a
+   rebase, compare the series with `git range-diff` and push with
+   `--force-with-lease`. Obtain [merge approval](#merge-approval), merge
+   with a merge commit to preserve task history, then delete the branch.
 
 ## Merge approval
 
@@ -76,15 +75,14 @@ obtain fresh approval before merging.
 
 ## Linking requirements
 
-Use the heading ID Pandoc generates when it matches the intended link.
-Write `# User needs and requirements` for `#user-needs-and-requirements`.
-Keep semantic classes, as in `## Pipeline {.traceability}`. Add an explicit
-ID when the target needs a different name or a heading edit would break
-an existing link. Check duplicate headings for generated suffixes.
+Use Pandoc’s generated heading ID when it matches the intended link.
+Preserve existing fragments with explicit IDs when renaming headings.
+Check suffixes on duplicate headings and retain semantic classes such
+as `### Pipeline {.traceability}`.
 
-In [REQUIREMENTS.md](REQUIREMENTS.md#user-needs), put the need ID on the
-heading and the requirement ID on its table label. The `satisfies`
-attribute names the need by its original ID.
+Keep the same topic order in [requirements](REQUIREMENTS.md#user-needs),
+the matrix and caller coverage. Put the need ID on the heading and the
+requirement ID on its row label. Set `satisfies` to the original need ID.
 
 - Heading — `### Read results as they become ready {#need-live-results .need}`
 - Row label — `[Resume an interrupted stream read]{#req-stream-resume .requirement satisfies="need-live-results"}`
@@ -119,41 +117,35 @@ in the table and define `[Drain]: DESIGN.md#reading-and-waiting "Realizes"`.
 The [Pandoc filter](../scripts/traceability.lua) adds the lowercase class
 `.realizes` to each rendered link. Inline links follow the same rule.
 
-When adding or moving a row, check that its ID occurs once in the matrix
-and that the section links to the need named by `satisfies`. Follow the
-design, task and verification links. Record any missing behavior or check
-in the affected row, even if the other links are complete.
-Before retiring a task, replace its link with an implementation link and
-preserve any outstanding checks. Keep the need and requirement IDs stable.
+### Check both directions
 
-Check the reverse direction when adding a task, including a backlog task.
-Find its ID in the matrix under every requirement it addresses. If the
-caller can observe a new outcome that no row covers, add the requirement
-and its planned check. Keep unscheduled work marked `Planned`.
+- **From a need**, check each requirement ID appears once in its matrix
+  section and `satisfies` names that need. Follow the design, task and
+  verification links. Record missing behavior or checks in the row.
+- **From a task**, find its ID under every affected requirement, including
+  backlog work. Add missing requirements and planned checks. Mark
+  unscheduled work `Planned`. On retirement, replace task links with code
+  links and retain open checks.
 
-Use Pandoc attributes for targets inside tables and lists. Include a
-fragment even when linking to the top of another guide. With
-`--file-scope`, Pandoc prefixes IDs and rewrites links between included
-files. Use `rebase_relative_paths` to resolve example links from the
-changelog at the repository root. GitHub displays Pandoc attributes as text
-and may not resolve custom fragments.
+### Check the rendered links
 
-From `docs/`, check both renders. Each local fragment should resolve to
-exactly one target and each relationship link should retain its title
-and have the corresponding class.
+Use Pandoc attributes in lists and tables. Include fragments even for
+guide titles. GitHub may show raw attributes and miss custom fragments.
+`--file-scope` prefixes IDs and rewrites links between guides.
+`rebase_relative_paths` resolves examples from the root changelog.
+
+From `docs/`, check both renders. Every local fragment must resolve once.
+Each relationship link must retain its title and matching lowercase class.
 
 - Individual guide — `pandoc --lua-filter=../scripts/traceability.lua TRACEABILITY.md -t html5`
 - Combined guides — `pandoc -f markdown+rebase_relative_paths --lua-filter=../scripts/traceability.lua --file-scope REQUIREMENTS.md TRACEABILITY.md DESIGN.md ROADMAP.md TESTING.md CONTRIBUTING.md ../CHANGELOG.md -t html5`
 
 ## Forward compatibility review
 
-Before settling a public API, read the **next two roadmap features**. Revisit the
-review before opening the PR. For each feature, sketch one caller using the
-proposed API and identify what would force that caller to change.
-
-For every new concurrency feature, answer these six questions from the
-caller's perspective. Put each observable promise in the requirements and
-check it with the feature that introduces it.
+Read the **next two roadmap features** before settling a public API and
+again before opening the PR. Sketch one caller per feature and identify
+what could force it to change. For each new concurrency feature, answer
+these questions and test each observable promise in the introducing feature.
 
 | Question | What to establish |
 | --- | --- |
@@ -180,19 +172,18 @@ and distinguishes [queue capacity from retained results](DESIGN.md#extending-bey
 
 ## Verification and validation
 
-Validate the user need by running its acceptance scenario and observing the caller’s outcome.
-Verify each functional or non-functional requirement with a focused test, measurement or review.
-Update [caller coverage](TESTING.md#caller-coverage) with the workflow and
-its execution modes. Link the evidence from each applicable matrix row.
-In the PR, record the command, configuration, commit and observed result
-for each mode. Explain exclusions. Use commit permalinks for evidence that
-must remain readable after a test moves. A link alone leaves the check open.
-Apply the [definition of done](TESTING.md#definition-of-done) before retiring the checklist.
-[Verification](TESTING.md#verification) · [Validation](TESTING.md#validation)
+[Validate](TESTING.md#validation) the whole acceptance scenario.
+[Verify](TESTING.md#verification) each requirement separately. Update
+[caller coverage](TESTING.md#caller-coverage) and link evidence in each
+matrix row. Record the command, configuration, commit and result per
+mode on the PR. Explain exclusions. Use commit permalinks for evidence
+that must survive file moves. A link alone leaves the check open.
 
-Before review, run the CI checks locally for formatting, linting, compiler and runtime
-compatibility, tests, benchmark builds, and documentation.
-[Local checks](TESTING.md#local-checks-and-ci) · [CI commands and tool versions](../.github/workflows/tests.yml)
+Before review, run [local checks](TESTING.md#local-checks-and-ci) with the
+[CI commands and versions](../.github/workflows/tests.yml) for formatting,
+linting, compiler and runtime compatibility, tests, benchmark builds and
+docs. Apply the [definition of done](TESTING.md#definition-of-done) before
+retiring the checklist.
 
 ## Final independent review
 
